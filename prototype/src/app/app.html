@@ -1,0 +1,36 @@
+@if (s().phase !== 'menu' && s().phase !== 'gameover') {
+  <header class="topbar">
+    <span class="title">JARED SIM</span>
+    @if (s().warehouseUnlocked) {
+      <span class="acct">Business: ${{ s().accounts.business | number: '1.2-2' }}</span>
+    }
+    <span class="acct">Brokerage: ${{ s().accounts.brokerage | number: '1.2-2' }}</span>
+    <span class="acct personal">Personal: ${{ s().accounts.personal | number: '1.2-2' }}</span>
+    <span class="spacer"></span>
+    <app-debug />
+    <button (click)="saveNow()">Save</button>
+    <button (click)="toMenu()">Menu</button>
+  </header>
+}
+
+<main class="content">
+  @switch (s().phase) {
+    @case ('menu') { <app-menu /> }
+    @case ('trading') { <app-trading /> }
+    @case ('warehouse') { <app-warehouse /> }
+    @case ('gameover') { <app-gameover /> }
+  }
+</main>
+
+@if (engine.toast(); as message) {
+  <div class="toast">{{ message }}</div>
+}
+
+@if (engine.paused()) {
+  <div class="pause-overlay">
+    <div>
+      <h1>PAUSED</h1>
+      <p>The world waits for no Jared — but it will wait for you.</p>
+    </div>
+  </div>
+}

@@ -1,0 +1,75 @@
+import { Injectable, OnDestroy, signal } from '@angular/core';
+import { GameEngine } from '../engine/GameEngine';
+import { Command, CommandResult, GameState } from '../engine/types';
+
+/**
+ * Thin facade between the engine core and Angular.
+ * Components read `state` (via `version` signal to trigger CD)
+ * and write only through `dispatch()`.
+ */
+@Injectable({ providedIn: 'root' })
+export class EngineService implements OnDestroy {
+  readonly engine = new GameEngine();
+
+  /** bump on every state notification — templates read engine.state through this */
+  readonly version = signal(0);
+  readonly paused = signal(false);
+  readonly toast = signal<string | null>(null);
+
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly unsub = this.engine.bus.on(e => {
+    if (e.type === 'state') {
+      this.version.update(v => v + 1);
+    } else if (e.type === 'toast') {
+      this.showToast(e.message);
+    }
+  });
+
+  constructor() {
+    this.engine.clock.onPauseChange = p => this.paused.set(p);
+    // pause on focus loss (design decision — no catch-up simulation)
+    window.addEventListener('blur', this.onBlur);
+    window.addEventListener('focus', this.onFocus);
+    document.addEventListener('visibilitychange', this.onVisibility);
+    this.engine.clock.start();
+  }
+
+  ngOnDestroy(): void {
+    this.unsub();
+    this.engine.clock.stop();
+    window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('focus', this.onFocus);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+  }
+
+  get state(): GameState {
+    return this.engine.state;
+  }
+
+  dispatch(cmd: Command): CommandResult {
+    return this.engine.dispatch(cmd);
+  }
+
+  saveNow(): void {
+    const s = this.engine.state;
+    if (s.slot > 0) {
+      this.engine.save.save(s.slot, s);
+      this.showToast('Game saved');
+    }
+  }
+
+  private onBlur = (): void => this.engine.clock.pause();
+  private onFocus = (): void => this.engine.clock.resume();
+  private onVisibility = (): void => {
+    if (document.hidden) this.engine.clock.pause();
+    else this.engine.clock.resume();
+  };
+
+  private showToast(message: string): void {
+    this.toast.set(message);
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => this.toast.set(null), 4000);
+  }
+}

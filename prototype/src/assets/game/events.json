@@ -1,0 +1,18 @@
+[
+  {
+    "id": "monthly-bill",
+    "type": "bill",
+    "schedule": {
+      "afterMs": 1440000,
+      "everyMs": 60000
+    },
+    "maxOccurrences": null,
+    "canDelay": true,
+    "delayPenalty": 0.03,
+    "effect": {
+      "amount": 250,
+      "escalation": 1.05
+    },
+    "text": "The landlord always collects."
+  }
+]

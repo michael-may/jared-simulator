@@ -1,0 +1,46 @@
+<button class="debug-toggle" (click)="toggle()" title="Debug menu">🛠</button>
+
+@if (open()) {
+  <div class="debug-panel">
+    <h3>DEBUG</h3>
+
+    <div class="row">
+      <span>Time scale: <strong>{{ s().timeScale }}×</strong></span>
+      <div class="speeds">
+        @for (sp of speeds; track sp) {
+          <button
+            [class.active]="s().timeScale === sp"
+            (click)="setTimeScale(sp)"
+          >{{ sp }}×</button>
+        }
+      </div>
+    </div>
+
+    <div class="row">
+      <button (click)="billNow()">🧾 Bill due now</button>
+    </div>
+
+    <div class="row">
+      <button (click)="unlockWarehouse()">🏭 Unlock warehouse</button>
+    </div>
+
+    <div class="row">
+      <button (click)="addFunds('brokerage', 1000)">+$1,000 brokerage</button>
+      <button (click)="addFunds('business', 1000)">+$1,000 business</button>
+    </div>
+
+    <h3>Tab telemetry</h3>
+    <table class="telemetry">
+      @for (v of views; track v) {
+        <tr>
+          <td>{{ v }}</td>
+          <td class="num">{{ stats(v).opens }} opens</td>
+          <td class="num">{{ fmtDwell(v) }}</td>
+        </tr>
+      }
+    </table>
+    <div class="row">
+      <button (click)="resetTelemetry()">Reset telemetry</button>
+    </div>
+  </div>
+}

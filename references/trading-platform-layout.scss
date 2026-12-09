@@ -1,0 +1,75 @@
+/**
+ * SNIPPET: Trading platform layout — watchlist | chart+order | bottom strip
+ *
+ * Origin: trading UI rewrite, Dec 2025 playtest cycle — verified in browser.
+ * Mimics common trading platform structure (TradingView-style) without copying.
+ *
+ * Depends on: plain SCSS; assumes panel background #131722, up #26a69a, down #ef5350.
+ * Gotchas: the chart container needs a sized parent (flex:1 + min-height:0 in the
+ * pane) or lightweight-charts autoSize collapses to zero.
+ */
+
+.trading {
+  display: grid;
+  grid-template-columns: 300px 1fr 220px; // watchlist | chart | order ticket
+  grid-template-rows: 1fr auto;
+  grid-template-areas:
+    'watch chart ticket'
+    'watch bottom bottom';
+  gap: 1px;
+  height: 100%;
+  background: #2a2e39; // hairline grid comes from the gaps
+
+  .up { color: #26a69a; }
+  .down { color: #ef5350; }
+}
+
+%panel {
+  background: #131722;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.watchlist {
+  grid-area: watch;
+  @extend %panel;
+  overflow-y: auto;
+
+  tr { cursor: pointer; &:hover td { background: #1e222d; } &.selected td { background: #2a2e39; } }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .sym {
+    display: flex; flex-direction: column;
+    .ticker { font-weight: 700; }
+    .name { font-size: 0.68rem; color: #787b86; }
+  }
+}
+
+.chart-pane {
+  grid-area: chart;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+
+  #price-chart { width: 100%; height: 100%; }
+}
+
+.chart-wrap { flex: 1; min-height: 0; }
+
+.ticket {
+  grid-area: ticket;
+  @extend %panel;
+
+  button {
+    display: block; width: 100%; padding: 10px; margin-bottom: 8px;
+    border: none; border-radius: 4px; font-weight: 700; cursor: pointer; color: #fff;
+    &.buy  { background: #26a69a; &:hover { background: #2ebdab; } }
+    &.sell { background: #ef5350; &:hover { background: #f16866; } }
+  }
+}
+
+.bottom {
+  grid-area: bottom;
+  @extend %panel;
+  display: flex;
+  gap: 40px;
+}

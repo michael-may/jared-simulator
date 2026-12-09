@@ -1,0 +1,48 @@
+.menu {
+  max-width: 640px;
+  margin: 8vh auto;
+  text-align: center;
+
+  h1 {
+    letter-spacing: 0.2em;
+    margin-bottom: 0.2em;
+  }
+
+  .tagline {
+    color: #8a93a3;
+    margin-bottom: 2em;
+  }
+}
+
+.slots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: #1c212b;
+  border: 1px solid #2c3442;
+  border-radius: 6px;
+
+  .slot-num {
+    font-weight: 600;
+    width: 60px;
+    text-align: left;
+  }
+
+  .slot-info {
+    flex: 1;
+    text-align: left;
+    color: #aab3c2;
+    font-size: 0.9em;
+
+    &.empty {
+      color: #5a6272;
+    }
+  }
+}

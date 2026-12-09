@@ -1,0 +1,449 @@
+# Jared Simulator — Design Document
+
+> Status: DRAFT — design phase. No implementation yet.
+
+## 1. Vision
+
+The game simulates **"being Jared"** — a life/simulation game about maintaining two jobs and keeping your finances alive.
+
+- **Genre:** Satirical life-sim / management, event-driven
+- **Tone:** Humorous, absurdist (guns + finance grindset)
+- **Structure:** Interconnected gameplay loops driven by **real-time events, timeouts, and cooldowns**, with randomized events
+- **Target session length:** TBD
+
+### 1.1 Core systems
+
+1. **Trading Simulator — "Day Trader" job (2D, HTML/DOM)**
+   - Player starts with an allotment of money; buys and sells various assets
+   - 2D presentation with HTML-rendered graphs and charts
+   - **A full game in its own right, NOT a mini-game** — deserves its own deep spec (Section 4.1)
+   - **The game starts here.**
+
+2. **Gun Broker Warehouse — first-person 3D (WebGL)**
+   - A warehouse environment with gun inventory to process. Tasks:
+     - **Sort** inventory from a "pile" (one room)
+     - **Clean** it up
+     - **Move** it to another room
+     - **Photograph** it
+     - **Send it out for shipping**
+   - **Rust:** gun value drops on a timer — inventory decays the longer it sits
+   - **Infestation:** rats and mice periodically appear and urinate/defecate on inventory or in the world
+     - Contaminated items lose value until re-cleaned
+     - Environment dirtiness drives the **player's health down**
+     - Several mechanics + **unlockable upgrades** to deal with the infestation (later spec — Section 4.2)
+   - Collect placed **"holsters"** to **restore budget when the player runs out of money** (safety valve between jobs)
+
+3. **Jobs & Progression ladder**
+   - Player holds two jobs: **Day Trader** and **Gun Broker**, which **compete for attention** — ramped up gradually:
+     1. Start in trading
+     2. On first "loss" (balance sheet hits zero/negative) → kicked out into the 3D gun broker job
+     3. Complete a goal in the gun broker job → released back to trading
+     4. Later: business/trading hours based on a **calendar**
+     5. Eventually: full juggling of all tasks and cooldowns — trading hours, shipment dates, rust timers, infestations
+
+### 1.2 Economy sketch
+
+```
+start: trading (balance > 0, real-time markets)
+   │
+   ▼ balance hits $0 / negative
+KICKED INTO: gun broker warehouse (3D FPS)
+   │  earn by sorting/cleaning/moving/photographing/shipping guns
+   │  (value decays: rust timer + rat damage until cleaned)
+   │  holsters restore budget if money runs out mid-run
+   ▼ achieve gun broker goal
+BACK TO: trading (attention competition ramps from here)
+```
+
+### 1.3 Accounts & money flow
+
+Each subsystem maintains its **own persistent state across all gameplay modalities** (switching jobs never resets anything). Money moves between accounts:
+
+```
+[Brokerage account]  ← THE TRADING BUCKET: buy/sell stocks & crypto only here
+        ⇄ free transfer (positive $) ⇄  [Business account]  ← gun-broker earnings, holster restores
+        │                                  │
+        └──────── cash out (ONE-WAY) ─────┘
+                       ▼
+                [Personal account]  ← the scoring account
+```
+
+- **Money stays in its "own" bucket until the user initiates a transfer** — no implicit cross-bucket spending:
+  - Stocks/crypto purchases debit the **brokerage** only; sale proceeds credit the **brokerage** only
+  - Gun sales and holster restores credit the **business** account
+  - Need trading funds? Player transfers business → brokerage manually
+- Player can **freely move positive dollars between the two accounts** (both directions)
+- **Both accounts can cash out to the personal account — one-way.** This is the scoring account and likely replaces a formal win condition.
+- "Broke" (kick to warehouse) = **both** business and brokerage at ≤ 0 — holdings you can still sell don't count as broke
+
+**Discovery / information hiding (prototype decision):**
+- Player starts with a small trading-only bankroll (**$1,000** in brokerage). The business account, its balance, and any business → brokerage transfers are **hidden** until the player is kicked to the warehouse for the first time — the kick is the reveal that Jared has a second job.
+- Rationale: a big starting bankroll lets players "hold and pray" their way deep into the run without ever discovering the warehouse half of the game. Small bankroll + escalating bills forces the loss (or the grind) quickly, and the warehouse reveal lands as a moment rather than a menu option.
+
+**Open questions:**
+- [ ] **Win condition: UNRESOLVED.** Personal-account total as high score is the leading candidate. Decide once the rest is fleshed out.
+- [ ] What exactly is the gun broker "goal" that returns the player to trading? (Early game, before free switching opens up.)
+- [ ] Transfer fees/limits? Any reason not to cash out everything immediately?
+- [ ] What assets are traded? (fictional tickers? Jared-themed? crypto-parody?)
+- [ ] Trading style: real-time price drift on timeouts, or discrete "market days/turns"?
+- [ ] Single-player only (assumed yes for now)?
+
+## 2. Technical Architecture (decisions so far)
+
+### 2.1 Confirmed
+- **WebGL rendering** — all 3D (and possibly 2D canvas) graphics render via WebGL.
+- **Angular as the application wrapper** — Angular owns the app shell: routing, menus, HUD, settings, persistence, asset loading.
+- **Mixed 2D/3D gameplay** — some segments/elements rendered in 3D, others in 2D.
+- **HTML rendering for complex UI elements** — anything too complex for canvas/WebGL (dialogs, inventories, stat panels, rich text) is rendered with regular DOM/HTML overlaid on the game view.
+
+### 2.2 Rendering strategy (proposal)
+- **3D FPS world:** WebGL canvas (first-person environment, holsters as collectible objects).
+- **Trading simulator: 2D + HTML.** DOM/HTML rendering suits it well — charts (e.g., a charting library inside an Angular component), order forms, portfolio tables are all naturally HTML. *This means trading may need little or no WebGL — which is fine given the mixed-model design.*
+- **Angular component tree overlaid** (absolutely positioned above the canvas) for HUD/menus; HTML doubles as the trading view.
+- Candidate WebGL stack (to discuss):
+  - **Three.js** — fastest path to mixed 2D/3D (orthographic scenes for 2D, perspective for 3D), mature, Angular-friendly.
+  - Babylon.js — more "batteries included," heavier.
+  - Raw WebGL / regl — maximum control, much more work. Not recommended to start.
+- **Renderer-to-Angular bridge**: a thin service that owns the canvas and game loop; Angular components communicate via RxJS observables/services, never by touching the renderer directly.
+
+**Open questions:**
+- [ ] Three.js vs Babylon.js for the FPS segment? (Three.js still proposed.)
+- [ ] Charting library for the trading view (e.g., TradingView lightweight-charts, Chart.js, or hand-rolled SVG)?
+- [ ] Canvas lifecycle: keep the WebGL context alive across mode switches, or tear down/recreate when entering/leaving the FPS world? (Context loss is a real hazard — tearing down between segments may be simpler.)
+- [ ] State sync: does Angular UI need live game state every frame, or event-driven updates? (Event-driven likely sufficient: trading is turn/timeout based; FPS only needs HUD budget readout.)
+
+## 3. Project Structure (proposal)
+
+- Angular app with the game engine isolated in a standalone module/service (not Angular-managed lifecycle) so it could later be reused or tested headlessly.
+- Suggested top-level split:
+  - `src/app/` — Angular shell (routes, screens, HUD components)
+  - `src/game/` — engine-agnostic game core (state machine, rules, save data)
+  - `src/game/render/` — WebGL/Three.js layer
+
+**Open questions:**
+- [ ] Monorepo (libs for game core + shell) or single app?
+- [ ] Build tooling: Angular CLI defaults (esbuild) fine?
+
+## 4. Game Design
+
+### 4.1 Trading Simulator (Day Trader job) — FULL GAME, not a mini-game
+- Starting capital: TBD amount
+- Assets: **data-driven game content** — the investable catalog lives in `src/assets/game/investables.json` (symbol, name, **category**, startPrice, volatility, flavor text) and is managed like models/textures, not hardcoded in the engine. Loaded + validated at startup (`loadInvestables()`); bad entries are skipped with warnings, an empty catalog is a hard error. Categories exist because the event system (§4.3) targets them. Prototype note: the JSON is **bundled** at build time — a runtime fetch (edit content without rebuilding) is a likely future step, along with the same treatment for guns/holsters.
+- Price movement model: TBD — real-time drift with randomized events (see 4.3)
+- Player actions: buy, sell, **short sell**, (hold); limit orders later; **automation upgrade ladder** — simple thresholds → auto trade bot → professional broker for commission (§4.4.1 — tier numbers TBD)
+- **P&L tracking: realized and unrealized gains/losses** (positions carry unrealized P&L vs current price; selling realizes it) — feeds the portfolio UI and likely the balance sheet / death trigger
+
+#### 4.1.1 Short selling, margin & margin calls (v1 — implemented in prototype)
+- **Short selling:** selling more than you hold opens (or extends) a short position at the current price. Shorts lose as price rises, win as it falls; covering is a buy that realizes P&L. No borrow limits in v1 — the margin system is the discipline.
+- **Margin (brokerage leverage):** purchases pay cash first; any shortfall is borrowed (`marginDebt`) up to a cap of **2× account equity**. Buying swaps cash for market value, so it doesn't change equity — the cap is checked against pre-trade equity. Sale proceeds **auto-repay debt first** (standard broker behavior; same bucket, so no bucket-purity issue).
+- **Equity** = brokerage cash − margin debt + net position market value (shorts count negative).
+- **Margin call ladder** (checked every market tick, riding on price moves):
+  - Equity < **25%** of gross exposure → **margin call warning** (toast + UI banner); deposit funds (business → brokerage transfer) to clear it
+  - Equity < **10%** of gross exposure → **forced liquidation**: broker closes everything at market, realizes all P&L, settles against debt. Can leave negative cash (debt to the broker) and can trigger the warehouse kick via the broke check.
+  - **Session rule (settled):** the ladder *warns* in every session and interest accrues 24/7, but **forced liquidation executes only during the regular session**. An after-hours/open breach holds the call — "the broker closes you out at the next market open" — so overnight gaps and warehouse shifts are dread, not cheap deaths, and recovering before the open genuinely saves you. (Rationale: real brokers act at the open after an overnight gap; the warehouse is exactly when the player *can't* respond.)
+  - Margin debt accrues small interest every market tick.
+- **Broker rejects unsound shorts:** opening a short that would breach the maintenance threshold immediately is refused at order entry (with a message), not opened-and-instantly-liquidated.
+- Prototype tuning (all constants exported in `GameEngine.ts`): leverage 2×, maintenance 25%, liquidation 10%, interest 0.05%/tick. **Open:** whether leverage/ratios should improve with progression (better broker relationship), and short borrow fees. (The margin-call grace window is settled — see the session rule above.)
+
+#### 4.1.2 Options (design sketch — NOT yet implemented; needs a design pass)
+- Contract-based derivatives on a subset of assets: calls and puts with a strike near current price and a game-time expiration; premium paid upfront from brokerage; cash-settled at expiry against the underlying's price.
+- The point in-game: **leveraged, expiring bets** — a different risk instrument than shorts/margin (total premium loss vs. uncapped short loss).
+- **Deliberately unresolved (would be inventing mechanics to guess):** pricing model (prototype-suitable simplification vs. Black-Scholes-ish), which assets get options, strike/expiration menu, position sizing, whether options unlock via progression, and how they interact with margin calls.
+- Until the design pass: flagged, not built.
+- UI: portfolio, price graph(s), order entry, P&L display — all HTML in Angular
+- **This subsystem needs its own dedicated design pass later.** Treat it as a standalone game that happens to live inside Jared Simulator.
+
+### 4.2 Gun Broker Warehouse (first-person 3D)
+
+**Setting:** multi-room warehouse. Tasks form a pipeline:
+
+| Stage | Action | Room | Notes |
+|-------|--------|------|-------|
+| 1 | Sort inventory from a "pile" | TBD | Which guns are what? value/appeal TBD |
+| 2 | Clean | TBD | Rust/contamination removal; supply tier affects speed + quality (§4.4.1) |
+| 3 | Move to another room | TBD | Staging area |
+| 4 | Photograph | TBD | Camera mechanic TBD (aim? framing?); quality feeds sale price (below) |
+| 5 | Stage for sale ("out") | TBD | Auto-sells at close of business (below); decay paused once staged |
+
+**Gun condition = one unified fouling bar (settled):** every gun carries a **single fouling level** — a "health bar" — that unifies rust, contamination, and rodent fouling into one measure of quality. There is no separate rust stat and grime stat; decay *raises* fouling, cleaning *lowers* it. This is also the subtractive side of the sale-price formula (below).
+
+**Cleaning-supply upgrades:** the clean stage's supplies are a **consumable** tier ladder — paper towels + water (baseline, **always in stock**) → brake cleaner + rags → professional solvents + patches. **Cleaning reduces fouling to whatever degree the tools allow** — a baseline water-and-paper-towel wipe can only get so deep; professional solvents reach near-full clean. Higher tiers mix **speed and quality** improvements, and quality **leads to better sale prices**. Numbers TBD — see §4.4.1.
+
+**Photography mechanic:**
+- Photo **quality affects sale price** — confirmed
+- Early game: player fights against a **swaying-arm** simulation (steadiness) to get a crisp image
+- **Photo unlockables** (specifics later): basic table (start) → seamless background → better camera → lighting → tripod (stabilizes sway)
+
+**Sale price formula (settled direction):** price considers **both clean quality and photo quality**, and doing both well brings the gun to its **"100%" value** — i.e. the two quality tracks *jointly* determine price, so neither can be ignored and they don't trivially double-dip.
+- **100% jitters (settled):** the "100%" value is not an exact number — it carries a **few percent of random jitter**, so 100% is really a random *range* around the gun's worth. **The roll happens at settlement**, unknown until the day closes — the player can't plan or time around it. It's deliberately a **fun random bonus**, not an optimization surface; any "stage-and-hope for a better roll" temptation is accepted at a few percent and naturally taxed by inventory crowding/rodent pressure.
+- **Flavor candidate (leaning yes):** present the base/sticker price as *below* full value, so a perfectly cleaned + perfectly photographed gun lands at 100% — framed as a **bonus/premium for doing the job right**, as extra incentive rather than the boring default.
+- The subtractive side is the **unified fouling bar** (above): a fouled gun sells below its clean-quality potential.
+- **Accessory boost (requirement captured):** packaging compatible accessories with/on a gun **boosts the sale price** (see Accessories below) — a third input alongside clean and photo quality.
+- Open: exact curve (multiplicative vs. weighted sum), whether 100% is a hard cap or beatable, the jitter magnitude, and how the accessory boost stacks/interacts.
+
+**Close-of-business settlement (settled):** whatever is staged in the "out" area **auto-sells at close of business each day** — a straight settlement, no player action required. The daily task becomes "maximize what ships today." Consequences:
+- The "out" area is **not an indefinite freeze** — staging holds the price (decay paused) but the batch must clear by 18:00.
+- **"Auction" is flavor only, not a mechanic** — it explains, in-world, why inventory simply gets *sold*; the jitter above is the auction-shaped wrinkle (every day's close lands a little differently).
+- The settlement screen can wear the auction flavor ("SOLD at auction — N guns cleared").
+
+**Deliveries — the "in" side (settled):** deliveries are **incoming** shipments, not outbound ones: a **new shipment arrives each business day**, feeding the sort/manage pipeline. Difficulty lever: deliveries **ramp up and/or randomize over time** (more frequent, larger, more varied loads). The daily out-settlement above is the pressure release; the daily delivery is the pressure.
+- **Opening packages generates trash (requirement captured):** opened shipment packages leave **trash on the floor**, which the player must clean up — feeding the environment dirtiness → player-health drain (§4.2 infestation). Unpacking is work, not just loot.
+
+**Accessories (requirement captured):** deliveries will increasingly include **gun accessories to manage** — scopes, extended magazines, grips, etc. The player **packages them with or on compatible guns** to **boost the sale price**.
+- **Compatibility model (settled): rails, rail slots, and accessory classes.** Tone rule: **goofy, not nonsensical** — enough structure to make interesting choices, explicitly *not* a full attachment simulator.
+  - Accessories come in **size classes**: **optics** (small), **scopes** (large), and **accessories** (lights, lasers, etc.). Class is a property of the item, distinct from rail type.
+  - Each gun defines a number of **rails**, and each rail has a **slot limit**.
+  - Rails come in **types** with different capability ceilings over those classes: e.g. a **shotgun-style dovetail rail supports only basic optics**; a handgun's **lower Picatinny rail may support only accessories (lights/lasers), not optics** — while some handguns also carry a **scope-compatible rail on top**; a full **Picatinny/M-LOK system supports basically anything** — always up to that rail's slot limit. (Multi-rail guns are the norm, not the exception: a handgun can pair an accessory-only lower rail with a top optic/scope rail.)
+  - An accessory fits where the rail type supports its class and slots remain; the slot limit is the capacity constraint.
+- Open questions (do NOT invent — design pass needed): the concrete rail-type × class matrix and gun catalog; whether accessories stack multiple per gun (slot limits suggest yes); are accessories **consumed** on sale (lost from inventory) or returned; do unmatched accessories have any fallback value (sold standalone?); does accessory stock compete for shelf/sort attention with guns.
+
+**Decay systems (both real-time timers):**
+- **Decay pause for active handling (settled):** a gun **stops deteriorating while it is actively being worked on** — actively held, being photographed, or moved to the **"out" area** staged for sale. Decay applies only to guns left sitting in inventory. Rationale: punishing a player mid-task for the very task they're performing would be frustrating, not fun; the timer's job is to penalize *abandonment*, not effort.
+- **Unstaging (settled):** a staged gun can be **unstaged at any time before the close-of-business settlement** — change of mind, strategy change, whatever. When placed back down in the warehouse, its **fouling interval is restored** (decay timer reset to full), so pulling a gun back is never punished by a nearly-expired clock — but the gun **keeps whatever fouling level it ended at**: unstaging buys time, it never cleans. Known edge: the stage→unstage→stage cycle could in principle keep resetting the decay *clock*; accepted for now — the fouling level persists regardless, the cycle still costs attention daily, and the gun keeps feeding the infestation level while it sits (§4.2 infestation). Cap or penalize the reset only if playtests show abuse.
+- **Rust:** raises the gun's fouling level on a timer while in inventory (subject to the pause above). Creates urgency to run the pipeline fast.
+- **Infestation:** rats/mice spawn periodically
+  - Urinate/defecate on inventory items → fouling level jumps until re-cleaned
+  - Urinate/defecate in the environment → dirtiness rises → **player health drains** when too dirty
+  - **Unaddressed inventory contributes to the infestation level** — "infestation level" = the **rodent population** (disorder/attractants draw more rats and mice); leaving guns sitting grows the population (compounds with rust: stale inventory is doubly punishing)
+  - **Counter-mechanics + unlockable upgrades (requirement captured):** an **rodent-control upgrade ladder** — e.g. pesticides, **cats**, an **exterminator subscription**, etc. (candidate examples, ordering TBD — §4.4). Note the subscription echoes the consumables pattern (§4.4.1): recurring business expense vs. one-time purchase is a design-pass question.
+
+**Log book (compliance mechanic):**
+- Player must **properly document inventory in a log book before selling** to avoid **penalties**
+- To be fleshed out later: what "properly" means (data entry? photos? item matching?), penalty shape, UI
+
+**Holsters:** placed in the environment; collected to restore budget when money runs out (safety valve during a warehouse run).
+
+**Role of this game:** primarily a way to **restore budget**, but it also drives the **player health / death state** via the pest-control aspect — a dirty environment drains health, and health hitting zero is a death state (consequences TBD).
+
+**Still TBD:** environment layout/size, gun value model (sale-price *shape* settled above; numbers open), payout per shipped gun, delivery load design (contents/size curve incl. accessory mix), **accessory compatibility + packaging mechanics**, trash spawn/cleanup mechanics, steadiness/sway tuning, rat spawn schedule, inventory→infestation coupling, rodent-control ladder details, log book mechanics + penalties, health/dirtiness thresholds + regen, upgrade catalog (§4.4.1 covers cleaning supplies; the rest open), holsters respawn policy.
+
+### 4.3 Time & Events — REAL-TIME
+- **Confirmed: the game runs in real time**, with randomized events.
+- **Confirmed: time keeps running everywhere while the player is in the other job.** Markets move, rust ticks, rats breed — all concurrently.
+- Propose a central **game clock / event bus** (game-agnostic core in `src/game/`):
+  - Single ticking clock; timers/cooldowns registered against it (rust timers, rat spawns, market updates, holster cooldowns, random events)
+  - Events bus notifies Angular UI (RxJS) and the renderer independently
+  - Since both subsystems run concurrently, state must live in the engine core, not in either view
+- **Information access (early vs late game):**
+  - Early: player must **manually go check** on things (walk to a market terminal / return to a room) to see trades, rust, infestations
+  - Later: unlock a **smartphone** providing **notifications** — trade alerts, world news, (and possibly rat/shipment alerts)
+  - This is an attention-economy lever: the smartphone reduces the cost of managing concurrency
+#### Event system (general framework)
+- **Two layers, kept separate:**
+  - **Engine event bus** (already built, `src/engine/EventBus.ts`) — pure transport for UI notifications (`state:changed`, `ui:toast`, …). Not a gameplay concept.
+  - **Gameplay event system** — a new engine-core module that *generates* and *applies* events. Framework-agnostic, driven by the game clock, serialized in saves where relevant (active modifiers, cooldowns).
+- Each gameplay system registers an **event catalog**: entries with an id, **conditions** (phase, progression flags, state predicates — e.g., "player holds a crypto position", "first warehouse kick happened"), a **weight**, and **effects** expressed in a shared effect vocabulary the engine applies to `GameState`.
+- Catalogs are **per game state/phase** — trading and warehouse each own theirs, but the scheduling/applying machinery is shared. The same event can in principle target either system (e.g., a regulation bill hits trading; a rat plague hits the warehouse).
+- Events are **scheduled against the single game clock** (interval + weighted random pick from eligible entries), never raw timers — so they're pausable, serializable, and testable with a fake clock like everything else.
+
+#### Trading events — news reports
+- Trading-flavored events present as **news reports** (breaking-news flash / ticker in the trading UI) — the player learns to *read the news for alpha*. That reading skill is the point.
+- An event targets one of three scopes:
+  1. **The whole market** (e.g., "Fed signals rate hike")
+  2. **An asset category** (crypto / stocks / …) — e.g., **"Leaked draft of new crypto regulation bill" → significant negative hit to the current value of all crypto-category assets**
+  3. **A single asset** (e.g., "AmmoRUs recall")
+- Direction is either **positive or negative**; magnitude and duration are data on the catalog entry, not code.
+- **Interaction with the price model:** the prototype currently has undirected random shocks in `updatePrices()` (3% chance per tick). The event system should **generalize/replace** that — shocks become designed, attributable news with flavor text instead of invisible noise.
+- **Open design questions (deliberately unresolved):**
+  - Instant shock vs. drift-over-time effects, and any decay curve
+  - Frequency / scheduling (fixed cadence vs. eligible-weighted random)
+  - How legible the effect is: does the headline imply the magnitude, or is the chart the only tell? (Leaning: flavor now, numbers learned by play.)
+  - Whether events can target the player's positions directly (margin calls, halts) — probably out of scope for v1
+  - Whether news is visible only via the smartphone unlock, or a basic ticker exists from the start
+- Warehouse event catalog (rat plagues, shipment deadlines, boss demands…) — TBD, same framework
+
+#### 4.3.1 Calendar & trading/business hours (implemented in prototype)
+- **In-game calendar, accelerated:** the game runs on its own calendar derived from elapsed game time (**1 real second = 1 game minute**, so a game day ≈ 24 real minutes; debug time-scale speeds this further).
+- **Start date/time is a build env (`JARED_START`)** — format `YYYY-MM-DDTHH:mm`, parsed as local time; default `2026-01-05T08:00` (Monday, pre-market, so players immediately meet the trading-hours rhythm). Resolution: `import.meta.env.JARED_START` (Angular builds, via esbuild `--define`) → `process.env.JARED_START` (headless tests) → default; garbage falls back with a warning. All calendar math derives from this t=0 (`src/engine/Env.ts`).
+  - **Design decision & rationale:** the calendar follows the *American* schedule (weekends + federal holidays, NYSE-style observed days) but is **not** tied to the player's real-world clock — a real-time game locked to the real calendar would be unplayable on weekends and at 3 AM. If the intent is instead a real-world calendar sync, revisit; the engine isolates this behind `inGameNow()`/`session()` so either mapping is a one-function change.
+- **Trading sessions:** regular **9:30–16:00**; **after-hours 4:00–9:30 and 16:00–20:00 — limited**: per-order notional cap ($1,000 prototype), **buys only** — selling to reduce risk is never capped, or the panic-sell is disabled exactly when panic strikes; otherwise **closed** (orders rejected, prices frozen). Margin machinery (interest, calls) still runs while closed, but **forced liquidation waits for the next regular session** (§4.1.1).
+- **Warehouse business hours:** 8:00–18:00 on business days; gun pickups and holster collections rejected outside them. Bills still tick on schedule regardless — the landlord ignores the calendar.
+- Holidays are **computed from the federal rulebook**, not a typed list: fixed dates + nth/last-weekday rules with Saturday→Friday / Sunday→Monday observance — correct for any start year (verified against the former 2026–27 list and spot-checked into 2030).
+- **Open questions:** after-hours limitation flavor (notional cap chosen; alternatives: fewer tradable assets, wider spreads); whether warehouse-out-of-hours should eject the player or just block interactions (v1: block); market gaps over weekends/holidays (do prices jump at the open?); holiday-specific event flavor.
+
+#### 4.3.2 Calendar event system — bills, scripted news, and everything scheduled
+- **Direction (confirmed):** bills stop being bespoke engine logic and become **calendar events** in a general, content-driven system. Bills, scripted news sequences, deliveries, tax season, etc. are all the same shape: *something happens on the calendar, with configurable scheduling and effects*.
+- **Events are game content assets**, like investables: a JSON catalog (e.g., `src/assets/game/events.json`) loaded and validated at startup. Designers edit content without touching engine code.
+- **Two schedule families** (the shared scheduler supports both):
+  1. **Deterministic calendar schedules** — `fixed` (a specific in-game date/time, or an offset from game start) and `cron`-style recurrence against the in-game calendar (e.g., "the 1st of each month", "every Monday 9:00"). This is what bills and scripted news use.
+  2. **Condition + weight random** (the §4.3 framework above) — eligible-entry weighted picks. Random news shocks live here.
+  Both schedule against the single game clock; next-fire times and occurrence counters serialize in saves.
+- **Event entry sketch** (fields are proposals — schema pass pending):
+  ```jsonc
+  {
+    "id": "monthly-bill",
+    "type": "bill",                    // bill | news | delivery | …
+    "schedule": { "mode": "cron", "cron": "0 9 L * *" },  // or { "mode": "fixed", "at": "..." }
+    "maxOccurrences": 5,               // null = unbounded
+    "canDelay": true,                  // may be postponed instead of failing
+    "delayPenalty": 0.03,              // e.g., bill grows 3% per delay
+    "effect": { "amount": 250, "escalation": 1.05 },  // type-specific payload
+    "text": "Rent is due."             // player-facing flavor/notification
+  }
+  ```
+- **Effects use the shared effect vocabulary** from §4.3 (the engine applies `GameState` deltas); the `type` picks which effect handler + UI presentation runs. `bill` = debit liquid accounts; `news` = market modifier + headline.
+- **Bills as calendar events subsume the current fail-state ladder** (§4.5 becomes configuration, not code): base amount, escalation, interval are all data.
+- **Delay semantics (confirmed):** bills **auto-pay by default**. The only ways a bill isn't simply paid: the player **actively delays it** ("defer" action, bill grows by `delayPenalty`) or **can't pay it** (the fail ladder runs). Delay is a player choice, not an automatic fallback.
+- **`maxOccurrences` (confirmed):** a *scheduling* bound — "this is 3 payments total" — the event simply stops firing when exhausted. It is not a fail condition.
+- **Warehouse kick (confirmed):** the first kick stays as described in §4.5 (first unpayable bill → kick + reveal); after the warehouse is unlocked the player moves between jobs freely anyway. (Related, to be specced separately: the **trading interface needs a tabbed redesign** — positions, personal finances, email — so bill deferral and financial tools have a proper home; see §7.)
+- **Scripted news sequences:** `fixed`-schedule entries can pin news to dates in the in-game calendar year (tax season in Feb, regulatory hearings…) or recur annually ("every March: brackets update"). Anchoring rule (calendar-year date vs. offset-from-start) is an open question; annual recurrence favors calendar-year anchoring, which the federal-holiday machinery already computes.
+- **Holidays: NOT bill/calendar *events*, but packaged like content (confirmed).** They stay calendar infrastructure mechanically — session logic must know holidays *before* any event fires — but their **definitions become packaged data**, modifiable at build time or supplied as different **packages for localization** (the US federal rulebook is just the default package; another locale ships its own). The calendar can **emit observance entries** into the event system for flavor ("July 4: markets closed all day — parades!"); holiday flavor news = normal entries with a holiday condition. One source of truth for dates, localizable, event system never owns mechanics.
+- **Prototype sequencing:** scheduler + catalog loading built with the `bill` type first; `news` next for scripted sequences; random-shock replacement (§4.3) rides on the same scheduler.
+- **Scheduler implemented (prototype):** `CalendarScheduler` supports all three v1 schedule modes — interval (`afterMs`/`everyMs`, drift-free rescheduling from the scheduled time), one-shot `fixed` in-game date/time, and cron-lite (`dayOfMonth` and/or `dayOfWeek` + `time`, v1 grammar per §4.3.2). Fires run on the single game clock with catch-up guards; schedule state (`scheduled[]`: id, occurrences, nextFireMs) serializes in saves. `maxOccurrences` stops firing when reached (not a fail state). Handler vocabulary: type → effect handler returning "consumed"; handlers may override rescheduling (used by the kick waiver). Headless-verified: all three modes, catch-up, occurrence caps, defer/force, save round-trip.
+- **Kick waiver, resolved:** the first unpayable bill triggers the warehouse kick *and is genuinely waived* — the bill is forgiven, the amount resets to the catalog base, and the next bill is a full grace period (`afterMs`) out, giving the player time to learn the warehouse. Waived bills don't count toward `maxOccurrences`.
+- **Cron grammar scope (confirmed):** v1 supports "day-of-month + time" and "weekday + time" only — full cron is overkill.
+- **Annual recurrence anchoring (confirmed):** calendar-year dates (the holiday machinery already computes them), not days-since-start.
+- **Open questions:**
+  - Does a manually delayed bill still escalate on its own cadence too, or does deferral replace the next scheduled escalation?
+  - Holiday package format: encode the nth/last-weekday rule grammar as data, or ship per-locale compiled date lists?
+
+### 4.4 Progression & Attention Competition
+
+**Ramp order (confirmed):**
+1. Trading only → 2. Kicked to gun broker at first $0 → 3. Gun broker goal → back to trading → 4. Calendar-based business/trading hours → 5. Full juggling of tasks, cooldowns, trading hours, shipment dates
+- **Confirmed: each game maintains its own state across all modalities** — nothing resets on job switch
+- **Confirmed: once the game opens up, the player switches freely** between broker and trading (no gating)
+- Unlock ladder candidates (to order later): **trading automation (§4.4.1)** → smartphone notifications → photo gear (tripod/lighting/etc.) → **cleaning-supply tiers (§4.4.1)** → **rodent-control ladder (pesticides / cats / exterminator subscription — §4.2)** → calendar/schedules
+- Money flow between accounts per Section 1.3; **personal-account cash-out is the leading scoring mechanism**
+- **Open questions:**
+  - [ ] Purchase restrictions per account: what can each account buy? (domain-locked spending proposed)
+  - [ ] Death-state polish: game over confirmed as v1 behavior; future tweaks TBD
+
+#### 4.4.1 Upgrade systems (requirement captured — needs a design pass)
+
+Both jobs get an **upgrade track**; progression is a sense-of-growth spine across both sides. (A third warehouse track — the **rodent-control ladder** — is captured in §4.2; folded in here when its design pass happens.)
+
+**Trading: automation ladder (multi-tier)**
+- Requirement: automation is a **ladder of tiers**, not a single upgrade:
+  1. **Simple thresholds** — the player sets trigger levels per investable.
+  2. **Auto trade bot** — a higher tier trades the thresholds automatically.
+  3. **Professional broker** — top tier: the broker trades for you, taking a **commission**.
+- **Threshold semantics (settled): absolute price-level triggers, per asset** — the closest thing to limit orders players already know.
+- Settled carry-overs:
+  - Bot/proxy orders **must respect the after-hours buy cap and margin rules** — a bot that bypasses the panic cap is an exploit.
+  - Tension to resolve in the design pass: automation lowers attention demand, which cuts against the trading game being "a full game in its own right" (§4.1) — it must buy back attention elsewhere, not just remove it. (The professional-broker commission is a candidate answer: it converts attention into a *choice* — pay the broker, or trade yourself and keep the margin.)
+- Open questions (do NOT invent — design pass needed):
+  - What exactly tier 1 does when a threshold is hit — notification + one-click confirm, or silent auto-execution at a lower tier of power?
+  - The professional broker's commission shape (per-trade %, % of profit, retainer?) and whether its decisions are rule-based on the player's thresholds or its own strategy.
+  - Unlock/purchase: cash cost, which account pays, progression gate, or broker-relationship perk?
+  - Flavor: what are these in-fiction — a trading-bot subscription? A better monitor setup? A wealth manager who wants a slice?
+
+**Warehouse: gun-cleaning supplies (consumable tier ladder)**
+- Requirement: upgradeable cleaning supplies, tiered ladder (captured example): **paper towels + water → brake cleaner + rags → professional gun-cleaning solvents + patches**.
+- **Tier effects (settled direction): a mix of speed and quality** — one or both improve up the ladder, and quality **leads to better sale prices**.
+- **Consumable (settled):** supplies are consumed by use and repurchased. **Baseline tier — water and paper towels — is always "in stock"** (free/never runs out), so the player can always clean, just slowly and poorly; upgrades buy *better* consumables, not the ability to clean.
+- Open questions: exact per-tier numbers (speed multiplier, quality/value delta, cost per use); purchase with business cash (leading assumption); in-world presence (supply shelf/cabinet in the warehouse); whether tiers also apply to re-cleaning after rodent fouling (§4.2 infestation).
+- Ties into the existing cleaning stage (§4.2 pipeline, stage 2 — mechanics still TBD) and the unlock-ladder candidates above.
+
+### 4.5 Bills — the trading fail state
+- **Bills are onboarded over time, not imposed at start.** No bills during the first in-game day — the early game's fail gates are margin calls (self-inflicted, feels earned) and the trading-hours close (activity gate). After the grace day, the first bill arrives with an explanatory toast.
+- **Periodic bill** due every ~60s of game time thereafter (prototype tuning: $250 base, ×1.05 each bill)
+- Paid automatically from liquid accounts (brokerage first, overflow from business)
+- **First unpayable bill → not death: the warehouse kick.** If liquid can't cover the bill and the warehouse hasn't been unlocked yet, the bill is waived, a full grace interval resets, and the player is kicked to the warehouse (business side revealed). This is the canonical onboarding fail — escalating bills jump over $0, so a hard "≤ 0 → kick" rule alone would let players die without ever meeting the warehouse.
+- **Any unpayable bill after the warehouse is unlocked → game over** ("hold and pray" on unrealized losses is no longer viable)
+- Bills tick in **every** phase (including the warehouse) — the landlord doesn't care where you are
+- Open tuning questions: grace-period length (v1: one in-game day), bill amount/interval/escalation curve, warning lead time before due, whether bills should scale with progression or net worth
+- **Playtest finding (RESOLVED):** the original kick only *delayed* the bill — the same unpayable bill returned one interval later and instantly triggered game over (a passive playtest died ~2 game-minutes after the reveal). Fixed with the scheduler build-out: the kick now genuinely waives the bill (reset to base amount, full grace period out — see §4.3.2).
+- **Open question:** a scripted warehouse reveal (scheduled event/phone call) is the likely eventual onboarding path — margin calls + close-of-hours forcing may be enough without it; revisit after playtests
+
+### 4.6 Win/Lose — UNRESOLVED
+- Whether there is a win condition at all is **explicitly undecided**. Leading candidate: **no win state; score = money cashed out to the personal account** (one-way transfer, so it can't be undone). Revisit once the rest is fleshed out.
+- Known "lose-ish" moment: balance sheet ≤ 0 (and no sellable positions) triggers the kick to the warehouse (not game over).
+- **Bill fail state** (§4.5): first unpaid bill → warehouse kick + reveal; unpaid bills after that → game over screen with run stats (time survived, cashed-out score, bills paid, broker sales, realized P&L).
+- **Player health death state:** health hits zero in the warehouse → **game over** (starting point; to be polished later — e.g., restart, penalties, or continue options). Shares the game over screen.
+
+### 4.7 Accounts (v1 rules)
+- Two working accounts: **brokerage** (trading — buys/sells) and **business** (gun-broker earnings, holster restores)
+- Free two-way transfers of positive dollars between them
+- One-way cash-out from either to **personal** — the score
+
+### 4.8 Still TBD
+- Levels / worlds: TBD
+- Progression / scoring: TBD (net worth? "Jared level"? high score?)
+- Art style: TBD
+- Audio: TBD
+- Input: keyboard/mouse (WASD + mouse look for FPS; mouse for trading). Touch/gamepad? Save/persistence: localStorage proposed.
+
+**Open questions:**
+- [ ] Transition UX into the warehouse: cinematic "you're fired/kicked out" sequence? Auto-trigger at $0 (current assumption)?
+- [ ] Pointer lock for FPS on browsers — assume desktop-only for v1?
+
+## 5. Non-Goals (for now)
+
+- Native mobile builds (web-first)
+- Multiplayer — **placeholder for later exploration** (very low priority): not in scope for v1, but the architecture may support it with adjustments — single authoritative GameEngine + command-pattern write path + EventBus are plausible seams (command queue → server relay would be the obvious adaptation). Explore only after the single-player loop is solid; likely needs balance changes to play well with more than one player.
+- Server-side anything (unless we decide otherwise) — note: a multiplayer experiment would force this decision
+
+## 6. Decisions Log
+
+| Date | Decision | Rationale |
+|------|----------|-----------|
+| — | WebGL for rendering | Requirement |
+| — | Angular as app wrapper | Requirement |
+| — | HTML/DOM for complex UI elements | Requirement |
+| — | Mixed 2D/3D gameplay | Requirement |
+| — | Game starts in trading; kicked to 3D warehouse at first balance ≤ 0 | Onboarding ladder |
+| — | Start with $1,000 (brokerage only); business account hidden until first warehouse kick | Confirmed |
+| — | First unpayable bill = warehouse kick + waived bill + grace; later unpayable bills = game over | Confirmed |
+| — | Bills onboarded over time: no bills in the first in-game day (grace), then periodic; early gates = margin calls + market close | Confirmed (scripted reveal still TBD) |
+| — | Debug menu: time-scale, bill-due-now, unlock warehouse, add funds | Confirmed (dev tool) |
+| — | Short selling + margin leverage (2×) + margin call ladder (warn 25% / liquidate 10%); broker rejects unsound shorts | Confirmed v1 |
+| — | Options: wanted, but design pass required before building (pricing model etc. undecided) | Deferred |
+| — | Accelerated in-game US calendar; regular/after-hours/closed sessions w/ after-hours notional cap; warehouse 8–18 business days | Confirmed v1 |
+| — | After-hours notional cap limits **buys only** (risk-reducing sells never capped); forced liquidation executes only in the regular session — after-hours/open breaches hold the call to the next open | Confirmed (headless-tested) |
+| — | Trading automation is a tier ladder: simple thresholds → auto trade bot → professional broker (commission). Thresholds = absolute price levels, per asset. Bot orders respect after-hours cap + margin rules |
+| — | Cleaning supplies are consumables: water/paper-towel baseline always in stock; upgrades mix speed + quality; quality → better sale prices | Confirmed direction (§4.4.1) — numbers TBD |
+| — | Gun sale price considers clean quality **and** photo quality jointly; both done well → "100%" value, flavored as a bonus/premium for doing the job right | Confirmed direction (§4.2) — curve/cap TBD |
+| — | Guns stop deteriorating while actively handled (held / being photographed / in the "out" sale area); decay only punishes abandonment | Confirmed (§4.2) |
+| — | "Out" area auto-sells at close of business daily (straight settlement; "auction" = flavor only); the 100% value jitters a few percent, **rolled at settlement** so it can't be optimized — a fun random bonus | Confirmed (§4.2) |
+| — | Deliveries are the "in" side: new shipment each business day drives sort/manage; ramping/randomization applies to incoming loads | Confirmed (§4.2) |
+| — | Staged guns can be unstaged any time before the close settlement; placing a gun back in the warehouse restores its fouling interval (decay timer reset) — but the gun keeps its fouling *level*: unstaging buys time, never cleans | Confirmed (§4.2) |
+| — | Gun condition is a single unified fouling bar ("health bar"): rust + contamination + rodent fouling in one measure; cleaning reduces fouling per tool tier | Confirmed (§4.2) |
+| — | Rodent-control upgrade ladder (pesticides / cats / exterminator subscription, etc.); opening delivery packages generates floor trash that must be cleaned | Requirements captured (§4.2) — mechanics TBD |
+| — | Accessory deliveries (scopes, extended mags, grips…) packaged with/on compatible guns to boost sale price; compatibility = **rails + rail slots + accessory classes** (optics=small / scopes=large / accessories=lights-lasers); rail types cap classes (dovetail: basic optics only; handgun *lower* Picatinny: accessories only, no optics — some handguns add a scope rail on top; full Picatinny/M-LOK: anything); slot limit = capacity; tone: goofy, not a full attachment sim | Compatibility settled (§4.2) — catalog/stacking/consumption TBD |
+| — | Investables are game content assets (JSON catalog w/ categories), not engine code | Confirmed v1 |
+| — | General event system: per-phase event catalogs, shared scheduling; trading events = news affecting market/category/asset, ±, magnitude & duration as data | Confirmed (catalog details TBD) |
+| — | Bills become calendar events in a general content-driven event system (JSON catalog, fixed/cron schedules, maxOccurrences, canDelay + delayPenalty); holidays stay calendar infrastructure, not events | Confirmed direction (§4.3.2; schema TBD) |
+| — | Bills auto-pay unless actively delayed (player choice, delayPenalty) or unpayable (fail ladder); maxOccurrences = scheduling bound only; first kick stays scripted | Confirmed |
+| — | Holiday definitions become packaged content (build-time modifiable, localizable packages); federal rules = default package | Confirmed |
+| — | Trading UI tabbed redesign (positions / personal finances / email) | Needs its own spec pass |
+| — | CalendarScheduler built: interval/fixed/cron-lite modes, occurrence caps, serialized schedule state; kick genuinely waives the bill (reset + full grace) | Confirmed (headless-tested) |
+| — | Trading is a full game, not a mini-game | Needs its own deep spec |
+| — | Real-time clock with randomized events | Confirmed |
+| — | Win condition deliberately unresolved; high score is a candidate | Defer until systems are fleshed out |
+| — | Jobs compete for attention, ramped gradually (calendar/schedules later) | Confirmed |
+| — | Rust timers + rat infestation as gun-broker decay systems | Confirmed |
+| — | Time runs everywhere concurrently; free switching once unlocked | Confirmed |
+| — | Manual checking early; smartphone notifications as unlockable | Confirmed |
+| — | Separate persistent accounts; one-way cash-out to personal account = candidate scoring | Confirmed direction |
+| — | Photo quality affects price; steadiness/sway mechanic + photo gear unlocks | Confirmed |
+| — | Health zero in warehouse → game over (polish later) | Confirmed v1 |
+| — | Free two-way $ transfers business ⇄ brokerage; one-way cash-out to personal from either | Confirmed |
+| — | Bucket discipline: brokerage = trading only (buys debit, sells credit); business = gun-broker earnings/holsters; transfers are the only bridge | Confirmed |
+| — | No offline progress — game only functions while active | Confirmed |
+| — | Pause on focus loss (no catch-up simulation) | Confirmed |
+| — | Save system: multiple slots + periodic autosave | Confirmed |
+| — | WebGL layer: Three.js (vanilla); pivot only if outgrown | Confirmed |
+| — | Trading fail state: periodic escalating bill; can't cover → game over | Confirmed |
+
+## 7. Next Steps
+
+1. Design the central real-time clock / event bus + account/state model (the backbone all loops hang off; all state persists across modalities).
+2. Dedicated design pass: **Trading Simulator** (full game in its own right).
+2b. Build the gameplay event system: shared scheduler + effect vocabulary, trading news catalog (market/category/asset targets) replacing the prototype's random shocks; warehouse catalog TBD.
+2c. Options design pass (pricing model, menus, progression gating) before any implementation — see §4.1.2.
+2c-bis. **Upgrade systems design pass** (§4.4.1): settled — threshold semantics (price levels, per asset), tier ladder shape, consumable cleaning with free baseline. Remaining: tier-1 hit behavior (notify vs. auto-execute), broker commission shape, unlock/purchase model, per-tier numbers.
+2c-ter. Multiplayer: placeholder only (very low priority) — explore after the single-player loop is solid; see §5.
+2d. Build the calendar event system prototype: `events.json` catalog + minimal scheduler; port bills onto it (§4.3.2).
+2e. Spec pass: **trading UI workspace redesign** — full-screen tabs vs. sidebar tabs, and the **VS Code-style customizable workspace** idea (drag panes side by side / stack multiple in one view). Notes:
+   - On-theme: the workspace *is* the attention-economy lever for the trading job (cf. smartphone unlock, §4.4); pane layouts are candidate **progression unlocks** ("second monitor").
+   - Caution: a general drag/drop/split layout engine is product-scale UI work. Cheap 80% alternative: fixed **snap layouts** cycled by a button — validate multi-pane demand in playtests before building any layout engine.
+   - Preset-name flavor potential: *The Degenerate* (six charts, no ticket), *The Degen-lite* (defaults), *Mom's Facebook Page* (email full screen).
+   - **Current prototype model (settled)**: full-width **tab bar across the top of the trading view** — Trade (watchlist | chart | ticket | P&L/treasury strip; bill + defer live in the Finance tab, *not* the global top bar), Positions, Finance, Email; each non-trade tab owns the whole area below the tab bar. **No layout toggle** — the sidebar↔split snap experiment was dropped: rearranging the *within-trade* view didn't feel like a real split (and glyph-only buttons weren't understood). The idea that survives: splitting **two tabs** side by side (e.g. Trade | Email) — deferred until telemetry says players context-switch enough to want it.
+   - **Playtest gating**: tab telemetry (`prototype/src/app/telemetry.service.ts`, readout in the debug menu) records opens + dwell per tab. If Positions/Finance/Email dwell ≈ 0, the spec shrinks to "maybe one full-screen email pane, unlocked as progression". Open questions: does tab-per-screen break trading flow (checking Email means leaving the chart)? How often do players context-switch mid-run?
+3. Detail the gun broker pipeline: stage-by-stage mechanics, gun value model, rust/infestation tuning, photography/steadiness tuning.
+4. Define the gun broker "goal" that returns the player to trading.
+5. Later: infestation mechanics + upgrade catalog; photo gear unlocks; smartphone; calendar/trading-hours juggling.
+6. Eventually resolve: win condition vs cash-out high score; death-state polish.
+7. Pick libraries: Three.js (FPS) + charting lib (trading).
+8. Throwaway tech spike: Angular shell + Three.js canvas + DOM trading view + event bus.

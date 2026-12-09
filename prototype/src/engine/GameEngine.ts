@@ -1,0 +1,649 @@
+import { EventBus } from './EventBus';
+import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './Env';
+import investablesJson from '../assets/game/investables.json';
+import eventsJson from '../assets/game/events.json';
+import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
+import { Session, marketSession, warehouseOpen } from './MarketCalendar';
+import { GameClock } from './GameClock';
+import { SaveSystem } from './SaveSystem';
+import {
+  Asset,
+  CalendarEventDef,
+  Command,
+  CommandResult,
+  GameState,
+  Gun,
+  Holster,
+  InvestableDef,
+  Position,
+} from './types';
+
+
+// ---- tuning constants (prototype values) ----
+export const START_CAPITAL = 1_000; // lives in brokerage; discovery of the warehouse should come fast
+export const HOLSTER_VALUE = 500;
+export const BROKER_GOAL = 5_000; // brokerEarned needed to return to trading
+export const RUST_VALUE_LOSS = 0.8; // fully rusted gun keeps 20% of base value
+// bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
+// The catalog entry controls grace (schedule.afterMs), cadence, amount, escalation,
+// occurrence bound, and the player-initiated deferral penalty.
+// calendar / trading hours (prototype: 1 real second = 1 game minute,
+// so a full game day ≈ 24 real minutes; the in-game calendar follows the
+// US federal schedule regardless of when the player actually sits down)
+export const AFTER_HOURS_MAX_NOTIONAL = 1_000; // per-order cap during after-hours
+// (INGAME_SPEED lives in Env.ts so the scheduler can share it without a cycle)
+// t=0 of the in-game calendar comes from the build env (JARED_START — see Env.ts)
+
+// margin / short selling
+export const MARGIN_LEVERAGE = 2; // max margin debt = 2x equity
+export const MARGIN_MAINT_RATIO = 0.25; // margin call below 25% equity / gross exposure
+export const MARGIN_LIQ_RATIO = 0.1; // forced liquidation below 10%
+export const MARGIN_RATE_PER_TICK = 0.0005; // interest accrued per market tick on debt
+const RUST_FULL_MS = 180_000; // 3 min of game time to full rust
+const MARKET_TICK_MS = 2_000;
+const AUTOSAVE_MS = 30_000;
+const UI_NOTIFY_MS = 250;
+
+function freshState(slot: number): GameState {
+  return {
+    version: 0,
+    elapsedMs: 0,
+    phase: 'trading',
+    slot,
+    // brokerage = trading bucket (start allotment); business = gun-broker bucket
+    accounts: { business: 0, brokerage: START_CAPITAL, personal: 0 },
+    assets: loadInvestables(),
+    positions: [],
+    realizedPnl: 0,
+    guns: makeGuns(),
+    holsters: makeHolsters(),
+    brokerEarned: 0,
+    billAmount: BILL_EVENT?.effect.amount ?? 0,
+    billsPaid: 0,
+    scheduled: [],
+    warehouseUnlocked: false,
+    timeScale: 1,
+    marginDebt: 0,
+    marginCall: false,
+  };
+}
+
+/**
+ * The investable catalog is game content, not code — it lives in
+ * src/assets/game/investables.json and is managed like models/textures.
+ * Validate on load so a bad content edit fails loudly instead of poisoning
+ * the market sim.
+ */
+export function loadInvestables(): Asset[] {
+  const defs = investablesJson as unknown as InvestableDef[];
+  const seen = new Set<string>();
+  const assets: Asset[] = [];
+  for (const def of defs) {
+    if (!def?.symbol || !def?.name || !def.category) {
+      console.warn('[jared-sim] investables.json: skipping entry missing symbol/name/category', def);
+      continue;
+    }
+    if (seen.has(def.symbol)) {
+      console.warn(`[jared-sim] investables.json: duplicate symbol ${def.symbol}`);
+      continue;
+    }
+    if (!(def.startPrice > 0) || !(def.volatility >= 0)) {
+      console.warn(`[jared-sim] investables.json: bad price/volatility for ${def.symbol}`);
+      continue;
+    }
+    seen.add(def.symbol);
+    assets.push({
+      symbol: def.symbol,
+      name: def.name,
+      price: def.startPrice,
+      volatility: def.volatility,
+      category: def.category,
+    });
+  }
+  if (assets.length === 0) throw new Error('investables.json contains no valid entries');
+  return assets;
+}
+
+/** event types with a registered handler in the prototype */
+const SUPPORTED_EVENT_TYPES = new Set(['bill']);
+
+/**
+ * Calendar events are game content (events.json — DESIGN.md §4.3.2).
+ * Validate on load so bad content edits fail loudly instead of poisoning the run.
+ * Entries whose type has no handler yet are warned-and-skipped.
+ */
+export function loadCalendarEvents(): CalendarEventDef[] {
+  const defs = eventsJson as unknown as CalendarEventDef[];
+  const out: CalendarEventDef[] = [];
+  const seen = new Set<string>();
+  for (const def of defs) {
+    if (!def?.id) {
+      console.warn('[jared-sim] events.json: skipping entry missing id', def);
+      continue;
+    }
+    if (seen.has(def.id)) {
+      console.warn(`[jared-sim] events.json: duplicate event id ${def.id}`);
+      continue;
+    }
+    if (!SUPPORTED_EVENT_TYPES.has(def.type)) {
+      console.warn(`[jared-sim] events.json: skipping "${def.id}" — unsupported event type "${def.type}"`);
+      continue;
+    }
+    if (def.type === 'bill' && !(def.effect?.amount !== undefined && def.effect.amount > 0)) {
+      console.warn(`[jared-sim] events.json: bill "${def.id}" has no positive effect.amount`);
+      continue;
+    }
+    seen.add(def.id);
+    out.push(def);
+  }
+  if (out.length === 0) console.warn('[jared-sim] events.json: no supported events — calendar is empty');
+  return out;
+}
+
+const EVENTS = loadCalendarEvents();
+const BILL_EVENT = EVENTS.find(e => e.type === 'bill') ?? null;
+
+function makeGuns(): Gun[] {
+  const names = [
+    'Rusty Revolver',
+    'Tactical Spreader',
+    'Hipshot Special',
+    'Grandpa\u2019s Peacemaker',
+    'Backroom Blunderbuss',
+    'Negotiation Helper',
+    'Budget Defender',
+    'The Executive',
+  ];
+  return names.map((name, i) => ({
+    id: `gun-${i}`,
+    name,
+    baseValue: 300 + Math.round(Math.random() * 700),
+    rust: Math.random() * 0.3,
+    x: -10 + (i % 4) * 6,
+    z: -6 + Math.floor(i / 4) * 4,
+    pickedUp: false,
+  }));
+}
+
+function makeHolsters(): Holster[] {
+  const spots: [number, number][] = [
+    [12, -8],
+    [-12, 7],
+    [8, 8],
+    [-4, -8],
+  ];
+  return spots.map(([x, z], i) => ({ id: `holster-${i}`, x, z, collected: false }));
+}
+
+/**
+ * Engine core — framework-agnostic. Owns all GameState; the only write path
+ * is dispatch(command). Views/renderers read state and issue commands.
+ */
+export class GameEngine {
+  state: GameState = { ...freshState(0), phase: 'menu' };
+  readonly clock = new GameClock();
+  readonly bus = new EventBus();
+  readonly save = new SaveSystem();
+
+  private marketAcc = 0;
+  private saveAcc = 0;
+  private uiAcc = 0;
+
+  /** calendar event scheduler (DESIGN.md §4.3.2) — fires catalog events on the game clock */
+  readonly scheduler = new CalendarScheduler({
+    fire: (def, entry) => {
+      if (def.type === 'bill') return this.fireBill(def, entry);
+      console.warn(`[jared-sim] no handler for event type "${def.type}"`);
+      return false;
+    },
+    toast: msg => this.toast(msg),
+    inGameDate: elapsedMs => new Date(BASE_GAME_EPOCH_MS + elapsedMs * INGAME_SPEED),
+  });
+
+  constructor() {
+    this.clock.onTick = dt => this.tick(dt);
+    this.scheduler.sync(EVENTS, this.state);
+  }
+
+  // ---- command dispatch: the only write path ----
+
+  dispatch(cmd: Command): CommandResult {
+    const result = this.apply(cmd);
+    this.notify();
+    return result;
+  }
+
+  private apply(cmd: Command): CommandResult {
+    const s = this.state;
+    switch (cmd.type) {
+      case 'newGame': {
+        this.state = freshState(cmd.slot);
+        this.scheduler.sync(EVENTS, this.state);
+        this.save.save(cmd.slot, this.state);
+        return { ok: true };
+      }
+      case 'loadSlot': {
+        const loaded = this.save.load(cmd.slot);
+        if (!loaded) return { ok: false, message: 'No save in that slot' };
+        // migrate older saves that predate margin/scheduler fields
+        this.state = {
+          ...loaded,
+          version: loaded.version + 1,
+          marginDebt: loaded.marginDebt ?? 0,
+          marginCall: loaded.marginCall ?? false,
+          scheduled: loaded.scheduled ?? [],
+        };
+        this.scheduler.sync(EVENTS, this.state);
+        return { ok: true };
+      }
+      case 'buy': {
+        const asset = s.assets.find(a => a.symbol === cmd.symbol);
+        if (!asset) return fail('Unknown asset');
+        if (cmd.qty <= 0) return fail('Quantity must be positive');
+        const sess = this.session();
+        if (sess === 'closed') return fail('Market is closed — trading resumes 9:30 AM on the next business day');
+        const cost = asset.price * cmd.qty;
+        if (sess === 'after-hours' && cost > AFTER_HOURS_MAX_NOTIONAL) {
+          return fail(`After-hours orders are capped at $${AFTER_HOURS_MAX_NOTIONAL.toLocaleString()}`);
+        }
+        // stocks/crypto are purchased ONLY from the brokerage account — cash first,
+        // borrowed shortfall allowed up to the margin leverage cap
+        const cashShort = Math.max(0, cost - s.accounts.brokerage);
+        if (cashShort > 0) {
+          // buying swaps cash for market value — equity is unchanged by the trade,
+          // so the pre-trade equity is the right basis for the leverage cap
+          if (s.marginDebt + cashShort > MARGIN_LEVERAGE * this.equity()) {
+            return fail(`Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`);
+          }
+          s.marginDebt += cashShort;
+          s.accounts.brokerage -= cost - cashShort;
+        } else {
+          s.accounts.brokerage -= cost;
+        }
+        const pos = s.positions.find(p => p.symbol === cmd.symbol);
+        if (pos) {
+          // buying against a short closes it (realizes P&L); buying more lengthens it
+          if (pos.qty < 0) {
+            const closing = Math.min(cmd.qty, -pos.qty);
+            s.realizedPnl += (pos.avgCost - asset.price) * closing;
+            const remaining = cmd.qty - closing;
+            if (remaining === 0) {
+              s.positions = s.positions.filter(p => p !== pos);
+            } else {
+              pos.qty = remaining;
+              pos.avgCost = asset.price;
+            }
+          } else {
+            pos.avgCost = (pos.avgCost * pos.qty + cost) / (pos.qty + cmd.qty);
+            pos.qty += cmd.qty;
+          }
+        } else {
+          s.positions.push({ symbol: cmd.symbol, qty: cmd.qty, avgCost: asset.price });
+        }
+        return { ok: true };
+      }
+      case 'sell': {
+        const asset = s.assets.find(a => a.symbol === cmd.symbol);
+        const pos = s.positions.find(p => p.symbol === cmd.symbol);
+        if (!asset) return fail('Unknown asset');
+        if (cmd.qty <= 0) return fail('Invalid quantity');
+        const sess = this.session();
+        if (sess === 'closed') return fail('Market is closed — trading resumes 9:30 AM on the next business day');
+        // after-hours cap limits NEW risk (buys) only — selling to reduce risk is always allowed,
+        // otherwise the panic button is disabled exactly when panic strikes
+        const held = pos?.qty ?? 0;
+        // selling more than held opens (or extends) a SHORT position at the current price.
+        // Brokers reject shorts that would breach the maintenance threshold on open.
+        if (cmd.qty > held) {
+          const newQty = held - cmd.qty;
+          let gross = Math.abs(newQty) * asset.price; // the new/extended short itself
+          for (const p of s.positions) {
+            if (p.symbol === cmd.symbol) continue;
+            gross += Math.abs(p.qty) * (this.state.assets.find(a => a.symbol === p.symbol)?.price ?? 0);
+          }
+          const eq = this.equity();
+          if (eq < MARGIN_MAINT_RATIO * gross) {
+            return fail('Broker rejects the short — your equity is below the margin threshold for this position');
+          }
+        }
+        const proceeds = asset.price * cmd.qty;
+        if (pos) {
+          if (cmd.qty <= held) {
+            s.realizedPnl += (asset.price - pos.avgCost) * cmd.qty;
+            pos.qty -= cmd.qty;
+            if (pos.qty === 0) s.positions = s.positions.filter(p => p !== pos);
+          } else {
+            // close the long leg (realizes P&L), open a short for the remainder
+            s.realizedPnl += (asset.price - pos.avgCost) * held;
+            pos.qty = -(cmd.qty - held);
+            pos.avgCost = asset.price;
+          }
+        } else {
+          s.positions.push({ symbol: cmd.symbol, qty: -cmd.qty, avgCost: asset.price });
+        }
+        // sale proceeds stay in the brokerage bucket; outstanding margin debt is
+        // auto-repaid first (standard broker behavior, same bucket so no purity issue)
+        const repay = Math.min(s.marginDebt, proceeds);
+        s.marginDebt -= repay;
+        s.accounts.brokerage += proceeds - repay;
+        this.updateMargin();
+        this.checkKick();
+        return { ok: true };
+      }
+      case 'transfer': {
+        if (cmd.from === cmd.to) return fail('Same account');
+        if (cmd.amount <= 0) return fail('Amount must be positive');
+        if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
+        s.accounts[cmd.from] -= cmd.amount;
+        s.accounts[cmd.to] += cmd.amount;
+        this.checkKick();
+        return { ok: true };
+      }
+      case 'cashOut': {
+        if (cmd.amount <= 0) return fail('Amount must be positive');
+        if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
+        s.accounts[cmd.from] -= cmd.amount;
+        s.accounts.personal += cmd.amount;
+        this.toast(`Cashed out $${cmd.amount.toFixed(2)} to personal account`);
+        this.checkKick();
+        return { ok: true };
+      }
+      case 'pickupGun': {
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || gun.pickedUp) return fail('Gun not available');
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
+        const value = this.gunValue(gun);
+        gun.pickedUp = true;
+        s.accounts.business += value;
+        s.brokerEarned += value;
+        this.toast(`Sold ${gun.name} for $${value.toFixed(2)}`);
+        return { ok: true };
+      }
+      case 'collectHolster': {
+        const holster = s.holsters.find(h => h.id === cmd.id);
+        if (!holster || holster.collected) return fail('Holster not available');
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
+        holster.collected = true;
+        s.accounts.business += HOLSTER_VALUE;
+        this.toast(`Found a holster! +$${HOLSTER_VALUE} to business account`);
+        return { ok: true };
+      }
+      case 'returnToTrading': {
+        if (s.brokerEarned < BROKER_GOAL) {
+          return fail(`Need $${(BROKER_GOAL - s.brokerEarned).toFixed(2)} more in broker sales`);
+        }
+        s.phase = 'trading';
+        return { ok: true };
+      }
+      case 'toMenu': {
+        if (s.slot > 0) this.save.save(s.slot, s);
+        s.phase = 'menu';
+        return { ok: true };
+      }
+
+      // ---- debug ----
+      case 'setTimeScale': {
+        s.timeScale = Math.min(100, Math.max(0, cmd.value));
+        return { ok: true };
+      }
+      case 'deferBill': {
+        // player-initiated delay: bills auto-pay unless actively deferred or unpayable
+        // (DESIGN.md §4.3.2). Deferring pushes the bill one interval out and grows it.
+        const s = this.state;
+        if (!BILL_EVENT?.canDelay) {
+          return { ok: false, message: 'This bill cannot be delayed.' };
+        }
+        if (s.phase === 'menu' || s.phase === 'gameover') {
+          return { ok: false, message: 'No game in progress.' };
+        }
+        const penalty = BILL_EVENT.delayPenalty ?? 0;
+        s.billAmount = Math.round(s.billAmount * (1 + penalty) * 100) / 100;
+        this.scheduler.defer(s, BILL_EVENT.id, BILL_EVENT.schedule.everyMs ?? 0);
+        this.toast(`Deferred the bill to $${s.billAmount.toFixed(2)} (+${Math.round(penalty * 100)}% fee).`);
+        return { ok: true };
+      }
+      case 'debugBillNow': {
+        if (BILL_EVENT) this.scheduler.forceNow(s, BILL_EVENT.id);
+        this.tick(0); // process the bill immediately
+        return { ok: true };
+      }
+      case 'debugUnlockWarehouse': {
+        s.warehouseUnlocked = true;
+        if (s.phase === 'trading') s.phase = 'warehouse';
+        return { ok: true };
+      }
+      case 'debugAddFunds': {
+        s.accounts[cmd.account] += cmd.amount;
+        return { ok: true };
+      }
+    }
+  }
+
+  gunValue(gun: Gun): number {
+    return gun.baseValue * (1 - RUST_VALUE_LOSS * gun.rust);
+  }
+
+  /** current in-game date/time (derived from elapsed game time — pausable, save-safe) */
+  inGameNow(): Date {
+    return new Date(BASE_GAME_EPOCH_MS + this.state.elapsedMs * INGAME_SPEED);
+  }
+
+  /** current market session: regular / after-hours / closed */
+  session(): Session {
+    return marketSession(this.inGameNow());
+  }
+
+  /** net account equity: cash − margin debt + net position market value */
+  equity(): number {
+    const s = this.state;
+    let mv = 0;
+    for (const pos of s.positions) {
+      mv += pos.qty * this.assetPrice(pos.symbol);
+    }
+    return s.accounts.brokerage - s.marginDebt + mv;
+  }
+
+  private assetPrice(symbol: string): number {
+    return this.state.assets.find(a => a.symbol === symbol)?.price ?? 0;
+  }
+
+  /** margin interest, maintenance check, and forced liquidation — runs after price updates */
+  private updateMargin(): void {
+    const s = this.state;
+    const hasShorts = s.positions.some(p => p.qty < 0);
+    if (s.marginDebt <= 0 && !hasShorts) {
+      s.marginCall = false;
+      return;
+    }
+    if (s.marginDebt > 0) s.marginDebt *= 1 + MARGIN_RATE_PER_TICK;
+
+    let gross = 0;
+    for (const pos of s.positions) gross += Math.abs(pos.qty) * this.assetPrice(pos.symbol);
+    if (gross <= 0) {
+      s.marginCall = false;
+      return;
+    }
+    const eq = this.equity();
+    if (eq < MARGIN_LIQ_RATIO * gross) {
+      // liquidation executes in the regular session only — after-hours breaches
+      // hold the call (interest still accrues) and the open is the reckoning
+      if (this.session() === 'regular') {
+        this.forceLiquidate('maintenance breach');
+      } else if (!s.marginCall) {
+        s.marginCall = true;
+        this.toast('⚠️ MARGIN CALL — below the liquidation line. The broker will close you out at the next market open. Deposit funds now.');
+      }
+    } else if (eq < MARGIN_MAINT_RATIO * gross) {
+      if (!s.marginCall) {
+        s.marginCall = true;
+        this.toast('⚠️ MARGIN CALL — equity too low. Deposit funds or your positions get liquidated.');
+      }
+    } else {
+      s.marginCall = false;
+    }
+  }
+
+  /** broker closes everything at market; proceeds settle against margin debt */
+  private forceLiquidate(reason: string): void {
+    const s = this.state;
+    for (const pos of s.positions) {
+      const price = this.assetPrice(pos.symbol);
+      // signed: longs collect proceeds, shorts pay buy-back cost
+      s.realizedPnl += (price - pos.avgCost) * pos.qty;
+      s.accounts.brokerage += price * pos.qty;
+    }
+    s.positions = [];
+    const repay = Math.min(s.marginDebt, Math.max(0, s.accounts.brokerage));
+    s.marginDebt -= repay;
+    s.accounts.brokerage -= repay;
+    s.marginCall = false;
+    this.toast(`🔨 FORCED LIQUIDATION (${reason}) — all positions closed at market.`);
+    this.checkKick();
+  }
+
+  // ---- simulation tick (driven by GameClock) ----
+
+  private tick(dt: number): void {
+    const s = this.state;
+    if (s.phase === 'menu' || s.phase === 'gameover') return;
+
+    // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
+    dt *= s.timeScale;
+
+    s.elapsedMs += dt;
+
+    // rust ticks everywhere, in every phase — time keeps running
+    let rusted = false;
+    for (const gun of s.guns) {
+      if (gun.pickedUp) continue;
+      const before = gun.rust;
+      gun.rust = Math.min(1, gun.rust + dt / RUST_FULL_MS);
+      if (gun.rust !== before) rusted = true;
+    }
+
+    // calendar events (bills etc.) fire in every phase — the landlord doesn't care where you are
+    this.scheduler.update(s);
+
+    // market ticks
+    this.marketAcc += dt;
+    if (this.marketAcc >= MARKET_TICK_MS) {
+      this.marketAcc -= MARKET_TICK_MS;
+      // prices only move while the market is open; margin machinery still runs
+      if (this.session() !== 'closed') this.updatePrices();
+      this.updateMargin(); // interest + margin-call / liquidation check ride on price moves
+    }
+
+    // autosave
+    this.saveAcc += dt;
+    if (this.saveAcc >= AUTOSAVE_MS) {
+      this.saveAcc = 0;
+      if (s.slot > 0) this.save.save(s.slot, s);
+    }
+
+    // throttle UI notifications
+    this.uiAcc += dt;
+    if (rusted || this.uiAcc >= UI_NOTIFY_MS) {
+      this.uiAcc = 0;
+      this.notify();
+    }
+  }
+
+  /** calendar event handler: type 'bill' — auto-pays unless actively deferred or unpayable */
+  private fireBill(def: CalendarEventDef, entry: ScheduledEventState): boolean {
+    const s = this.state;
+    if (s.billsPaid === 0) {
+      this.toast(`First bill of the month: $${s.billAmount.toFixed(2)} due — it'll keep coming, and getting pricier.`);
+    }
+    const liquid = s.accounts.business + s.accounts.brokerage;
+    if (liquid < s.billAmount) {
+      if (!s.warehouseUnlocked) {
+        // First collapse: don't die — get fired from trading and revealed to the warehouse.
+        // True waiver: the bill is forgiven, the amount resets to base, and the next one
+        // is a full grace period out — time to learn the warehouse before the pressure returns.
+        s.warehouseUnlocked = true;
+        s.phase = 'warehouse';
+        s.billAmount = def.effect.amount ?? s.billAmount;
+        entry.nextFireMs = s.elapsedMs + (def.schedule.afterMs ?? def.schedule.everyMs ?? Infinity);
+        this.toast(
+          `Couldn't pay the $${s.billAmount.toFixed(2)} bill! The landlord changed the locks — ` +
+            `turns out Jared has a warehouse job after all.`,
+        );
+        return false; // a waived bill doesn't count toward maxOccurrences
+      }
+      // fail state: can't cover the bill (second+ time)
+      s.phase = 'gameover';
+      s.gameOverReason =
+        `Couldn't pay the $${s.billAmount.toFixed(2)} bill with only $${liquid.toFixed(2)} in liquid accounts.`;
+      return false;
+    }
+    // pay from brokerage first, overflow from business
+    let remaining = s.billAmount;
+    const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
+    s.accounts.brokerage -= fromBrokerage;
+    remaining -= fromBrokerage;
+    s.accounts.business -= remaining;
+
+    s.billsPaid++;
+    const paid = s.billAmount;
+    s.billAmount = Math.round(s.billAmount * (def.effect.escalation ?? 1) * 100) / 100;
+    this.toast(`Paid the $${paid.toFixed(2)} bill. Next one: $${s.billAmount.toFixed(2)}`);
+    this.checkKick(); // a bill draining the accounts to zero can trigger the warehouse kick
+    return true;
+  }
+
+  /** ms until the next bill fires (UI countdown) */
+  billDueInMs(): number {
+    if (!BILL_EVENT) return Infinity;
+    const entry = this.state.scheduled.find(e => e.id === BILL_EVENT.id);
+    if (!entry) return Infinity;
+    return Math.max(0, entry.nextFireMs - this.state.elapsedMs);
+  }
+
+  /** can the player defer the current bill right now? (for UI) */
+  canDeferBill(): boolean {
+    return !!BILL_EVENT?.canDelay;
+  }
+
+  /** what deferring the current bill would cost, in dollars (for UI) */
+  deferBillCost(): number {
+    const penalty = BILL_EVENT?.delayPenalty ?? 0;
+    return this.state.billAmount * penalty;
+  }
+
+  private updatePrices(): void {
+    for (const asset of this.state.assets) {
+      // random walk with occasional shock
+      const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * 6 : 0;
+      const drift = (Math.random() - 0.5) * 2 * asset.volatility + shock * 0.1;
+      asset.price = Math.max(0.01, asset.price * (1 + drift));
+    }
+  }
+
+  private checkKick(): void {
+    const s = this.state;
+    // "balance sheet hits zero or negative": broke everywhere = out of money
+    if (s.phase === 'trading' && s.accounts.business <= 0 && s.accounts.brokerage <= 0 && s.positions.length === 0) {
+      s.phase = 'warehouse';
+      s.warehouseUnlocked = true; // business side revealed from here on
+      this.toast('You\u2019re broke! Time to hit the warehouse, Jared.');
+    }
+  }
+
+  private toast(message: string): void {
+    this.bus.emit({ type: 'toast', message });
+  }
+
+  private notify(): void {
+    this.state.version++;
+    this.bus.emit({ type: 'state' });
+  }
+}
+
+function fail(message: string): CommandResult {
+  return { ok: false, message };
+}
+
+// re-exported for convenience
+export type { Position };

@@ -1,0 +1,42 @@
+[
+  {
+    "symbol": "JRC",
+    "name": "JaredCoin",
+    "category": "crypto",
+    "startPrice": 42.0,
+    "volatility": 0.05,
+    "flavor": "The coin named after a man who has never once seen a profit."
+  },
+  {
+    "symbol": "MOD",
+    "name": "ModStock",
+    "category": "tech",
+    "startPrice": 128.5,
+    "volatility": 0.02,
+    "flavor": "Stable, boring, and somehow still the safest ride on the floor."
+  },
+  {
+    "symbol": "GUN",
+    "name": "GunCo Industries",
+    "category": "industrial",
+    "startPrice": 17.25,
+    "volatility": 0.07,
+    "flavor": "Moves in lockstep with whatever warehouse Jared is standing in."
+  },
+  {
+    "symbol": "AMMO",
+    "name": "AmmoRUs",
+    "category": "consumer",
+    "startPrice": 5.6,
+    "volatility": 0.09,
+    "flavor": "Penny-stock energy. Mostly pennies."
+  },
+  {
+    "symbol": "MEME",
+    "name": "MemeCorp",
+    "category": "meme",
+    "startPrice": 0.95,
+    "volatility": 0.18,
+    "flavor": "Worth less than the time Jared spent buying it. So far."
+  }
+]

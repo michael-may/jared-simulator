@@ -1,0 +1,566 @@
+// Trading platform layout: full-width tab bar on top; Trade tab =
+// watchlist | chart+order | bottom strip; other tabs own the whole area
+.trading {
+  display: grid;
+  grid-template-columns: 280px 1fr 260px;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    'tabs tabs tabs'
+    'watch chart ticket'
+    'watch bottom bottom';
+  gap: 1px;
+  height: 100%;
+  background: #2a2e39; // grid lines come from the gaps
+}
+
+.tabs {
+  grid-area: tabs;
+  background: #131722;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid #2a2e39;
+
+  button {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: #787b86;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 8px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &:hover { color: #b2b5be; }
+    &.on { color: #e0e3eb; border-bottom-color: #2962ff; }
+  }
+
+  .badge {
+    background: #ef5350;
+    color: #fff;
+    border-radius: 8px;
+    font-size: 0.62rem;
+    padding: 1px 5px;
+    margin-left: 4px;
+  }
+}
+
+%panel {
+  background: #131722;
+  padding: 12px;
+  overflow: hidden;
+}
+
+// non-trade tabs: the selected panel owns everything below the tab bar.
+// (chart-pane stays in the DOM, just hidden, so the chart instance survives)
+.tabpage {
+  display: none;
+  grid-area: 2 / 1 / 4 / 4;
+  background: #131722;
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+.trading:not([data-tab='trade']) {
+  .watchlist,
+  .chart-pane,
+  .ticket,
+  .bottom { display: none; }
+
+  .tabpage { display: block; }
+}
+
+.up { color: #26a69a; }
+.down { color: #ef5350; }
+
+// ---- watchlist ----
+.watchlist {
+  grid-area: watch;
+  @extend %panel;
+  overflow-y: auto;
+
+  h3 {
+    margin: 0 0 10px;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #787b86;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+  }
+
+  th {
+    text-align: left;
+    font-size: 0.65rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #787b86;
+    padding: 4px 6px;
+    border-bottom: 1px solid #2a2e39;
+  }
+
+  td {
+    padding: 7px 6px;
+    border-bottom: 1px solid #1e222d;
+  }
+
+  tr {
+    cursor: pointer;
+
+    &:hover td { background: #1e222d; }
+    &.selected td { background: #2a2e39; }
+  }
+
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sym {
+    display: flex;
+    flex-direction: column;
+
+    .ticker { font-weight: 700; }
+    .name {
+      font-size: 0.68rem;
+      color: #787b86;
+    }
+  }
+
+  .held { color: #b2b5be; }
+  .held:not(:empty) { color: #e0e3eb; }
+  .held.short { color: #ef5350; font-weight: 600; }
+}
+
+// ---- chart pane ----
+.chart-pane {
+  grid-area: chart;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chart-header {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #131722;
+  border-bottom: 1px solid #2a2e39;
+
+  .ticker.big { font-size: 1.15rem; font-weight: 700; }
+  .name { color: #787b86; font-size: 0.85rem; }
+  .last {
+    margin-left: auto;
+    font-size: 1.05rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .chg {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .session-badge {
+    margin-left: auto;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 3px 8px;
+    border-radius: 3px;
+
+    &[data-session='regular'] { background: rgba(38, 166, 154, 0.18); color: #26a69a; }
+    &[data-session='after-hours'] { background: rgba(217, 164, 65, 0.18); color: #d9a441; }
+    &[data-session='closed'] { background: rgba(239, 83, 80, 0.18); color: #ef5350; }
+  }
+
+  .game-clock {
+    font-size: 0.78rem;
+    color: #787b86;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+
+.chart-wrap {
+  flex: 1;
+  min-height: 0;
+
+  #price-chart {
+    width: 100%;
+    height: 100%;
+  }
+}
+
+// ---- order ticket ----
+.ticket {
+  grid-area: ticket;
+  @extend %panel;
+
+  h3 {
+    margin: 0 0 12px;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #787b86;
+  }
+
+  .qty-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+
+    label {
+      font-size: 0.8rem;
+      color: #b2b5be;
+    }
+
+    input {
+      width: 80px;
+      background: #1e222d;
+      border: 1px solid #2a2e39;
+      border-radius: 4px;
+      color: #e0e3eb;
+      padding: 6px 8px;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .mode-toggle {
+    display: flex;
+    border: 1px solid #2a2e39;
+    border-radius: 4px;
+    overflow: hidden;
+
+    button {
+      background: #1e222d;
+      border: none;
+      color: #787b86;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 5px 8px;
+      cursor: pointer;
+
+      &.on {
+        background: #2962ff;
+        color: #fff;
+      }
+    }
+  }
+
+  .max-row {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+
+    // panic buttons: immediate execution, no field-filling — loud on purpose
+    .panic {
+      flex: 1;
+      border: none;
+      border-radius: 4px;
+      color: #fff;
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 8px 6px;
+      cursor: pointer;
+
+      .panic-n { font-weight: 600; opacity: 0.85; font-variant-numeric: tabular-nums; }
+
+      &:active { transform: translateY(1px); filter: brightness(0.9); }
+    }
+
+    .buy-max { background: #1d6e5f; &:hover { background: #268a76; } }
+    .sell-all { background: #8a2f2c; &:hover { background: #a83a36; } }
+
+    .max {
+      flex: 1;
+      background: #1e222d;
+      border: 1px solid #2a2e39;
+      border-radius: 4px;
+      color: #b2b5be;
+      cursor: pointer;
+      font-size: 0.72rem;
+      padding: 5px 6px;
+
+      &:hover { border-color: #787b86; color: #e0e3eb; }
+
+      .max-n {
+        color: #787b86;
+        font-variant-numeric: tabular-nums;
+      }
+    }
+  }
+
+  // direct children only — a bare `button` rule here used to hit every button
+  // in the panel (width:100% on all of them → overflow / stacking)
+  > button {
+    display: block;
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 8px;
+    border: none;
+    border-radius: 4px;
+    font-weight: 700;
+    font-size: 0.9rem;
+    cursor: pointer;
+    color: #fff;
+
+    &.buy {
+      background: #26a69a;
+      &:hover { background: #2ebdab; }
+    }
+    &.sell {
+      background: #ef5350;
+      &:hover { background: #f16866; }
+    }
+  }
+
+  .held-line {
+    margin-top: 10px;
+    font-size: 0.8rem;
+    color: #787b86;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .margin-stats {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #2a2e39;
+    font-size: 0.78rem;
+    color: #b2b5be;
+    font-variant-numeric: tabular-nums;
+
+    div { margin-bottom: 3px; }
+  }
+
+  .margin-call {
+    margin-top: 10px;
+    padding: 8px;
+    border: 1px solid #ef5350;
+    border-radius: 4px;
+    background: rgba(239, 83, 80, 0.12);
+    color: #ef5350;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+}
+
+// ---- bottom strip ----
+.bottom {
+  grid-area: bottom;
+  @extend %panel;
+  display: flex;
+  gap: 40px;
+
+  h3 {
+    margin: 0 0 8px;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #787b86;
+  }
+
+  .pnl div {
+    font-size: 0.85rem;
+    margin-bottom: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .treasury {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+
+    label {
+      font-size: 0.8rem;
+      color: #b2b5be;
+
+      input, select {
+        background: #1e222d;
+        border: 1px solid #2a2e39;
+        border-radius: 4px;
+        color: #e0e3eb;
+        padding: 5px 8px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      input { width: 90px; }
+    }
+
+    button {
+      background: #2a2e39;
+      border: 1px solid #3a3e49;
+      border-radius: 4px;
+      color: #e0e3eb;
+      padding: 6px 12px;
+      cursor: pointer;
+      font-size: 0.8rem;
+
+      &:hover { border-color: #787b86; }
+
+      &.cashout {
+        border-color: #4c6e58;
+        color: #9fd4b2;
+      }
+    }
+  }
+}
+// ---- non-trade tab pages (positions / finance / email) ----
+.tabpage {
+  h3 {
+    margin: 0 0 12px;
+    font-size: 0.72rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #787b86;
+  }
+
+  .empty-note {
+    color: #787b86;
+    font-size: 0.8rem;
+    font-style: italic;
+  }
+
+  .pos-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+
+    th {
+      text-align: left;
+      color: #787b86;
+      font-size: 0.66rem;
+      text-transform: uppercase;
+      padding: 4px 6px;
+      border-bottom: 1px solid #2a2e39;
+    }
+
+    td {
+      padding: 5px 6px;
+      border-bottom: 1px solid #1e222d;
+      cursor: pointer;
+    }
+
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.short { color: #ef5350; font-weight: 600; }
+  }
+
+  .pos-summary {
+    margin-top: 10px;
+    font-size: 0.8rem;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fin-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 5px 0;
+    border-bottom: 1px solid #1e222d;
+    font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fin-bill {
+    margin: 12px 0;
+    padding: 8px;
+    background: #1e222d;
+    border: 1px solid #2a2e39;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    color: #d9a441;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    .max {
+      align-self: flex-start;
+      background: #2a2e39;
+      border: 1px solid #363a45;
+      border-radius: 4px;
+      color: #b2b5be;
+      font-size: 0.72rem;
+      padding: 4px 10px;
+      cursor: pointer;
+      font-variant-numeric: tabular-nums;
+
+      &:hover { color: #e0e3eb; }
+    }
+  }
+
+  .treasury-inline {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: 0.8rem;
+
+    label { display: flex; align-items: center; gap: 6px; color: #b2b5be; }
+
+    select, input {
+      background: #1e222d;
+      border: 1px solid #2a2e39;
+      border-radius: 4px;
+      color: #e0e3eb;
+      padding: 5px 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    input { width: 90px; }
+
+    button {
+      background: #2c3e5d;
+      border: 1px solid #3a5177;
+      border-radius: 4px;
+      color: #dde3ec;
+      padding: 6px 10px;
+      cursor: pointer;
+      font-size: 0.78rem;
+
+      &.cashout { background: #1d4a35; border-color: #2a6b4d; }
+      &:hover { filter: brightness(1.15); }
+    }
+  }
+
+  .email-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+  }
+
+  .email {
+    background: #1e222d;
+    border: 1px solid #2a2e39;
+    border-radius: 4px;
+    padding: 8px 10px;
+    cursor: pointer;
+
+    &.unread { border-left: 3px solid #2962ff; }
+    &:hover { background: #232838; }
+
+    .email-from { font-size: 0.72rem; color: #787b86; }
+    .email-subject { font-size: 0.82rem; color: #e0e3eb; font-weight: 600; margin: 2px 0; }
+    .email-preview { font-size: 0.75rem; color: #b2b5be; line-height: 1.4; }
+  }
+}
+
+.tabpage {
+  .pos-table { font-size: 0.78rem; th, td { padding: 5px 6px; } }
+}

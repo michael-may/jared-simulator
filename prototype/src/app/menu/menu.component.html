@@ -1,0 +1,22 @@
+<div class="menu">
+  <h1>JARED SIMULATOR</h1>
+  <p class="tagline">Two jobs. One Jared.</p>
+
+  <div class="slots">
+    @for (meta of slots(); track $index) {
+      <div class="slot">
+        <span class="slot-num">Slot {{ $index + 1 }}</span>
+        @if (meta) {
+          <span class="slot-info">
+            Net worth: ${{ meta.netWorth.toFixed(2) }} · {{ (meta.elapsedMs / 60000) | number: '1.0-0' }} min played
+          </span>
+          <button (click)="load(meta.slot)">Load</button>
+          <button class="danger" (click)="delete(meta.slot)">Delete</button>
+        } @else {
+          <span class="slot-info empty">— empty —</span>
+          <button (click)="newGame($index + 1)">New Game</button>
+        }
+      </div>
+    }
+  </div>
+</div>

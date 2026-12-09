@@ -1,0 +1,52 @@
+.gameover {
+  max-width: 480px;
+  margin: 8vh auto;
+  text-align: center;
+
+  h1 {
+    color: #e05c5c;
+    letter-spacing: 0.15em;
+  }
+
+  .reason {
+    color: #aab3c2;
+    margin-bottom: 2em;
+  }
+}
+
+.stats {
+  background: #1c212b;
+  border: 1px solid #2c3442;
+  border-radius: 6px;
+  padding: 16px 20px;
+  margin-bottom: 2em;
+
+  div {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-bottom: 1px solid #262d3a;
+
+    &:last-child { border-bottom: none; }
+  }
+
+  dt { color: #7c8595; }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
+button {
+  background: #2c3e5d;
+  color: #dde3ec;
+  border: 1px solid #3a5177;
+  border-radius: 4px;
+  padding: 8px 20px;
+  cursor: pointer;
+
+  &:hover { background: #35496e; }
+}

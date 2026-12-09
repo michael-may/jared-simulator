@@ -1,0 +1,33 @@
+<div class="warehouse">
+  <canvas id="warehouse-canvas"></canvas>
+
+  @if (!locked()) {
+    <div class="click-to-play" (click)="onCanvasClick()">
+      <div class="inner">
+        <h2>Gun Broker Warehouse</h2>
+        <p>Click to start</p>
+        <p class="controls">WASD — move · Mouse — look · E — interact</p>
+      </div>
+    </div>
+  }
+
+  <div class="hud">
+    <div class="money">
+      <span>Business: ${{ s().accounts.business | number: '1.2-2' }}</span>
+      <span>Brokerage: ${{ s().accounts.brokerage | number: '1.2-2' }}</span>
+    </div>
+    <div class="clock">{{ gameClock() }}</div>
+    <div class="goal">
+      Broker goal: ${{ s().brokerEarned | number: '1.0-0' }} / {{ goal | number: '1.0-0' }}
+      @if (s().brokerEarned >= goal) {
+        <button (click)="returnToTrading()">Return to Trading</button>
+      }
+    </div>
+  </div>
+
+  @if (nearby(); as target) {
+    <div class="prompt">
+      Press <kbd>E</kbd> to {{ target.kind === 'gun' ? 'sell' : 'collect' }} {{ target.label }}
+    </div>
+  }
+</div>
