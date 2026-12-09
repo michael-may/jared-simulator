@@ -29,7 +29,7 @@ The game simulates **"being Jared"** — a life/simulation game about maintainin
    - **Rust:** gun value drops on a timer — inventory decays the longer it sits
    - **Infestation:** rats and mice periodically appear and urinate/defecate on inventory or in the world
      - Contaminated items lose value until re-cleaned
-     - Environment dirtiness drives the **player's health down**
+     - Environment dirtiness/trash feeds the **infestation level**; direct interaction with rodents/droppings is the candidate **health hazard** (§4.2, refinement open)
      - Several mechanics + **unlockable upgrades** to deal with the infestation (later spec — Section 4.2)
    - Collect placed **"holsters"** to **restore budget when the player runs out of money** (safety valve between jobs)
 
@@ -155,15 +155,29 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
 
 ### 4.2 Gun Broker Warehouse (first-person 3D)
 
-**Setting:** multi-room warehouse. Tasks form a pipeline:
+**Setting:** multi-room warehouse — **one contiguous "map" (settled)**, walked rather than menu-switched. Rooms:
+
+| Room | Holds | Notes |
+|------|-------|-------|
+| **Office / computer room** | Trading | The trading view happens *here*, at the computer — the two jobs share one physical space. **Transition (settled):** walk into the 3D scene at the computer → transition *into* the 2D trading interface; leaving transitions back out to the 3D view. An engineering challenge, accepted for immersion. **Has a cot (§4.8)** — the sleep action lives here. |
+| **Loading dock** | Deliveries in | Where the daily shipment (§4.2 deliveries) arrives; packages can be carried from here anywhere (§4.2 trash) |
+| **Storage room** | Holsters | Holster pickups live here |
+| **Main work room** | Sort + clean | The pipeline's bulk: sorting from the pile, cleaning benches |
+| **Photography room** | Photos | Photography station(s) |
+| **Outgoing / "out" area** | Staged-for-sale guns | **Open choice:** a dedicated room, or just a designated zone in the work room — decide during level layout |
+
+Tasks form a pipeline:
 
 | Stage | Action | Room | Notes |
 |-------|--------|------|-------|
-| 1 | Sort inventory from a "pile" | TBD | Which guns are what? value/appeal TBD |
-| 2 | Clean | TBD | Rust/contamination removal; supply tier affects speed + quality (§4.4.1) |
-| 3 | Move to another room | TBD | Staging area |
-| 4 | Photograph | TBD | Camera mechanic TBD (aim? framing?); quality feeds sale price (below) |
-| 5 | Stage for sale ("out") | TBD | Auto-sells at close of business (below); decay paused once staged |
+| 1 | Sort inventory from a "pile" | Main work room | Which guns are what? value/appeal TBD |
+| 2 | Clean | Main work room | Rust/contamination removal; supply tier affects speed + quality (§4.4.1) |
+| 3 | Photograph | Photography room | Camera mechanic TBD (aim? framing?); quality feeds sale price (below) |
+| 4 | Stage for sale ("out") | Outgoing area / work-room zone | Auto-sells at close of business (below); decay paused once staged; unstaging = bring it back (below) |
+
+(Note: staging and photography were previously listed in the opposite order; with the map settled, photo-then-stage is the natural reading — the player photographs, then commits to "out". Revisit if playtests disagree.)
+
+**3D↔2D transition (settled):** entering/leaving the trading desk is a **transition between the 3D-rendered view and the 2D trading interface** — the ideal is a smooth hand-off (approach the computer in 3D → the UI takes over the screen; exit → back to the room), not a hard screen swap. Accepted as an engineering challenge for immersion's sake; exact transition treatment (fade? camera-to-monitor push-in? DOM overlay scaling?) is a prototype-time decision.
 
 **Gun condition = one unified fouling bar (settled):** every gun carries a **single fouling level** — a "health bar" — that unifies rust, contamination, and rodent fouling into one measure of quality. There is no separate rust stat and grime stat; decay *raises* fouling, cleaning *lowers* it. This is also the subtractive side of the sale-price formula (below).
 
@@ -187,7 +201,8 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
 - The settlement screen can wear the auction flavor ("SOLD at auction — N guns cleared").
 
 **Deliveries — the "in" side (settled):** deliveries are **incoming** shipments, not outbound ones: a **new shipment arrives each business day**, feeding the sort/manage pipeline. Difficulty lever: deliveries **ramp up and/or randomize over time** (more frequent, larger, more varied loads). The daily out-settlement above is the pressure release; the daily delivery is the pressure.
-- **Opening packages generates trash (requirement captured):** opened shipment packages leave **trash on the floor**, which the player must clean up — feeding the environment dirtiness → player-health drain (§4.2 infestation). Unpacking is work, not just loot.
+- **Opening packages generates trash (requirement captured):** opened shipment packages leave **trash on the floor**, which the player must clean up — trash **doesn't damage health directly; it feeds the infestation level** (§4.2). Unpacking is work, not just loot.
+- **Packages are carryable (settled):** the player can **take packages from the loading dock and stack/sort/open them wherever they want** — which means the **trash situation is player-managed, for better or worse**: open packages at the dock and the mess stays there; open them in the main work room and the sorting/cleaning area gets filthy. Good management vs. mismanagement is the player's choice.
 
 **Accessories (requirement captured):** deliveries will increasingly include **gun accessories to manage** — scopes, extended magazines, grips, etc. The player **packages them with or on compatible guns** to **boost the sale price**.
 - **Compatibility model (settled): rails, rail slots, and accessory classes.** Tone rule: **goofy, not nonsensical** — enough structure to make interesting choices, explicitly *not* a full attachment simulator.
@@ -203,19 +218,21 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
 - **Rust:** raises the gun's fouling level on a timer while in inventory (subject to the pause above). Creates urgency to run the pipeline fast.
 - **Infestation:** rats/mice spawn periodically
   - Urinate/defecate on inventory items → fouling level jumps until re-cleaned
-  - Urinate/defecate in the environment → dirtiness rises → **player health drains** when too dirty
+  - Urinate/defecate in the environment → **dirtiness/trash rises → feeds the infestation level** (not a direct health hit)
+  - **Health hazard (candidate, up for refinement): direct interaction** — contact with rodents themselves or with rodent droppings is what drains player health, not ambient filth per se
   - **Unaddressed inventory contributes to the infestation level** — "infestation level" = the **rodent population** (disorder/attractants draw more rats and mice); leaving guns sitting grows the population (compounds with rust: stale inventory is doubly punishing)
   - **Counter-mechanics + unlockable upgrades (requirement captured):** an **rodent-control upgrade ladder** — e.g. pesticides, **cats**, an **exterminator subscription**, etc. (candidate examples, ordering TBD — §4.4). Note the subscription echoes the consumables pattern (§4.4.1): recurring business expense vs. one-time purchase is a design-pass question.
 
-**Log book (compliance mechanic):**
-- Player must **properly document inventory in a log book before selling** to avoid **penalties**
-- To be fleshed out later: what "properly" means (data entry? photos? item matching?), penalty shape, UI
+**Log book (compliance mechanic — now an explicit part of the loop):**
+- The player logs guns **coming in AND going out** — both ends of the pipeline, not just the sale. (Earlier framing — "log before selling to avoid penalties" — overlooked the intake side.)
+- **Logging remains optional**, but unlogged activity accumulates **ATF audit debt** — a captured-but-undesigned mechanic (§4.8): the compliance pressure is deferred consequence, not instant penalty. Its shape (audit trigger? fines? scaled to debt?) needs a design pass.
+- To be fleshed out later: what "properly" means (data entry? photos? item matching?), the logging UX, and the audit-debt mechanic itself.
 
 **Holsters:** placed in the environment; collected to restore budget when money runs out (safety valve during a warehouse run).
 
-**Role of this game:** primarily a way to **restore budget**, but it also drives the **player health / death state** via the pest-control aspect — a dirty environment drains health, and health hitting zero is a death state (consequences TBD).
+**Role of this game:** primarily a way to **restore budget**, but it also drives the **player health / death state** via the pest-control aspect — direct interaction with rodents/droppings drains health (candidate model above; refinement open), and health hitting zero is a death state (consequences TBD). *A second health lever exists: wakefulness / sleep debt → delirium, with DXM as the chemical trade-off (direction captured, mechanics TBD — §4.8).*
 
-**Still TBD:** environment layout/size, gun value model (sale-price *shape* settled above; numbers open), payout per shipped gun, delivery load design (contents/size curve incl. accessory mix), **accessory compatibility + packaging mechanics**, trash spawn/cleanup mechanics, steadiness/sway tuning, rat spawn schedule, inventory→infestation coupling, rodent-control ladder details, log book mechanics + penalties, health/dirtiness thresholds + regen, upgrade catalog (§4.4.1 covers cleaning supplies; the rest open), holsters respawn policy.
+**Still TBD:** environment layout/size (room *list* settled above; metrics/connections open), outgoing-area room-vs-zone choice, gun value model (sale-price *shape* settled above; numbers open), payout per shipped gun, delivery load design (contents/size curve incl. accessory mix), **accessory compatibility + packaging mechanics**, trash spawn/cleanup mechanics, **trash→infestation coupling numbers**, steadiness/sway tuning, rat spawn schedule, inventory→infestation coupling, rodent-control ladder details, log book mechanics + **ATF audit debt (§4.8)**, health thresholds + regen (incl. whether droppings-contact or rodent-contact is the hazard), upgrade catalog (§4.4.1 covers cleaning supplies; the rest open), holsters respawn policy.
 
 ### 4.3 Time & Events — REAL-TIME
 - **Confirmed: the game runs in real time**, with randomized events.
@@ -228,6 +245,13 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
   - Early: player must **manually go check** on things (walk to a market terminal / return to a room) to see trades, rust, infestations
   - Later: unlock a **smartphone** providing **notifications** — trade alerts, world news, (and possibly rat/shipment alerts)
   - This is an attention-economy lever: the smartphone reduces the cost of managing concurrency
+  - **Smartphone as progression item (captured — needs fleshing out):** the smartphone is an **upgrade** whose main benefit is **time-management flexibility**: it carries the interfaces players would otherwise have to walk to the computer for — **email and bill pay**, plus **light trade notifications**. Access is **tiered by upgrade**:
+    - **Tier ladder (captured):** the phone itself upgrades —
+      1. **Flip phone** — text-message-style **notifications only** (light trade alerts; possibly delivery/rat alerts). No interaction beyond reading.
+      2. **Smartphone** — email + bill pay + light trade alerts become interactive from anywhere in the warehouse.
+      3. **Top tier** — **basic trading buttons** become available — but **historical charts never are**; the chart stays at the computer. Quick buys/sells against a ticker, yes; analysis, no.
+    - Rationale: the phone removes *friction* (time-management), not *capability* — deep trading still requires the desk, preserving the office/computer room's gravity. The flip-phone-first ladder also means early "awareness" is passive (you get told things) before it becomes active (you can act on them).
+  - Open: what each phone tier costs/unlocks exactly, whether alerts pair with the tier-1 trading thresholds (§4.4.1 — a price-threshold alert on the phone is the natural on-ramp), purchase path, and how bill-pay-on-phone interacts with the Finance tab's defer option.
 #### Event system (general framework)
 - **Two layers, kept separate:**
   - **Engine event bus** (already built, `src/engine/EventBus.ts`) — pure transport for UI notifications (`state:changed`, `ui:toast`, …). Not a gameplay concept.
@@ -359,6 +383,18 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 
 ### 4.8 Still TBD
 - Levels / worlds: TBD
+- **ATF audit debt (captured, undesigned):** skipped log-book entries (in *and* out) accumulate audit debt — a deferred-consequence compliance mechanic (§4.2). Entirely undesigned: audit trigger, penalty shape, whether audits interact with bills/game-over, and how delirium might cause *accidental* mis-logging.
+- **Sleep / wakefulness (direction captured — design pass still required):** the second health lever — how long the player stays awake continuously. Fits the two-jobs-forever fantasy (trading hours + warehouse shift + bills tick 24/7). Settled direction:
+  - **Cot in the computer room** (§4.2) — sleeping at the desk is the on-theme sleep action; exact mechanics (does time skip? partial recovery?) TBD.
+  - **Sleep debt feeds delirium, not hard penalties:** high sleep debt spawns **phantoms** — fake bugs/rodents/packages that **vanish when the player tries to deal with them**. A distraction/confusion mechanic that adds chaos rather than punishing directly. (Phantoms should presumably *never* damage anything real — a phantom rat that costs you money would stop being fun; refinement open.)
+  - **Auditory hallucinations (captured — ladder undesigned):** delirium should also hit the ears, on a ladder from subtle to absurd — phantom **notification/doorbell-delivery sounds** at the quiet end, up through **helicopters and sirens** at the loud end. The ladder's tiers, thresholds, and whether sounds carry fake information (a delivery chime that never arrives) need a design pass.
+  - **Delirium copies the player's current device (settled):** phantom notification sounds mimic whatever the player currently carries/hears from — **speaker sounds from the office computer, chimes from the flip phone, full alerts/buzzes from the smartphone** (§4.3 phone ladder). The hallucination is personal: it weaponizes the exact sounds the game has been training the player to trust. (Phone-tier progression therefore also changes the *flavor* of delirium.)
+  - **Sound palette requirement:** every device tier's sounds (office speakers, flip-phone chime, smartphone alerts) must exist in the palette **at all times**, not just the player's current tier — stage-3 lies about *unowned* devices are only convincing if those sounds are available.
+  - **Spatial audio (aspiration — research needed):** phantom sounds should ideally be **positioned in 3D space** (a chime coming *from* the loading dock, a siren outside a particular window). Web tech may make this awkward; research helper libraries before committing. (Note: Three.js ships `AudioListener`/`PositionalAudio` on the Web Audio API natively, so a baseline may already be covered by the renderer we have.)
+  - **Extreme sounds are device-independent; the very top lies about the device too:** the loud end of the ladder (helicopters, sirens, etc.) is **device-independent** — those sounds belong to the world, not to any gadget. And at the **highest delirium levels**, phantom sounds may come from devices the player *doesn't own* — a flip-phone chime while carrying a smartphone, office-speaker alerts while nowhere near the computer. The deception deepens with the ladder: first it mimics what you trust, then it invents devices you don't have.
+  - **DXM as a stimulant lever:** the player can take DXM to raise health or "trading performance" **at the cost of sleep debt/delirium** — a chemical trade of present performance for future chaos. Where DXM comes from (purchased? delivered? stockpiled?), its exact effects, and dose/stacking rules are all TBD.
+  - **Consolidation (settled): delirium is the ONLY sleep currency.** Sleep debt expresses itself exclusively as delirium — no separate health drain or performance penalty from being awake. One meter, one consequence, one knob (DXM feeds the same meter). Keeps the sleep system legible and keeps its punishment in the confusion channel, not the attrition channel.
+  - Still undesigned: wakefulness accumulation rate, recovery model, whether delirium also distorts the *real* scene visually, phantom spawn rules.
 - Progression / scoring: TBD (net worth? "Jared level"? high score?)
 - Art style: TBD
 - Audio: TBD
@@ -399,7 +435,17 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | Deliveries are the "in" side: new shipment each business day drives sort/manage; ramping/randomization applies to incoming loads | Confirmed (§4.2) |
 | — | Staged guns can be unstaged any time before the close settlement; placing a gun back in the warehouse restores its fouling interval (decay timer reset) — but the gun keeps its fouling *level*: unstaging buys time, never cleans | Confirmed (§4.2) |
 | — | Gun condition is a single unified fouling bar ("health bar"): rust + contamination + rodent fouling in one measure; cleaning reduces fouling per tool tier | Confirmed (§4.2) |
-| — | Rodent-control upgrade ladder (pesticides / cats / exterminator subscription, etc.); opening delivery packages generates floor trash that must be cleaned | Requirements captured (§4.2) — mechanics TBD |
+| — | Play area is one contiguous map: office/computer room (trading), loading dock (deliveries in), storage room (holsters), main work room (sort/clean), photography room, outgoing/"out" area (dedicated room vs. work-room zone = open) | Confirmed (§4.2) — layout metrics TBD |
+| — | Trash doesn't damage health directly — it feeds the infestation level; candidate health hazard is **direct interaction** with rodents/droppings (refinement open) | Direction confirmed (§4.2) |
+| — | Sleep/wakefulness second health lever: cot in the computer room; sleep debt → **delirium** (phantom bugs/rodents/packages that vanish on contact — chaos, not hard penalty); **DXM** raises health/trading performance at the cost of sleep debt | Direction captured (§4.8) — mechanics TBD |
+| — | Office/computer room contains a cot (sleep at the desk) | Confirmed (§4.2) |
+| — | Log book is an explicit loop part: log guns **in and out**; optional, but skips accumulate **ATF audit debt** (undesigned mechanic) | Direction captured (§4.2, §4.8) |
+| — | Delirium includes an **auditory hallucination ladder** (phantom notification/doorbell sounds → helicopters/sirens); phantoms **copy the player's current device sounds** (office speakers / flip-phone chimes / smartphone alerts); extreme sounds (helicopters/sirens) are device-independent; at the highest levels phantoms may use **devices the player doesn't own** | Captured (§4.8) — ladder TBD |
+| — | Delirium sound palette must include **all device tiers at all times** (stage-3 lies reference unowned devices); **spatial audio** targeted for phantom sounds — web-tech research needed (§4.8, §7) | Confirmed (§4.8) |
+| — | **Delirium is the only sleep currency** — sleep debt expresses solely as delirium; no separate health/performance drain from wakefulness; DXM feeds the same meter | Confirmed (§4.8) |
+| — | Phone ladder: **flip phone** (text-style notifications only) → **smartphone** (email + bill pay + light alerts, interactive) → **basic trading buttons**; historical charts never leave the desk | Direction captured (§4.3) — costs/unlocks TBD |
+| — | Trading desk is a smooth 3D↔2D transition (approach computer → 2D trading UI; exit → back to 3D room), not a hard screen swap | Confirmed (§4.2) — transition treatment TBD |
+| — | Rodent-control upgrade ladder (pesticides / cats / exterminator subscription, etc.); opening delivery packages generates floor trash that must be cleaned; packages are carryable — open them wherever, so trash placement is player-managed (for better or worse) | Requirements captured (§4.2) — mechanics TBD |
 | — | Accessory deliveries (scopes, extended mags, grips…) packaged with/on compatible guns to boost sale price; compatibility = **rails + rail slots + accessory classes** (optics=small / scopes=large / accessories=lights-lasers); rail types cap classes (dovetail: basic optics only; handgun *lower* Picatinny: accessories only, no optics — some handguns add a scope rail on top; full Picatinny/M-LOK: anything); slot limit = capacity; tone: goofy, not a full attachment sim | Compatibility settled (§4.2) — catalog/stacking/consumption TBD |
 | — | Investables are game content assets (JSON catalog w/ categories), not engine code | Confirmed v1 |
 | — | General event system: per-phase event catalogs, shared scheduling; trading events = news affecting market/category/asset, ±, magnitude & duration as data | Confirmed (catalog details TBD) |
@@ -434,6 +480,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 2c. Options design pass (pricing model, menus, progression gating) before any implementation — see §4.1.2.
 2c-bis. **Upgrade systems design pass** (§4.4.1): settled — threshold semantics (price levels, per asset), tier ladder shape, consumable cleaning with free baseline. Remaining: tier-1 hit behavior (notify vs. auto-execute), broker commission shape, unlock/purchase model, per-tier numbers.
 2c-ter. Multiplayer: placeholder only (very low priority) — explore after the single-player loop is solid; see §5.
+2c-quater. Research **spatial audio** options for the warehouse/delirium sounds (§4.8): Three.js `PositionalAudio` baseline vs. Web Audio API helpers vs. dedicated libs.
 2d. Build the calendar event system prototype: `events.json` catalog + minimal scheduler; port bills onto it (§4.3.2).
 2e. Spec pass: **trading UI workspace redesign** — full-screen tabs vs. sidebar tabs, and the **VS Code-style customizable workspace** idea (drag panes side by side / stack multiple in one view). Notes:
    - On-theme: the workspace *is* the attention-economy lever for the trading job (cf. smartphone unlock, §4.4); pane layouts are candidate **progression unlocks** ("second monitor").
@@ -447,3 +494,4 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 6. Eventually resolve: win condition vs cash-out high score; death-state polish.
 7. Pick libraries: Three.js (FPS) + charting lib (trading).
 8. Throwaway tech spike: Angular shell + Three.js canvas + DOM trading view + event bus.
+9. **3D asset family pass**: wire the sample GLBs (pistol / shotgun / AR-15 — pipeline in ARCHITECTURE.md §5.1, builders in `references/blender-asset-builders.py`) into the warehouse renderer as pickup-able meshes; extend the gun catalog to real meshes (8 guns); prop family (cleaning bench, camera, holsters, delivery packages).

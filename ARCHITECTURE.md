@@ -15,10 +15,12 @@
 
 ```
 ┌────────────────────────── Angular App ──────────────────────────┐
-│  Screens/Routes:  Trading screen │ Warehouse HUD │ Menus/Settings │
+│  One contiguous 3D "map" (DESIGN.md §4.2): warehouse rooms +    │
+│  office/computer room; trading UI opens *at the computer*       │
+│  Screens/Routes:  Map/FPS view │ Trading overlay │ Menus        │
 │  Components subscribe to engine state via RxJS facades          │
-│  Trading UI = pure DOM + charting lib                           │
-│  Warehouse view  = <canvas> + Three.js renderer + DOM HUD       │
+│  Trading UI = pure DOM + charting lib (overlay on the map view) │
+│  Map view        = <canvas> + Three.js renderer + DOM HUD       │
 └───────────────▲──────────────────────────────▲──────────────────┘
                 │ observables/snapshots        │ commands
 ┌───────────────┴──────────────────────────────┴──────────────────┐
@@ -130,6 +132,7 @@ GameState {
 - **Canvas lifecycle proposal:** create/destroy the WebGL context on warehouse enter/exit rather than keeping it alive across screens (avoids context-loss hazards and frees GPU for the DOM-heavy trading screen). Trade-off: scene re-init cost on switching — acceptable given switching will be occasional early on.
 - Rendering is *presentation only* — authoritative positions/values live in engine state; renderer interpolates for smoothness
 - Steadiness/sway (photo mechanic) and health/dirtiness effects are engine-computed; renderer just reflects them
+- **Audio (aspiration — research needed):** spatial/positioned audio for warehouse ambience and delirium phantoms (DESIGN.md §4.8) — phantom chimes should come *from* their source device/location. Three.js provides `AudioListener`/`PositionalAudio` over the Web Audio API natively, so a baseline exists; research whether that suffices or helper libs are needed. Note the canvas-lifecycle proposal above interacts with audio: a destroyed/recreated context must also tear down/rebuild the audio graph.
 
 ### 4.4 Angular ↔ Engine bridge
 - Thin facade services (`EngineService`, `TradingFacade`, `WarehouseFacade`) wrap engine events into signals for components
@@ -142,6 +145,29 @@ GameState {
 - Engine core in the same project (not a monorepo lib) initially — split out only if/when reuse demands it
 - Engine unit tests headlessly (fake clock injection makes time-based mechanics deterministic in tests)
 - Proposed libs: **Three.js** (confirmed), **lightweight-charts**; nothing else until needed
+- **3D asset pipeline (prototype):** sample assets are built in **Blender via the `mcp-for-blender` MCP server** (§5.1). Models live in `prototype/src/assets/models/` and are copied to `/models/` at build time via an angular.json assets entry — fetched at runtime, not bundled. Game-content JSON stays bundled via import; meshes are runtime-fetched.
+
+### 5.1 Blender asset pipeline (prototype)
+
+**Toolchain:** Blender 5.3.1 + the `mcp-for-blender` addon (`uvx mcp-for-blender install-addon` installs it; enable headlessly once with `Blender --background --python-expr "import bpy; bpy.ops.preferences.addon_enable(module='blender_mcp'); bpy.ops.wm.save_userpref()"`, then relaunch). The addon's bridge listens on **127.0.0.1:9876**; safe mode via env `BLENDER_MCP_SAFE_MODE=1`. Socket protocol is `{"type": "<handler>", "params": {...}}` with handlers `execute_code` (param `code`, `bpy` in namespace), `get_scene_info`, `get_viewport_screenshot`, etc.
+
+**pi MCP wiring gotchas (cost real time):**
+- `mcp.json` lives in three places that all need the entry: `$PI_CODING_AGENT_DIR/`, `~/.pi/agent/`, project `.pi/`. Project config is ignored unless the project is trusted.
+- **`exposure` defaults to `codemode`** (script-only) — set `"direct"` for first-class tools.
+- **New servers/tools only register in a fresh session.** A running pi session does not pick them up, `/reload` included (verified: the session never spawns the `uvx` child process). Restart pi.
+- Fallback when MCP tools aren't exposed: talk to the 9876 socket directly from a script — same capability, no pi involvement.
+
+**Export conventions (keep):** GLB via `bpy.ops.export_scene.gltf(filepath, use_selection=True)`; units = meters; +X = muzzle direction; one joined mesh per gun; origin at the grip/base point (FPS pickup) via cursor + `ORIGIN_CURSOR`; named Principled-BSDF materials shared across builders.
+
+**Assets so far** (all low-poly placeholder quality, screenshot-verified):
+
+| File | Size | Dims (m) | Materials |
+|---|---|---|---|
+| `models/guns/pistol_placeholder.glb` | 39 KB | 0.217 × 0.024 × 0.126 | Gunmetal, BluedSteel, GripRubber, BrassAccent |
+| `models/guns/shotgun_placeholder.glb` | 37.6 KB | 1.033 × 0.042 × 0.123 | + GunWood |
+| `models/guns/ar15_placeholder.glb` | 42.6 KB | 0.892 × 0.036 × 0.203 | + ARBlack |
+
+Builders live in `references/blender-asset-builders.py` (semi-durable; verified). Verification loop: run builders → `get_viewport_screenshot` → look at the image (screenshots caught a floating trigger guard and detached grip that code review missed; the first screenshot attempt can time out — retry).
 
 ## 6. Open Architectural Questions
 

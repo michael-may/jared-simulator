@@ -17,3 +17,4 @@ Here lives verified *implementations*: chart setups, renderer patterns, tricky f
 ## Contents
 - `candlestick-chart-setup.ts` — lightweight-charts v5 dark-theme candlestick config + 5s bar aggregation (from the trading UI rewrite)
 - `trading-platform-layout.scss` — watchlist | chart | order-ticket grid layout, TradingView-style palette
+- `blender-asset-builders.py` — verified low-poly gun GLB generators (pistol / shotgun / AR-15): bpy-only, run in Blender or via the mcp-for-blender `execute_code` handler; header documents export conventions + gotchas

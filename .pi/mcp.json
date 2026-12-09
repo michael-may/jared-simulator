@@ -1,0 +1,13 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "blender": {
+      "command": "/opt/homebrew/bin/uvx",
+      "args": [
+        "mcp-for-blender"
+      ],
+      "description": "Control Blender 5.3 to build sample 3D assets (guns, warehouse props, holsters) for Jared Simulator",
+      "exposure": "direct"
+    }
+  }
+}

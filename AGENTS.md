@@ -23,7 +23,10 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - **Engine state is mutated in place.** Angular components must read via a method that touches `engine.version()` (e.g., `protected s(): GameState`), never a `computed()` returning the state object — same reference = no change detection. Documented in ARCHITECTURE.md §4.4.
 - Angular is **zoneless**; templates use `@if`/`@for`/`@switch` control flow, not `*ngIf`/`*ngFor`.
 - Chart time axis is **wall clock**, not game `elapsedMs` (lightweight-charts requires ascending unique times).
-- `void =>` arrow bodies can't return values; index-signature window props need bracket access (`w['__engine']`).
+- `void =>` arrow bodies can't return values; index-signature window props need bracket access (`w['__engine']`). Comparing `?.` numbers trips TS18048 — use `!== undefined &&` instead.
+- **pi MCP tools only register in fresh sessions.** A server added or reconfigured mid-session (including `exposure` changes; note the default is `codemode`, set `"direct"` for first-class tools) does NOT appear in a running session even after `/reload` — verified: the running session never spawns the `uvx` child process. Restart the pi session. For Blender work in the meantime, fall back to the raw socket on `127.0.0.1:9876` (`{"type":"execute_code","params":{"code":…}}`, `get_viewport_screenshot`) — see ARCHITECTURE.md §5.1.
+- **`edit` tool is all-or-nothing** — one bad `oldText` aborts the whole batch; overlapping/duplicate matches are rejected. Verify exact text with `grep` or `od -c` first (macOS has no `cat -A`).
+- **Playwright contexts are ephemeral** — localStorage does NOT persist across `chromium.launch()`; pass `--use-gl=swiftshader`; `await` `isVisible()`/`boundingBox()` inside report objects.
 
 ## Verification workflow
 - All commands run from `prototype/`.
@@ -31,6 +34,7 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - Engine tests headlessly: `npx esbuild test.ts --bundle --platform=node --outfile=test.mjs && node test.mjs` (shim `localStorage` on `globalThis` for SaveSystem).
 - Browser playtests: from `prototype/`: `npx ng serve --port 4321` + Playwright scripts with `executablePath: /Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell`.
 - Debug menu in the top bar (🛠): time-scale up to 20×, bill-due-now, unlock warehouse, add funds — use it for pacing tests.
+- 3D assets: build via `references/blender-asset-builders.py` (Blender 5.3.1 + mcp-for-blender, socket port 9876); verify every geometry change with `get_viewport_screenshot` (first attempt can time out — retry); screenshots catch floating/detached parts that code review misses.
 
 ## Environment
-Angular 22.1.5, Node 26.13.1, npm 11.20.0, darwin arm64. Three.js + lightweight-charts installed.
+Angular 22.1.5, Node 26.13.1, npm 11.20.0, darwin arm64. Three.js + lightweight-charts installed. Blender 5.3.1 (`/Applications/Blender.app`) + `mcp-for-blender` addon (bridge on 127.0.0.1:9876); `uv` via Homebrew. `pi --version` reports 1.8.0 but the binary/docs path is the 1.5.2 Cellar dir — read docs under that path.
