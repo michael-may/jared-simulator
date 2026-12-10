@@ -1,6 +1,8 @@
 # Jared Simulator — Architecture
 
-> Status: DRAFT PROPOSAL — design phase, no implementation yet.
+> Status: **LOCKED** (2026-12-09) — frozen pending playtest data from the prototype.
+> Changes require playtest findings or an explicit un-lock decision. Prototype-phase
+> tooling notes (§5) may still be updated as discoveries happen — the *decisions* are what's frozen.
 > Companion to `DESIGN.md` (game design). Where the two disagree, DESIGN.md wins on game rules; this doc owns technical structure.
 
 ## 1. Guiding Constraints (from design)
@@ -110,7 +112,7 @@ GameState {
 | Advanced lighting/effects headroom | Mature: PBR materials, shadow maps, `EffectComposer` (bloom, SSAO, DOF, motion blur via passes) | Excellent out of the box: DefaultRenderingPipeline (bloom, SSAO2, DOF, TAA, sharpening) with less setup |
 | FPS controller | `PointerLockControls` example; hand-roll movement (trivial for this game) | Built-in `UniversalCamera`/collisions + gravity — more turnkey |
 | Object interaction | `Raycaster` for picking; move/rotate is manual transforms | Built-in picking, drag behavior, collider helpers |
-| Physics | None built-in — would add Rapier/Cannon **if** we ever need it (current design doesn't require rigid-body physics) | Built-in physics plugin (Havok now WASM) — big download for capability we likely won't use |
+| Physics | None built-in — would add Rapier/Cannon if needed (**needed now:** most interactables are physics objects, DESIGN.md §4.2) | Built-in physics plugin (Havok now WASM) — big download for capability we likely won't use |
 | TypeScript | Good typings; engine is JS | Written in TS; first-class typings, but its own Observable/event system partially overlaps our RxJS facade |
 | Debugging | Good; editor-agnostic | **Scene Inspector** is a standout devtool for tuning lighting/scene graphs |
 | Ecosystem/examples | Largest community; tons of FPS + postprocessing examples | Strong but smaller; more "engine docs" than community examples |
@@ -125,6 +127,8 @@ GameState {
 **Recommendation: Three.js (vanilla),** with post-processing via `EffectComposer` from day one (even if unused initially) so advanced lighting/effects are a config change, not a refactor. Keep the renderer isolated behind the `src/render/` facade so an eventual swap stays cheap.
 
 **Decision: Three.js confirmed.** Start with vanilla Three.js; pivot (e.g., to Babylon, or Three.js + Rapier if physics-heavy needs emerge) only if we outgrow it. The `src/render/` isolation keeps the pivot cheap.
+
+**Update (post-decision design change):** the physics-heavy trigger has **emerged** — most interactables (guns, boxes) are rigid-body physics objects (DESIGN.md §4.2). Per the analysis above this keeps Three.js and adds a physics lib — **Rapier** (`@dimforge/rapier3d-compat`) is the natural web fit; confirm at prototype time. Open: how physics relates to the engine's authoritative state (physics objects are probably renderer-side decoration/simulation with commands for player interaction — decide when building; don't put rigid-body dynamics in the framework-agnostic engine core).
 
 ### 4.3 Warehouse (WebGL via Three.js)
 - `src/render/` owns a Three.js scene: warehouse rooms, guns, rodents, holsters, first-person controller (pointer lock)
@@ -166,8 +170,13 @@ GameState {
 | `models/guns/pistol_placeholder.glb` | 39 KB | 0.217 × 0.024 × 0.126 | Gunmetal, BluedSteel, GripRubber, BrassAccent |
 | `models/guns/shotgun_placeholder.glb` | 37.6 KB | 1.033 × 0.042 × 0.123 | + GunWood |
 | `models/guns/ar15_placeholder.glb` | 42.6 KB | 0.892 × 0.036 × 0.203 | + ARBlack |
+| `models/office/cot_placeholder.glb` | 51 KB | 1.93 × 0.68 × 0.42 | Cot_MetalFrame, Cot_Fabric |
 
 Builders live in `references/blender-asset-builders.py` (semi-durable; verified). Verification loop: run builders → `get_viewport_screenshot` → look at the image (screenshots caught a floating trigger guard and detached grip that code review missed; the first screenshot attempt can time out — retry).
+
+**Modeling gotchas (verified while building the cot):**
+- **Don't set `ob.rotation_quaternion`/`rotation_euler` after creation and `transform_apply` per part** — two cot attempts with that pattern produced scrambled, scattered geometry (despite correct reported bounds). The gun builders are fine because they bake rotation **at creation time** (`primitive_*_add(rotation=...)`). For arbitrary orientations, the reliable path is **raw `bmesh.ops` (`create_cube`, `create_cone`) + `mathutils.Matrix` placement** — the verified cot builder (`build_cot`) does this; helper for a cylinder between two points: `Matrix.Translation(mid) @ d.to_track_quat('Z','Y').to_matrix().to_4x4()`.
+- The MCP `look` tool's `target=` framing was unreliable (kept framing unrelated objects). Reliable verification: **temp camera + Workbench render to a PNG file, then view the image** (`scene.render.filepath` + `bpy.ops.render.render(write_still=True)`).
 
 ## 6. Open Architectural Questions
 

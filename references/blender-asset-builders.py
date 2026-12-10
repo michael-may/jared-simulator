@@ -147,3 +147,96 @@ def build_ar15():
 build_pistol()
 build_shotgun()
 build_ar15()
+
+# ---------------------------------------------------------------------------
+# Cot (office placeholder) — built 2026-02 via live MCP session, verified with
+# a temp-camera Workbench render. NOTE: this one deliberately uses raw bmesh +
+# mathutils.Matrix instead of bpy.ops.primitive_* — setting ob.rotation_quaternion
+# after creation and transform_apply(rot=True) per part scrambled geometry twice;
+# the gun builders above avoid this by baking rotation at creation time instead.
+# Convention: origin at base center, units = meters, length along X.
+# ---------------------------------------------------------------------------
+
+OFFICE_OUT = '/Users/michaelmay/Projects/jared-simulator/prototype/src/assets/models/office'
+
+def build_cot():
+    import bmesh
+    from mathutils import Matrix, Vector
+    purge(['Cot'])
+    m_frame = make_mat('Cot_MetalFrame', (0.15, 0.15, 0.17), 0.8, 0.4)
+    m_fabric = make_mat('Cot_Fabric', (0.20, 0.28, 0.18), 0.0, 0.95)
+
+    L, W, H = 1.9, 0.65, 0.4   # length, width, sleep-surface height
+    rail_t, leg_r = 0.03, 0.012
+    bm = bmesh.new()
+
+    def add_box(size, loc):
+        mat = Matrix.Translation(loc) @ Matrix.Diagonal(Vector((size[0]/2, size[1]/2, size[2]/2, 1.0)))
+        bmesh.ops.create_cube(bm, size=2.0, matrix=mat)
+
+    def add_cyl_bmesh(p1, p2, r, segs=12):
+        p1, p2 = Vector(p1), Vector(p2)
+        d = p2 - p1
+        rot = d.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+        mat = Matrix.Translation((p1 + p2) / 2) @ rot
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=segs,
+                              radius1=r, radius2=r, depth=d.length, matrix=mat)
+
+    # Top frame: 2 long side rails + 2 end rails
+    for y in (-W/2, W/2):
+        add_box((L, rail_t, rail_t), (0, y, H))
+    for x in (-L/2, L/2):
+        add_box((rail_t, W + rail_t, rail_t), (x, 0, H))
+
+    # Scissor X-legs at two support positions + pivot bolt
+    for lx in (-L/2 + 0.25, L/2 - 0.25):
+        add_cyl_bmesh((lx - 0.03, -W/2 + 0.03, H - rail_t), (lx + 0.03, W/2 - 0.15, 0.0), leg_r)
+        add_cyl_bmesh((lx - 0.03,  W/2 - 0.03, H - rail_t), (lx + 0.03, -W/2 + 0.15, 0.0), leg_r)
+        add_cyl_bmesh((lx, -W/2, H*0.52), (lx, W/2, H*0.52), 0.016)
+
+    # Spine bar connecting the two leg frames
+    add_cyl_bmesh((-L/2 + 0.25, 0, H*0.52), (L/2 - 0.25, 0, H*0.52), 0.014)
+
+    # Fabric top: sagging grid, solidified
+    fb = bmesh.new()
+    nx, ny = 16, 8
+    rows = []
+    for i in range(nx + 1):
+        x = -L/2 + 0.01 + (L - 0.02) * i / nx
+        row = []
+        for j in range(ny + 1):
+            y = -(W/2 - 0.01) + (W - 0.02) * j / ny
+            fx, fy = 1 - (abs(x)/(L/2))**2, 1 - (abs(y)/(W/2))**2
+            row.append(fb.verts.new((x, y, H + 0.012 - 0.025 * fx * fy)))
+        rows.append(row)
+    for i in range(nx):
+        for j in range(ny):
+            fb.faces.new((rows[i][j], rows[i+1][j], rows[i+1][j+1], rows[i][j+1]))
+    fb.normal_update()
+    bmesh.ops.solidify(fb, geom=fb.faces[:] + fb.edges[:] + fb.verts[:], thickness=0.006)
+    tmp = bpy.data.meshes.new('tmp')
+    fb.to_mesh(tmp); fb.free()
+    bm.from_mesh(tmp)
+    bpy.data.meshes.remove(tmp)
+
+    mesh = bpy.data.meshes.new('Cot')
+    bm.to_mesh(mesh); bm.free()
+    ob = bpy.data.objects.new('Cot', mesh)
+    bpy.context.scene.collection.objects.link(ob)
+
+    mesh.materials.append(m_frame)
+    mesh.materials.append(m_fabric)
+    # fabric = faces entirely above the rail line
+    mesh.polygons.foreach_set('material_index', [
+        1 if all(mesh.vertices[v].co.z > H - 0.005 for v in p.vertices) else 0
+        for p in mesh.polygons])
+
+    os.makedirs(OFFICE_OUT, exist_ok=True)
+    bpy.ops.object.select_all(action='DESELECT')
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.export_scene.gltf(filepath=os.path.join(OFFICE_OUT, 'cot_placeholder.glb'),
+                              use_selection=True, export_format='GLB')
+    return ob
+
+build_cot()

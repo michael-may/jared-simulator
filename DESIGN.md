@@ -1,6 +1,8 @@
 # Jared Simulator — Design Document
 
-> Status: DRAFT — design phase. No implementation yet.
+> Status: **LOCKED** (2026-12-09) — frozen pending playtest data from the prototype.
+> Changes require playtest findings or an explicit un-lock decision; see `tickets/` for
+> the build plan these specs describe. (Previously: DRAFT — design phase.)
 
 ## 1. Vision
 
@@ -165,6 +167,7 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
 | **Main work room** | Sort + clean | The pipeline's bulk: sorting from the pile, cleaning benches |
 | **Photography room** | Photos | Photography station(s) |
 | **Outgoing / "out" area** | Staged-for-sale guns | **Open choice:** a dedicated room, or just a designated zone in the work room — decide during level layout |
+| **Front door** | — | Labeled **"Outside Place"** — the escape/humorous-win route (§4.6); approach escalation lives here physically |
 
 Tasks form a pipeline:
 
@@ -233,6 +236,8 @@ Tasks form a pipeline:
 **Role of this game:** primarily a way to **restore budget**, but it also drives the **player health / death state** via the pest-control aspect — direct interaction with rodents/droppings drains health (candidate model above; refinement open), and health hitting zero is a death state (consequences TBD). *A second health lever exists: wakefulness / sleep debt → delirium, with DXM as the chemical trade-off (direction captured, mechanics TBD — §4.8).*
 
 **Still TBD:** environment layout/size (room *list* settled above; metrics/connections open), outgoing-area room-vs-zone choice, gun value model (sale-price *shape* settled above; numbers open), payout per shipped gun, **payout timing (prototype contradiction: prototype credits Business instantly on pickup, design implies payment on shipment — pickup should probably become "stage the gun")**, delivery load design (contents/size curve incl. accessory mix), **accessory compatibility + packaging mechanics**, trash spawn/cleanup mechanics, **trash→infestation coupling numbers**, steadiness/sway tuning, rat spawn schedule, inventory→infestation coupling, rodent-control ladder details, log book mechanics + **ATF audit debt (§4.8)**, health thresholds + regen (incl. whether droppings-contact or rodent-contact is the hazard), upgrade catalog (§4.4.1 covers cleaning supplies; the rest open), holsters respawn policy.
+
+**Interactables are physics objects (settled direction):** most interactables — **mostly guns and boxes** — are real rigid-body physics objects, not kinematic props. Knocking things over, shoving crates, and stacking boxes are emergent behaviors of the sim rather than scripted interactions. This flips the earlier "no rigid-body physics needed" assumption in ARCHITECTURE.md §4.2 (which had flagged exactly this scenario as the trigger for adding Rapier to the Three.js stack). Open: physics library choice, performance budget (how many simultaneous bodies), and which items get full physics vs. simplified/sleeping bodies — prototype-time decisions.
 
 ### 4.3 Time & Events — REAL-TIME
 - **Confirmed: the game runs in real time**, with randomized events.
@@ -371,7 +376,8 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 - **Open question:** a scripted warehouse reveal (scheduled event/phone call) is the likely eventual onboarding path — margin calls + close-of-hours forcing may be enough without it; revisit after playtests
 
 ### 4.6 Win/Lose — UNRESOLVED
-- Whether there is a win condition at all is **explicitly undecided**. Leading candidate: **no win state; score = money cashed out to the personal account** (one-way transfer, so it can't be undone). Revisit once the rest is fleshed out.
+- Whether there is a win condition at all is **explicitly undecided**. Leading candidate: **no win state; score = money cashed out to the personal account** (one-way transfer, so it can't be undone). Revisit once the rest is fleshed out. The **front door "Outside Place"** below is a confirmed *humorous* win route, but whether it is *the* win condition or an easter-egg alternative alongside the cash-out score is still open.
+- **Front door — "Outside Place" (settled: humorous win route):** the warehouse has a front door **labeled "Outside Place"**. Walking up to it produces **increasingly unsettling, chaotic visuals and sounds** — the world reacting to the mere approach of leaving. Going through the door **rolls the credits**: a humorous way to "win" the game for a player brave (or fed up) enough to just quit the rat race and walk outside. Open: the escalation curve and its inputs (always-on with proximity? flavored by delirium, net worth, time of day?), whether credits carry run stats, and whether exiting counts toward scoring.
 - Known "lose-ish" moment: balance sheet ≤ 0 (and no sellable positions) triggers the kick to the warehouse (not game over).
 - **Bill fail state** (§4.5): first unpaid bill → warehouse kick + reveal; unpaid bills after that → game over screen with run stats (time survived, cashed-out score, bills paid, broker sales, realized P&L).
 - **Player health death state:** health hits zero in the warehouse → **game over** (starting point; to be polished later — e.g., restart, penalties, or continue options). Shares the game over screen.
@@ -447,6 +453,8 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | Trading desk is a smooth 3D↔2D transition (approach computer → 2D trading UI; exit → back to 3D room), not a hard screen swap | Confirmed (§4.2) — transition treatment TBD |
 | — | Rodent-control upgrade ladder (pesticides / cats / exterminator subscription, etc.); opening delivery packages generates floor trash that must be cleaned; packages are carryable — open them wherever, so trash placement is player-managed (for better or worse) | Requirements captured (§4.2) — mechanics TBD |
 | — | Accessory deliveries (scopes, extended mags, grips…) packaged with/on compatible guns to boost sale price; compatibility = **rails + rail slots + accessory classes** (optics=small / scopes=large / accessories=lights-lasers); rail types cap classes (dovetail: basic optics only; handgun *lower* Picatinny: accessories only, no optics — some handguns add a scope rail on top; full Picatinny/M-LOK: anything); slot limit = capacity; tone: goofy, not a full attachment sim | Compatibility settled (§4.2) — catalog/stacking/consumption TBD |
+| — | **Most interactables are physics objects** (mostly guns and boxes) — rigid-body props, not kinematic; flips the "no physics needed" assumption (ARCHITECTURE §4.2 → Three.js + Rapier direction) | Direction confirmed (§4.2) — library/perf/TBD |
+| — | **Front door labeled "Outside Place":** approach produces increasingly unsettling/chaotic visuals + sounds; going through **rolls credits** — the humorous win for players who leave | Confirmed (§4.2, §4.6) — escalation curve/scoring TBD |
 | — | Investables are game content assets (JSON catalog w/ categories), not engine code | Confirmed v1 |
 | — | General event system: per-phase event catalogs, shared scheduling; trading events = news affecting market/category/asset, ±, magnitude & duration as data | Confirmed (catalog details TBD) |
 | — | Bills become calendar events in a general content-driven event system (JSON catalog, fixed/cron schedules, maxOccurrences, canDelay + delayPenalty); holidays stay calendar infrastructure, not events | Confirmed direction (§4.3.2; schema TBD) |
