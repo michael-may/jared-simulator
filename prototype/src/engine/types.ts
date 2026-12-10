@@ -31,10 +31,14 @@ export interface Position {
   avgCost: number;
 }
 
+export type GunModel = 'pistol' | 'shotgun' | 'rifle';
+
 export interface Gun {
   id: string;
   name: string;
   baseValue: number;
+  /** visual/physical archetype — which placeholder model to draw */
+  model: GunModel;
   /** 0..1 fouling level (rust/contamination unified) — value = baseValue * (1 - RUST_VALUE_LOSS * rust) * photoFactor */
   rust: number;
   /** photo quality 0..1 once photographed at the photo station; null = not yet */

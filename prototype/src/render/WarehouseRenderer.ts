@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { GameState, Gun, Holster, Package, TrashItem } from '../engine/types';
+import { GameState, Gun, GunModel, Holster, Package, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
   kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash' | 'outside' | 'cot';
@@ -43,6 +43,15 @@ export const ROOMS: Room[] = [
 /** Designated "out" staging zone (prototype decision: zone inside the work room,
  *  not a dedicated room — flagged as a playtest question, DESIGN.md §4.2). */
 export const OUTGOING_ZONE = { x0: -4, x1: 10, z0: 8, z1: 11.5 };
+const RUST_TINT = new THREE.Color(0x6b4a2b);
+
+/** half-extents of the placeholder gun GLBs (references/blender-asset-builders.py):
+ *  pistol 0.22x0.02x0.13, shotgun 1.03x0.04x0.12, ar15 0.89x0.04x0.2 — with a little margin */
+const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
+  pistol: [0.11, 0.03, 0.07],
+  shotgun: [0.51, 0.03, 0.06],
+  rifle: [0.445, 0.03, 0.1],
+};
 
 const WALL_H = 5;
 const WALL_T = 0.2;
@@ -155,6 +164,7 @@ export class WarehouseRenderer {
 
     this.buildMap();
     this.loadCot();
+    this.loadGunGlbs();
     void this.initPhysics();
     this.resize();
     window.addEventListener('resize', this.resize);
@@ -613,7 +623,11 @@ export class WarehouseRenderer {
   }
 
   /** Gun held in view while carried. */
-  private carriedMesh: THREE.Mesh | null = null;
+  private carriedMesh: THREE.Object3D | null = null;
+
+  // ---- placeholder gun models (Blender GLBs; see references/blender-asset-builders.py) ----
+  private gunGlbs = new Map<GunModel, THREE.Group>();
+  private glbsReady = false;
   private carriedPkgMesh: THREE.Mesh | null = null;
   private syncCarried(state: GameState): void {
     // crate held in view (T05) — mutually exclusive with the gun view-model
@@ -638,17 +652,40 @@ export class WarehouseRenderer {
       return;
     }
     if (!this.carriedMesh) {
-      this.carriedMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.5, 0.09, 0.14),
-        new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
-      );
+      const glb = this.glbsReady ? this.gunGlbs.get(carried.model ?? 'rifle') : undefined;
+      if (glb) {
+        const clone = glb.clone(true);
+        // clone the materials so the rust tint never leaks into the shared GLB
+        clone.traverse(o => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) m.material = (m.material as THREE.MeshStandardMaterial).clone();
+        });
+        this.carriedMesh = clone;
+      } else {
+        this.carriedMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.5, 0.09, 0.14),
+          new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
+        );
+      }
       this.camera.add(this.carriedMesh);
       this.carriedMesh.position.set(0.28, -0.22, -0.55);
       this.carriedMesh.rotation.set(0.15, -0.3, 0.1);
     }
     this.carriedMesh.visible = true;
-    const mat = this.carriedMesh.material as THREE.MeshStandardMaterial;
-    mat.color.setHex(0x9aa4ae).lerp(new THREE.Color(0x6b4a2b), carried.rust);
+    this.tintCarried(carried.rust);
+  }
+
+  /** tint a carried prop toward rust without touching shared GLB materials */
+  private tintCarried(rust: number): void {
+    if (!this.carriedMesh) return;
+    this.carriedMesh.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!mat.color) return;
+      if (!mat.userData['baseColor']) mat.userData['baseColor'] = mat.color.clone();
+      mat.color.copy(mat.userData['baseColor'] as THREE.Color).lerp(RUST_TINT, rust);
+    });
   }
 
   /** Desk + monitor placeholder in the office — anchor for the 3D↔2D transition (T02). */
@@ -716,16 +753,59 @@ export class WarehouseRenderer {
     // Gun lies directly on the floor. (It used to sit on a decorative wooden crate,
     // but crates read as delivery packages — playtest-prep decision: the work room
     // must not contain boxes; crates belong to the Loading Dock only.)
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.7, 0.12, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
-    );
-    body.name = 'body';
-    body.position.y = 0.06; // half the gun's thickness — rests on the floor
-    body.castShadow = true;
-    group.add(body);
+    const glb = this.glbsReady ? this.gunGlbs.get(gun.model ?? 'rifle') : undefined;
+    if (glb) {
+      const clone = glb.clone(true);
+      // snap the model to the floor regardless of where its origin sits
+      const bb = new THREE.Box3().setFromObject(clone);
+      clone.position.y = -bb.min.y;
+      group.add(clone);
+    } else {
+      // placeholder box until the GLBs finish loading (or if a file is missing)
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.7, 0.12, 0.18),
+        new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
+      );
+      body.name = 'body';
+      body.position.y = 0.06; // half the gun's thickness — rests on the floor
+      body.castShadow = true;
+      group.add(body);
+    }
     group.position.set(gun.x, 0, gun.z);
     return group;
+  }
+
+  /** Load the three placeholder gun GLBs built by references/blender-asset-builders.py.
+   *  Props built before loading completes fall back to a grey box and are rebuilt
+   *  once every GLB has resolved (or failed — the box is then permanent). */
+  private loadGunGlbs(): void {
+    const files: Array<[GunModel, string]> = [
+      ['pistol', '/models/guns/pistol_placeholder.glb'],
+      ['shotgun', '/models/guns/shotgun_placeholder.glb'],
+      ['rifle', '/models/guns/ar15_placeholder.glb'],
+    ];
+    let pending = files.length;
+    const done = () => {
+      if (--pending > 0) return;
+      this.glbsReady = true;
+      for (const g of this.gunMeshes.values()) this.scene.remove(g);
+      this.gunMeshes.clear();
+    };
+    for (const [model, url] of files) {
+      new GLTFLoader().load(
+        url,
+        gltf => {
+          gltf.scene.traverse(o => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh) m.castShadow = true;
+          });
+          this.gunGlbs.set(model, gltf.scene);
+          done();
+        },
+        undefined,
+        () => done()
+      );
+    }
   }
 
   /** delivery crate (T05) — plain box + lid + tape stripes */
@@ -809,9 +889,10 @@ export class WarehouseRenderer {
       RAPIER.RigidBodyDesc.dynamic().setTranslation(gun.x, 0.12, gun.z)
     );
     // collider rides above the body origin (mesh origin = base of the prop);
-    // flat slab matching the gun-on-the-floor prop (0.7 x 0.12 x 0.18 visual)
+    // half-extents match the placeholder GLB for this gun's model
+    const [hx, hy, hz] = GUN_COLLIDER[gun.model ?? 'rifle'];
     this.physWorld.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.35, 0.06, 0.12).setTranslation(0, 0.06, 0).setFriction(0.8),
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(0, hy, 0).setFriction(0.8),
       body
     );
     this.bodies.set(gun.id, body);

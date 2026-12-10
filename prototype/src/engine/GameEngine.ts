@@ -13,6 +13,7 @@ import {
   CommandResult,
   GameState,
   Gun,
+  GunModel,
   Holster,
   Package,
   InvestableDef,
@@ -171,7 +172,16 @@ const GUN_NAMES = [
   'The Executive',
 ];
 
-function makeGun(id: string, name: string, x: number, z: number, packed: boolean): Gun {
+const MODEL_CYCLE: GunModel[] = ['pistol', 'shotgun', 'rifle'];
+
+function makeGun(
+  id: string,
+  name: string,
+  x: number,
+  z: number,
+  packed: boolean,
+  model: GunModel
+): Gun {
   return {
     id,
     name,
@@ -181,6 +191,7 @@ function makeGun(id: string, name: string, x: number, z: number, packed: boolean
     carried: false,
     staged: false,
     packed,
+    model,
     x,
     z,
     pickedUp: false,
@@ -190,7 +201,14 @@ function makeGun(id: string, name: string, x: number, z: number, packed: boolean
 /** guns sealed in a delivery crate — materialize when the package is opened */
 function makeDeliveryGuns(pkgIdx: number, count: number): Gun[] {
   return Array.from({ length: count }, (_, i) =>
-    makeGun(`pkg${pkgIdx}-gun${i}`, `${GUN_NAMES[(pkgIdx * 3 + i) % GUN_NAMES.length]} (fresh)`, 0, 0, true)
+    makeGun(
+      `pkg${pkgIdx}-gun${i}`,
+      `${GUN_NAMES[(pkgIdx * 3 + i) % GUN_NAMES.length]} (fresh)`,
+      0,
+      0,
+      true,
+      MODEL_CYCLE[i % MODEL_CYCLE.length]
+    )
   );
 }
 
