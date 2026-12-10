@@ -7,10 +7,57 @@ export interface NearbyTarget {
   label: string;
 }
 
-export const ROOM = { width: 30, depth: 20, height: 5 };
+// ---- Map (T01, gray-box). Footprint x -17..17, z -12..12. ----
+export interface Room {
+  name: string;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  color: number;
+}
+
+export const ROOMS: Room[] = [
+  { name: 'Office', x0: -17, x1: -5, z0: -12, z1: -2, color: 0x3d4654 },
+  { name: 'Photo Room', x0: -5, x1: 3, z0: -12, z1: -2, color: 0x3a4a44 },
+  { name: 'Storage', x0: 3, x1: 17, z0: -12, z1: -2, color: 0x4a4438 },
+  { name: 'Loading Dock', x0: -17, x1: -5, z0: -2, z1: 12, color: 0x453f38 },
+  { name: 'Main Work Room', x0: -5, x1: 17, z0: -2, z1: 12, color: 0x3a3f47 },
+];
+
+/** Designated "out" staging zone (prototype decision: zone inside the work room,
+ *  not a dedicated room — flagged as a playtest question, DESIGN.md §4.2). */
+export const OUTGOING_ZONE = { x0: -4, x1: 10, z0: 8, z1: 11.5 };
+
+const WALL_H = 5;
+const WALL_T = 0.2;
+const DOOR_W = 1.8;
+const DOOR_H = 2.6;
 const PLAYER_HEIGHT = 1.7;
+const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
 const INTERACT_RANGE = 2.5;
+const SPAWN: [number, number] = [6, 5];
+
+/** Interior walls: axis, plane coordinate, run a..b, door centers along the run. */
+const WALLS: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: number[] }[] = [
+  // north row dividers (run along z)
+  { axis: 'x', plane: -5, a: -12, b: -2, doors: [-7] }, // Office | Photo
+  { axis: 'x', plane: 3, a: -12, b: -2, doors: [-7] }, // Photo | Storage
+  // mid divider (run along x, z = -2)
+  { axis: 'z', plane: -2, a: -17, b: -5, doors: [-11] }, // Office | Dock
+  { axis: 'z', plane: -2, a: -5, b: 3, doors: [-1] }, // Photo | Work room
+  { axis: 'z', plane: -2, a: 3, b: 17, doors: [10] }, // Storage | Work room
+  // south divider (run along z, x = -5)
+  { axis: 'x', plane: -5, a: -2, b: 12, doors: [5] }, // Dock | Work room
+];
+
+interface WallBox {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
 
 /**
  * Presentation-only Three.js layer for the warehouse.
@@ -24,15 +71,20 @@ export class WarehouseRenderer {
 
   private yaw = 0;
   private pitch = 0;
-  private pos = new THREE.Vector3(0, PLAYER_HEIGHT, 8);
+  private pos = new THREE.Vector3(SPAWN[0], PLAYER_HEIGHT, SPAWN[1]);
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
   private holsterMeshes = new Map<string, THREE.Mesh>();
+  private wallBoxes: WallBox[] = [];
+  private wallMat!: THREE.MeshStandardMaterial;
 
   private rafId = 0;
   private last = 0;
   locked = false;
 
+  private currentRoom = '';
+  /** Fires when the player crosses into a different room. */
+  onRoomChange: ((room: string) => void) | null = null;
   onLockChange: ((locked: boolean) => void) | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {}
@@ -44,25 +96,24 @@ export class WarehouseRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene.background = new THREE.Color(0x1a1d24);
-    this.scene.fog = new THREE.Fog(0x1a1d24, 10, 45);
+    this.scene.fog = new THREE.Fog(0x1a1d24, 18, 75);
 
     this.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
     this.camera.rotation.order = 'YXZ';
 
-    // lights — kept simple but shadow-capable so unlockable lighting later is a config change
-    const hemi = new THREE.HemisphereLight(0x8899bb, 0x332211, 0.5);
+    const hemi = new THREE.HemisphereLight(0x99aacc, 0x44382a, 1.0);
     this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(0xffeecc, 1.2);
-    sun.position.set(8, 12, 4);
+    const sun = new THREE.DirectionalLight(0xffeecc, 1.6);
+    sun.position.set(8, 16, 6);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -20;
-    sun.shadow.camera.right = 20;
-    sun.shadow.camera.top = 20;
-    sun.shadow.camera.bottom = -20;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -22;
+    sun.shadow.camera.right = 22;
+    sun.shadow.camera.top = 22;
+    sun.shadow.camera.bottom = -22;
     this.scene.add(sun);
 
-    this.buildRoom();
+    this.buildMap();
     this.resize();
     window.addEventListener('resize', this.resize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
@@ -79,6 +130,7 @@ export class WarehouseRenderer {
       if (this.locked) this.movePlayer(dt);
       this.camera.position.copy(this.pos);
       this.camera.rotation.set(this.pitch, this.yaw, 0);
+      this.checkRoom();
       this.renderer.render(this.scene, this.camera);
       this.rafId = requestAnimationFrame(loop);
     };
@@ -105,6 +157,20 @@ export class WarehouseRenderer {
 
   requestLock(): void {
     this.canvas.requestPointerLock();
+  }
+
+  /** Room name the player is currently standing in. */
+  get room(): string {
+    return this.currentRoom || this.roomAt(this.pos.x, this.pos.z);
+  }
+
+  roomAt(x: number, z: number): string {
+    const oz = OUTGOING_ZONE;
+    if (x >= oz.x0 && x <= oz.x1 && z >= oz.z0 && z <= oz.z1) return 'Outgoing (sale floor)';
+    for (const r of ROOMS) {
+      if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return r.name;
+    }
+    return 'Warehouse';
   }
 
   /** Sync meshes to authoritative engine state. */
@@ -158,50 +224,140 @@ export class WarehouseRenderer {
     return best;
   }
 
-  // ---- internals ----
+  // ---- map construction ----
 
-  private buildRoom(): void {
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.95 });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.width, ROOM.depth), floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
+  private buildMap(): void {
+    this.wallMat = new THREE.MeshStandardMaterial({ color: 0x4a5160, roughness: 0.9 });
 
-    const grid = new THREE.GridHelper(ROOM.width, ROOM.width, 0x555c66, 0x444a52);
-    (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.3;
-    grid.position.y = 0.01;
-    this.scene.add(grid);
+    // Floors, one tinted plane per room
+    for (const r of ROOMS) {
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0),
+        new THREE.MeshStandardMaterial({ color: r.color, roughness: 0.95 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
+      floor.receiveShadow = true;
+      this.scene.add(floor);
+    }
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x4a5160, roughness: 0.9 });
-    const mkWall = (w: number, x: number, z: number, rotY: number): void => {
-      const wall = new THREE.Mesh(new THREE.PlaneGeometry(w, ROOM.height), wallMat);
-      wall.position.set(x, ROOM.height / 2, z);
-      wall.rotation.y = rotY;
-      this.scene.add(wall);
-    };
-    mkWall(ROOM.width, 0, -ROOM.depth / 2, 0);
-    mkWall(ROOM.width, 0, ROOM.depth / 2, Math.PI);
-    mkWall(ROOM.depth, -ROOM.width / 2, 0, Math.PI / 2);
-    mkWall(ROOM.depth, ROOM.width / 2, 0, -Math.PI / 2);
+    // Outgoing zone: lighter floor patch + border
+    const oz = OUTGOING_ZONE;
+    const patch = new THREE.Mesh(
+      new THREE.PlaneGeometry(oz.x1 - oz.x0, oz.z1 - oz.z0),
+      new THREE.MeshStandardMaterial({ color: 0x4d6b52, roughness: 0.9 })
+    );
+    patch.rotation.x = -Math.PI / 2;
+    patch.position.set((oz.x0 + oz.x1) / 2, 0.01, (oz.z0 + oz.z1) / 2);
+    patch.receiveShadow = true;
+    this.scene.add(patch);
 
+    // Ceiling over the whole footprint
     const ceil = new THREE.Mesh(
-      new THREE.PlaneGeometry(ROOM.width, ROOM.depth),
+      new THREE.PlaneGeometry(34, 24),
       new THREE.MeshStandardMaterial({ color: 0x2a2e36 })
     );
     ceil.rotation.x = Math.PI / 2;
-    ceil.position.y = ROOM.height;
+    ceil.position.y = WALL_H;
     this.scene.add(ceil);
 
-    // a few pillars for atmosphere
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x565e6b });
-    for (const [x, z] of [[-8, 0], [8, 0], [0, -4]] as [number, number][]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.8, ROOM.height, 0.8), pillarMat);
-      pillar.position.set(x, ROOM.height / 2, z);
-      pillar.castShadow = true;
-      this.scene.add(pillar);
+    // Interior walls with door openings
+    for (const w of WALLS) this.addWall(w.axis, w.plane, w.a, w.b, w.doors);
+
+    // Perimeter
+    this.addWall('z', -12, -17, 17, []); // north
+    this.addWall('z', 12, -17, 17, []); // south (front door is a prop here, T06)
+    this.addWall('x', -17, -12, 12, []); // west
+    this.addWall('x', 17, -12, 12, []); // east
+
+    this.buildFrontDoorFrame();
+
+    // Room labels
+    for (const r of ROOMS) {
+      this.makeLabel(r.name.toUpperCase(), (r.x0 + r.x1) / 2, 3.4, (r.z0 + r.z1) / 2, 1.4);
+    }
+    this.makeLabel('OUTGOING — SALE FLOOR', (oz.x0 + oz.x1) / 2, 3.2, (oz.z0 + oz.z1) / 2, 1.1);
+  }
+
+  /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
+  private addWall(axis: 'x' | 'z', plane: number, a: number, b: number, doors: number[]): void {
+    const segs: [number, number][] = [];
+    let cursor = a;
+    for (const c of [...doors].sort((p, q) => p - q)) {
+      const d0 = c - DOOR_W / 2;
+      const d1 = c + DOOR_W / 2;
+      if (d0 > cursor) segs.push([cursor, d0]);
+      this.wallBox(axis, plane, d0, d1, DOOR_H, WALL_H); // lintel above the opening
+      cursor = Math.max(cursor, d1);
+    }
+    if (cursor < b) segs.push([cursor, b]);
+    for (const [s0, s1] of segs) this.wallBox(axis, plane, s0, s1, 0, WALL_H);
+  }
+
+  private wallBox(axis: 'x' | 'z', plane: number, s0: number, s1: number, y0: number, y1: number): void {
+    const len = s1 - s0;
+    const h = y1 - y0;
+    const w = axis === 'x' ? WALL_T : len;
+    const d = axis === 'x' ? len : WALL_T;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.wallMat);
+    const cx = axis === 'x' ? plane : (s0 + s1) / 2;
+    const cz = axis === 'x' ? (s0 + s1) / 2 : plane;
+    mesh.position.set(cx, (y0 + y1) / 2, cz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    if (y0 === 0) {
+      this.wallBoxes.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2 });
     }
   }
+
+  /** Placeholder front door (T06 wires the mechanics): frame + sign on the south wall. */
+  private buildFrontDoorFrame(): void {
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e323c, roughness: 0.6, metalness: 0.4 });
+    const x = 12;
+    const z = 12 - WALL_T / 2 - 0.05;
+    const post = new THREE.BoxGeometry(0.15, DOOR_H + 0.15, 0.3);
+    for (const px of [x - DOOR_W / 2, x + DOOR_W / 2]) {
+      const p = new THREE.Mesh(post, frameMat);
+      p.position.set(px, (DOOR_H + 0.15) / 2, z);
+      p.castShadow = true;
+      this.scene.add(p);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W + 0.3, 0.2, 0.3), frameMat);
+    beam.position.set(x, DOOR_H + 0.25, z);
+    this.scene.add(beam);
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(DOOR_W, DOOR_H, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0x555e6e, roughness: 0.7 })
+    );
+    slab.position.set(x, DOOR_H / 2, z);
+    this.scene.add(slab);
+    this.makeLabel('OUTSIDE PLACE', x, DOOR_H + 0.8, z - 0.4, 0.9);
+  }
+
+  private makeLabel(text: string, x: number, y: number, z: number, scale = 1): void {
+    const cvs = document.createElement('canvas');
+    cvs.width = 512;
+    cvs.height = 128;
+    const ctx = cvs.getContext('2d')!;
+    ctx.fillStyle = 'rgba(18, 20, 26, 0.85)';
+    ctx.fillRect(0, 0, 512, 128);
+    ctx.strokeStyle = 'rgba(140, 150, 165, 0.6)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 508, 124);
+    ctx.fillStyle = '#e8ecf2';
+    ctx.font = 'bold 52px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 256, 66);
+    const tex = new THREE.CanvasTexture(cvs);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+    sprite.position.set(x, y, z);
+    sprite.scale.set(3.2 * scale, 0.8 * scale, 1);
+    this.scene.add(sprite);
+  }
+
+  // ---- props ----
 
   private makeGunProp(gun: Gun): THREE.Group {
     const group = new THREE.Group();
@@ -241,8 +397,19 @@ export class WarehouseRenderer {
     return mesh;
   }
 
+  // ---- movement + collision ----
+
   private distXZ(x: number, z: number): number {
     return Math.hypot(this.pos.x - x, this.pos.z - z);
+  }
+
+  private collides(x: number, z: number): boolean {
+    for (const b of this.wallBoxes) {
+      if (x > b.x0 - PLAYER_R && x < b.x1 + PLAYER_R && z > b.z0 - PLAYER_R && z < b.z1 + PLAYER_R) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private movePlayer(dt: number): void {
@@ -259,11 +426,26 @@ export class WarehouseRenderer {
     const dx = (-sin * forward + cos * strafe) * speed;
     const dz = (-cos * forward - sin * strafe) * speed;
 
-    const hw = ROOM.width / 2 - 0.6;
-    const hd = ROOM.depth / 2 - 0.6;
-    this.pos.x = THREE.MathUtils.clamp(this.pos.x + dx, -hw, hw);
-    this.pos.z = THREE.MathUtils.clamp(this.pos.z + dz, -hd, hd);
+    // per-axis move with wall collision (slide along walls)
+    const nx = this.pos.x + dx;
+    if (!this.collides(nx, this.pos.z)) this.pos.x = nx;
+    const nz = this.pos.z + dz;
+    if (!this.collides(this.pos.x, nz)) this.pos.z = nz;
+
+    // hard safety bounds (walls should already contain the player)
+    this.pos.x = THREE.MathUtils.clamp(this.pos.x, -16.5, 16.5);
+    this.pos.z = THREE.MathUtils.clamp(this.pos.z, -11.5, 11.5);
   }
+
+  private checkRoom(): void {
+    const room = this.roomAt(this.pos.x, this.pos.z);
+    if (room !== this.currentRoom) {
+      this.currentRoom = room;
+      this.onRoomChange?.(room);
+    }
+  }
+
+  // ---- input ----
 
   private resize = (): void => {
     const w = this.canvas.clientWidth || window.innerWidth;

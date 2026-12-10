@@ -21,7 +21,10 @@ export class App {
     return this.engine.state;
   }
 
-  constructor(protected readonly engine: EngineService) {}
+  constructor(protected readonly engine: EngineService) {
+    // dev hook for Playwright smoke tests / console debugging (prototype-only)
+    (window as unknown as Record<string, unknown>)['__engine'] = this.engine;
+  }
 
   saveNow(): void {
     this.engine.saveNow();

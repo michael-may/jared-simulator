@@ -55,6 +55,15 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .room {
+    background: rgba(15, 18, 24, 0.8);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #d7dbe3;
+    align-self: flex-start;
+  }
+
   .goal {
     display: flex;
     align-items: center;

@@ -17,6 +17,7 @@
       <span>Brokerage: ${{ s().accounts.brokerage | number: '1.2-2' }}</span>
     </div>
     <div class="clock">{{ gameClock() }}</div>
+    <div class="room">{{ room() }}</div>
     <div class="goal">
       Broker goal: ${{ s().brokerEarned | number: '1.0-0' }} / {{ goal | number: '1.0-0' }}
       @if (s().brokerEarned >= goal) {

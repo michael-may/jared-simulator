@@ -12,7 +12,7 @@ no deliveries, no door, no physics.
 
 | # | Ticket | Depends on | Status |
 |---|--------|-----------|--------|
-| T01 | [Gray-box multi-room map](T01-graybox-map.md) | — | todo |
+| T01 | [Gray-box multi-room map](T01-graybox-map.md) | — | ✅ done |
 | T02 | [Trading desk 3D↔2D transition](T02-desk-transition.md) | T01 | todo |
 | T03 | [Gun pipeline vertical slice](T03-pipeline-slice.md) (sort→clean→photo→stage→settle) | T01 | todo |
 | T04 | [Fouling/rust decay + pause-while-handled](T04-decay.md) | T03 | todo |

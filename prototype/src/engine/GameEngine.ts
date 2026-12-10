@@ -159,18 +159,20 @@ function makeGuns(): Gun[] {
     name,
     baseValue: 300 + Math.round(Math.random() * 700),
     rust: Math.random() * 0.3,
-    x: -10 + (i % 4) * 6,
-    z: -6 + Math.floor(i / 4) * 4,
+    // gun pile lives in the Main Work Room (T01 map: x -5..17, z -2..12)
+    x: -2 + (i % 4) * 4,
+    z: 1 + Math.floor(i / 4) * 3.5,
     pickedUp: false,
   }));
 }
 
 function makeHolsters(): Holster[] {
+  // holsters live in the Storage room (T01 map: x 3..17, z -12..-2)
   const spots: [number, number][] = [
-    [12, -8],
-    [-12, 7],
-    [8, 8],
-    [-4, -8],
+    [6, -9],
+    [10, -5],
+    [14, -9],
+    [8, -4],
   ];
   return spots.map(([x, z], i) => ({ id: `holster-${i}`, x, z, collected: false }));
 }

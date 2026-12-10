@@ -27,6 +27,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   readonly locked = signal(false);
   readonly nearby = signal<NearbyTarget | null>(null);
+  readonly room = signal('');
   readonly goal = BROKER_GOAL;
 
   private renderer!: WarehouseRenderer;
@@ -46,8 +47,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.locked.set(locked);
       if (locked) this.onState();
     };
+    this.renderer.onRoomChange = room => this.room.set(room);
+    this.room.set(this.renderer.room);
     this.renderer.start();
     this.onState();
+    // dev hook for Playwright smoke tests (prototype-only)
+    (window as unknown as Record<string, unknown>)['__warehouse'] = this.renderer;
 
     window.addEventListener('keydown', this.onKey);
     canvas.addEventListener('click', this.onCanvasClick);
