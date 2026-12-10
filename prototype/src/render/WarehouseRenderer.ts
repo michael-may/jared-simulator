@@ -53,6 +53,11 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
   rifle: [0.445, 0.03, 0.1],
 };
 
+/** Playtest note: real-world GLB sizes read small on the floor — props render at 1.3x. */
+const GUN_SCALE = 1.3;
+/** Drop-ceiling height (offices sit at ~2.7m; the shell walls are taller). */
+const CEIL_H = 2.75;
+
 const WALL_H = 5;
 const WALL_T = 0.2;
 const DOOR_W = 1.8;
@@ -69,6 +74,116 @@ const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
 const INTERACT_RANGE = 2.5;
 const SPAWN: [number, number] = [6, 5];
+
+// ---- procedural office finishes (prototype; real textures later) ----
+
+/** Draw to an offscreen canvas and return a tiling sRGB texture. */
+function makeTexture(size: number, repX: number, repY: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void): THREE.CanvasTexture {
+  const cvs = document.createElement('canvas');
+  cvs.width = size;
+  cvs.height = size;
+  draw(cvs.getContext('2d')!, size);
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repX, repY);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Eggshell sheet rock with a faint roller speckle. */
+function sheetrockTexture(): THREE.CanvasTexture {
+  return makeTexture(256, 4, 2, (ctx, s) => {
+    ctx.fillStyle = '#e9e4d8';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 2600; i++) {
+      const v = 200 + Math.floor(Math.random() * 40);
+      ctx.fillStyle = `rgba(${v}, ${v - 4}, ${v - 12}, 0.16)`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 1.5, 1.5);
+    }
+  });
+}
+
+/** 512px spans 2m: four 0.5m linoleum tiles with grout lines and flecks. */
+function linoleumTexture(repX: number, repY: number): THREE.CanvasTexture {
+  return makeTexture(512, repX, repY, (ctx, s) => {
+    ctx.fillStyle = '#8f897c';
+    ctx.fillRect(0, 0, s, s);
+    const t = s / 4;
+    for (let ty = 0; ty < 4; ty++) {
+      for (let tx = 0; tx < 4; tx++) {
+        const v = (tx + ty) % 2 === 0 ? 0 : -12;
+        ctx.fillStyle = `rgb(${198 + v}, ${192 + v}, ${178 + v})`;
+        ctx.fillRect(tx * t + 2, ty * t + 2, t - 4, t - 4);
+        for (let i = 0; i < 60; i++) {
+          const g = 140 + Math.floor(Math.random() * 80);
+          ctx.fillStyle = `rgba(${g}, ${g}, ${g - 10}, 0.25)`;
+          ctx.fillRect(tx * t + Math.random() * t, ty * t + Math.random() * t, 2, 2);
+        }
+      }
+    }
+  });
+}
+
+/** Bold 70s "Shining"-style carpet: burnt-red base, mustard/avocado diamond lattice. */
+function carpetTexture(repX: number, repY: number): THREE.CanvasTexture {
+  return makeTexture(512, repX, repY, (ctx, s) => {
+    ctx.fillStyle = '#6e2a1c';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 4000; i++) {
+      ctx.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.10)' : 'rgba(255,200,120,0.05)';
+      ctx.fillRect(Math.random() * s, Math.random() * s, 2, 1);
+    }
+    const dia = (cx: number, cy: number, r: number, col: string) => {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r, cy);
+      ctx.lineTo(cx, cy + r);
+      ctx.lineTo(cx - r, cy);
+      ctx.closePath();
+      ctx.fill();
+    };
+    const corners: Array<[number, number]> = [[0, 0], [s, 0], [0, s], [s, s]];
+    for (const [cx, cy] of corners) {
+      dia(cx, cy, s * 0.28, '#c89b3c');
+      dia(cx, cy, s * 0.18, '#2e2620');
+      dia(cx, cy, s * 0.08, '#d8b054');
+    }
+    dia(s / 2, s / 2, s * 0.28, '#3f5d3a');
+    dia(s / 2, s / 2, s * 0.18, '#2e2620');
+    dia(s / 2, s / 2, s * 0.08, '#d8b054');
+    // half-diamonds on the edges keep the lattice continuous across repeats
+    dia(s / 2, 0, s * 0.14, '#8a5a20');
+    dia(s / 2, s, s * 0.14, '#8a5a20');
+    dia(0, s / 2, s * 0.14, '#8a5a20');
+    dia(s, s / 2, s * 0.14, '#8a5a20');
+  });
+}
+
+/** 512px spans 1.2m: 2x2 acoustic tiles with the T-bar grid. */
+function ceilingTexture(): THREE.CanvasTexture {
+  return makeTexture(512, 34 / 1.2, 24 / 1.2, (ctx, s) => {
+    ctx.fillStyle = '#e6e4dc';
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 5000; i++) {
+      const g = 150 + Math.floor(Math.random() * 60);
+      ctx.fillStyle = `rgba(${g}, ${g}, ${g - 6}, 0.35)`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+    }
+    ctx.strokeStyle = '#aeb2b8';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(0, 0, s, s);
+    ctx.beginPath();
+    ctx.moveTo(s / 2, 0);
+    ctx.lineTo(s / 2, s);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, s / 2);
+    ctx.lineTo(s, s / 2);
+    ctx.stroke();
+  });
+}
 
 /** Interior walls: axis, plane coordinate, run a..b, door centers along the run. */
 const WALLS: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: number[] }[] = [
@@ -144,15 +259,17 @@ export class WarehouseRenderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene.background = new THREE.Color(0x1a1d24);
-    this.scene.fog = new THREE.Fog(0x1a1d24, 18, 75);
+    this.scene.fog = new THREE.Fog(0x1a1d24, 30, 90);
 
     this.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera); // so camera children (carried gun) render
 
-    this.hemi = new THREE.HemisphereLight(0x99aacc, 0x44382a, 1.0);
+    // Interior is lit by the drop-ceiling fluorescents (buildFluorescents); the sun only
+    // matters through the shell — the ceiling casts the shadow that blocks it indoors.
+    this.hemi = new THREE.HemisphereLight(0xbcc8dd, 0x5a5044, 0.45);
     this.scene.add(this.hemi);
-    const sun = new THREE.DirectionalLight(0xffeecc, 1.6);
+    const sun = new THREE.DirectionalLight(0xffeecc, 0.5);
     sun.position.set(8, 16, 6);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -390,13 +507,19 @@ export class WarehouseRenderer {
   // ---- map construction ----
 
   private buildMap(): void {
-    this.wallMat = new THREE.MeshStandardMaterial({ color: 0x4a5160, roughness: 0.9 });
+    this.wallMat = new THREE.MeshStandardMaterial({ map: sheetrockTexture(), roughness: 0.95 });
 
-    // Floors, one tinted plane per room
+    // Floors: patterned carpet in the main work room, linoleum tiles elsewhere
     for (const r of ROOMS) {
+      const w = r.x1 - r.x0;
+      const d = r.z1 - r.z0;
+      const carpet = r.name === 'Main Work Room';
       const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(r.x1 - r.x0, r.z1 - r.z0),
-        new THREE.MeshStandardMaterial({ color: r.color, roughness: 0.95 })
+        new THREE.PlaneGeometry(w, d),
+        new THREE.MeshStandardMaterial({
+          map: carpet ? carpetTexture(w / 2, d / 2) : linoleumTexture(w / 2, d / 2),
+          roughness: carpet ? 1.0 : 0.4,
+        })
       );
       floor.rotation.x = -Math.PI / 2;
       floor.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
@@ -415,14 +538,17 @@ export class WarehouseRenderer {
     patch.receiveShadow = true;
     this.scene.add(patch);
 
-    // Ceiling over the whole footprint
+    // Tiled drop ceiling over the whole footprint; casts shadow so the sun can't
+    // leak into the interior — the fluorescents do the lighting.
     const ceil = new THREE.Mesh(
       new THREE.PlaneGeometry(34, 24),
-      new THREE.MeshStandardMaterial({ color: 0x2a2e36 })
+      new THREE.MeshStandardMaterial({ map: ceilingTexture(), roughness: 0.9 })
     );
     ceil.rotation.x = Math.PI / 2;
-    ceil.position.y = WALL_H;
+    ceil.position.y = CEIL_H;
+    ceil.castShadow = true;
     this.scene.add(ceil);
+    this.buildFluorescents();
 
     // Interior walls with door openings
     for (const w of WALLS) this.addWall(w.axis, w.plane, w.a, w.b, w.doors);
@@ -439,9 +565,35 @@ export class WarehouseRenderer {
 
     // Room labels
     for (const r of ROOMS) {
-      this.makeLabel(r.name.toUpperCase(), (r.x0 + r.x1) / 2, 3.4, (r.z0 + r.z1) / 2, 1.4);
+      this.makeLabel(r.name.toUpperCase(), (r.x0 + r.x1) / 2, 2.5, (r.z0 + r.z1) / 2, 1.4);
     }
-    this.makeLabel('OUTGOING — SALE FLOOR', (oz.x0 + oz.x1) / 2, 3.2, (oz.z0 + oz.z1) / 2, 1.1);
+    this.makeLabel('OUTGOING — SALE FLOOR', (oz.x0 + oz.x1) / 2, 2.5, (oz.z0 + oz.z1) / 2, 1.1);
+  }
+
+  /** Office-style fluorescents recessed into the drop ceiling: metal frame, emissive
+   *  tubes, and one shadowless point light each so rooms actually read as lit. */
+  private buildFluorescents(): void {
+    const spots: Array<[number, number]> = [];
+    for (const x of [-14, -8]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // office
+    for (const z of [-9.5, -4.5]) spots.push([-1, z]); // photo room
+    for (const x of [6.5, 13.5]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // storage
+    for (const x of [-14, -8]) for (const z of [2, 8]) spots.push([x, z]); // loading dock
+    for (const x of [-1.5, 5.5, 12.5]) for (const z of [2, 8]) spots.push([x, z]); // work room
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, metalness: 0.6, roughness: 0.5 });
+    const tubeMat = new THREE.MeshStandardMaterial({ color: 0xf4fff6, emissive: 0xeafff2, emissiveIntensity: 2.2 });
+    for (const [x, z] of spots) {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.07, 0.36), frameMat);
+      frame.position.set(x, CEIL_H - 0.035, z);
+      this.scene.add(frame);
+      for (const dz of [-0.09, 0.09]) {
+        const tube = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.035, 0.09), tubeMat);
+        tube.position.set(x, CEIL_H - 0.075, z + dz);
+        this.scene.add(tube);
+      }
+      const light = new THREE.PointLight(0xeaf6ff, 22, 11, 1.8);
+      light.position.set(x, CEIL_H - 0.3, z);
+      this.scene.add(light);
+    }
   }
 
   /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
@@ -655,6 +807,7 @@ export class WarehouseRenderer {
       const glb = this.glbsReady ? this.gunGlbs.get(carried.model ?? 'rifle') : undefined;
       if (glb) {
         const clone = glb.clone(true);
+        clone.scale.setScalar(1.2); // match GUN_SCALE presence in hand
         // clone the materials so the rust tint never leaks into the shared GLB
         clone.traverse(o => {
           const m = o as THREE.Mesh;
@@ -771,6 +924,7 @@ export class WarehouseRenderer {
       body.castShadow = true;
       group.add(body);
     }
+    group.scale.setScalar(GUN_SCALE);
     group.position.set(gun.x, 0, gun.z);
     return group;
   }
@@ -892,7 +1046,7 @@ export class WarehouseRenderer {
     // half-extents match the placeholder GLB for this gun's model
     const [hx, hy, hz] = GUN_COLLIDER[gun.model ?? 'rifle'];
     this.physWorld.createCollider(
-      RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(0, hy, 0).setFriction(0.8),
+      RAPIER.ColliderDesc.cuboid(hx * GUN_SCALE, hy * GUN_SCALE, hz * GUN_SCALE).setTranslation(0, hy * GUN_SCALE, 0).setFriction(0.8),
       body
     );
     this.bodies.set(gun.id, body);

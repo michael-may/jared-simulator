@@ -242,6 +242,13 @@ Tasks form a pipeline:
 
 **Interactables are physics objects (settled direction):** most interactables — **mostly guns and boxes** — are real rigid-body physics objects, not kinematic props. Knocking things over, shoving crates, and stacking boxes are emergent behaviors of the sim rather than scripted interactions. This flips the earlier "no rigid-body physics needed" assumption in ARCHITECTURE.md §4.2 (which had flagged exactly this scenario as the trigger for adding Rapier to the Three.js stack). Open: physics library choice, performance budget (how many simultaneous bodies), and which items get full physics vs. simplified/sleeping bodies — prototype-time decisions.
 
+**Warehouse visual language (settled styling pass):** the building is styled as a **shabby office interior**, not a bare warehouse shell:
+- **Drop ceiling** (acoustic tiles, ~2.7 m) with **fluorescent tube fixtures** as the lighting source — emissive tubes plus one shadowless point light per fixture. The ceiling casts the shadow that blocks the sun indoors, so interiors read as fluorescents-lit, not daylight.
+- **Flooring split by room:** bold 70s-pattern carpet ("Shining"-style diamond lattice) in the main work room; **shiny linoleum tiles** everywhere else.
+- **Walls:** eggshell-colored **sheet rock** with subtle speckle texture, matte.
+- **Prop scale:** placeholder guns render at **1.3× real-world size** (the Blender GLBs are true-scale and read small on the floor at FPS height); colliders scale with them.
+- All finishes are procedural canvas textures in the prototype — this is the styling language, not final art direction; final look TBD.
+
 ### 4.3 Time & Events — REAL-TIME
 - **Confirmed: the game runs in real time**, with randomized events.
 - **Confirmed: time keeps running everywhere while the player is in the other job.** Markets move, rust ticks, rats breed — all concurrently.
@@ -485,6 +492,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | Save system: multiple slots + periodic autosave | Confirmed |
 | — | WebGL layer: Three.js (vanilla); pivot only if outgrown | Confirmed |
 | — | Trading fail state: periodic escalating bill; can't cover → game over | Confirmed |
+| — | Warehouse visual language: drop ceiling + fluorescents, 70s carpet (main room) / linoleum (rest), eggshell sheet rock; guns at 1.3× scale | Confirmed (styling pass) |
 
 ## 7. Next Steps
 
