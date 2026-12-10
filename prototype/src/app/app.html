@@ -8,6 +8,9 @@
     <span class="acct personal">Personal: ${{ s().accounts.personal | number: '1.2-2' }}</span>
     <span class="spacer"></span>
     <app-debug />
+    @if (s().warehouseUnlocked && s().phase === 'trading') {
+      <button (click)="leaveDesk()">Leave desk</button>
+    }
     <button (click)="saveNow()">Save</button>
     <button (click)="toMenu()">Menu</button>
   </header>
@@ -24,6 +27,10 @@
 
 @if (engine.toast(); as message) {
   <div class="toast">{{ message }}</div>
+}
+
+@if (fading()) {
+  <div class="fade-overlay"></div>
 }
 
 @if (engine.paused()) {

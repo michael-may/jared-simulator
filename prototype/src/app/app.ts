@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, effect, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { GameState } from '../engine/types';
 import { EngineService } from './engine.service';
@@ -21,9 +21,24 @@ export class App {
     return this.engine.state;
   }
 
+  /** v0 transition treatment (T02): brief fade covering trading↔warehouse swaps */
+  protected readonly fading = signal(false);
+
   constructor(protected readonly engine: EngineService) {
     // dev hook for Playwright smoke tests / console debugging (prototype-only)
     (window as unknown as Record<string, unknown>)['__engine'] = this.engine;
+
+    let prev = this.engine.state.phase;
+    effect(() => {
+      const phase = this.s().phase;
+      const crossing =
+        (phase === 'trading' && prev === 'warehouse') ||
+        (phase === 'warehouse' && prev === 'trading');
+      prev = phase;
+      if (!crossing) return;
+      this.fading.set(true);
+      setTimeout(() => this.fading.set(false), 550);
+    });
   }
 
   saveNow(): void {
@@ -32,5 +47,9 @@ export class App {
 
   toMenu(): void {
     this.engine.dispatch({ type: 'toMenu' });
+  }
+
+  leaveDesk(): void {
+    this.engine.dispatch({ type: 'goToWarehouse' });
   }
 }

@@ -35,10 +35,17 @@ export interface Gun {
   id: string;
   name: string;
   baseValue: number;
-  /** 0..1 — value = baseValue * (1 - RUST_VALUE_LOSS * rust) */
+  /** 0..1 fouling level (rust/contamination unified) — value = baseValue * (1 - RUST_VALUE_LOSS * rust) * photoFactor */
   rust: number;
+  /** photo quality 0..1 once photographed at the photo station; null = not yet */
+  photo: number | null;
+  /** being carried by the player (one gun at a time) */
+  carried: boolean;
+  /** staged for auction in the outgoing zone */
+  staged: boolean;
   x: number;
   z: number;
+  /** settled/sold at auction (kept for run stats + save compat) */
   pickedUp: boolean;
 }
 
@@ -78,6 +85,8 @@ export interface GameState {
   marginCall: boolean;
   /** business account/UI revealed after the first warehouse kick */
   warehouseUnlocked: boolean;
+  /** in-game date string of the last auction settlement (one per business day, 18:00) */
+  lastSettledDay: string;
 }
 
 export type Command =
@@ -88,8 +97,12 @@ export type Command =
   | { type: 'transfer'; from: AccountId; to: AccountId; amount: number }
   | { type: 'cashOut'; from: AccountId; amount: number }
   | { type: 'pickupGun'; id: string }
+  | { type: 'cleanGun'; id: string }
+  | { type: 'photographGun'; id: string; quality: number }
+  | { type: 'stageGun'; id: string }
   | { type: 'collectHolster'; id: string }
   | { type: 'returnToTrading' }
+  | { type: 'goToWarehouse' }
   | { type: 'toMenu' }
   // ---- debug commands ----
   | { type: 'setTimeScale'; value: number }

@@ -74,3 +74,19 @@
   h1 { letter-spacing: 0.3em; }
   p { color: #8a93a3; }
 }
+// T02 v0 transition: brief black fade covering trading<->warehouse phase swaps
+.fade-overlay {
+  position: fixed;
+  inset: 0;
+  background: #05070a;
+  z-index: 200;
+  pointer-events: none;
+  animation: desk-fade 0.55s ease-in-out forwards;
+}
+
+@keyframes desk-fade {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  65% { opacity: 1; }
+  100% { opacity: 0; }
+}

@@ -6,29 +6,66 @@
       <div class="inner">
         <h2>Gun Broker Warehouse</h2>
         <p>Click to start</p>
-        <p class="controls">WASD — move · Mouse — look · E — interact</p>
+        <p class="controls">WASD to move · Mouse to look · E to interact</p>
       </div>
     </div>
   }
 
+  @if (locked()) {
+    <div class="crosshair">+</div>
+  }
+
   <div class="hud">
-    <div class="money">
-      <span>Business: ${{ s().accounts.business | number: '1.2-2' }}</span>
-      <span>Brokerage: ${{ s().accounts.brokerage | number: '1.2-2' }}</span>
+    <div class="stats">
+      <span>Business: {{ s().accounts.business | number: '1.2-2' }}</span>
+      <span>Brokerage: {{ s().accounts.brokerage | number: '1.2-2' }}</span>
+      <span>Personal: {{ s().accounts.personal | number: '1.2-2' }}</span>
     </div>
     <div class="clock">{{ gameClock() }}</div>
     <div class="room">{{ room() }}</div>
+    @if (carrying(); as gun) {
+      <div class="carrying">
+        Carrying: <strong>{{ gun.name }}</strong>
+        · fouling {{ (gun.rust * 100) | number: '1.0-0' }}%
+        @if (gun.photo !== null) {
+          · photo {{ (gun.photo * 100) | number: '1.0-0' }}%
+        }
+        <span class="hint">bench → clean · photo station → shoot · outgoing → stage</span>
+      </div>
+    }
+    @if (isClosed()) {
+      <div class="closed">Warehouse closed (8:00–18:00 business days)</div>
+    }
     <div class="goal">
-      Broker goal: ${{ s().brokerEarned | number: '1.0-0' }} / {{ goal | number: '1.0-0' }}
-      @if (s().brokerEarned >= goal) {
+      <span>Broker goal: {{ s().brokerEarned | number: '1.2-2' }} / {{ brokerGoal | number: '1.2-2' }}</span>
+      <div class="bar">
+        <div class="fill" [style.width.%]="goalPct()"></div>
+      </div>
+      @if (s().brokerEarned >= brokerGoal) {
         <button (click)="returnToTrading()">Return to Trading</button>
       }
     </div>
   </div>
 
-  @if (nearby(); as target) {
+  @if (locked() && nearby(); as target) {
     <div class="prompt">
-      Press <kbd>E</kbd> to {{ target.kind === 'gun' ? 'sell' : 'collect' }} {{ target.label }}
+      Press <kbd>E</kbd> —
+      {{ target.kind === 'gun' ? 'pick up' :
+         target.kind === 'computer' ? 'use' :
+         target.kind === 'bench' ? 'scrub (hold E)' :
+         target.kind === 'photo' ? 'photograph' :
+         target.kind === 'stage' ? 'stage for auction' : 'collect' }}
+      {{ target.label }}
+    </div>
+  }
+
+  @if (photo(); as p) {
+    <div class="photo-overlay" (click)="capturePhoto()">
+      <div class="photo-frame">
+        <div class="photo-ring"></div>
+        <div class="photo-dot" [style.left.%]="p.x" [style.top.%]="p.y"></div>
+      </div>
+      <p>Steady… <kbd>E</kbd> / <kbd>Space</kbd> / click to capture</p>
     </div>
   }
 </div>

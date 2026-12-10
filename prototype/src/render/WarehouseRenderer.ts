@@ -2,10 +2,20 @@ import * as THREE from 'three';
 import { GameState, Gun, Holster } from '../engine/types';
 
 export interface NearbyTarget {
-  kind: 'gun' | 'holster';
+  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage';
   id: string;
   label: string;
 }
+
+/** Trading desk in the office (T02) — the 3D↔2D transition anchor. */
+const DESK_POS: [number, number] = [-11, -11.2];
+const DESK_INTERACT: [number, number] = [-11, -10.6];
+
+/** Pipeline stations (T03): cleaning bench in the work room, photo station in the photo room. */
+const BENCH_POS: [number, number] = [-3.2, 7];
+const BENCH_INTERACT: [number, number] = [-3.2, 7.8];
+const PHOTO_POS: [number, number] = [-1, -10.8];
+const PHOTO_INTERACT: [number, number] = [-1, -10];
 
 // ---- Map (T01, gray-box). Footprint x -17..17, z -12..12. ----
 export interface Room {
@@ -100,6 +110,7 @@ export class WarehouseRenderer {
 
     this.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
     this.camera.rotation.order = 'YXZ';
+    this.scene.add(this.camera); // so camera children (carried gun) render
 
     const hemi = new THREE.HemisphereLight(0x99aacc, 0x44382a, 1.0);
     this.scene.add(hemi);
@@ -182,7 +193,8 @@ export class WarehouseRenderer {
         this.gunMeshes.set(gun.id, group);
         this.scene.add(group);
       }
-      group.visible = !gun.pickedUp;
+      group.visible = !gun.pickedUp && !gun.carried;
+      group.position.set(gun.x, 0, gun.z); // staged guns snap to auction slots
       // tint by rust: steel -> brown
       const body = group.getObjectByName('body') as THREE.Mesh | undefined;
       if (body) {
@@ -190,6 +202,7 @@ export class WarehouseRenderer {
         mat.color.setHex(0x9aa4ae).lerp(new THREE.Color(0x6b4a2b), gun.rust);
       }
     }
+    this.syncCarried(state);
     for (const holster of state.holsters) {
       let mesh = this.holsterMeshes.get(holster.id);
       if (!mesh) {
@@ -205,6 +218,28 @@ export class WarehouseRenderer {
   nearby(state: GameState): NearbyTarget | null {
     let best: NearbyTarget | null = null;
     let bestDist = INTERACT_RANGE;
+    const dd = this.distXZ(DESK_INTERACT[0], DESK_INTERACT[1]);
+    if (dd < bestDist) {
+      bestDist = dd;
+      best = { kind: 'computer', id: 'desk', label: 'trading computer' };
+    }
+    // pipeline stations only matter while carrying a gun (T03)
+    const carried = state.guns.find(g => g.carried);
+    if (carried) {
+      const bd = this.distXZ(BENCH_INTERACT[0], BENCH_INTERACT[1]);
+      if (bd < bestDist) {
+        bestDist = bd;
+        best = { kind: 'bench', id: carried.id, label: `clean ${carried.name} (hold E)` };
+      }
+      const pd = this.distXZ(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
+      if (pd < bestDist) {
+        bestDist = pd;
+        best = { kind: 'photo', id: carried.id, label: `photograph ${carried.name}` };
+      }
+      if (this.roomAt(this.pos.x, this.pos.z) === 'Outgoing (sale floor)') {
+        best = { kind: 'stage', id: carried.id, label: `stage ${carried.name} for auction` };
+      }
+    }
     for (const gun of state.guns) {
       if (gun.pickedUp) continue;
       const d = this.distXZ(gun.x, gun.z);
@@ -271,6 +306,8 @@ export class WarehouseRenderer {
     this.addWall('x', 17, -12, 12, []); // east
 
     this.buildFrontDoorFrame();
+    this.buildDesk();
+    this.buildStations();
 
     // Room labels
     for (const r of ROOMS) {
@@ -333,6 +370,94 @@ export class WarehouseRenderer {
     slab.position.set(x, DOOR_H / 2, z);
     this.scene.add(slab);
     this.makeLabel('OUTSIDE PLACE', x, DOOR_H + 0.8, z - 0.4, 0.9);
+  }
+
+  /** Cleaning bench (work room) + photo station (photo room) — T03 pipeline anchors. */
+  private buildStations(): void {
+    // cleaning bench
+    const [bx, bz] = BENCH_POS;
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x5a6068, roughness: 0.5, metalness: 0.5 });
+    const btop = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 0.8), benchMat);
+    btop.position.set(bx, 0.9, bz);
+    btop.castShadow = true;
+    btop.receiveShadow = true;
+    this.scene.add(btop);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.8 }));
+    base.position.set(bx, 0.45, bz);
+    this.scene.add(base);
+    this.makeLabel('CLEANING BENCH', bx, 2.1, bz, 0.7);
+
+    // photo station: table + backdrop
+    const [px, pz] = PHOTO_POS;
+    const ptop = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0x6b5335, roughness: 0.8 }));
+    ptop.position.set(px, 0.8, pz);
+    ptop.castShadow = true;
+    this.scene.add(ptop);
+    const backdrop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.95 }));
+    backdrop.position.set(px, 1.6, pz - 0.45);
+    this.scene.add(backdrop);
+    this.makeLabel('PHOTO STATION', px, 2.8, pz, 0.7);
+  }
+
+  /** Gun held in view while carried. */
+  private carriedMesh: THREE.Mesh | null = null;
+  private syncCarried(state: GameState): void {
+    const carried = state.guns.find(g => g.carried);
+    if (!carried) {
+      if (this.carriedMesh) this.carriedMesh.visible = false;
+      return;
+    }
+    if (!this.carriedMesh) {
+      this.carriedMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.09, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
+      );
+      this.camera.add(this.carriedMesh);
+      this.carriedMesh.position.set(0.28, -0.22, -0.55);
+      this.carriedMesh.rotation.set(0.15, -0.3, 0.1);
+    }
+    this.carriedMesh.visible = true;
+    const mat = this.carriedMesh.material as THREE.MeshStandardMaterial;
+    mat.color.setHex(0x9aa4ae).lerp(new THREE.Color(0x6b4a2b), carried.rust);
+  }
+
+  /** Desk + monitor placeholder in the office — anchor for the 3D↔2D transition (T02). */
+  private buildDesk(): void {
+    const [dx, dz] = DESK_POS;
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b5335, roughness: 0.8 });
+    const top = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.9), woodMat);
+    top.position.set(dx, 0.75, dz);
+    top.castShadow = true;
+    top.receiveShadow = true;
+    this.scene.add(top);
+    for (const lx of [dx - 1.0, dx + 1.0]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.8), woodMat);
+      leg.position.set(lx, 0.375, dz);
+      this.scene.add(leg);
+    }
+    // monitor
+    const mon = new THREE.Mesh(
+      new THREE.BoxGeometry(0.75, 0.45, 0.06),
+      new THREE.MeshStandardMaterial({
+        color: 0x11141a,
+        emissive: 0x1c3a5e,
+        emissiveIntensity: 0.9,
+        roughness: 0.4,
+      })
+    );
+    mon.position.set(dx, 1.05, dz - 0.15);
+    mon.castShadow = true;
+    this.scene.add(mon);
+    const stand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.18, 0.1),
+      new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.6 })
+    );
+    stand.position.set(dx, 0.83, dz - 0.15);
+    this.scene.add(stand);
+    this.makeLabel('TRADING DESK', dx, 2.2, dz + 0.3, 0.7);
   }
 
   private makeLabel(text: string, x: number, y: number, z: number, scale = 1): void {

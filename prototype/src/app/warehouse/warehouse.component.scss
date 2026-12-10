@@ -10,6 +10,16 @@
   }
 }
 
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 18px;
+  pointer-events: none;
+}
+
 .click-to-play {
   position: absolute;
   inset: 0;
@@ -37,13 +47,34 @@
   gap: 6px;
   pointer-events: none;
 
-  .money {
+  .stats {
     display: flex;
     gap: 16px;
     background: rgba(15, 18, 24, 0.8);
     padding: 8px 14px;
     border-radius: 6px;
     font-variant-numeric: tabular-nums;
+  }
+
+  .carrying {
+    display: flex;
+    flex-direction: column;
+    background: rgba(24, 20, 12, 0.85);
+    border: 1px solid #6b5a2e;
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-size: 0.9em;
+    align-self: flex-start;
+  }
+
+  .closed {
+    background: rgba(40, 16, 16, 0.85);
+    border: 1px solid #7a3030;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    color: #e3b8b8;
+    align-self: flex-start;
   }
 
   .clock {
@@ -72,6 +103,19 @@
     padding: 8px 14px;
     border-radius: 6px;
     font-size: 0.9em;
+
+    .bar {
+      width: 120px;
+      height: 8px;
+      background: #1c222c;
+      border-radius: 4px;
+      overflow: hidden;
+
+      .fill {
+        height: 100%;
+        background: #3a7757;
+      }
+    }
   }
 
   button {
@@ -84,6 +128,66 @@
     cursor: pointer;
 
     &:hover { background: #356e4f; }
+  }
+}
+
+.hint {
+  color: #8a9060;
+  font-size: 0.8em;
+  margin-top: 2px;
+}
+
+.photo-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: rgba(5, 6, 8, 0.75);
+  cursor: pointer;
+
+  p {
+    color: #aab3c2;
+    font-size: 0.9rem;
+
+    kbd {
+      background: #2c3442;
+      padding: 2px 7px;
+      border-radius: 3px;
+      border: 1px solid #3a4456;
+    }
+  }
+
+  .photo-frame {
+    position: relative;
+    width: 320px;
+    height: 240px;
+    border: 2px solid #4a5568;
+    border-radius: 4px;
+    background: rgba(20, 24, 32, 0.6);
+  }
+
+  .photo-ring {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 96px;
+    height: 96px;
+    transform: translate(-50%, -50%);
+    border: 2px dashed rgba(120, 200, 140, 0.6);
+    border-radius: 50%;
+  }
+
+  .photo-dot {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    transform: translate(-50%, -50%);
+    background: #e8b84a;
+    border-radius: 50%;
+    box-shadow: 0 0 8px rgba(232, 184, 74, 0.8);
   }
 }
 

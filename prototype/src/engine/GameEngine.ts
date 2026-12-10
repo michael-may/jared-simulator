@@ -3,7 +3,7 @@ import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './Env';
 import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
 import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
-import { Session, marketSession, warehouseOpen } from './MarketCalendar';
+import { Session, isBusinessDay, isoDate, marketSession, warehouseOpen } from './MarketCalendar';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
 import {
@@ -24,6 +24,14 @@ export const START_CAPITAL = 1_000; // lives in brokerage; discovery of the ware
 export const HOLSTER_VALUE = 500;
 export const BROKER_GOAL = 5_000; // brokerEarned needed to return to trading
 export const RUST_VALUE_LOSS = 0.8; // fully rusted gun keeps 20% of base value
+// pipeline (T03) — prototype tuning
+export const CLEAN_CAP_BASELINE = 0.25; // baseline water/paper-towel tier can't clean below this fouling
+export const CLEAN_STEP = 0.06; // fouling removed per scrub tick
+export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half price
+const STAGE_X0 = -2.5;
+const STAGE_DX = 2.6;
+const STAGE_Z0 = 9;
+const STAGE_DZ = 1.4;
 // bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
 // The catalog entry controls grace (schedule.afterMs), cadence, amount, escalation,
 // occurrence bound, and the player-initiated deferral penalty.
@@ -62,6 +70,7 @@ function freshState(slot: number): GameState {
     billsPaid: 0,
     scheduled: [],
     warehouseUnlocked: false,
+    lastSettledDay: '',
     timeScale: 1,
     marginDebt: 0,
     marginCall: false,
@@ -159,6 +168,9 @@ function makeGuns(): Gun[] {
     name,
     baseValue: 300 + Math.round(Math.random() * 700),
     rust: Math.random() * 0.3,
+    photo: null,
+    carried: false,
+    staged: false,
     // gun pile lives in the Main Work Room (T01 map: x -5..17, z -2..12)
     x: -2 + (i % 4) * 4,
     z: 1 + Math.floor(i / 4) * 3.5,
@@ -234,6 +246,7 @@ export class GameEngine {
           marginDebt: loaded.marginDebt ?? 0,
           marginCall: loaded.marginCall ?? false,
           scheduled: loaded.scheduled ?? [],
+          lastSettledDay: loaded.lastSettledDay ?? '',
         };
         this.scheduler.sync(EVENTS, this.state);
         return { ok: true };
@@ -351,15 +364,40 @@ export class GameEngine {
         return { ok: true };
       }
       case 'pickupGun': {
+        // T03: pickup = pick up to CARRY, not instant sale. Payment happens at the
+        // 18:00 auction settlement (fixes the pickup-vs-stage payout contradiction).
         const gun = s.guns.find(g => g.id === cmd.id);
-        if (!gun || gun.pickedUp) return fail('Gun not available');
+        if (!gun || gun.pickedUp || gun.staged) return fail('Gun not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
         if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
-        const value = this.gunValue(gun);
-        gun.pickedUp = true;
-        s.accounts.business += value;
-        s.brokerEarned += value;
-        this.toast(`Sold ${gun.name} for $${value.toFixed(2)}`);
+        if (s.guns.some(g => g.carried)) return fail('Already carrying a gun');
+        gun.carried = true;
+        this.toast(`Picked up ${gun.name} — clean it, photograph it, stage it`);
+        return { ok: true };
+      }
+      case 'cleanGun': {
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || !gun.carried) return fail('Carry the gun to the bench first');
+        if (gun.rust <= CLEAN_CAP_BASELINE) return fail('Baseline supplies can’t get it cleaner');
+        gun.rust = Math.max(CLEAN_CAP_BASELINE, gun.rust - CLEAN_STEP);
+        return { ok: true };
+      }
+      case 'photographGun': {
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || !gun.carried) return fail('Carry the gun to the photo station');
+        gun.photo = Math.min(1, Math.max(0.15, cmd.quality));
+        this.toast(`${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%`);
+        return { ok: true };
+      }
+      case 'stageGun': {
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || !gun.carried) return fail('Carry the gun to the outgoing zone');
+        const n = s.guns.filter(g => g.staged).length;
+        gun.carried = false;
+        gun.staged = true;
+        gun.x = STAGE_X0 + (n % 5) * STAGE_DX;
+        gun.z = STAGE_Z0 + Math.floor(n / 5) * STAGE_DZ;
+        this.toast(`Staged ${gun.name} for auction — settles at 18:00`);
         return { ok: true };
       }
       case 'collectHolster': {
@@ -377,6 +415,13 @@ export class GameEngine {
           return fail(`Need $${(BROKER_GOAL - s.brokerEarned).toFixed(2)} more in broker sales`);
         }
         s.phase = 'trading';
+        return { ok: true };
+      }
+      case 'goToWarehouse': {
+        // leaving the trading desk for the warehouse (T02) — no broker-goal gate;
+        // the gate applies to the warehouse→trading direction (returnToTrading)
+        if (!s.warehouseUnlocked) return fail('Warehouse not unlocked');
+        s.phase = 'warehouse';
         return { ok: true };
       }
       case 'toMenu': {
@@ -423,8 +468,32 @@ export class GameEngine {
     }
   }
 
+  /** 18:00 close on a business day: staged guns auto-sell at auction. */
+  private settleAuction(dayKey: string): void {
+    const s = this.state;
+    s.lastSettledDay = dayKey;
+    const staged = s.guns.filter(g => g.staged && !g.pickedUp);
+    if (staged.length === 0) {
+      this.toast('🔨 Auction closed — nothing staged, nothing sold.');
+      return;
+    }
+    let total = 0;
+    for (const gun of staged) {
+      const value = this.gunValue(gun);
+      total += value;
+      gun.pickedUp = true;
+      gun.staged = false;
+      gun.carried = false;
+      s.accounts.business += value;
+      s.brokerEarned += value;
+    }
+    this.toast(`🔨 SOLD at auction — ${staged.length} gun${staged.length > 1 ? 's' : ''} cleared, +$${total.toFixed(2)} to business`);
+  }
+
   gunValue(gun: Gun): number {
-    return gun.baseValue * (1 - RUST_VALUE_LOSS * gun.rust);
+    // clean quality = 1 - fouling; photo quality gates the rest (no photo = half price)
+    const clean = 1 - gun.rust;
+    return gun.baseValue * clean * (gun.photo ?? NO_PHOTO_FACTOR);
   }
 
   /** current in-game date/time (derived from elapsed game time — pausable, save-safe) */
@@ -516,10 +585,18 @@ export class GameEngine {
 
     s.elapsedMs += dt;
 
-    // rust ticks everywhere, in every phase — time keeps running
+    // daily auction settlement at 18:00 close (T03) — staged guns sell, payment lands here
+    const now = this.inGameNow();
+    const dayKey = isoDate(now);
+    if (isBusinessDay(now) && now.getHours() >= 18 && s.lastSettledDay !== dayKey) {
+      this.settleAuction(dayKey);
+    }
+
+    // rust ticks everywhere, in every phase — time keeps running;
+    // paused while a gun is carried, being handled, or staged (T04 tunes the rest)
     let rusted = false;
     for (const gun of s.guns) {
-      if (gun.pickedUp) continue;
+      if (gun.pickedUp || gun.carried || gun.staged) continue;
       const before = gun.rust;
       gun.rust = Math.min(1, gun.rust + dt / RUST_FULL_MS);
       if (gun.rust !== before) rusted = true;
