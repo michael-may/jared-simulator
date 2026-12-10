@@ -400,6 +400,17 @@ export class GameEngine {
         this.toast(`Staged ${gun.name} for auction — settles at 18:00`);
         return { ok: true };
       }
+      case 'unstageGun': {
+        // settled T04 behavior: retrieving a staged gun keeps its fouling level
+        // but resumes the fouling timer (it's no longer "handled")
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || !gun.staged) return fail('Gun is not staged');
+        if (s.guns.some(g => g.carried)) return fail('Already carrying a gun');
+        gun.staged = false;
+        gun.carried = true;
+        this.toast(`Retrieved ${gun.name} — fouling timer resumed`);
+        return { ok: true };
+      }
       case 'collectHolster': {
         const holster = s.holsters.find(h => h.id === cmd.id);
         if (!holster || holster.collected) return fail('Holster not available');

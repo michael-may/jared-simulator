@@ -125,6 +125,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       case 'stage':
         this.run(() => this.engine.dispatch({ type: 'stageGun', id: target.id }));
         break;
+      case 'unstage':
+        this.run(() => this.engine.dispatch({ type: 'unstageGun', id: target.id }));
+        break;
       default:
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));
     }

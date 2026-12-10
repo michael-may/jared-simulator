@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GameState, Gun, Holster } from '../engine/types';
 
 export interface NearbyTarget {
-  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage';
+  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage';
   id: string;
   label: string;
 }
@@ -241,11 +241,15 @@ export class WarehouseRenderer {
       }
     }
     for (const gun of state.guns) {
-      if (gun.pickedUp) continue;
+      if (gun.pickedUp || gun.carried) continue;
       const d = this.distXZ(gun.x, gun.z);
       if (d < bestDist) {
         bestDist = d;
-        best = { kind: 'gun', id: gun.id, label: gun.name };
+        // staged guns on the sale floor can be retrieved (T04 settled behavior:
+        // fouling timer resumes, fouling level is kept)
+        best = gun.staged
+          ? { kind: 'unstage', id: gun.id, label: `retrieve ${gun.name} from staging` }
+          : { kind: 'gun', id: gun.id, label: gun.name };
       }
     }
     for (const holster of state.holsters) {

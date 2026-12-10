@@ -54,7 +54,8 @@
          target.kind === 'computer' ? 'use' :
          target.kind === 'bench' ? 'scrub (hold E)' :
          target.kind === 'photo' ? 'photograph' :
-         target.kind === 'stage' ? 'stage for auction' : 'collect' }}
+         target.kind === 'stage' ? 'stage for auction' :
+         target.kind === 'unstage' ? 'retrieve' : 'collect' }}
       {{ target.label }}
     </div>
   }

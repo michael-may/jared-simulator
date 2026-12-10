@@ -100,6 +100,7 @@ export type Command =
   | { type: 'cleanGun'; id: string }
   | { type: 'photographGun'; id: string; quality: number }
   | { type: 'stageGun'; id: string }
+  | { type: 'unstageGun'; id: string }
   | { type: 'collectHolster'; id: string }
   | { type: 'returnToTrading' }
   | { type: 'goToWarehouse' }
