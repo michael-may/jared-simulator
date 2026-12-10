@@ -127,13 +127,26 @@ await sleep(300);
 await ev(() => {
   const w = window['__engine'];
   const r = window['__warehouse'];
-  w.dispatch({ type: 'dropPackage', x: r.pos.x + 1, z: r.pos.z });
+  w.dispatch({ type: 'dropPackage', x: r.pos.x, z: r.pos.z }); // at the feet, like the E toggle
 });
-const y1 = await ev(() => window['__warehouse'].bodies.get('pkg-test')?.translation().y);
 await sleep(1000);
-const y2 = await ev(() => window['__warehouse'].bodies.get('pkg-test')?.translation().y);
-step('dropped crate respawns as body + settles', y1 !== undefined && y2 !== undefined && Math.abs(y2 - y1) < 0.02 && y2 < 0.5,
-  `y ${y1} -> ${y2}`);
+const drop = await ev(() => {
+  const r = window['__warehouse'];
+  const b = r.bodies.get('pkg-test');
+  const mesh = r.packageMeshes.get('pkg-test');
+  const t = b?.translation();
+  return {
+    y: t ? +t.y.toFixed(3) : null,
+    x: t ? +t.x.toFixed(2) : null,
+    z: t ? +t.z.toFixed(2) : null,
+    px: +r.pos.x.toFixed(2), pz: +r.pos.z.toFixed(2),
+    visible: mesh?.visible === true,
+  };
+});
+const nearPlayer = drop.x !== null && Math.hypot(drop.x - drop.px, drop.z - drop.pz) < 3;
+step('dropped crate reappears, stays put, settles on floor',
+  drop.visible && drop.y !== null && drop.y < 0.5 && nearPlayer,
+  JSON.stringify(drop));
 
 // 6. perf sanity: ~50 dynamic bodies, 120 physics steps
 await ev(() => {

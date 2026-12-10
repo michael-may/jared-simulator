@@ -243,7 +243,10 @@ export class WarehouseRenderer {
       const physical = !gun.pickedUp && !gun.carried && !gun.staged && !gun.packed && this.physReady;
       if (physical) {
         if (!this.bodies.has(gun.id)) this.spawnGunBody(gun);
-        // transform is owned by the physics step from here on
+        // transform is owned by the physics step from here on — but visibility isn't:
+        // carrying hides the mesh, so putting it back down must re-show it
+        // (missed this once: dropped props stayed invisible)
+        group.visible = true;
       } else {
         this.removeBody(gun.id);
         group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
@@ -277,6 +280,7 @@ export class WarehouseRenderer {
       const physical = !pkg.opened && !pkg.carried && this.physReady;
       if (physical) {
         if (!this.bodies.has(pkg.id)) this.spawnPackageBody(pkg);
+        group.visible = true; // see gun branch: carry hides, drop must re-show
       } else {
         this.removeBody(pkg.id);
         group.visible = !pkg.opened && !pkg.carried;

@@ -42,6 +42,7 @@ export class DebugComponent {
 
   unlockWarehouse(): void {
     this.engine.dispatch({ type: 'debugUnlockWarehouse' });
+    this.open.set(false); // closing the menu after unlocking is the common flow
   }
 
   addFunds(account: 'brokerage' | 'business', amount: number): void {
