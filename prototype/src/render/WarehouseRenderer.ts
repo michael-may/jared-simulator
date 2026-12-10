@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GameState, Gun, Holster, Package, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
-  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash';
+  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash' | 'outside';
   id: string;
   label: string;
 }
@@ -43,6 +43,13 @@ const WALL_H = 5;
 const WALL_T = 0.2;
 const DOOR_W = 1.8;
 const DOOR_H = 2.6;
+// "Outside Place" front door (T06) — south wall of the work room
+const DOOR_POS: [number, number] = [12, 11.8];
+const DOOR_INTERACT: [number, number] = [12, 10.6];
+// escalation tiers by distance to the door (prototype calibration)
+const DOOR_TIER_1 = 10;
+const DOOR_TIER_2 = 5.5;
+const DOOR_TIER_3 = 3;
 const PLAYER_HEIGHT = 1.7;
 const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
@@ -85,6 +92,13 @@ export class WarehouseRenderer {
   pos = new THREE.Vector3(SPAWN[0], PLAYER_HEIGHT, SPAWN[1]);
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
+  private hemi!: THREE.HemisphereLight;
+  /** Outside Place escalation state (T06) */
+  private escalT = 0;
+  private stabAcc = 0;
+  private audioCtx: AudioContext | null = null;
+  private droneGain: GainNode | null = null;
+
   private holsterMeshes = new Map<string, THREE.Mesh>();
   private packageMeshes = new Map<string, THREE.Group>();
   private trashMeshes = new Map<string, THREE.Mesh>();
@@ -115,8 +129,8 @@ export class WarehouseRenderer {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera); // so camera children (carried gun) render
 
-    const hemi = new THREE.HemisphereLight(0x99aacc, 0x44382a, 1.0);
-    this.scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(0x99aacc, 0x44382a, 1.0);
+    this.scene.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffeecc, 1.6);
     sun.position.set(8, 16, 6);
     sun.castShadow = true;
@@ -144,6 +158,7 @@ export class WarehouseRenderer {
       if (this.locked) this.movePlayer(dt);
       this.camera.position.copy(this.pos);
       this.camera.rotation.set(this.pitch, this.yaw, 0);
+      this.applyDoorEscalation(dt);
       this.checkRoom();
       this.renderer.render(this.scene, this.camera);
       this.rafId = requestAnimationFrame(loop);
@@ -159,6 +174,7 @@ export class WarehouseRenderer {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    void this.audioCtx?.close();
     this.scene.traverse(obj => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -170,6 +186,7 @@ export class WarehouseRenderer {
   }
 
   requestLock(): void {
+    this.ensureAudio(); // user-gesture context for the Outside Place drone/stabs
     this.canvas.requestPointerLock();
   }
 
@@ -244,6 +261,11 @@ export class WarehouseRenderer {
     if (dd < bestDist) {
       bestDist = dd;
       best = { kind: 'computer', id: 'desk', label: 'trading computer' };
+    }
+    // the front door always wins when you're at it (T06)
+    const doorD = this.distXZ(DOOR_INTERACT[0], DOOR_INTERACT[1]);
+    if (doorD < INTERACT_RANGE) {
+      return { kind: 'outside', id: 'front-door', label: 'the door to Outside Place' };
     }
     // carrying a crate: opening wins over everything else (T05); Q drops it
     const carriedPkg = state.packages.find(p => p.carried);
@@ -446,6 +468,80 @@ export class WarehouseRenderer {
     backdrop.position.set(px, 1.6, pz - 0.45);
     this.scene.add(backdrop);
     this.makeLabel('PHOTO STATION', px, 2.8, pz, 0.7);
+  }
+
+  // ---- Outside Place escalation (T06) — 3 cheap tiers by proximity ----
+
+  private ensureAudio(): void {
+    if (this.audioCtx) {
+      if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
+      return;
+    }
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    this.audioCtx = new Ctx();
+    // low detuned drone, silent until tier 2
+    this.droneGain = this.audioCtx.createGain();
+    this.droneGain.gain.value = 0;
+    this.droneGain.connect(this.audioCtx.destination);
+    for (const freq of [55, 57.5]) {
+      const osc = this.audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = freq;
+      osc.connect(this.droneGain);
+      osc.start();
+    }
+  }
+
+  private playStab(): void {
+    if (!this.audioCtx) return;
+    const t = this.audioCtx.currentTime;
+    const osc = this.audioCtx.createOscillator();
+    const gain = this.audioCtx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = 500 + Math.random() * 700; // discordant, unresolved
+    gain.gain.setValueAtTime(0.12, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(gain);
+    gain.connect(this.audioCtx.destination);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
+  private applyDoorEscalation(dt: number): void {
+    this.escalT += dt;
+    const d = this.distXZ(DOOR_POS[0], DOOR_POS[1]);
+    const tier = d < DOOR_TIER_3 ? 3 : d < DOOR_TIER_2 ? 2 : d < DOOR_TIER_1 ? 1 : 0;
+
+    // tier 1+: light flicker (gated sine beats = irregular stutter)
+    const flick = tier >= 1 && Math.sin(this.escalT * 23) * Math.sin(this.escalT * 7.7) > 0.2 ? 0.4 : 1;
+    this.hemi.intensity = 1.0 * flick * (tier >= 2 ? 0.75 : 1);
+
+    // tier 2+: sickly red shift of background + fog
+    const tint = tier >= 2 ? 0.75 : tier === 1 ? 0.12 : 0;
+    const bg = new THREE.Color(0x1a1d24).lerp(new THREE.Color(0x4a1010), tint);
+    (this.scene.background as THREE.Color).copy(bg);
+    (this.scene.fog as THREE.Fog).color.copy(bg);
+
+    // drone rides tiers 2–3
+    if (this.droneGain && this.audioCtx) {
+      const target = tier >= 2 ? 0.07 : 0;
+      this.droneGain.gain.setTargetAtTime(target, this.audioCtx.currentTime, 0.4);
+    }
+
+    // tier 3: shake + discordant stabs
+    if (tier === 3) {
+      this.camera.position.x += (Math.random() - 0.5) * 0.06;
+      this.camera.position.y += (Math.random() - 0.5) * 0.05;
+      this.camera.rotation.z = (Math.random() - 0.5) * 0.03;
+      this.stabAcc += dt;
+      if (this.stabAcc > 0.9) {
+        this.stabAcc = 0;
+        this.playStab();
+      }
+    } else {
+      this.camera.rotation.z = 0;
+    }
   }
 
   /** Gun held in view while carried. */

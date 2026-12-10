@@ -146,6 +146,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       case 'trash':
         this.run(() => this.engine.dispatch({ type: 'collectTrash', id: target.id }));
         break;
+      case 'outside':
+        // "Outside Place" — beat the game (T06 / DESIGN §4.6)
+        this.run(() => this.engine.dispatch({ type: 'exitOutside' }));
+        break;
       default:
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));
     }

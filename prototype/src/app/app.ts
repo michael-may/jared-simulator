@@ -6,11 +6,12 @@ import { MenuComponent } from './menu/menu.component';
 import { TradingComponent } from './trading/trading.component';
 import { WarehouseComponent } from './warehouse/warehouse.component';
 import { GameoverComponent } from './gameover/gameover.component';
+import { CreditsComponent } from './credits/credits.component';
 import { DebugComponent } from './debug/debug.component';
 
 @Component({
   selector: 'app-root',
-  imports: [MenuComponent, TradingComponent, WarehouseComponent, GameoverComponent, DebugComponent, DecimalPipe],
+  imports: [MenuComponent, TradingComponent, WarehouseComponent, GameoverComponent, CreditsComponent, DebugComponent, DecimalPipe],
   templateUrl: './app.html',
   styleUrl: './app.scss',
 })

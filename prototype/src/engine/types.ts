@@ -75,7 +75,7 @@ export interface Holster {
   collected: boolean;
 }
 
-export type Phase = 'menu' | 'trading' | 'warehouse' | 'gameover';
+export type Phase = 'menu' | 'trading' | 'warehouse' | 'gameover' | 'credits';
 
 export interface GameState {
   version: number;
@@ -129,6 +129,7 @@ export type Command =
   | { type: 'dropPackage'; x: number; z: number }
   | { type: 'openPackage'; id: string; x: number; z: number }
   | { type: 'collectTrash'; id: string }
+  | { type: 'exitOutside' }
   | { type: 'collectHolster'; id: string }
   | { type: 'returnToTrading' }
   | { type: 'goToWarehouse' }

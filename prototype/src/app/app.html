@@ -1,4 +1,4 @@
-@if (s().phase !== 'menu' && s().phase !== 'gameover') {
+@if (s().phase !== 'menu' && s().phase !== 'gameover' && s().phase !== 'credits') {
   <header class="topbar">
     <span class="title">JARED SIM</span>
     @if (s().warehouseUnlocked) {
@@ -22,6 +22,7 @@
     @case ('trading') { <app-trading /> }
     @case ('warehouse') { <app-warehouse /> }
     @case ('gameover') { <app-gameover /> }
+    @case ('credits') { <app-credits /> }
   }
 </main>
 

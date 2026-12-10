@@ -70,7 +70,8 @@
          target.kind === 'unstage' ? 'retrieve' :
          target.kind === 'package' ? 'pick up' :
          target.kind === 'openpkg' ? 'open' :
-         target.kind === 'trash' ? 'clean up' : 'collect' }}
+         target.kind === 'trash' ? 'clean up' :
+         target.kind === 'outside' ? 'walk through' : 'collect' }}
       {{ target.label }}
     </div>
   }

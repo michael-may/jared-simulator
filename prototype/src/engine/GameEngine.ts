@@ -523,6 +523,13 @@ export class GameEngine {
         s.phase = 'trading';
         return { ok: true };
       }
+      case 'exitOutside': {
+        // "Outside Place" win route (DESIGN §4.6): walking out the front door
+        // rolls credits — quitting the rat race counts as winning. No gate.
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        s.phase = 'credits';
+        return { ok: true };
+      }
       case 'goToWarehouse': {
         // leaving the trading desk for the warehouse (T02) — no broker-goal gate;
         // the gate applies to the warehouse→trading direction (returnToTrading)
@@ -684,7 +691,7 @@ export class GameEngine {
 
   private tick(dt: number): void {
     const s = this.state;
-    if (s.phase === 'menu' || s.phase === 'gameover') return;
+    if (s.phase === 'menu' || s.phase === 'gameover' || s.phase === 'credits') return;
 
     // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
     dt *= s.timeScale;
