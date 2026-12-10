@@ -169,6 +169,8 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
 | **Outgoing / "out" area** | Staged-for-sale guns | **Open choice:** a dedicated room, or just a designated zone in the work room — decide during level layout |
 | **Front door** | — | Labeled **"Outside Place"** — the escape/humorous-win route (§4.6); approach escalation lives here physically |
 
+**Controls (settled):** **E = pick up / put down** — one toggle button: grabs a loose gun or crate, and while carrying, sets it back down at your feet. **F = interact** — everything else: benches, photo station, staging, opening a carried crate, trading computer, cot, trash, the door. Rationale: handling things is one continuous verb (grab → carry → set down on the same key); stations are a separate verb. (Key letters are prototype tuning; the *split* is the decision.)
+
 Tasks form a pipeline:
 
 | Stage | Action | Room | Notes |
@@ -455,6 +457,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | Accessory deliveries (scopes, extended mags, grips…) packaged with/on compatible guns to boost sale price; compatibility = **rails + rail slots + accessory classes** (optics=small / scopes=large / accessories=lights-lasers); rail types cap classes (dovetail: basic optics only; handgun *lower* Picatinny: accessories only, no optics — some handguns add a scope rail on top; full Picatinny/M-LOK: anything); slot limit = capacity; tone: goofy, not a full attachment sim | Compatibility settled (§4.2) — catalog/stacking/consumption TBD |
 | — | **Most interactables are physics objects** (mostly guns and boxes) — rigid-body props, not kinematic; flips the "no physics needed" assumption (ARCHITECTURE §4.2 → Three.js + Rapier direction) | Direction confirmed (§4.2) — library/perf/TBD |
 | — | **Crates belong to the Loading Dock only** — loose guns lie directly on the floor, not on decorative crates (crates read as delivery packages; a box-strewn work room confused playtest prep). Delivery zone stays dock-only | Confirmed (playtest-prep polish) |
+| — | **Warehouse controls split by verb:** E = pick up / put down (toggle), F = interact (stations/targets); handling is one continuous verb, stations are another | Confirmed (playtest-prep polish) |
 | — | **A run starts with zero loose guns** — the work room begins empty; initial inventory is sealed delivery crates (×3 day-1) at the loading dock. Guns enter the world *only* by opening a crate (carry → open → guns + packaging waste at the opening spot). Fresh save = Mon Jan 5 2026 08:00 | Confirmed (playtest-prep polish) |
 | — | **Front door labeled "Outside Place":** approach produces increasingly unsettling/chaotic visuals + sounds; going through **rolls credits** — the humorous win for players who leave | Confirmed (§4.2, §4.6) — escalation curve/scoring TBD |
 | — | Investables are game content assets (JSON catalog w/ categories), not engine code | Confirmed v1 |

@@ -116,9 +116,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const target = this.renderer.nearby(this.engine.state);
     if (!target) return;
     switch (target.kind) {
-      case 'gun':
-        this.run(() => this.engine.dispatch({ type: 'pickupGun', id: target.id }));
-        break;
+      // gun/package pickups are the E toggle's job (onKey), not interact's
       case 'computer':
         // 3D→2D transition (T02): broker-goal gate lives in the engine command
         this.run(() => this.engine.dispatch({ type: 'returnToTrading' }));
@@ -134,9 +132,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         break;
       case 'unstage':
         this.run(() => this.engine.dispatch({ type: 'unstageGun', id: target.id }));
-        break;
-      case 'package':
-        this.run(() => this.engine.dispatch({ type: 'pickupPackage', id: target.id }));
         break;
       case 'openpkg':
         this.run(() =>
@@ -193,25 +188,43 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.run(() => this.engine.dispatch({ type: 'photographGun', id: target.id, quality }));
   }
 
+  // UX decision (DESIGN §4.2): E = pick up / put down (one toggle button),
+  // F = interact (stations + targets). Key letters are prototype tuning.
+  protected promptKey(kind: string): 'E' | 'F' {
+    return kind === 'gun' || kind === 'package' ? 'E' : 'F';
+  }
+
   private onKey = (e: KeyboardEvent): void => {
     if (!this.locked()) return;
     if (this.photo()) {
-      if (e.code === 'KeyE' || e.code === 'Space') this.capturePhoto();
+      if (e.code === 'KeyF' || e.code === 'Space') this.capturePhoto();
       return;
     }
-    if (e.code === 'KeyE') {
+    // E — pick up / put down toggle
+    if (e.code === 'KeyE' && !e.repeat) {
+      if (this.carrying()) {
+        this.run(() =>
+          this.engine.dispatch({ type: 'dropGun', x: this.renderer.pos.x, z: this.renderer.pos.z })
+        );
+      } else if (this.carryingPkg()) {
+        this.run(() =>
+          this.engine.dispatch({ type: 'dropPackage', x: this.renderer.pos.x, z: this.renderer.pos.z })
+        );
+      } else {
+        const t = this.nearby();
+        if (t?.kind === 'gun') this.run(() => this.engine.dispatch({ type: 'pickupGun', id: t.id }));
+        else if (t?.kind === 'package') this.run(() => this.engine.dispatch({ type: 'pickupPackage', id: t.id }));
+      }
+      return;
+    }
+    // F — interact (stations, targets, door, cot…)
+    if (e.code === 'KeyF') {
       const t = this.nearby();
       if (t?.kind === 'bench' && performance.now() - this.lastScrub > 250) {
-        this.scrub(t.id); // hold-E scrubbing (throttled)
+        this.scrub(t.id); // hold-F scrubbing (throttled)
       } else if (!e.repeat) {
         this.interact();
       }
-    }
-    if (e.code === 'KeyQ' && !e.repeat && this.carryingPkg()) {
-      // set a carried crate down right here (T05)
-      this.run(() =>
-        this.engine.dispatch({ type: 'dropPackage', x: this.renderer.pos.x, z: this.renderer.pos.z })
-      );
     }
   };
 

@@ -6,7 +6,7 @@
       <div class="inner">
         <h2>Gun Broker Warehouse</h2>
         <p>Click to start</p>
-        <p class="controls">WASD to move · Mouse to look · E to interact</p>
+        <p class="controls">WASD to move · Mouse to look · E pick up / set down · F interact</p>
       </div>
     </div>
   }
@@ -36,7 +36,7 @@
     @if (carryingPkg(); as pkg) {
       <div class="carrying">
         Carrying: <strong>crate</strong> · {{ pkg.count }} guns inside
-        <span class="hint">E — open here (leaves trash) · Q — set down</span>
+        <span class="hint">F — open here (leaves trash) · E — set down</span>
       </div>
     }
     <div class="dirt">
@@ -61,19 +61,22 @@
 
   @if (locked() && nearby(); as target) {
     <div class="prompt">
-      Press <kbd>E</kbd> —
-      {{ target.kind === 'gun' ? 'pick up' :
-         target.kind === 'computer' ? 'use' :
-         target.kind === 'bench' ? 'scrub (hold E)' :
-         target.kind === 'photo' ? 'photograph' :
-         target.kind === 'stage' ? 'stage for auction' :
-         target.kind === 'unstage' ? 'retrieve' :
-         target.kind === 'package' ? 'pick up' :
-         target.kind === 'openpkg' ? 'open' :
-         target.kind === 'trash' ? 'clean up' :
-         target.kind === 'outside' ? 'walk through' :
-         target.kind === 'cot' ? 'sleep at' : 'collect' }}
-      {{ target.label }}
+      @if (target.kind === 'openpkg') {
+        Press <kbd>F</kbd> — open {{ target.label }} · <kbd>E</kbd> to set down
+      } @else {
+        Press <kbd>{{ promptKey(target.kind) }}</kbd> —
+        {{ target.kind === 'gun' ? 'pick up' :
+           target.kind === 'computer' ? 'use' :
+           target.kind === 'bench' ? 'scrub (hold F)' :
+           target.kind === 'photo' ? 'photograph' :
+           target.kind === 'stage' ? 'stage for auction' :
+           target.kind === 'unstage' ? 'retrieve' :
+           target.kind === 'package' ? 'pick up' :
+           target.kind === 'trash' ? 'clean up' :
+           target.kind === 'outside' ? 'walk through' :
+           target.kind === 'cot' ? 'sleep at' : 'collect' }}
+        {{ target.label }}
+      }
     </div>
   }
 

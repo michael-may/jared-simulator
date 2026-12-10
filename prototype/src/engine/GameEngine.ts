@@ -472,6 +472,15 @@ export class GameEngine {
         pkg.z = cmd.z;
         return { ok: true };
       }
+      case 'dropGun': {
+        // put-down half of the E pick-up/put-down toggle (UX decision, DESIGN §4.2)
+        const gun = s.guns.find(g => g.carried);
+        if (!gun) return fail('Not carrying a gun');
+        gun.carried = false;
+        gun.x = cmd.x;
+        gun.z = cmd.z;
+        return { ok: true };
+      }
       case 'openPackage': {
         const pkg = s.packages.find(p => p.id === cmd.id);
         if (!pkg || !pkg.carried) return fail('Carry the package to open it');

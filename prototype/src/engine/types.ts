@@ -127,6 +127,7 @@ export type Command =
   | { type: 'unstageGun'; id: string }
   | { type: 'pickupPackage'; id: string }
   | { type: 'dropPackage'; x: number; z: number }
+  | { type: 'dropGun'; x: number; z: number }
   | { type: 'openPackage'; id: string; x: number; z: number }
   | { type: 'collectTrash'; id: string }
   | { type: 'exitOutside' }

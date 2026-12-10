@@ -314,7 +314,7 @@ export class WarehouseRenderer {
     // carrying a crate: opening wins over everything else (T05); Q drops it
     const carriedPkg = state.packages.find(p => p.carried);
     if (carriedPkg) {
-      return { kind: 'openpkg', id: carriedPkg.id, label: `crate (${carriedPkg.count} guns inside) — Q to set down` };
+      return { kind: 'openpkg', id: carriedPkg.id, label: `crate (${carriedPkg.count} guns inside)` };
     }
     // pipeline stations only matter while carrying a gun (T03)
     const carried = state.guns.find(g => g.carried);
@@ -322,7 +322,7 @@ export class WarehouseRenderer {
       const bd = this.distXZ(BENCH_INTERACT[0], BENCH_INTERACT[1]);
       if (bd < bestDist) {
         bestDist = bd;
-        best = { kind: 'bench', id: carried.id, label: `clean ${carried.name} (hold E)` };
+        best = { kind: 'bench', id: carried.id, label: `clean ${carried.name} (hold F)` };
       }
       const pd = this.distXZ(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
       if (pd < bestDist) {
