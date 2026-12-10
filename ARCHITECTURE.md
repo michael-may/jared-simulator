@@ -135,7 +135,7 @@ GameState {
 Prototype gotchas that must survive into the proper build:
 - `@dimforge/rapier3d-compat` inlines its WASM as base64 in JS: initial bundle went 4.0 → 5.5 MB raw. Angular budgets raised to 3 MB warn / 6 MB error. If bundle size matters in the proper build, load Rapier lazily (dynamic `import()` on warehouse entry) or switch to `rapier3d` + a wasm loader with a separate asset file.
 - Perf headroom is huge: 120 steps at 55 dynamic bodies measured **0.10 ms/step** (headless swiftshader), vs a 16.7 ms frame budget. Aggressive sleeping isn't needed at this scale; the ~50-body cap in T08 is about scene composition, not CPU.
-- Clamp the timestep (`Math.min(dt, 50)/1000`) so tab-out frames don't explode the sim.
+- **Timestep units bit us once:** the render loop's `dt` is in *seconds*, and `stepPhysics` originally wrote `timestep = Math.min(dt, 50)/1000` (treating it as ms) — the sim ran 1000× slow-mo, which looked like "gravity disabled": props floated at spawn height and spun lazily when shoved. Correct form: `timestep = Math.min(dt, 0.05)` (seconds). When physics looks floaty, check timestep units before touching gravity. Bodies that spawn above the floor should visibly fall and rest at y≈0 within a second — that's the cheap regression check.
 - Collider convention: body origin sits at the *mesh origin* (prop base), collider rides above it via `setTranslation(0, halfHeight, 0)` — keeps mesh sync a direct copy of body translation/rotation with no offsets.
 
 ### 4.3 Warehouse (WebGL via Three.js)

@@ -66,7 +66,9 @@ function freshState(slot: number): GameState {
     assets: loadInvestables(),
     positions: [],
     realizedPnl: 0,
-    guns: makeGuns(),
+    // no loose guns at start — the run begins with sealed delivery crates only;
+    // guns enter the world exclusively by opening crates (playtest-prep decision)
+    guns: [],
     holsters: makeHolsters(),
     packages: [],
     trash: [],
@@ -185,13 +187,6 @@ function makeGun(id: string, name: string, x: number, z: number, packed: boolean
   };
 }
 
-function makeGuns(): Gun[] {
-  return GUN_NAMES.map((name, i) =>
-    // gun pile lives in the Main Work Room (T01 map: x -5..17, z -2..12)
-    makeGun(`gun-${i}`, name, -2 + (i % 4) * 4, 1 + Math.floor(i / 4) * 3.5, false)
-  );
-}
-
 /** guns sealed in a delivery crate — materialize when the package is opened */
 function makeDeliveryGuns(pkgIdx: number, count: number): Gun[] {
   return Array.from({ length: count }, (_, i) =>
@@ -270,7 +265,9 @@ export class GameEngine {
     switch (cmd.type) {
       case 'newGame': {
         this.state = freshState(cmd.slot);
-        // day-1 shipment already waiting at the dock (T05)
+        // day-1 shipment already waiting at the dock (T05) — three sealed crates
+        spawnDelivery(this.state);
+        spawnDelivery(this.state);
         spawnDelivery(this.state);
         this.state.lastDeliveryDay = isoDate(this.inGameNow());
         this.scheduler.sync(EVENTS, this.state);

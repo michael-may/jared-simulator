@@ -30,15 +30,32 @@ await page.waitForFunction(() => window['__warehouse'].physReady === true, null,
   .then(() => step('physics world initializes', true))
   .catch(() => step('physics world initializes', false, 'physReady never true'));
 
-// 2. loose guns get rigid bodies (unpacked, uncarried, unstaged)
+// 2. fresh run starts with sealed crates only — no loose guns anywhere;
+//    each crate gets a rigid body, and bodies rest on the floor (gravity works)
 await sleep(500);
-let gunBodies = await ev(() => {
+let startState = await ev(() => {
   const r = window['__warehouse'];
-  const loose = window['__engine'].state.guns.filter(g => !g.pickedUp && !g.carried && !g.staged && !g.packed);
-  return { loose: loose.length, bodies: r.bodies.size };
+  const s = window['__engine'].state;
+  const ys = [...r.bodies.values()].map(b => +b.translation().y.toFixed(3));
+  return {
+    looseGuns: s.guns.filter(g => !g.packed).length,
+    sealedGuns: s.guns.filter(g => g.packed).length,
+    packages: s.packages.length,
+    bodies: r.bodies.size,
+    maxY: ys.length ? Math.max(...ys) : null,
+  };
 });
-step('loose guns spawn rigid bodies', gunBodies.loose > 0 && gunBodies.bodies >= gunBodies.loose,
-  JSON.stringify(gunBodies));
+step('fresh run = sealed crates only, no loose guns',
+  startState.looseGuns === 0 && startState.sealedGuns > 0 && startState.packages >= 1 &&
+  startState.bodies >= startState.packages,
+  JSON.stringify(startState));
+await sleep(1200); // let gravity settle anything that spawned above the floor
+startState = await ev(() => {
+  const ys = [...window['__warehouse'].bodies.values()].map(b => +b.translation().y.toFixed(3));
+  return { maxY: ys.length ? Math.max(...ys) : null };
+});
+step('bodies fall to the floor (gravity not slow-mo)', startState.maxY !== null && startState.maxY < 0.08,
+  `max body y ${startState.maxY}`);
 
 // 3. inject a crate, walk the player through it, crate gets shoved
 await ev(() => {
@@ -68,7 +85,18 @@ const shoved = crateBefore && crateAfter && (crateAfter.x - crateBefore.x) > 0.1
 step('walking into a crate shoves it', !!shoved,
   `before ${JSON.stringify(crateBefore)} after ${JSON.stringify(crateAfter)}`);
 
-// 4. gun pickup still works with physics running (interact target + carry)
+// 4. carry + open a crate → guns materialize; gun pickup still works with physics running
+await ev(() => {
+  const w = window['__engine'];
+  w.dispatch({ type: 'pickupPackage', id: w.state.packages[0].id });
+});
+await sleep(200);
+await ev(() => {
+  const w = window['__engine'];
+  const r = window['__warehouse'];
+  w.dispatch({ type: 'openPackage', id: w.state.packages[0].id, x: r.pos.x + 1, z: r.pos.z });
+});
+await sleep(400);
 await ev(() => {
   const s = window['__engine'].state;
   const g = s.guns.find(g => !g.pickedUp && !g.carried && !g.staged && !g.packed);

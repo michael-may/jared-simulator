@@ -836,7 +836,10 @@ export class WarehouseRenderer {
     if (this.playerBody) {
       this.playerBody.setNextKinematicTranslation({ x: this.pos.x, y: 0.75, z: this.pos.z });
     }
-    this.physWorld.timestep = Math.min(dt, 50) / 1000;
+    // dt arrives in SECONDS from the render loop (t - last)/1000, clamped to 0.1 there.
+    // (Was: Math.min(dt, 50)/1000 — treated seconds as ms, sim ran 1000x slow-mo so
+    // props floated and spun lazily. Clamp here too so tab-out frames don't explode it.)
+    this.physWorld.timestep = Math.min(dt, 0.05);
     this.physWorld.step();
     for (const [id, body] of this.bodies) {
       const mesh = this.gunMeshes.get(id) ?? this.packageMeshes.get(id);
