@@ -67,6 +67,31 @@
     align-self: flex-start;
   }
 
+  .dirt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(15, 18, 24, 0.8);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    color: #b8b4a8;
+    align-self: flex-start;
+
+    .bar {
+      width: 90px;
+      height: 6px;
+      background: #1c222c;
+      border-radius: 3px;
+      overflow: hidden;
+
+      .fill {
+        height: 100%;
+        background: #8a7a4a;
+      }
+    }
+  }
+
   .closed {
     background: rgba(40, 16, 16, 0.85);
     border: 1px solid #7a3030;

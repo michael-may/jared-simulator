@@ -43,10 +43,29 @@ export interface Gun {
   carried: boolean;
   /** staged for auction in the outgoing zone */
   staged: boolean;
+  /** still sealed inside a delivery package — not in the world yet */
+  packed: boolean;
   x: number;
   z: number;
   /** settled/sold at auction (kept for run stats + save compat) */
   pickedUp: boolean;
+}
+
+export interface Package {
+  id: string;
+  x: number;
+  z: number;
+  opened: boolean;
+  /** being carried by the player (exclusive with carrying a gun) */
+  carried: boolean;
+  /** guns sealed inside — materialize at the opening spot */
+  count: number;
+}
+
+export interface TrashItem {
+  id: string;
+  x: number;
+  z: number;
 }
 
 export interface Holster {
@@ -69,6 +88,11 @@ export interface GameState {
   realizedPnl: number;
   guns: Gun[];
   holsters: Holster[];
+  /** daily shipments at the loading dock (T05) */
+  packages: Package[];
+  /** packing waste left on the floor — feeds the dirtiness meter (infestation coupling is backlog) */
+  trash: TrashItem[];
+  lastDeliveryDay: string;
   /** lifetime broker earnings — used for the "return to trading" goal */
   brokerEarned: number;
   // bills / fail state (bill scheduling itself lives in `scheduled` via CalendarScheduler)
@@ -101,6 +125,10 @@ export type Command =
   | { type: 'photographGun'; id: string; quality: number }
   | { type: 'stageGun'; id: string }
   | { type: 'unstageGun'; id: string }
+  | { type: 'pickupPackage'; id: string }
+  | { type: 'dropPackage'; x: number; z: number }
+  | { type: 'openPackage'; id: string; x: number; z: number }
+  | { type: 'collectTrash'; id: string }
   | { type: 'collectHolster'; id: string }
   | { type: 'returnToTrading' }
   | { type: 'goToWarehouse' }

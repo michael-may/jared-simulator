@@ -33,6 +33,18 @@
         <span class="hint">bench → clean · photo station → shoot · outgoing → stage</span>
       </div>
     }
+    @if (carryingPkg(); as pkg) {
+      <div class="carrying">
+        Carrying: <strong>crate</strong> · {{ pkg.count }} guns inside
+        <span class="hint">E — open here (leaves trash) · Q — set down</span>
+      </div>
+    }
+    <div class="dirt">
+      Dirt: {{ s().trash.length }}
+      <div class="bar">
+        <div class="fill" [style.width.%]="dirtPct()"></div>
+      </div>
+    </div>
     @if (isClosed()) {
       <div class="closed">Warehouse closed (8:00–18:00 business days)</div>
     }
@@ -55,7 +67,10 @@
          target.kind === 'bench' ? 'scrub (hold E)' :
          target.kind === 'photo' ? 'photograph' :
          target.kind === 'stage' ? 'stage for auction' :
-         target.kind === 'unstage' ? 'retrieve' : 'collect' }}
+         target.kind === 'unstage' ? 'retrieve' :
+         target.kind === 'package' ? 'pick up' :
+         target.kind === 'openpkg' ? 'open' :
+         target.kind === 'trash' ? 'clean up' : 'collect' }}
       {{ target.label }}
     </div>
   }

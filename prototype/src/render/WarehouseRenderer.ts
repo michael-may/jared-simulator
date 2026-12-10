@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { GameState, Gun, Holster } from '../engine/types';
+import { GameState, Gun, Holster, Package, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
-  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage';
+  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash';
   id: string;
   label: string;
 }
@@ -81,10 +81,13 @@ export class WarehouseRenderer {
 
   private yaw = 0;
   private pitch = 0;
-  private pos = new THREE.Vector3(SPAWN[0], PLAYER_HEIGHT, SPAWN[1]);
+  // public: the component reads it for position-parameterized commands (open/drop packages)
+  pos = new THREE.Vector3(SPAWN[0], PLAYER_HEIGHT, SPAWN[1]);
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
   private holsterMeshes = new Map<string, THREE.Mesh>();
+  private packageMeshes = new Map<string, THREE.Group>();
+  private trashMeshes = new Map<string, THREE.Mesh>();
   private wallBoxes: WallBox[] = [];
   private wallMat!: THREE.MeshStandardMaterial;
 
@@ -193,7 +196,7 @@ export class WarehouseRenderer {
         this.gunMeshes.set(gun.id, group);
         this.scene.add(group);
       }
-      group.visible = !gun.pickedUp && !gun.carried;
+      group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
       group.position.set(gun.x, 0, gun.z); // staged guns snap to auction slots
       // tint by rust: steel -> brown
       const body = group.getObjectByName('body') as THREE.Mesh | undefined;
@@ -212,6 +215,25 @@ export class WarehouseRenderer {
       }
       mesh.visible = !holster.collected;
     }
+    // delivery crates + packing trash (T05)
+    for (const pkg of state.packages) {
+      let group = this.packageMeshes.get(pkg.id);
+      if (!group) {
+        group = this.makePackageProp(pkg);
+        this.packageMeshes.set(pkg.id, group);
+        this.scene.add(group);
+      }
+      group.visible = !pkg.opened && !pkg.carried;
+      group.position.set(pkg.x, 0, pkg.z);
+    }
+    for (const item of state.trash) {
+      let mesh = this.trashMeshes.get(item.id);
+      if (!mesh) {
+        mesh = this.makeTrashProp(item);
+        this.trashMeshes.set(item.id, mesh);
+        this.scene.add(mesh);
+      }
+    }
   }
 
   /** Nearest interactable within range, or null. */
@@ -222,6 +244,11 @@ export class WarehouseRenderer {
     if (dd < bestDist) {
       bestDist = dd;
       best = { kind: 'computer', id: 'desk', label: 'trading computer' };
+    }
+    // carrying a crate: opening wins over everything else (T05); Q drops it
+    const carriedPkg = state.packages.find(p => p.carried);
+    if (carriedPkg) {
+      return { kind: 'openpkg', id: carriedPkg.id, label: `crate (${carriedPkg.count} guns inside) — Q to set down` };
     }
     // pipeline stations only matter while carrying a gun (T03)
     const carried = state.guns.find(g => g.carried);
@@ -258,6 +285,21 @@ export class WarehouseRenderer {
       if (d < bestDist) {
         bestDist = d;
         best = { kind: 'holster', id: holster.id, label: 'Holster' };
+      }
+    }
+    for (const pkg of state.packages) {
+      if (pkg.opened) continue;
+      const d = this.distXZ(pkg.x, pkg.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { kind: 'package', id: pkg.id, label: `crate (${pkg.count} guns inside)` };
+      }
+    }
+    for (const item of state.trash) {
+      const d = this.distXZ(item.x, item.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { kind: 'trash', id: item.id, label: 'packing trash' };
       }
     }
     return best;
@@ -408,7 +450,24 @@ export class WarehouseRenderer {
 
   /** Gun held in view while carried. */
   private carriedMesh: THREE.Mesh | null = null;
+  private carriedPkgMesh: THREE.Mesh | null = null;
   private syncCarried(state: GameState): void {
+    // crate held in view (T05) — mutually exclusive with the gun view-model
+    const carriedPkg = state.packages.find(p => p.carried);
+    if (!carriedPkg) {
+      if (this.carriedPkgMesh) this.carriedPkgMesh.visible = false;
+    } else {
+      if (!this.carriedPkgMesh) {
+        this.carriedPkgMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.4, 0.32, 0.4),
+          new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 0.95 })
+        );
+        this.camera.add(this.carriedPkgMesh);
+        this.carriedPkgMesh.position.set(0.3, -0.3, -0.6);
+        this.carriedPkgMesh.rotation.set(0.1, -0.25, 0.05);
+      }
+      this.carriedPkgMesh.visible = true;
+    }
     const carried = state.guns.find(g => g.carried);
     if (!carried) {
       if (this.carriedMesh) this.carriedMesh.visible = false;
@@ -510,6 +569,41 @@ export class WarehouseRenderer {
     group.add(body);
     group.position.set(gun.x, 0, gun.z);
     return group;
+  }
+
+  /** delivery crate (T05) — plain box + lid + tape stripes */
+  private makePackageProp(pkg: Package): THREE.Group {
+    const group = new THREE.Group();
+    const cardboard = new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 0.95 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.8), cardboard);
+    box.position.y = 0.3;
+    box.castShadow = true;
+    group.add(box);
+    const lid = new THREE.Mesh(
+      new THREE.BoxGeometry(0.84, 0.08, 0.84),
+      new THREE.MeshStandardMaterial({ color: 0x84683f, roughness: 0.95 })
+    );
+    lid.position.y = 0.62;
+    group.add(lid);
+    const tape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.82, 0.02, 0.16),
+      new THREE.MeshStandardMaterial({ color: 0xc9b98a, roughness: 0.6 })
+    );
+    tape.position.y = 0.665;
+    group.add(tape);
+    return group;
+  }
+
+  /** crumpled packing waste — the dirtiness meter's visual side (T05) */
+  private makeTrashProp(item: TrashItem): THREE.Mesh {
+    const mesh = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.16, 0),
+      new THREE.MeshStandardMaterial({ color: 0xb8b4a8, roughness: 1 })
+    );
+    mesh.position.set(item.x, 0.14, item.z);
+    mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    mesh.castShadow = true;
+    return mesh;
   }
 
   private makeHolsterProp(holster: Holster): THREE.Mesh {

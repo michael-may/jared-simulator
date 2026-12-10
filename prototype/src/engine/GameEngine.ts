@@ -14,6 +14,7 @@ import {
   GameState,
   Gun,
   Holster,
+  Package,
   InvestableDef,
   Position,
 } from './types';
@@ -48,6 +49,8 @@ export const MARGIN_MAINT_RATIO = 0.25; // margin call below 25% equity / gross 
 export const MARGIN_LIQ_RATIO = 0.1; // forced liquidation below 10%
 export const MARGIN_RATE_PER_TICK = 0.0005; // interest accrued per market tick on debt
 const RUST_FULL_MS = 180_000; // 3 min of game time to full rust
+// delivery crates land somewhere inside the Loading Dock (T01 map: x -17..-5, z -2..12)
+const DELIVERY_ZONE = { x0: -15, x1: -7, z0: 0, z1: 10 };
 const MARKET_TICK_MS = 2_000;
 const AUTOSAVE_MS = 30_000;
 const UI_NOTIFY_MS = 250;
@@ -65,6 +68,9 @@ function freshState(slot: number): GameState {
     realizedPnl: 0,
     guns: makeGuns(),
     holsters: makeHolsters(),
+    packages: [],
+    trash: [],
+    lastDeliveryDay: '',
     brokerEarned: 0,
     billAmount: BILL_EVENT?.effect.amount ?? 0,
     billsPaid: 0,
@@ -152,30 +158,62 @@ export function loadCalendarEvents(): CalendarEventDef[] {
 const EVENTS = loadCalendarEvents();
 const BILL_EVENT = EVENTS.find(e => e.type === 'bill') ?? null;
 
-function makeGuns(): Gun[] {
-  const names = [
-    'Rusty Revolver',
-    'Tactical Spreader',
-    'Hipshot Special',
-    'Grandpa\u2019s Peacemaker',
-    'Backroom Blunderbuss',
-    'Negotiation Helper',
-    'Budget Defender',
-    'The Executive',
-  ];
-  return names.map((name, i) => ({
-    id: `gun-${i}`,
+const GUN_NAMES = [
+  'Rusty Revolver',
+  'Tactical Spreader',
+  'Hipshot Special',
+  'Grandpa\u2019s Peacemaker',
+  'Backroom Blunderbuss',
+  'Negotiation Helper',
+  'Budget Defender',
+  'The Executive',
+];
+
+function makeGun(id: string, name: string, x: number, z: number, packed: boolean): Gun {
+  return {
+    id,
     name,
     baseValue: 300 + Math.round(Math.random() * 700),
     rust: Math.random() * 0.3,
     photo: null,
     carried: false,
     staged: false,
-    // gun pile lives in the Main Work Room (T01 map: x -5..17, z -2..12)
-    x: -2 + (i % 4) * 4,
-    z: 1 + Math.floor(i / 4) * 3.5,
+    packed,
+    x,
+    z,
     pickedUp: false,
-  }));
+  };
+}
+
+function makeGuns(): Gun[] {
+  return GUN_NAMES.map((name, i) =>
+    // gun pile lives in the Main Work Room (T01 map: x -5..17, z -2..12)
+    makeGun(`gun-${i}`, name, -2 + (i % 4) * 4, 1 + Math.floor(i / 4) * 3.5, false)
+  );
+}
+
+/** guns sealed in a delivery crate — materialize when the package is opened */
+function makeDeliveryGuns(pkgIdx: number, count: number): Gun[] {
+  return Array.from({ length: count }, (_, i) =>
+    makeGun(`pkg${pkgIdx}-gun${i}`, `${GUN_NAMES[(pkgIdx * 3 + i) % GUN_NAMES.length]} (fresh)`, 0, 0, true)
+  );
+}
+
+/** one daily shipment: a crate at the loading dock + its sealed guns (T05) */
+function spawnDelivery(s: GameState): Package {
+  const idx = s.packages.length;
+  const count = 2 + Math.floor(Math.random() * 2); // 2–3 guns per crate
+  const pkg: Package = {
+    id: `pkg-${idx}`,
+    x: DELIVERY_ZONE.x0 + Math.random() * (DELIVERY_ZONE.x1 - DELIVERY_ZONE.x0),
+    z: DELIVERY_ZONE.z0 + Math.random() * (DELIVERY_ZONE.z1 - DELIVERY_ZONE.z0),
+    opened: false,
+    carried: false,
+    count,
+  };
+  s.packages.push(pkg);
+  for (const g of makeDeliveryGuns(idx, count)) s.guns.push(g);
+  return pkg;
 }
 
 function makeHolsters(): Holster[] {
@@ -232,6 +270,9 @@ export class GameEngine {
     switch (cmd.type) {
       case 'newGame': {
         this.state = freshState(cmd.slot);
+        // day-1 shipment already waiting at the dock (T05)
+        spawnDelivery(this.state);
+        this.state.lastDeliveryDay = isoDate(this.inGameNow());
         this.scheduler.sync(EVENTS, this.state);
         this.save.save(cmd.slot, this.state);
         return { ok: true };
@@ -247,6 +288,9 @@ export class GameEngine {
           marginCall: loaded.marginCall ?? false,
           scheduled: loaded.scheduled ?? [],
           lastSettledDay: loaded.lastSettledDay ?? '',
+          packages: loaded.packages ?? [],
+          trash: loaded.trash ?? [],
+          lastDeliveryDay: loaded.lastDeliveryDay ?? '',
         };
         this.scheduler.sync(EVENTS, this.state);
         return { ok: true };
@@ -371,6 +415,7 @@ export class GameEngine {
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
         if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
         if (s.guns.some(g => g.carried)) return fail('Already carrying a gun');
+        if (s.packages.some(p => p.carried)) return fail('Hands full — carrying a package');
         gun.carried = true;
         this.toast(`Picked up ${gun.name} — clean it, photograph it, stage it`);
         return { ok: true };
@@ -409,6 +454,56 @@ export class GameEngine {
         gun.staged = false;
         gun.carried = true;
         this.toast(`Retrieved ${gun.name} — fouling timer resumed`);
+        return { ok: true };
+      }
+      case 'pickupPackage': {
+        const pkg = s.packages.find(p => p.id === cmd.id);
+        if (!pkg || pkg.opened) return fail('Package not available');
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
+        if (s.guns.some(g => g.carried)) return fail('Hands full — carrying a gun');
+        if (s.packages.some(p => p.carried)) return fail('Already carrying a package');
+        pkg.carried = true;
+        this.toast(`Picked up the crate (${pkg.count} guns inside) — open it anywhere to unpack`);
+        return { ok: true };
+      }
+      case 'dropPackage': {
+        const pkg = s.packages.find(p => p.carried);
+        if (!pkg) return fail('Not carrying a package');
+        pkg.carried = false;
+        pkg.x = cmd.x;
+        pkg.z = cmd.z;
+        return { ok: true };
+      }
+      case 'openPackage': {
+        const pkg = s.packages.find(p => p.id === cmd.id);
+        if (!pkg || !pkg.carried) return fail('Carry the package to open it');
+        pkg.carried = false;
+        pkg.opened = true;
+        const idx = pkg.id.replace('pkg-', '');
+        let n = 0;
+        for (let i = 0; i < pkg.count; i++) {
+          const g = s.guns.find(gun => gun.id === `pkg${idx}-gun${i}`);
+          if (g && g.packed) {
+            g.packed = false;
+            // row behind the opening spot — staggered in x, clear of the trash pile
+            g.x = cmd.x + (i - (pkg.count - 1) / 2) * 0.8;
+            g.z = cmd.z + 0.9;
+            n++;
+          }
+        }
+        s.trash.push({
+          id: `trash-${s.trash.length}-${Math.floor(Math.random() * 1e6)}`,
+          x: cmd.x,
+          z: cmd.z,
+        });
+        this.toast(`Unpacked ${n} guns — packaging waste left on the floor`);
+        return { ok: true };
+      }
+      case 'collectTrash': {
+        const item = s.trash.find(t => t.id === cmd.id);
+        if (!item) return fail('Nothing to clean up');
+        s.trash = s.trash.filter(t => t.id !== cmd.id);
         return { ok: true };
       }
       case 'collectHolster': {
@@ -603,11 +698,18 @@ export class GameEngine {
       this.settleAuction(dayKey);
     }
 
+    // daily shipment lands at the loading dock (T05)
+    if (isBusinessDay(now) && now.getHours() >= 8 && s.lastDeliveryDay !== dayKey) {
+      const pkg = spawnDelivery(s);
+      this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
+      s.lastDeliveryDay = dayKey;
+    }
+
     // rust ticks everywhere, in every phase — time keeps running;
-    // paused while a gun is carried, being handled, or staged (T04 tunes the rest)
+    // paused while a gun is carried, being handled, staged, or still packed (T04 tunes the rest)
     let rusted = false;
     for (const gun of s.guns) {
-      if (gun.pickedUp || gun.carried || gun.staged) continue;
+      if (gun.pickedUp || gun.carried || gun.staged || gun.packed) continue;
       const before = gun.rust;
       gun.rust = Math.min(1, gun.rust + dt / RUST_FULL_MS);
       if (gun.rust !== before) rusted = true;

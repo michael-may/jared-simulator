@@ -16,7 +16,7 @@ no deliveries, no door, no physics.
 | T02 | [Trading desk 3D↔2D transition](T02-desk-transition.md) | T01 | ✅ done |
 | T03 | [Gun pipeline vertical slice](T03-pipeline-slice.md) (sort→clean→photo→stage→settle) | T01 | ✅ done |
 | T04 | [Fouling/rust decay + pause-while-handled](T04-decay.md) | T03 | ✅ done |
-| T05 | [Deliveries, carryable packages, trash](T05-deliveries-trash.md) | T01 | todo |
+| T05 | [Deliveries, carryable packages, trash](T05-deliveries-trash.md) | T01 | ✅ done |
 | T06 | [Front door — "Outside Place" win route](T06-outside-place.md) | T01 | todo |
 | T07 | [Cot placement + sleep stub](T07-cot-sleep-stub.md) | T01 | todo |
 | T08 | [Physics interactables (Rapier)](T08-physics.md) | T01, T05 | todo |

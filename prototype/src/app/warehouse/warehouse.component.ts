@@ -1,7 +1,7 @@
 import { AfterViewInit, Component, OnDestroy, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { EngineService } from '../engine.service';
-import { GameState, Gun } from '../../engine/types';
+import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
 import { warehouseOpen } from '../../engine/MarketCalendar';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -25,6 +25,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   readonly nearby = signal<NearbyTarget | null>(null);
   readonly room = signal('');
   readonly carrying = signal<Gun | null>(null);
+  readonly carryingPkg = signal<Package | null>(null);
 
   /** photo steadiness minigame (T03) — dot position in % of frame */
   protected readonly photo = signal<{ x: number; y: number } | null>(null);
@@ -91,11 +92,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return Math.min(100, (this.s().brokerEarned / BROKER_GOAL) * 100);
   }
 
+  /** dirtiness meter (T05): uncashed packing trash; infestation coupling is backlog */
+  protected dirtPct(): number {
+    return Math.min(100, (this.s().trash.length / 12) * 100);
+  }
+
   private onState = (): void => {
     this.renderer.sync(this.engine.state);
     const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
     this.nearby.set(t);
     this.carrying.set(this.engine.state.guns.find(g => g.carried) ?? null);
+    this.carryingPkg.set(this.engine.state.packages.find(p => p.carried) ?? null);
   };
 
   private run(fn: () => { ok: boolean; message?: string }): void {
@@ -127,6 +134,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         break;
       case 'unstage':
         this.run(() => this.engine.dispatch({ type: 'unstageGun', id: target.id }));
+        break;
+      case 'package':
+        this.run(() => this.engine.dispatch({ type: 'pickupPackage', id: target.id }));
+        break;
+      case 'openpkg':
+        this.run(() =>
+          this.engine.dispatch({ type: 'openPackage', id: target.id, x: this.renderer.pos.x, z: this.renderer.pos.z })
+        );
+        break;
+      case 'trash':
+        this.run(() => this.engine.dispatch({ type: 'collectTrash', id: target.id }));
         break;
       default:
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));
@@ -180,6 +198,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       } else if (!e.repeat) {
         this.interact();
       }
+    }
+    if (e.code === 'KeyQ' && !e.repeat && this.carryingPkg()) {
+      // set a carried crate down right here (T05)
+      this.run(() =>
+        this.engine.dispatch({ type: 'dropPackage', x: this.renderer.pos.x, z: this.renderer.pos.z })
+      );
     }
   };
 
