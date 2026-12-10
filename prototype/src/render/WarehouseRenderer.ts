@@ -181,6 +181,16 @@ export class WarehouseRenderer {
     this.rafId = requestAnimationFrame(loop);
   }
 
+  /** Debug fixture (playtest prep): pose the camera directly — headless screenshots
+   *  and manual inspection without pointer lock. Also hide `.click-to-play` overlay. */
+  debugPose(x: number, z: number, yaw = this.yaw, pitch = this.pitch): void {
+    this.pos.set(x, this.pos.y, z);
+    this.yaw = yaw;
+    this.pitch = pitch;
+    const overlay = document.querySelector('.click-to-play') as HTMLElement | null;
+    if (overlay) overlay.style.display = 'none';
+  }
+
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
@@ -699,22 +709,15 @@ export class WarehouseRenderer {
 
   private makeGunProp(gun: Gun): THREE.Group {
     const group = new THREE.Group();
-    // crate
-    const crate = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.8, 1.2),
-      new THREE.MeshStandardMaterial({ color: 0x7a5c3a, roughness: 0.9 })
-    );
-    crate.position.y = 0.4;
-    crate.castShadow = true;
-    crate.receiveShadow = true;
-    group.add(crate);
-    // gun on top
+    // Gun lies directly on the floor. (It used to sit on a decorative wooden crate,
+    // but crates read as delivery packages — playtest-prep decision: the work room
+    // must not contain boxes; crates belong to the Loading Dock only.)
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(0.7, 0.12, 0.18),
       new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
     );
     body.name = 'body';
-    body.position.y = 0.87;
+    body.position.y = 0.06; // half the gun's thickness — rests on the floor
     body.castShadow = true;
     group.add(body);
     group.position.set(gun.x, 0, gun.z);
@@ -801,9 +804,10 @@ export class WarehouseRenderer {
     const body = this.physWorld.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic().setTranslation(gun.x, 0.12, gun.z)
     );
-    // collider rides above the body origin (mesh origin = base of the prop)
+    // collider rides above the body origin (mesh origin = base of the prop);
+    // flat slab matching the gun-on-the-floor prop (0.7 x 0.12 x 0.18 visual)
     this.physWorld.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.28, 0.1, 0.12).setTranslation(0, 0.1, 0).setFriction(0.8),
+      RAPIER.ColliderDesc.cuboid(0.35, 0.06, 0.12).setTranslation(0, 0.06, 0).setFriction(0.8),
       body
     );
     this.bodies.set(gun.id, body);
