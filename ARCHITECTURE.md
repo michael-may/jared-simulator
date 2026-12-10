@@ -128,7 +128,15 @@ GameState {
 
 **Decision: Three.js confirmed.** Start with vanilla Three.js; pivot (e.g., to Babylon, or Three.js + Rapier if physics-heavy needs emerge) only if we outgrow it. The `src/render/` isolation keeps the pivot cheap.
 
-**Update (post-decision design change):** the physics-heavy trigger has **emerged** — most interactables (guns, boxes) are rigid-body physics objects (DESIGN.md §4.2). Per the analysis above this keeps Three.js and adds a physics lib — **Rapier** (`@dimforge/rapier3d-compat`) is the natural web fit; confirm at prototype time. Open: how physics relates to the engine's authoritative state (physics objects are probably renderer-side decoration/simulation with commands for player interaction — decide when building; don't put rigid-body dynamics in the framework-agnostic engine core).
+**Update (post-decision design change):** the physics-heavy trigger has **emerged** — most interactables (guns, boxes) are rigid-body physics objects (DESIGN.md §4.2). Per the analysis above this keeps Three.js and adds a physics lib — **Rapier** (`@dimforge/rapier3d-compat`) is the natural web fit.
+
+**Resolved at prototype time (T08):** physics is **renderer-side only**, exactly as hypothesized — the engine core never imports Rapier. Division of labor: engine state stays authoritative for game-relevant facts (ownership, fouling, staged-vs-inventory, carried); Rapier owns *where loose props look* (position + rotation of unstaged guns and delivery crates). The player is a kinematic capsule that shoves dynamic crates; dynamic bodies are removed/recreated when gameplay takes an item out of the physical set (pickup/carry/stage) or back in (drop/unstage). Interaction targeting reads physics positions when a body exists, engine coords otherwise — so staged/settled logic is untouched by jitter.
+
+Prototype gotchas that must survive into the proper build:
+- `@dimforge/rapier3d-compat` inlines its WASM as base64 in JS: initial bundle went 4.0 → 5.5 MB raw. Angular budgets raised to 3 MB warn / 6 MB error. If bundle size matters in the proper build, load Rapier lazily (dynamic `import()` on warehouse entry) or switch to `rapier3d` + a wasm loader with a separate asset file.
+- Perf headroom is huge: 120 steps at 55 dynamic bodies measured **0.10 ms/step** (headless swiftshader), vs a 16.7 ms frame budget. Aggressive sleeping isn't needed at this scale; the ~50-body cap in T08 is about scene composition, not CPU.
+- Clamp the timestep (`Math.min(dt, 50)/1000`) so tab-out frames don't explode the sim.
+- Collider convention: body origin sits at the *mesh origin* (prop base), collider rides above it via `setTranslation(0, halfHeight, 0)` — keeps mesh sync a direct copy of body translation/rotation with no offsets.
 
 ### 4.3 Warehouse (WebGL via Three.js)
 - `src/render/` owns a Three.js scene: warehouse rooms, guns, rodents, holsters, first-person controller (pointer lock)

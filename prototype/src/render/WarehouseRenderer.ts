@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, Holster, Package, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
@@ -113,6 +114,13 @@ export class WarehouseRenderer {
   private last = 0;
   locked = false;
 
+  // ---- Rapier physics (T08): guns + crates are rigid bodies; engine state
+  // stays authoritative for gameplay, physics owns where loose props *look* ----
+  private physWorld: RAPIER.World | null = null;
+  private physReady = false;
+  private bodies = new Map<string, RAPIER.RigidBody>();
+  private playerBody: RAPIER.RigidBody | null = null;
+
   private currentRoom = '';
   /** Fires when the player crosses into a different room. */
   onRoomChange: ((room: string) => void) | null = null;
@@ -147,6 +155,7 @@ export class WarehouseRenderer {
 
     this.buildMap();
     this.loadCot();
+    void this.initPhysics();
     this.resize();
     window.addEventListener('resize', this.resize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
@@ -164,6 +173,7 @@ export class WarehouseRenderer {
       this.camera.position.copy(this.pos);
       this.camera.rotation.set(this.pitch, this.yaw, 0);
       this.applyDoorEscalation(dt);
+      this.stepPhysics(dt);
       this.checkRoom();
       this.renderer.render(this.scene, this.camera);
       this.rafId = requestAnimationFrame(loop);
@@ -180,6 +190,8 @@ export class WarehouseRenderer {
     window.removeEventListener('keyup', this.onKeyUp);
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     void this.audioCtx?.close();
+    this.physWorld?.free();
+    this.physWorld = null;
     this.scene.traverse(obj => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -218,8 +230,15 @@ export class WarehouseRenderer {
         this.gunMeshes.set(gun.id, group);
         this.scene.add(group);
       }
-      group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
-      group.position.set(gun.x, 0, gun.z); // staged guns snap to auction slots
+      const physical = !gun.pickedUp && !gun.carried && !gun.staged && !gun.packed && this.physReady;
+      if (physical) {
+        if (!this.bodies.has(gun.id)) this.spawnGunBody(gun);
+        // transform is owned by the physics step from here on
+      } else {
+        this.removeBody(gun.id);
+        group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
+        group.position.set(gun.x, 0, gun.z); // staged guns snap to auction slots
+      }
       // tint by rust: steel -> brown
       const body = group.getObjectByName('body') as THREE.Mesh | undefined;
       if (body) {
@@ -245,8 +264,14 @@ export class WarehouseRenderer {
         this.packageMeshes.set(pkg.id, group);
         this.scene.add(group);
       }
-      group.visible = !pkg.opened && !pkg.carried;
-      group.position.set(pkg.x, 0, pkg.z);
+      const physical = !pkg.opened && !pkg.carried && this.physReady;
+      if (physical) {
+        if (!this.bodies.has(pkg.id)) this.spawnPackageBody(pkg);
+      } else {
+        this.removeBody(pkg.id);
+        group.visible = !pkg.opened && !pkg.carried;
+        group.position.set(pkg.x, 0, pkg.z);
+      }
     }
     for (const item of state.trash) {
       let mesh = this.trashMeshes.get(item.id);
@@ -300,7 +325,8 @@ export class WarehouseRenderer {
     }
     for (const gun of state.guns) {
       if (gun.pickedUp || gun.carried) continue;
-      const d = this.distXZ(gun.x, gun.z);
+      const [gx, gz] = this.physPos(gun.id, gun.x, gun.z);
+      const d = this.distXZ(gx, gz);
       if (d < bestDist) {
         bestDist = d;
         // staged guns on the sale floor can be retrieved (T04 settled behavior:
@@ -320,7 +346,8 @@ export class WarehouseRenderer {
     }
     for (const pkg of state.packages) {
       if (pkg.opened) continue;
-      const d = this.distXZ(pkg.x, pkg.z);
+      const [px, pz] = this.physPos(pkg.id, pkg.x, pkg.z);
+      const d = this.distXZ(px, pz);
       if (d < bestDist) {
         bestDist = d;
         best = { kind: 'package', id: pkg.id, label: `crate (${pkg.count} guns inside)` };
@@ -741,6 +768,90 @@ export class WarehouseRenderer {
     mesh.position.set(holster.x, 0.9, holster.z);
     mesh.castShadow = true;
     return mesh;
+  }
+
+  // ---- physics (T08) ----
+
+  private async initPhysics(): Promise<void> {
+    await RAPIER.init();
+    this.physWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    // static floor
+    const floor = this.physWorld.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+    this.physWorld.createCollider(RAPIER.ColliderDesc.cuboid(24, 0.5, 18).setFriction(0.9), floor);
+    // static walls from the same AABBs the player collision uses (floor-level only)
+    for (const b of this.wallBoxes) {
+      const body = this.physWorld.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation((b.x0 + b.x1) / 2, WALL_H / 2, (b.z0 + b.z1) / 2)
+      );
+      this.physWorld.createCollider(
+        RAPIER.ColliderDesc.cuboid((b.x1 - b.x0) / 2, WALL_H / 2, (b.z1 - b.z0) / 2).setFriction(0.5),
+        body
+      );
+    }
+    // kinematic capsule for the player — pushes crates, isn't pushed
+    this.playerBody = this.physWorld.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(this.pos.x, 0.75, this.pos.z)
+    );
+    this.physWorld.createCollider(RAPIER.ColliderDesc.capsule(0.35, 0.35), this.playerBody);
+    this.physReady = true;
+  }
+
+  private spawnGunBody(gun: Gun): void {
+    if (!this.physWorld) return;
+    const body = this.physWorld.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(gun.x, 0.12, gun.z)
+    );
+    // collider rides above the body origin (mesh origin = base of the prop)
+    this.physWorld.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.28, 0.1, 0.12).setTranslation(0, 0.1, 0).setFriction(0.8),
+      body
+    );
+    this.bodies.set(gun.id, body);
+  }
+
+  private spawnPackageBody(pkg: Package): void {
+    if (!this.physWorld) return;
+    const body = this.physWorld.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(pkg.x, 0.05, pkg.z)
+    );
+    this.physWorld.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.4, 0.33, 0.4).setTranslation(0, 0.33, 0).setFriction(0.7),
+      body
+    );
+    this.bodies.set(pkg.id, body);
+  }
+
+  private removeBody(id: string): void {
+    const body = this.bodies.get(id);
+    if (body && this.physWorld) this.physWorld.removeRigidBody(body);
+    this.bodies.delete(id);
+  }
+
+  private stepPhysics(dt: number): void {
+    if (!this.physWorld || !this.physReady) return;
+    if (this.playerBody) {
+      this.playerBody.setNextKinematicTranslation({ x: this.pos.x, y: 0.75, z: this.pos.z });
+    }
+    this.physWorld.timestep = Math.min(dt, 50) / 1000;
+    this.physWorld.step();
+    for (const [id, body] of this.bodies) {
+      const mesh = this.gunMeshes.get(id) ?? this.packageMeshes.get(id);
+      if (!mesh) continue;
+      const t = body.translation();
+      const r = body.rotation();
+      mesh.position.set(t.x, t.y, t.z);
+      mesh.quaternion.set(r.x, r.y, r.z, r.w);
+    }
+  }
+
+  /** physics owns the visual position of loose props; engine coords are the fallback */
+  private physPos(id: string, ex: number, ez: number): [number, number] {
+    const body = this.bodies.get(id);
+    if (body) {
+      const t = body.translation();
+      return [t.x, t.z];
+    }
+    return [ex, ez];
   }
 
   // ---- movement + collision ----
