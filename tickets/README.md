@@ -18,7 +18,7 @@ no deliveries, no door, no physics.
 | T04 | [Fouling/rust decay + pause-while-handled](T04-decay.md) | T03 | ✅ done |
 | T05 | [Deliveries, carryable packages, trash](T05-deliveries-trash.md) | T01 | ✅ done |
 | T06 | [Front door — "Outside Place" win route](T06-outside-place.md) | T01 | ✅ done |
-| T07 | [Cot placement + sleep stub](T07-cot-sleep-stub.md) | T01 | todo |
+| T07 | [Cot placement + sleep stub](T07-cot-sleep-stub.md) | T01 | ✅ done |
 | T08 | [Physics interactables (Rapier)](T08-physics.md) | T01, T05 | todo |
 | T09 | [Playtest pass + feedback capture](T09-playtest.md) | T01–T07 | todo |
 

@@ -150,6 +150,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // "Outside Place" — beat the game (T06 / DESIGN §4.6)
         this.run(() => this.engine.dispatch({ type: 'exitOutside' }));
         break;
+      case 'cot':
+        // sleep stub (T07) — mechanics TBD, this is a feel probe
+        this.run(() => this.engine.dispatch({ type: 'sleepAtCot' }));
+        break;
       default:
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));
     }

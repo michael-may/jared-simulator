@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { GameState, Gun, Holster, Package, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
-  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash' | 'outside';
+  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash' | 'outside' | 'cot';
   id: string;
   label: string;
 }
@@ -12,6 +13,9 @@ const DESK_POS: [number, number] = [-11, -11.2];
 const DESK_INTERACT: [number, number] = [-11, -10.6];
 
 /** Pipeline stations (T03): cleaning bench in the work room, photo station in the photo room. */
+// cot in the Office (T07) — glb origin at base center, 1.93 m long along +x
+const COT_POS: [number, number] = [-15.6, -7];
+const COT_INTERACT: [number, number] = [-14.3, -7];
 const BENCH_POS: [number, number] = [-3.2, 7];
 const BENCH_INTERACT: [number, number] = [-3.2, 7.8];
 const PHOTO_POS: [number, number] = [-1, -10.8];
@@ -142,6 +146,7 @@ export class WarehouseRenderer {
     this.scene.add(sun);
 
     this.buildMap();
+    this.loadCot();
     this.resize();
     window.addEventListener('resize', this.resize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
@@ -266,6 +271,10 @@ export class WarehouseRenderer {
     const doorD = this.distXZ(DOOR_INTERACT[0], DOOR_INTERACT[1]);
     if (doorD < INTERACT_RANGE) {
       return { kind: 'outside', id: 'front-door', label: 'the door to Outside Place' };
+    }
+    const cotD = this.distXZ(COT_INTERACT[0], COT_INTERACT[1]);
+    if (cotD < INTERACT_RANGE) {
+      return { kind: 'cot', id: 'cot', label: 'the cot (sleep till morning)' };
     }
     // carrying a crate: opening wins over everything else (T05); Q drops it
     const carriedPkg = state.packages.find(p => p.carried);
@@ -414,6 +423,24 @@ export class WarehouseRenderer {
     if (y0 === 0) {
       this.wallBoxes.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2 });
     }
+  }
+
+  /** the office cot (T07) — real glb prop; stub sleep interaction lives engine-side */
+  private loadCot(): void {
+    new GLTFLoader().load('/models/office/cot_placeholder.glb', gltf => {
+      const cot = gltf.scene;
+      cot.position.set(COT_POS[0], 0, COT_POS[1]);
+      cot.rotation.y = Math.PI / 2; // length along z, against the west wall
+      cot.traverse(obj => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
+      this.scene.add(cot);
+      this.makeLabel('COT', COT_POS[0] + 0.9, 1.4, COT_POS[1], 0.5);
+    }, undefined => console.warn('cot glb failed to load'));
   }
 
   /** Placeholder front door (T06 wires the mechanics): frame + sign on the south wall. */

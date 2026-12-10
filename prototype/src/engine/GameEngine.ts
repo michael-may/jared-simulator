@@ -523,6 +523,19 @@ export class GameEngine {
         s.phase = 'trading';
         return { ok: true };
       }
+      case 'sleepAtCot': {
+        // T07 stub — sleep mechanics are TBD (DESIGN §4.8); this is a feel probe:
+        // skip to 07:30 on the next business day. No delirium, no wakefulness counter.
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        const target = this.inGameNow();
+        do {
+          target.setDate(target.getDate() + 1);
+          target.setHours(7, 30, 0, 0);
+        } while (!isBusinessDay(target));
+        s.elapsedMs = (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
+        this.toast('Slept on the cot — up at 7:30 AM. No dreams, just the ceiling.');
+        return { ok: true };
+      }
       case 'exitOutside': {
         // "Outside Place" win route (DESIGN §4.6): walking out the front door
         // rolls credits — quitting the rat race counts as winning. No gate.

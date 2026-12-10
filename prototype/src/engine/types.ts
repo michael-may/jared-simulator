@@ -130,6 +130,7 @@ export type Command =
   | { type: 'openPackage'; id: string; x: number; z: number }
   | { type: 'collectTrash'; id: string }
   | { type: 'exitOutside' }
+  | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
   | { type: 'returnToTrading' }
   | { type: 'goToWarehouse' }
