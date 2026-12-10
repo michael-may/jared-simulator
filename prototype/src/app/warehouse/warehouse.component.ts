@@ -134,6 +134,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         this.run(() => this.engine.dispatch({ type: 'unstageGun', id: target.id }));
         break;
       case 'openpkg':
+      case 'package':
+        // F opens a crate in place (or the carried one); the engine uses the
+        // crate's own coords when it isn't carried
         this.run(() =>
           this.engine.dispatch({ type: 'openPackage', id: target.id, x: this.renderer.pos.x, z: this.renderer.pos.z })
         );
@@ -200,16 +203,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (e.code === 'KeyF' || e.code === 'Space') this.capturePhoto();
       return;
     }
-    // E — pick up / put down toggle
+    // E — pick up / put down toggle; drops land in front of the player,
+    // never inside the physics capsule
     if (e.code === 'KeyE' && !e.repeat) {
+      const [dx, dz] = this.renderer.dropSpot();
       if (this.carrying()) {
-        this.run(() =>
-          this.engine.dispatch({ type: 'dropGun', x: this.renderer.pos.x, z: this.renderer.pos.z })
-        );
+        this.run(() => this.engine.dispatch({ type: 'dropGun', x: dx, z: dz }));
       } else if (this.carryingPkg()) {
-        this.run(() =>
-          this.engine.dispatch({ type: 'dropPackage', x: this.renderer.pos.x, z: this.renderer.pos.z })
-        );
+        this.run(() => this.engine.dispatch({ type: 'dropPackage', x: dx, z: dz }));
       } else {
         const t = this.nearby();
         if (t?.kind === 'gun') this.run(() => this.engine.dispatch({ type: 'pickupGun', id: t.id }));

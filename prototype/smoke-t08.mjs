@@ -85,18 +85,31 @@ const shoved = crateBefore && crateAfter && (crateAfter.x - crateBefore.x) > 0.1
 step('walking into a crate shoves it', !!shoved,
   `before ${JSON.stringify(crateBefore)} after ${JSON.stringify(crateAfter)}`);
 
-// 4. carry + open a crate → guns materialize; gun pickup still works with physics running
+// 4. open a crate IN PLACE (no carrying) → guns materialize beside it + trash;
+//    gun pickup still works with physics running
+const beforeOpen = await ev(() => ({
+  guns: window['__engine'].state.guns.filter(g => !g.packed).length,
+  trash: window['__engine'].state.trash.length,
+}));
 await ev(() => {
   const w = window['__engine'];
-  w.dispatch({ type: 'pickupPackage', id: w.state.packages[0].id });
-});
-await sleep(200);
-await ev(() => {
-  const w = window['__engine'];
-  const r = window['__warehouse'];
-  w.dispatch({ type: 'openPackage', id: w.state.packages[0].id, x: r.pos.x + 1, z: r.pos.z });
+  w.dispatch({ type: 'openPackage', id: w.state.packages[0].id, x: 0, z: 0 });
 });
 await sleep(400);
+const afterOpen = await ev(() => {
+  const w = window['__engine'];
+  const p = w.state.packages[0];
+  const loose = w.state.guns.filter(g => !g.packed);
+  return {
+    loose: loose.length,
+    trash: w.state.trash.length,
+    nearCrate: loose.every(g => Math.hypot(g.x - p.x, g.z - p.z) < 3),
+    carried: p.carried,
+  };
+});
+step('open-in-place materializes guns beside the crate + trash',
+  afterOpen.loose > beforeOpen.guns && afterOpen.trash > beforeOpen.trash && afterOpen.nearCrate && !afterOpen.carried,
+  `${JSON.stringify(beforeOpen)} -> ${JSON.stringify(afterOpen)}`);
 await ev(() => {
   const s = window['__engine'].state;
   const g = s.guns.find(g => !g.pickedUp && !g.carried && !g.staged && !g.packed);
@@ -118,7 +131,24 @@ if (target?.kind === 'gun') {
   step('pickupGun carries + frees the body', res.ok && post.carried && post.bodyGone, JSON.stringify(post));
 }
 
-// 5. carried crate drops as a new body and settles on the floor
+// 5. put the carried gun down (E toggle's other half) — body + mesh must come back
+const gunId = await ev(() => window['__engine'].state.guns.find(g => g.carried)?.id);
+await ev(() => {
+  const w = window['__engine'];
+  const r = window['__warehouse'];
+  w.dispatch({ type: 'dropGun', x: r.pos.x, z: r.pos.z });
+});
+await sleep(600);
+const gunBack = await ev(id => {
+  const r = window['__warehouse'];
+  const g = window['__engine'].state.guns.find(g => g.id === id);
+  const mesh = r.gunMeshes.get(id);
+  return { carried: g?.carried, body: r.bodies.has(id), visible: mesh?.visible === true };
+}, gunId);
+step('putting a gun down restores body + mesh', !gunBack.carried && gunBack.body && gunBack.visible,
+  JSON.stringify(gunBack));
+
+// 6. carried crate drops as a new body and settles on the floor
 await ev(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'pickupPackage', id: 'pkg-test' });

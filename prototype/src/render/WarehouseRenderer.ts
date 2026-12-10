@@ -855,6 +855,12 @@ export class WarehouseRenderer {
     }
   }
 
+  /** Where dropped props land: ~0.9 m in front of the player. Spawning a dynamic
+   *  body *inside* the kinematic capsule caused odd ejection/interactions on drop. */
+  dropSpot(dist = 0.9): [number, number] {
+    return [this.pos.x - Math.sin(this.yaw) * dist, this.pos.z - Math.cos(this.yaw) * dist];
+  }
+
   /** physics owns the visual position of loose props; engine coords are the fallback */
   private physPos(id: string, ex: number, ez: number): [number, number] {
     const body = this.bodies.get(id);

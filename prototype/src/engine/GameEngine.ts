@@ -483,7 +483,12 @@ export class GameEngine {
       }
       case 'openPackage': {
         const pkg = s.packages.find(p => p.id === cmd.id);
-        if (!pkg || !pkg.carried) return fail('Carry the package to open it');
+        if (!pkg) return fail('No crate here');
+        if (pkg.opened) return fail('That crate is already open');
+        // open in place (F near a crate) or carry-and-open (F while carrying);
+        // cmd.x/z only apply to the carried case — in-place uses the crate's spot
+        const ox = pkg.carried ? cmd.x : pkg.x;
+        const oz = pkg.carried ? cmd.z : pkg.z;
         pkg.carried = false;
         pkg.opened = true;
         const idx = pkg.id.replace('pkg-', '');
@@ -493,15 +498,15 @@ export class GameEngine {
           if (g && g.packed) {
             g.packed = false;
             // row behind the opening spot — staggered in x, clear of the trash pile
-            g.x = cmd.x + (i - (pkg.count - 1) / 2) * 0.8;
-            g.z = cmd.z + 0.9;
+            g.x = ox + (i - (pkg.count - 1) / 2) * 0.8;
+            g.z = oz + 0.9;
             n++;
           }
         }
         s.trash.push({
           id: `trash-${s.trash.length}-${Math.floor(Math.random() * 1e6)}`,
-          x: cmd.x,
-          z: cmd.z,
+          x: ox,
+          z: oz,
         });
         this.toast(`Unpacked ${n} guns — packaging waste left on the floor`);
         return { ok: true };

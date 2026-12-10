@@ -137,6 +137,8 @@ Prototype gotchas that must survive into the proper build:
 - Perf headroom is huge: 120 steps at 55 dynamic bodies measured **0.10 ms/step** (headless swiftshader), vs a 16.7 ms frame budget. Aggressive sleeping isn't needed at this scale; the ~50-body cap in T08 is about scene composition, not CPU.
 - **Timestep units bit us once:** the render loop's `dt` is in *seconds*, and `stepPhysics` originally wrote `timestep = Math.min(dt, 50)/1000` (treating it as ms) — the sim ran 1000× slow-mo, which looked like "gravity disabled": props floated at spawn height and spun lazily when shoved. Correct form: `timestep = Math.min(dt, 0.05)` (seconds). When physics looks floaty, check timestep units before touching gravity. Bodies that spawn above the floor should visibly fall and rest at y≈0 within a second — that's the cheap regression check.
 - Collider convention: body origin sits at the *mesh origin* (prop base), collider rides above it via `setTranslation(0, halfHeight, 0)` — keeps mesh sync a direct copy of body translation/rotation with no offsets.
+- **Dropped props spawn in front of the player** (`dropSpot()`, ~0.9 m along facing), never at the player's feet: a dynamic body spawned overlapping the kinematic capsule gets odd ejection/interactions on drop.
+- **Visibility is not physics-owned:** carrying hides the world mesh (the carried copy rides the camera), so when a prop re-enters the physical set (drop/unstage) the sync must set `group.visible = true` again. Missing this once made every dropped gun/crate invisible — the body existed and settled fine, the mesh just stayed hidden.
 
 ### 4.3 Warehouse (WebGL via Three.js)
 - `src/render/` owns a Three.js scene: warehouse rooms, guns, rodents, holsters, first-person controller (pointer lock)

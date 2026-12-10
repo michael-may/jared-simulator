@@ -63,6 +63,8 @@
     <div class="prompt">
       @if (target.kind === 'openpkg') {
         Press <kbd>F</kbd> — open {{ target.label }} · <kbd>E</kbd> to set down
+      } @else if (target.kind === 'package') {
+        Press <kbd>E</kbd> — pick up {{ target.label }} · <kbd>F</kbd> to open here
       } @else {
         Press <kbd>{{ promptKey(target.kind) }}</kbd> —
         {{ target.kind === 'gun' ? 'pick up' :
@@ -71,7 +73,6 @@
            target.kind === 'photo' ? 'photograph' :
            target.kind === 'stage' ? 'stage for auction' :
            target.kind === 'unstage' ? 'retrieve' :
-           target.kind === 'package' ? 'pick up' :
            target.kind === 'trash' ? 'clean up' :
            target.kind === 'outside' ? 'walk through' :
            target.kind === 'cot' ? 'sleep at' : 'collect' }}
