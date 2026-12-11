@@ -91,9 +91,50 @@ function makeTexture(size: number, repX: number, repY: number, draw: (ctx: Canva
   return tex;
 }
 
-/** Eggshell sheet rock with a faint roller speckle. */
-function sheetrockTexture(): THREE.CanvasTexture {
-  return makeTexture(256, 4, 2, (ctx, s) => {
+/** Grayscale height canvas helper (mid-gray = flat). */
+function heightCanvas(size: number, draw: (ctx: CanvasRenderingContext2D, s: number) => void): HTMLCanvasElement {
+  const cvs = document.createElement('canvas');
+  cvs.width = size;
+  cvs.height = size;
+  const ctx = cvs.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  draw(ctx, size);
+  return cvs;
+}
+
+/** Sobel a grayscale height canvas into a tangent-space normal map texture. */
+function normalFromHeight(src: HTMLCanvasElement, strength: number, repX: number, repY: number): THREE.CanvasTexture {
+  const s = src.width;
+  const data = src.getContext('2d')!.getImageData(0, 0, s, s).data;
+  const cvs = document.createElement('canvas');
+  cvs.width = s;
+  cvs.height = s;
+  const ctx = cvs.getContext('2d')!;
+  const img = ctx.createImageData(s, s);
+  const h = (x: number, y: number) => data[(((y + s) % s) * s + ((x + s) % s)) * 4] / 255;
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const dx = (h(x + 1, y) - h(x - 1, y)) * strength;
+      const dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+      const inv = 1 / Math.hypot(dx, dy, 1);
+      const i = (y * s + x) * 4;
+      img.data[i] = (-dx * inv * 0.5 + 0.5) * 255;
+      img.data[i + 1] = (dy * inv * 0.5 + 0.5) * 255;
+      img.data[i + 2] = (inv * 0.5 + 0.5) * 255;
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cvs);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repX, repY);
+  return tex;
+}
+
+/** Eggshell sheet rock with a faint roller speckle + orange-peel normals. */
+function sheetrockTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const map = makeTexture(256, 4, 2, (ctx, s) => {
     ctx.fillStyle = '#e9e4d8';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 2600; i++) {
@@ -102,11 +143,24 @@ function sheetrockTexture(): THREE.CanvasTexture {
       ctx.fillRect(Math.random() * s, Math.random() * s, 1.5, 1.5);
     }
   });
+  const height = heightCanvas(256, (ctx, s) => {
+    ctx.filter = 'blur(1.5px)'; // soft orange-peel blobs, not spikes
+    for (let i = 0; i < 1200; i++) {
+      const v = 100 + Math.floor(Math.random() * 56);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.beginPath();
+      ctx.arc(Math.random() * s, Math.random() * s, 1 + Math.random() * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.filter = 'none';
+  });
+  return { map, normalMap: normalFromHeight(height, 2.0, 4, 2) };
 }
 
-/** 512px spans 2m: four 0.5m linoleum tiles with grout lines and flecks. */
-function linoleumTexture(repX: number, repY: number): THREE.CanvasTexture {
-  return makeTexture(512, repX, repY, (ctx, s) => {
+/** 512px spans 2m: four 0.5m linoleum tiles with grout lines and flecks.
+ *  Height pass: recessed grout channels + raised flecks for the normal map. */
+function linoleumTexture(repX: number, repY: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const map = makeTexture(512, repX, repY, (ctx, s) => {
     ctx.fillStyle = '#8f897c';
     ctx.fillRect(0, 0, s, s);
     const t = s / 4;
@@ -123,6 +177,36 @@ function linoleumTexture(repX: number, repY: number): THREE.CanvasTexture {
       }
     }
   });
+  const height = heightCanvas(512, (ctx, s) => {
+    const t = s / 4;
+    for (let ty = 0; ty < 4; ty++) {
+      for (let tx = 0; tx < 4; tx++) {
+        const v = 122 + Math.floor(Math.random() * 12);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(tx * t + 3, ty * t + 3, t - 6, t - 6);
+        for (let i = 0; i < 60; i++) {
+          const g = Math.random() < 0.5 ? 150 : 100;
+          ctx.fillStyle = `rgb(${g},${g},${g})`;
+          ctx.fillRect(tx * t + Math.random() * t, ty * t + Math.random() * t, 2, 2);
+        }
+      }
+    }
+    ctx.filter = 'blur(1px)';
+    ctx.strokeStyle = '#303030'; // grout sits below the tile face
+    ctx.lineWidth = 5;
+    for (let i = 0; i <= 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * t, 0);
+      ctx.lineTo(i * t, s);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i * t);
+      ctx.lineTo(s, i * t);
+      ctx.stroke();
+    }
+    ctx.filter = 'none';
+  });
+  return { map, normalMap: normalFromHeight(height, 1.6, repX, repY) };
 }
 
 /** Bold 70s "Shining"-style carpet: burnt-red base, mustard/avocado diamond lattice. */
@@ -161,9 +245,12 @@ function carpetTexture(repX: number, repY: number): THREE.CanvasTexture {
   });
 }
 
-/** 512px spans 1.2m: 2x2 acoustic tiles with the T-bar grid. */
-function ceilingTexture(): THREE.CanvasTexture {
-  return makeTexture(512, 34 / 1.2, 24 / 1.2, (ctx, s) => {
+/** 512px spans 1.2m: 2x2 acoustic tiles with the T-bar grid.
+ *  Height pass: stippled tile face + recessed T-bar channels. */
+function ceilingTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const repX = 34 / 1.2;
+  const repY = 24 / 1.2;
+  const map = makeTexture(512, repX, repY, (ctx, s) => {
     ctx.fillStyle = '#e6e4dc';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 5000; i++) {
@@ -183,6 +270,27 @@ function ceilingTexture(): THREE.CanvasTexture {
     ctx.lineTo(s, s / 2);
     ctx.stroke();
   });
+  const height = heightCanvas(512, (ctx, s) => {
+    for (let i = 0; i < 5000; i++) {
+      const g = 100 + Math.floor(Math.random() * 56);
+      ctx.fillStyle = `rgb(${g},${g},${g})`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+    }
+    ctx.filter = 'blur(1px)';
+    ctx.strokeStyle = '#404040'; // T-bar channels sit below the tiles
+    ctx.lineWidth = 9;
+    ctx.strokeRect(0, 0, s, s);
+    ctx.beginPath();
+    ctx.moveTo(s / 2, 0);
+    ctx.lineTo(s / 2, s);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, s / 2);
+    ctx.lineTo(s, s / 2);
+    ctx.stroke();
+    ctx.filter = 'none';
+  });
+  return { map, normalMap: normalFromHeight(height, 2.5, repX, repY) };
 }
 
 /** Interior walls: axis, plane coordinate, run a..b, door centers along the run. */
@@ -507,17 +615,26 @@ export class WarehouseRenderer {
   // ---- map construction ----
 
   private buildMap(): void {
-    this.wallMat = new THREE.MeshStandardMaterial({ map: sheetrockTexture(), roughness: 0.95 });
+    const rock = sheetrockTexture();
+    this.wallMat = new THREE.MeshStandardMaterial({
+      map: rock.map,
+      normalMap: rock.normalMap,
+      normalScale: new THREE.Vector2(0.4, 0.4),
+      roughness: 0.95,
+    });
 
     // Floors: patterned carpet in the main work room, linoleum tiles elsewhere
     for (const r of ROOMS) {
       const w = r.x1 - r.x0;
       const d = r.z1 - r.z0;
       const carpet = r.name === 'Main Work Room';
+      const lin = carpet ? null : linoleumTexture(w / 2, d / 2);
       const floor = new THREE.Mesh(
         new THREE.PlaneGeometry(w, d),
         new THREE.MeshStandardMaterial({
-          map: carpet ? carpetTexture(w / 2, d / 2) : linoleumTexture(w / 2, d / 2),
+          map: carpet ? carpetTexture(w / 2, d / 2) : lin!.map,
+          normalMap: lin ? lin.normalMap : null,
+          normalScale: new THREE.Vector2(0.5, 0.5),
           roughness: carpet ? 1.0 : 0.4,
         })
       );
@@ -540,9 +657,15 @@ export class WarehouseRenderer {
 
     // Tiled drop ceiling over the whole footprint; casts shadow so the sun can't
     // leak into the interior — the fluorescents do the lighting.
+    const ceilTex = ceilingTexture();
     const ceil = new THREE.Mesh(
       new THREE.PlaneGeometry(34, 24),
-      new THREE.MeshStandardMaterial({ map: ceilingTexture(), roughness: 0.9 })
+      new THREE.MeshStandardMaterial({
+        map: ceilTex.map,
+        normalMap: ceilTex.normalMap,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughness: 0.9,
+      })
     );
     ceil.rotation.x = Math.PI / 2;
     ceil.position.y = CEIL_H;
