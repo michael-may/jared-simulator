@@ -5,7 +5,8 @@
  *   - regular:   9:30–16:00 (full trading)
  *   - after-hours: 4:00–9:30 and 16:00–20:00 (limited — see engine's order cap)
  *   - closed:    nights, weekends, federal holidays
- * Warehouse "business hours": 8:00–18:00 on business days.
+ * Warehouse "business hours": 8:00–18:00 EVERY day — weekends included, by player
+ * choice (no deliveries and no settlement on closed days, but the doors stay open).
  *
  * Holidays are derived from the US federal rulebook (fixed dates + nth-weekday
  * rules, Saturday→Friday / Sunday→Monday observance), so any start year works.
@@ -98,8 +99,9 @@ export function marketSession(d: Date): Session {
 }
 
 export function warehouseOpen(d: Date): boolean {
+  // No isBusinessDay gate: the warehouse is open 8–18 every day. Deliveries and
+  // settlement keep their own business-day gates in GameEngine.tick().
   return (
-    isBusinessDay(d) &&
     d.getHours() >= WAREHOUSE_OPEN_HOUR &&
     d.getHours() < WAREHOUSE_CLOSE_HOUR
   );

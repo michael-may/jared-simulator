@@ -46,7 +46,9 @@
       </div>
     </div>
     @if (isClosed()) {
-      <div class="closed">Warehouse closed (8:00–18:00 business days)</div>
+      <div class="closed">Warehouse closed (8:00–18:00 daily)</div>
+    } @else if (isWeekend()) {
+      <div class="closed">Weekend — no deliveries today · staged guns settle at the next business close</div>
     }
     <div class="goal">
       <span>Broker goal: {{ s().brokerEarned | number: '1.2-2' }} / {{ brokerGoal | number: '1.2-2' }}</span>

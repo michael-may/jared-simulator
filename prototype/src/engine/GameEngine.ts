@@ -428,7 +428,7 @@ export class GameEngine {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || gun.pickedUp || gun.staged) return fail('Gun not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
-        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
+        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 daily');
         if (s.guns.some(g => g.carried)) return fail('Already carrying a gun');
         if (s.packages.some(p => p.carried)) return fail('Hands full — carrying a package');
         gun.carried = true;
@@ -475,7 +475,7 @@ export class GameEngine {
         const pkg = s.packages.find(p => p.id === cmd.id);
         if (!pkg || pkg.opened) return fail('Package not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
-        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
+        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 daily');
         if (s.guns.some(g => g.carried)) return fail('Hands full — carrying a gun');
         if (s.packages.some(p => p.carried)) return fail('Already carrying a package');
         pkg.carried = true;
@@ -539,7 +539,7 @@ export class GameEngine {
         const holster = s.holsters.find(h => h.id === cmd.id);
         if (!holster || holster.collected) return fail('Holster not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
-        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 on business days');
+        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 daily');
         holster.collected = true;
         s.accounts.business += HOLSTER_VALUE;
         this.toast(`Found a holster! +$${HOLSTER_VALUE} to business account`);
