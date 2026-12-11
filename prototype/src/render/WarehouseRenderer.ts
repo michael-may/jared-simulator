@@ -193,17 +193,18 @@ function sheetrockTexture(): { map: THREE.CanvasTexture; normalMap: THREE.Canvas
  *  Height pass: recessed grout channels + raised flecks for the normal map. */
 function linoleumTexture(repX: number, repY: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
   const map = makeTexture(512, repX, repY, (ctx, s) => {
-    ctx.fillStyle = '#8f897c';
+    ctx.fillStyle = '#8d8a70'; // grout: muted olive-gray, not warm gray
     ctx.fillRect(0, 0, s, s);
     const t = s / 4;
     for (let ty = 0; ty < 4; ty++) {
       for (let tx = 0; tx < 4; tx++) {
         const v = (tx + ty) % 2 === 0 ? 0 : -12;
-        ctx.fillStyle = `rgb(${198 + v}, ${192 + v}, ${178 + v})`;
+        // pale yellow-green tile face (subtle contrast against eggshell walls)
+        ctx.fillStyle = `rgb(${194 + v}, ${196 + v}, ${162 + v})`;
         ctx.fillRect(tx * t + 2, ty * t + 2, t - 4, t - 4);
         for (let i = 0; i < 60; i++) {
           const g = 140 + Math.floor(Math.random() * 80);
-          ctx.fillStyle = `rgba(${g}, ${g}, ${g - 10}, 0.25)`;
+          ctx.fillStyle = `rgba(${g}, ${g}, ${g - 24}, 0.25)`;
           ctx.fillRect(tx * t + Math.random() * t, ty * t + Math.random() * t, 2, 2);
         }
       }
