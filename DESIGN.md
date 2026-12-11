@@ -290,6 +290,10 @@ Tasks form a pipeline:
   - How legible the effect is: does the headline imply the magnitude, or is the chart the only tell? (Leaning: flavor now, numbers learned by play.)
   - Whether events can target the player's positions directly (margin calls, halts) — probably out of scope for v1
   - Whether news is visible only via the smartphone unlock, or a basic ticker exists from the start
+  - **Trading limbo / onboarding stall (flagged for playtest T09, decision deferred):** the player can reach a state with nothing actionable on the trading screen — market closed (evening close ≈ 13 real min of waiting at INGAME_SPEED 60; Fri→Mon ≈ 72 min) or a dry bankroll too small to buy yet not "broke" (no warehouse kick), while the first bill is still ~24 min out and the cot-sleep escape is warehouse-only. Options on the table (none chosen):
+    - **A (lean):** idle-state affordance — detect "nothing actionable" (market closed / cash below cheapest lot w/ nothing to sell) and offer a themed skip (*"sleep until the market opens"*) that ratchets time-scale (e.g. 20×) until the next session open or bill fires, then restores; sim stays honest (prices/bills happen visibly). Sub-decisions open: fast-forward vs instant jump; "skip to market open" only vs also "skip to bill".
+    - **B:** raise INGAME_SPEED (day ≈ 6–8 min) — blunt; re-tunes bill cadence, rust intervals, delivery rhythm.
+    - **C:** pacing guarantee — first bill earlier (~4 in-game h) and/or warehouse reveal at first "can't trade" moment instead of bill failure; changes the scripted onboarding reveal.
 - Warehouse event catalog (rat plagues, shipment deadlines, boss demands…) — TBD, same framework
 
 #### 4.3.1 Calendar & trading/business hours (implemented in prototype)
