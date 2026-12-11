@@ -77,7 +77,8 @@ const DOOR_TIER_3 = 3;
 const PLAYER_HEIGHT = 1.7;
 const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
-const CROUCH_SPEED = 0.5; // Shift = crouch multiplier (was sprint; user call)
+const SPRINT_MULT = 1.75; // Shift = sprint
+const CROUCH_SPEED = 0.5; // C = crouch
 const EYE_CROUCH = 0.95; // crouched eye height vs PLAYER_HEIGHT
 const INTERACT_RANGE = 2.5;
 const SPAWN: [number, number] = [6, 5];
@@ -470,8 +471,7 @@ export class WarehouseRenderer {
       if (this.locked) this.movePlayer(dt);
       // Crouch eye height eases toward target (works even standing still).
       // The physics capsule doesn't shrink while crouched — fine for a prototype.
-      const crouching = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-      const targetEye = crouching ? EYE_CROUCH : PLAYER_HEIGHT;
+      const targetEye = this.keys.has('KeyC') ? EYE_CROUCH : PLAYER_HEIGHT;
       this.pos.y += (targetEye - this.pos.y) * Math.min(dt * 12, 1);
       this.camera.position.copy(this.pos);
       this.camera.rotation.set(this.pitch, this.yaw, 0);
@@ -1396,8 +1396,9 @@ export class WarehouseRenderer {
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     if (!forward && !strafe) return;
 
-    const crouch = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const speed = MOVE_SPEED * (crouch ? CROUCH_SPEED : 1) * dt;
+    const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const crouch = this.keys.has('KeyC');
+    const speed = MOVE_SPEED * (crouch ? CROUCH_SPEED : sprint ? SPRINT_MULT : 1) * dt;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // forward is -Z in camera space
