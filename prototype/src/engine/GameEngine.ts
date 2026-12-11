@@ -3,7 +3,7 @@ import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './Env';
 import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
 import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
-import { Session, isBusinessDay, isoDate, marketSession, warehouseOpen } from './MarketCalendar';
+import { Session, isBusinessDay, isoDate, marketSession } from './MarketCalendar';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
 import {
@@ -428,7 +428,8 @@ export class GameEngine {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || gun.pickedUp || gun.staged) return fail('Gun not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
-        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 daily');
+        // No time gate: warehouse work is always allowed. The business calendar
+        // governs deliveries (in) and settlement (out) only — see tick().
         if (s.guns.some(g => g.carried)) return fail('Already carrying a gun');
         if (s.packages.some(p => p.carried)) return fail('Hands full — carrying a package');
         gun.carried = true;
@@ -475,7 +476,6 @@ export class GameEngine {
         const pkg = s.packages.find(p => p.id === cmd.id);
         if (!pkg || pkg.opened) return fail('Package not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
-        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 daily');
         if (s.guns.some(g => g.carried)) return fail('Hands full — carrying a gun');
         if (s.packages.some(p => p.carried)) return fail('Already carrying a package');
         pkg.carried = true;
@@ -539,7 +539,6 @@ export class GameEngine {
         const holster = s.holsters.find(h => h.id === cmd.id);
         if (!holster || holster.collected) return fail('Holster not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
-        if (!warehouseOpen(this.inGameNow())) return fail('Warehouse is closed — business hours are 8:00–18:00 daily');
         holster.collected = true;
         s.accounts.business += HOLSTER_VALUE;
         this.toast(`Found a holster! +$${HOLSTER_VALUE} to business account`);

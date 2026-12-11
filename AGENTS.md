@@ -27,6 +27,7 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - **pi MCP tools only register in fresh sessions.** A server added or reconfigured mid-session (including `exposure` changes; note the default is `codemode`, set `"direct"` for first-class tools) does NOT appear in a running session even after `/reload` — verified: the running session never spawns the `uvx` child process. Restart the pi session. For Blender work in the meantime, fall back to the raw socket on `127.0.0.1:9876` (`{"type":"execute_code","params":{"code":…}}`, `get_viewport_screenshot`) — see ARCHITECTURE.md §5.1.
 - **`edit` tool is all-or-nothing** — one bad `oldText` aborts the whole batch; overlapping/duplicate matches are rejected. Verify exact text with `grep` or `od -c` first (macOS has no `cat -A`).
 - **Playwright contexts are ephemeral** — localStorage does NOT persist across `chromium.launch()`; pass `--use-gl=swiftshader`; `await` `isVisible()`/`boundingBox()` inside report objects.
+- **Jumping the in-game clock fires the whole missed bill schedule at once** — `elapsedMs += N hours` makes every overdue bill fire back-to-back with compounding escalation (six figures of bills in <1 s, then a legit game-over mid-test). In time-jump tests, push calendar events out first: `for (const e of state.scheduled) e.nextFireMs += 1e13`. Also: Monday→Saturday is 122 h, not 98.
 
 ## Verification workflow
 - All commands run from `prototype/`.
