@@ -55,8 +55,8 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
 
 /** Playtest note: real-world GLB sizes read small on the floor — props render at 1.3x. */
 const GUN_SCALE = 1.3;
-/** Drop-ceiling height (offices sit at ~2.7m; the shell walls are taller). */
-const CEIL_H = 2.75;
+/** Drop-ceiling height — 3.0m (10ft) commercial standard; 2.75m read cramped at eye height. */
+const CEIL_H = 3.0;
 
 const WALL_H = 5;
 const WALL_T = 0.2;
