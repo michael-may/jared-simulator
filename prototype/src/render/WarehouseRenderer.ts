@@ -439,6 +439,9 @@ export class WarehouseRenderer {
 
     // Post chain: SSAO for contact darkening + subtle CA for a lens feel.
     // (Path/ray tracing is deliberately out — too heavy for this prototype.)
+    // Perf overlay honesty: info auto-resets per pass, so the composer's final
+    // fullscreen quad would mask the scene's real draw/tri counts. Reset per frame.
+    this.renderer.info.autoReset = false;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const ssao = new SSAOPass(this.scene, this.camera);
@@ -468,7 +471,9 @@ export class WarehouseRenderer {
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
       this.checkRoom();
+      this.renderer.info.reset();
       this.composer.render();
+      if (this.perfEl) this.perfTick(t);
       this.rafId = requestAnimationFrame(loop);
     };
     this.rafId = requestAnimationFrame(loop);
@@ -491,6 +496,7 @@ export class WarehouseRenderer {
     document.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    this.perfEl?.remove();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     void this.audioCtx?.close();
     this.physWorld?.free();
@@ -1326,7 +1332,9 @@ export class WarehouseRenderer {
     // (Was: Math.min(dt, 50)/1000 — treated seconds as ms, sim ran 1000x slow-mo so
     // props floated and spun lazily. Clamp here too so tab-out frames don't explode it.)
     this.physWorld.timestep = Math.min(dt, 0.05);
+    const t0 = performance.now();
     this.physWorld.step();
+    this.perfPhysMs = this.perfPhysMs * 0.9 + (performance.now() - t0) * 0.1;
     for (const [id, body] of this.bodies) {
       const mesh = this.gunMeshes.get(id) ?? this.packageMeshes.get(id);
       if (!mesh) continue;
@@ -1425,9 +1433,77 @@ export class WarehouseRenderer {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Backquote') this.togglePerf();
     this.keys.add(e.code);
   };
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
   };
+
+  // ---- perf overlay (prototype debug aid; toggle with Backquote / ~) ----
+  private perfEl: HTMLDivElement | null = null;
+  private perfSpark: HTMLCanvasElement | null = null;
+  private perfText!: HTMLDivElement;
+  private perfLast = 0;
+  private perfAccum = 0;
+  private perfFrames: number[] = []; // last ~120 frame deltas (ms)
+  private perfPhysMs = 0; // EMA of Rapier step() cost
+
+  togglePerf(): void {
+    if (this.perfEl) {
+      this.perfEl.remove();
+      this.perfEl = null;
+      this.perfSpark = null;
+      return;
+    }
+    const el = document.createElement('div');
+    el.style.cssText =
+      'position:fixed;right:12px;bottom:12px;z-index:50;background:rgba(10,12,16,0.82);'
+      + 'color:#9fe8b0;font:11px/1.5 ui-monospace,Menlo,monospace;padding:8px 10px;'
+      + 'border-radius:6px;pointer-events:none;white-space:pre;';
+    const text = document.createElement('div');
+    const spark = document.createElement('canvas');
+    spark.width = 150;
+    spark.height = 32;
+    spark.style.cssText = 'display:block;margin-top:6px;background:rgba(255,255,255,0.06);border-radius:3px;';
+    el.append(text, spark);
+    document.body.appendChild(el);
+    this.perfEl = el;
+    this.perfText = text;
+    this.perfSpark = spark;
+    this.perfFrames = [];
+    this.perfLast = 0;
+  }
+
+  /** Called from the render loop each frame while the overlay is up. DOM writes are
+   *  throttled to ~2 Hz; the sparkline itself redraws on the same cadence. */
+  private perfTick(t: number): void {
+    if (this.perfLast > 0) {
+      const d = t - this.perfLast;
+      this.perfFrames.push(d);
+      if (this.perfFrames.length > 120) this.perfFrames.shift();
+    }
+    this.perfLast = t;
+    this.perfAccum += t;
+    if (this.perfAccum < 500 || this.perfFrames.length < 2) return;
+    this.perfAccum = 0;
+    const n = this.perfFrames.length;
+    const avg = this.perfFrames.reduce((a, b) => a + b, 0) / n;
+    const worst = Math.max(...this.perfFrames);
+    const info = this.renderer.info.render;
+    this.perfText.textContent =
+      `fps ${(1000 / avg).toFixed(0)}  frame ${avg.toFixed(1)}ms (worst ${worst.toFixed(1)})`
+      + `\nphys ${this.perfPhysMs.toFixed(2)}ms  bodies ${this.bodies.size}`
+      + `\ndraws ${info.calls}  tris ${(info.triangles / 1000).toFixed(0)}k  (\` to close)`;
+    const ctx = this.perfSpark?.getContext('2d');
+    if (ctx && this.perfSpark) {
+      ctx.clearRect(0, 0, 150, 32);
+      // 32px tall = 33ms (≈30fps floor); bars above that clip at the top.
+      ctx.fillStyle = '#4d8f5f';
+      this.perfFrames.forEach((d, i) => {
+        const h = Math.min(d / 33, 1) * 30;
+        ctx.fillRect(150 - this.perfFrames.length + i, 32 - h, 1, h);
+      });
+    }
+  }
 }
