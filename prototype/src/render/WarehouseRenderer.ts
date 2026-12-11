@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, TrashItem } from '../engine/types';
 
@@ -74,6 +79,28 @@ const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
 const INTERACT_RANGE = 2.5;
 const SPAWN: [number, number] = [6, 5];
+
+/** Subtle radial chromatic aberration — reads as a lens, not a glitch effect. */
+const CAShader = {
+  uniforms: { tDiffuse: { value: null as unknown as THREE.Texture }, strength: { value: 0.0022 } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float strength;
+    varying vec2 vUv;
+    void main() {
+      vec2 d = (vUv - 0.5) * strength;
+      float r = texture2D(tDiffuse, vUv + d).r;
+      vec4 g = texture2D(tDiffuse, vUv);
+      float b = texture2D(tDiffuse, vUv - d).b;
+      gl_FragColor = vec4(r, g.g, b, g.a);
+    }`,
+};
 
 // ---- procedural office finishes (prototype; real textures later) ----
 
@@ -409,6 +436,18 @@ export class WarehouseRenderer {
     this.buildMap();
     this.loadCot();
     this.loadGunGlbs();
+
+    // Post chain: SSAO for contact darkening + subtle CA for a lens feel.
+    // (Path/ray tracing is deliberately out — too heavy for this prototype.)
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const ssao = new SSAOPass(this.scene, this.camera);
+    ssao.kernelRadius = 0.4; // world units: room-scale contact shadows
+    ssao.minDistance = 0.001;
+    ssao.maxDistance = 0.1;
+    this.composer.addPass(ssao);
+    this.composer.addPass(new ShaderPass(CAShader));
+    this.composer.addPass(new OutputPass()); // tone mapping + sRGB happen last
     void this.initPhysics();
     this.resize();
     window.addEventListener('resize', this.resize);
@@ -429,7 +468,7 @@ export class WarehouseRenderer {
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
       this.checkRoom();
-      this.renderer.render(this.scene, this.camera);
+      this.composer.render();
       this.rafId = requestAnimationFrame(loop);
     };
     this.rafId = requestAnimationFrame(loop);
@@ -705,6 +744,7 @@ export class WarehouseRenderer {
     ceil.castShadow = true;
     this.scene.add(ceil);
     this.buildFluorescents();
+    this.buildCouch();
 
     // Interior walls with door openings
     for (const w of WALLS) this.addWall(w.axis, w.plane, w.a, w.b, w.doors);
@@ -724,6 +764,56 @@ export class WarehouseRenderer {
       this.makeLabel(r.name.toUpperCase(), (r.x0 + r.x1) / 2, 2.5, (r.z0 + r.z1) / 2, 1.4);
     }
     this.makeLabel('OUTGOING — SALE FLOOR', (oz.x0 + oz.x1) / 2, 2.5, (oz.z0 + oz.z1) / 2, 1.1);
+  }
+
+  /** Placeholder lounge for the office: couch + coffee table, with full-height
+   *  invisible blockers so player and physics don't pass through. */
+  private buildCouch(): void {
+    const fabric = new THREE.MeshStandardMaterial({ color: 0x44584a, roughness: 1 });
+    const couch = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.32, 0.9), fabric);
+    base.position.y = 0.16;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.55, 0.22), fabric);
+    back.position.set(0, 0.55, -0.34);
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.52, 0.9), fabric);
+    armL.position.set(-1.21, 0.26, 0);
+    const armR = armL.clone();
+    armR.position.x = 1.21;
+    couch.add(base, back, armL, armR);
+    for (const dx of [-0.55, 0.55]) {
+      const cushion = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.14, 0.72), fabric);
+      cushion.position.set(dx, 0.39, 0.06);
+      couch.add(cushion);
+    }
+    couch.position.set(-13, 0, -11.2);
+    couch.traverse(o => {
+      o.castShadow = true;
+    });
+    this.scene.add(couch);
+
+    const wood = new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 0.7 });
+    const table = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.6), wood);
+    top.position.y = 0.42;
+    table.add(top);
+    for (const [lx, lz] of [
+      [-0.5, -0.24],
+      [0.5, -0.24],
+      [-0.5, 0.24],
+      [0.5, 0.24],
+    ] as Array<[number, number]>) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.06), wood);
+      leg.position.set(lx, 0.21, lz);
+      table.add(leg);
+    }
+    table.position.set(-13, 0, -9.8);
+    table.traverse(o => {
+      o.castShadow = true;
+    });
+    this.scene.add(table);
+
+    this.wallBox('x', -11.2, -14.5, -11.5, 0, 1.0); // couch footprint
+    this.wallBox('x', -9.8, -13.6, -12.4, 0, 0.5); // table footprint
   }
 
   /** Office-style fluorescents recessed into the drop ceiling: metal frame, emissive
@@ -932,6 +1022,7 @@ export class WarehouseRenderer {
 
   /** Gun held in view while carried. */
   private carriedMesh: THREE.Object3D | null = null;
+  private composer!: EffectComposer;
 
   // ---- placeholder gun models (Blender GLBs; see references/blender-asset-builders.py) ----
   private gunGlbs = new Map<GunModel, THREE.Group>();
@@ -1284,7 +1375,8 @@ export class WarehouseRenderer {
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     if (!forward && !strafe) return;
 
-    const speed = MOVE_SPEED * dt;
+    const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const speed = MOVE_SPEED * (sprint ? 1.75 : 1) * dt;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // forward is -Z in camera space
@@ -1316,6 +1408,7 @@ export class WarehouseRenderer {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
+    this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   };
