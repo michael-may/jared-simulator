@@ -77,6 +77,8 @@ const DOOR_TIER_3 = 3;
 const PLAYER_HEIGHT = 1.7;
 const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
+const CROUCH_SPEED = 0.5; // Shift = crouch multiplier (was sprint; user call)
+const EYE_CROUCH = 0.95; // crouched eye height vs PLAYER_HEIGHT
 const INTERACT_RANGE = 2.5;
 const SPAWN: [number, number] = [6, 5];
 
@@ -466,6 +468,11 @@ export class WarehouseRenderer {
       const dt = Math.min((t - this.last) / 1000, 0.1);
       this.last = t;
       if (this.locked) this.movePlayer(dt);
+      // Crouch eye height eases toward target (works even standing still).
+      // The physics capsule doesn't shrink while crouched — fine for a prototype.
+      const crouching = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+      const targetEye = crouching ? EYE_CROUCH : PLAYER_HEIGHT;
+      this.pos.y += (targetEye - this.pos.y) * Math.min(dt * 12, 1);
       this.camera.position.copy(this.pos);
       this.camera.rotation.set(this.pitch, this.yaw, 0);
       this.applyDoorEscalation(dt);
@@ -791,7 +798,9 @@ export class WarehouseRenderer {
       cushion.position.set(dx, 0.39, 0.06);
       couch.add(cushion);
     }
-    couch.position.set(-13, 0, -11.2);
+    // x -14 clears the trading desk (desk top spans x -12.1..-9.9; couch w/ arms
+    // at -13 overlapped it by 0.42 m).
+    couch.position.set(-14, 0, -11.2);
     couch.traverse(o => {
       o.castShadow = true;
     });
@@ -812,14 +821,18 @@ export class WarehouseRenderer {
       leg.position.set(lx, 0.21, lz);
       table.add(leg);
     }
-    table.position.set(-13, 0, -9.8);
+    table.position.set(-14, 0, -9.8);
     table.traverse(o => {
       o.castShadow = true;
     });
     this.scene.add(table);
 
-    this.wallBox('x', -11.2, -14.5, -11.5, 0, 1.0); // couch footprint
-    this.wallBox('x', -9.8, -13.6, -12.4, 0, 0.5); // table footprint
+    // Furniture blockers: collision-only AABBs pushed straight into wallBoxes.
+    // (wallBox() would also render a visible wall-material slab — wrong tool here;
+    // the earlier 'x'-axis slivers were both misoriented and visible.)
+    // Couch w/ arms: x -15.32..-12.68, z -11.65..-10.75. Coffee table: 1.1 x 0.6 at (-14, -9.8).
+    this.wallBoxes.push({ x0: -15.32, x1: -12.68, z0: -11.65, z1: -10.75 });
+    this.wallBoxes.push({ x0: -14.55, x1: -13.45, z0: -10.1, z1: -9.5 });
   }
 
   /** Office-style fluorescents recessed into the drop ceiling: metal frame, emissive
@@ -1383,8 +1396,8 @@ export class WarehouseRenderer {
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
     if (!forward && !strafe) return;
 
-    const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const speed = MOVE_SPEED * (sprint ? 1.75 : 1) * dt;
+    const crouch = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const speed = MOVE_SPEED * (crouch ? CROUCH_SPEED : 1) * dt;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     // forward is -Z in camera space
