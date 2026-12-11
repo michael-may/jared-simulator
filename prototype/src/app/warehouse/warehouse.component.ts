@@ -3,7 +3,6 @@ import { DecimalPipe } from '@angular/common';
 import { EngineService } from '../engine.service';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
-import { warehouseOpen } from '../../engine/MarketCalendar';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 
 @Component({
@@ -73,11 +72,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
       ' · ' +
       d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  }
-
-  /** Dock schedule note only — warehouse *work* is never gated, so this is info, not a lockout. */
-  protected isClosed(): boolean {
-    return !warehouseOpen(this.engine.engine.inGameNow());
   }
 
   // public: bound from the template (the click-to-play overlay sits above the canvas)

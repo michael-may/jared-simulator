@@ -45,9 +45,6 @@
         <div class="fill" [style.width.%]="dirtPct()"></div>
       </div>
     </div>
-    @if (isClosed()) {
-      <div class="closed">Dock closed — deliveries &amp; settlement run business days 8:00–18:00 (warehouse work is always allowed)</div>
-    }
     <div class="goal">
       <span>Broker goal: {{ s().brokerEarned | number: '1.2-2' }} / {{ brokerGoal | number: '1.2-2' }}</span>
       <div class="bar">
