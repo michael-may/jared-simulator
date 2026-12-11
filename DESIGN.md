@@ -247,6 +247,7 @@ Tasks form a pipeline:
 - **Flooring split by room:** bold 70s-pattern carpet ("Shining"-style diamond lattice) in the main work room; **shiny linoleum tiles** everywhere else.
 - **Walls:** eggshell-colored **sheet rock** with subtle speckle texture, matte.
 - **Prop scale:** placeholder guns render at **1.3× real-world size** (the Blender GLBs are true-scale and read small on the floor at FPS height); colliders scale with them.
+- **Carpet uses `MeshPhysicalMaterial` sheen** (broad grazing-angle fiber glow) + a soft pile normal map — the physical-pipeline fabric terms are what de-gameify it. **No roughnessMap**: isolated live, a roughnessMap on the carpet speckled glitter under the point-light grid; removing only that map cleaned it. ACES tone mapping is on for filmic highlight rolloff.
 - All finishes are procedural canvas textures in the prototype — this is the styling language, not final art direction; final look TBD.
 
 ### 4.3 Time & Events — REAL-TIME

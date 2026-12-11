@@ -87,7 +87,7 @@ function makeTexture(size: number, repX: number, repY: number, draw: (ctx: Canva
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repX, repY);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -129,6 +129,8 @@ function normalFromHeight(src: HTMLCanvasElement, strength: number, repX: number
   const tex = new THREE.CanvasTexture(cvs);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repX, repY);
+  // high-frequency normals alias into glitter at grazing angles without this
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -209,9 +211,10 @@ function linoleumTexture(repX: number, repY: number): { map: THREE.CanvasTexture
   return { map, normalMap: normalFromHeight(height, 1.6, repX, repY) };
 }
 
-/** Bold 70s "Shining"-style carpet: burnt-red base, mustard/avocado diamond lattice. */
-function carpetTexture(repX: number, repY: number): THREE.CanvasTexture {
-  return makeTexture(512, repX, repY, (ctx, s) => {
+/** Bold 70s "Shining"-style carpet: burnt-red base, mustard/avocado diamond lattice.
+ *  Height pass: pile tufts for a soft normal map. */
+function carpetTexture(repX: number, repY: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const map = makeTexture(512, repX, repY, (ctx, s) => {
     ctx.fillStyle = '#6e2a1c';
     ctx.fillRect(0, 0, s, s);
     for (let i = 0; i < 4000; i++) {
@@ -243,6 +246,19 @@ function carpetTexture(repX: number, repY: number): THREE.CanvasTexture {
     dia(0, s / 2, s * 0.14, '#8a5a20');
     dia(s, s / 2, s * 0.14, '#8a5a20');
   });
+  const height = heightCanvas(512, (ctx, s) => {
+    ctx.filter = 'blur(1.5px)'; // soft pile; sharp 1px tufts glint under the point lights
+    for (let i = 0; i < 9000; i++) {
+      const v = 110 + Math.floor(Math.random() * 36);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 1, 2);
+    }
+    ctx.filter = 'none';
+  });
+  // NOTE: no roughnessMap — a roughnessMap on this material produced speckle
+  // glitter under the point-light grid (isolated live: removing only the map
+  // cleaned it up). Sheen + soft normals carry the fabric read instead.
+  return { map, normalMap: normalFromHeight(height, 0.8, repX, repY) };
 }
 
 /** 512px spans 1.2m: 2x2 acoustic tiles with the T-bar grid.
@@ -365,6 +381,9 @@ export class WarehouseRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // filmic highlight rolloff — keeps fluorescents and sheen from clipping to white
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene.background = new THREE.Color(0x1a1d24);
     this.scene.fog = new THREE.Fog(0x1a1d24, 30, 90);
@@ -628,16 +647,30 @@ export class WarehouseRenderer {
       const w = r.x1 - r.x0;
       const d = r.z1 - r.z0;
       const carpet = r.name === 'Main Work Room';
-      const lin = carpet ? null : linoleumTexture(w / 2, d / 2);
-      const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, d),
-        new THREE.MeshStandardMaterial({
-          map: carpet ? carpetTexture(w / 2, d / 2) : lin!.map,
-          normalMap: lin ? lin.normalMap : null,
+      let mat: THREE.Material;
+      if (carpet) {
+        const car = carpetTexture(w / 2, d / 2);
+        mat = new THREE.MeshPhysicalMaterial({
+          map: car.map,
+          normalMap: car.normalMap,
+          normalScale: new THREE.Vector2(0.15, 0.15),
+          roughness: 1.0,
+          // sheen is the physical-pipeline fabric term: a broad, soft grazing-angle
+          // fiber glow — keep it wide (high sheenRoughness) or it reads as wet gloss
+          sheen: 0.4,
+          sheenRoughness: 0.9,
+          sheenColor: new THREE.Color(0xc89878),
+        });
+      } else {
+        const lin = linoleumTexture(w / 2, d / 2);
+        mat = new THREE.MeshStandardMaterial({
+          map: lin.map,
+          normalMap: lin.normalMap,
           normalScale: new THREE.Vector2(0.5, 0.5),
-          roughness: carpet ? 1.0 : 0.4,
-        })
-      );
+          roughness: 0.4,
+        });
+      }
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
       floor.rotation.x = -Math.PI / 2;
       floor.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
       floor.receiveShadow = true;
