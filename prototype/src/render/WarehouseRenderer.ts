@@ -1040,8 +1040,10 @@ export class WarehouseRenderer {
     }
   }
 
-  /** Gun held in view while carried. */
+  /** Gun held in view while carried. Rebuilt when the carried gun changes —
+   *  the view-model is per-model, so reusing a stale clone shows the WRONG gun. */
   private carriedMesh: THREE.Object3D | null = null;
+  private carriedGunId: string | null = null;
   private composer!: EffectComposer;
 
   // ---- placeholder gun models (Blender GLBs; see references/blender-asset-builders.py) ----
@@ -1070,6 +1072,16 @@ export class WarehouseRenderer {
       if (this.carriedMesh) this.carriedMesh.visible = false;
       return;
     }
+    if (this.carriedMesh && this.carriedGunId !== carried.id) {
+      this.camera.remove(this.carriedMesh);
+      // materials are per-instance clones (safe to dispose); geometry is SHARED
+      // with the source GLB — never dispose it here.
+      this.carriedMesh.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) (m.material as THREE.Material).dispose();
+      });
+      this.carriedMesh = null;
+    }
     if (!this.carriedMesh) {
       const glb = this.glbsReady ? this.gunGlbs.get(carried.model ?? 'rifle') : undefined;
       if (glb) {
@@ -1087,6 +1099,7 @@ export class WarehouseRenderer {
           new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
         );
       }
+      this.carriedGunId = carried.id;
       this.camera.add(this.carriedMesh);
       this.carriedMesh.position.set(0.28, -0.22, -0.55);
       this.carriedMesh.rotation.set(0.15, -0.3, 0.1);
@@ -1308,12 +1321,14 @@ export class WarehouseRenderer {
     if (!this.physWorld) return;
     const body = this.physWorld.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic().setTranslation(gun.x, 0.12, gun.z)
+        // guns shouldn't skate across the floor when bumped (playtest feedback)
+        .setLinearDamping(0.6).setAngularDamping(1.5)
     );
     // collider rides above the body origin (mesh origin = base of the prop);
     // half-extents match the placeholder GLB for this gun's model
     const [hx, hy, hz] = GUN_COLLIDER[gun.model ?? 'rifle'];
     this.physWorld.createCollider(
-      RAPIER.ColliderDesc.cuboid(hx * GUN_SCALE, hy * GUN_SCALE, hz * GUN_SCALE).setTranslation(0, hy * GUN_SCALE, 0).setFriction(0.8),
+      RAPIER.ColliderDesc.cuboid(hx * GUN_SCALE, hy * GUN_SCALE, hz * GUN_SCALE).setTranslation(0, hy * GUN_SCALE, 0).setFriction(0.95),
       body
     );
     this.bodies.set(gun.id, body);
@@ -1323,9 +1338,13 @@ export class WarehouseRenderer {
     if (!this.physWorld) return;
     const body = this.physWorld.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic().setTranslation(pkg.x, 0.05, pkg.z)
+        // crates felt weightless at default density (~0.4 kg) and skated when
+        // bumped; ~10 kg + strong damping + high friction reads as packed freight
+        .setLinearDamping(1.5).setAngularDamping(2.5)
     );
     this.physWorld.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.4, 0.33, 0.4).setTranslation(0, 0.33, 0).setFriction(0.7),
+      RAPIER.ColliderDesc.cuboid(0.4, 0.33, 0.4).setTranslation(0, 0.33, 0)
+        .setFriction(0.95).setDensity(25),
       body
     );
     this.bodies.set(pkg.id, body);

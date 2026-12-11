@@ -486,8 +486,10 @@ export class GameEngine {
         const pkg = s.packages.find(p => p.carried);
         if (!pkg) return fail('Not carrying a package');
         pkg.carried = false;
-        pkg.x = cmd.x;
-        pkg.z = cmd.z;
+        // ?? guards: a caller omitting x/z would otherwise write undefined and
+        // crash the renderer's Rapier setTranslation
+        pkg.x = cmd.x ?? pkg.x;
+        pkg.z = cmd.z ?? pkg.z;
         return { ok: true };
       }
       case 'dropGun': {
@@ -495,8 +497,8 @@ export class GameEngine {
         const gun = s.guns.find(g => g.carried);
         if (!gun) return fail('Not carrying a gun');
         gun.carried = false;
-        gun.x = cmd.x;
-        gun.z = cmd.z;
+        gun.x = cmd.x ?? gun.x;
+        gun.z = cmd.z ?? gun.z;
         return { ok: true };
       }
       case 'openPackage': {
