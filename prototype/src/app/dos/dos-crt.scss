@@ -1,0 +1,103 @@
+/**
+ * Shared CRT chrome for every full-screen text mode (T13).
+ *
+ * This lives in the GLOBAL stylesheet (angular.json `styles`), not in a component's
+ * styleUrl, for a specific reason: component styles are injected lazily when that
+ * component first loads, and the main menu is the first thing a DOS-mode player sees.
+ * Scoping the chrome to `app-trading-dos` meant the menu would have rendered as plain
+ * unstyled text until the desk happened to load first.
+ *
+ * NB selectors are classes on the host element (`.dos-screen`), **not** `:host`. These
+ * components use ViewEncapsulation.None so the injected spans can be styled at all, and
+ * `:host` only matches inside a shadow root — with no shadow root it silently matches
+ * nothing, which cost real debugging time the first round.
+ *
+ * Deliberately cannot add colour: `term.ts` owns the palette, and these rules only ever
+ * supply the 16 foreground / 16 background classes the buffer emits.
+ */
+
+.dos-screen {
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 16px 18px;
+  // Fill the flexed .content area rather than hugging the top-left: a DOS session
+  // owns the screen, and a small floating panel reads as a widget, not a terminal.
+  height: 100%;
+
+  background: #050605;
+  color: #a8a8a8;
+
+  // A DOS-era monitor is not pixel-perfect: a touch of blur plus glow sells the period
+  // more than crispness does, and it hides that block glyphs are approximations.
+  filter: blur(0.3px);
+  text-shadow:
+    0 0 2px currentColor,
+    0 0 7px rgba(120, 255, 160, 0.14);
+
+  border: 3px solid #33383f;
+  border-radius: 12px / 16px;
+  box-shadow:
+    0 0 44px rgba(0, 255, 120, 0.05) inset,
+    0 0 30px rgba(0, 0, 0, 0.9);
+
+  font-family:
+    'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  // Scale the cell so 80x25 actually fills the viewport, the way a real text mode
+  // does. Width bound: 80 cells x ~0.6 advance = 48em. Height bound: 25 lines x
+  // line-height. min() picks whichever binds first, so small windows shrink instead
+  // of clipping the right-hand panel.
+  font-size: min(1.9vw, 3.3vh);
+  line-height: 1.12;
+  white-space: pre;
+  user-select: none;
+  cursor: default;
+  position: relative;
+  overflow: hidden;
+}
+
+// Scanlines — decorative only, so they overlay the text without affecting layout.
+.dos-screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.2) 3px,
+    rgba(0, 0, 0, 0.2) 4px
+  );
+}
+
+// 16 foreground + 16 background classes, keyed to PALETTE order in term.ts.
+$dos-palette: (
+  0: #000000,
+  1: #0000a8,
+  2: #00a800,
+  3: #00a8a8,
+  4: #a80000,
+  5: #a800a8,
+  6: #a85400,
+  7: #a8a8a8,
+  8: #545454,
+  9: #5454fc,
+  10: #54fc54,
+  11: #54fcfc,
+  12: #fc5454,
+  13: #fc54fc,
+  14: #fcfc54,
+  15: #fcfcfc,
+);
+
+.dos-screen {
+  @each $i, $c in $dos-palette {
+    .f#{$i} {
+      color: $c;
+    }
+    .b#{$i} {
+      background: $c;
+    }
+  }
+}

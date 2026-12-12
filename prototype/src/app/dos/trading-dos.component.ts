@@ -1,0 +1,1030 @@
+import {
+  AfterViewInit,
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  HostListener,
+  OnDestroy,
+  Output,
+  ViewEncapsulation,
+  output,
+} from '@angular/core';
+import { EngineService } from '../engine.service';
+import { EmailItem, GameState } from '../../engine/types';
+import { EmailSegment, parseEmailBody } from '../../engine/Rules';
+import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
+import { C, Style, Term } from './term';
+
+/**
+ * The DOS machine runs *applications*, not tabs. `app.ts` hides the modern top bar in
+ * this view, so switching apps has to live inside the screen or the player is locked
+ * out of mail and finances entirely — F1/F2/F3 do that, the way a text-mode suite did.
+ */
+type DosApp = 'desk' | 'mail' | 'finance';
+
+/**
+ * MS-DOS text-mode approximation of the trading interface (T13).
+ *
+ * This is an *alternate* view, not a replacement — `app.html` swaps between it and
+ * the real Three.js/DOM desk. Everything here renders into an 80×25 character grid
+ * (see `term.ts`), which is the actual constraint that makes it read as DOS: no
+ * sub-cell positioning, 16 colours, block characters for graphics.
+ *
+ * Two deliberate compromises worth knowing about:
+ *  - **Chart.** A text grid can't draw candle bodies convincingly, so the chart is a
+ *    block-ramp sparkline of closes with the OHLC readout moved to a line of text.
+ *    This is a real design difference, not just a style choice.
+ *  - **Price history.** Candles live in `TradingComponent`, not the engine, so this
+ *    view keeps its own close-price series seeded the same way. Switching views
+ *    therefore resets the visible history. Prototype-acceptable; if both views ever
+ *    need to be live, the series belongs in a shared service or the engine.
+ */
+@Component({
+  selector: 'app-trading-dos',
+  standalone: true,
+  imports: [],
+  // Empty template on purpose: the host element *is* the screen. The whole UI is one
+  // blob of run-length-encoded spans written straight into it (see Term.toHTML).
+  template: ``,
+  // CRT chrome lives in the global dos-crt.scss so every text-mode screen shares it.
+  host: { class: 'dos-screen' },
+  encapsulation: ViewEncapsulation.None,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class TradingDosComponent implements AfterViewInit, OnDestroy {
+  /** 80×25 is IBM PC mode 3 — the classic "full colour text" resolution. */
+  private static readonly W = 80;
+  private static readonly H = 25;
+
+  /** close-price history per symbol, newest last (see the note above) */
+  private readonly closes = new Map<string, number[]>();
+  private readonly lastSeen = new Map<string, number>();
+
+  /**
+   * Mail is the entry app, not the desk. The game opens with an unread letter from
+   * Uncle Ray whose link action is the whole onboarding arc — a player who lands on
+   * an empty desk has to go hunting for the one thing that moves the game forward.
+   */
+  private app: DosApp = 'mail';
+  private focus: 'market' | 'desk' = 'market';
+  private readonly sel = { market: 0, desk: 0 };
+  private qty = 10;
+  private message = 'READY.';
+
+  // mail client state
+  private mailSel = 0;
+  /** null = inbox list; otherwise the id of the message being read */
+  private openMailId: number | null = null;
+  private mailScroll = 0;
+  private actionSel = 0;
+
+  private raf = 0;
+
+  /**
+   * Leaving the DOS view. The component owns Escape rather than `app.ts` doing it with
+   * a global listener: Escape has to mean "back" inside mail (message -> inbox -> desk)
+   * and only "exit" from the desk app, which a window-level listener cannot tell apart.
+   */
+  readonly exitView = output<void>();
+
+  // Constructor ElementRef is the host element, which is exactly what we want here:
+  // <app-trading-dos> is styled as the CRT screen and receives the grid directly.
+  constructor(
+    private readonly engine: EngineService,
+    private readonly host: ElementRef<HTMLElement>,
+  ) {}
+
+  ngAfterViewInit(): void {
+    this.seedHistory();
+    this.loop();
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  handleKey(e: KeyboardEvent): void {
+    this.onKey(e);
+  }
+
+  ngOnDestroy(): void {
+    if (this.raf) cancelAnimationFrame(this.raf);
+  }
+
+  // ---- price history ----
+
+  private seedHistory(): void {
+    for (const a of this.engine.state.assets) {
+      const bars: number[] = [];
+      let p = a.price * (0.9 + Math.random() * 0.2);
+      for (let i = 0; i < 40; i++) {
+        p = Math.max(0.01, p * (1 + (Math.random() - 0.5) * a.volatility));
+        bars.push(p);
+      }
+      bars.push(a.price);
+      this.closes.set(a.symbol, bars);
+      this.lastSeen.set(a.symbol, a.price);
+    }
+  }
+
+  private syncCloses(s: GameState): void {
+    for (const a of s.assets) {
+      if (this.lastSeen.get(a.symbol) === a.price) continue;
+      const bars = this.closes.get(a.symbol);
+      if (!bars) continue;
+      bars.push(a.price);
+      if (bars.length > 240) bars.shift();
+      this.lastSeen.set(a.symbol, a.price);
+    }
+  }
+
+  // ---- keyboard ----
+
+  /** DOS apps were keyboard-first; there are no clickable widgets in text mode. */
+  onKey(e: KeyboardEvent): void {
+    const k = e.key;
+
+    // Application switch — F1..F3 work from any app, which is the whole point of the
+    // menu bar: without it the modern top bar is gone and mail/finance are unreachable.
+    const fn: Record<string, DosApp> = { F1: 'mail', F2: 'finance', F3: 'desk' };
+    if (fn[k]) {
+      this.setApp(fn[k]);
+      e.preventDefault();
+      return;
+    }
+
+    if (this.app === 'mail') {
+      this.onMailKey(e);
+      return;
+    }
+    if (this.app === 'finance') {
+      this.onFinanceKey(e);
+      return;
+    }
+
+    // Desk app: Escape leaves the DOS view. Inside mail it means "back" instead —
+    // see onMailKey — so the nesting is message -> inbox -> desk -> exit.
+    if (k === 'Escape') {
+      this.exitView.emit();
+      e.preventDefault();
+      return;
+    }
+
+    if (k === 'Tab') {
+      this.focus = this.focus === 'market' ? 'desk' : 'market';
+      e.preventDefault();
+      return;
+    }
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      const dir = k === 'ArrowDown' ? 1 : -1;
+      const list = this.focus === 'market' ? this.state.assets : this.deskRows();
+      if (list.length) {
+        this.sel[this.focus] = (this.sel[this.focus] + dir + list.length) % list.length;
+      }
+      e.preventDefault();
+      return;
+    }
+    switch (k.toLowerCase()) {
+      case 'b':
+        this.trade('buy');
+        break;
+      case 's':
+        this.trade('sell');
+        break;
+      case 'w':
+        this.toggleWatch();
+        break;
+      case 'l':
+        this.listSelected();
+        break;
+      case 'n':
+        this.buySlot();
+        break;
+      case ',':
+        this.qty = Math.max(1, this.qty - 1);
+        break;
+      case '.':
+        this.qty += 1;
+        break;
+      case '[':
+        this.qty = Math.max(1, Math.floor(this.qty / 2));
+        break;
+      case ']':
+        this.qty = this.qty * 2 + 1;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  }
+
+  private setApp(app: DosApp): void {
+    if (this.app === app) return;
+    this.app = app;
+    this.mailScroll = 0;
+    this.actionSel = 0;
+    this.message =
+      app === 'mail'
+        ? 'INBOX. ENTER OPEN, ESC BACK.'
+        : app === 'finance'
+          ? 'ACCOUNTS & LEDGER.'
+          : 'READY.';
+  }
+
+  private onMailKey(e: KeyboardEvent): void {
+    const mail = this.inbox(this.state);
+    if (this.openMailId === null) {
+      switch (e.key) {
+        case 'ArrowDown':
+          this.mailSel = Math.min(this.mailSel + 1, Math.max(0, mail.length - 1));
+          break;
+        case 'ArrowUp':
+          this.mailSel = Math.max(this.mailSel - 1, 0);
+          break;
+        case 'Enter':
+          this.openSelectedMail();
+          break;
+        case 'Escape':
+          // no message open: leave the app rather than swallowing the key
+          this.setApp('desk');
+          break;
+        default:
+          return;
+      }
+    } else {
+      const open = this.state.emails.find(m => m.id === this.openMailId);
+      const actions = open
+        ? this.segments(open).filter(g => g.kind === 'action').length
+        : 0;
+      switch (e.key) {
+        case 'ArrowDown':
+          this.mailScroll += 1;
+          break;
+        case 'ArrowUp':
+          this.mailScroll = Math.max(0, this.mailScroll - 1);
+          break;
+        case 'ArrowRight':
+          this.actionSel = Math.min(this.actionSel + 1, Math.max(0, actions - 1));
+          break;
+        case 'ArrowLeft':
+          this.actionSel = Math.max(this.actionSel - 1, 0);
+          break;
+        case 'Enter':
+          this.activateAction();
+          break;
+        case 'Escape':
+        case 'Backspace':
+          this.openMailId = null;
+          this.mailScroll = 0;
+          break;
+        default:
+          return;
+      }
+    }
+    e.preventDefault();
+  }
+
+  private onFinanceKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape') {
+      this.setApp('desk');
+      e.preventDefault();
+      return;
+    }
+    if (e.key.toLowerCase() === 'd') {
+      if (!this.engine.engine.canDeferBill()) {
+        this.message = 'BILL CANNOT BE DEFERRED.';
+      } else {
+        this.engine.dispatch({ type: 'deferBill' });
+        this.message = 'BILL DEFERRED — FEE CHARGED.';
+      }
+      e.preventDefault();
+    }
+  }
+
+  // ---- symbols ----
+
+  private get state(): GameState {
+    this.engine.version();
+    return this.engine.state;
+  }
+
+  private listedSymbols(s: GameState): string[] {
+    return s.slots.filter((x): x is string => x !== null);
+  }
+
+  /** What the desk panel cycles over: owned slots plus the "buy another" row. */
+  private deskRows(): (string | null)[] {
+    return this.state.slots;
+  }
+
+  private selectedSymbol(s: GameState): string | null {
+    if (this.focus === 'desk') {
+      const sym = this.state.slots[this.sel.desk];
+      return sym ?? null;
+    }
+    const a = s.assets[this.sel.market];
+    return a ? a.symbol : null;
+  }
+
+  // ---- actions (always through dispatch — commands are the only write path) ----
+
+  private note(res: { ok: boolean; message?: string } | null, fallback: string): void {
+    this.message = res ? (res.ok ? fallback : (res.message ?? 'REFUSED.')) : fallback;
+  }
+
+  private trade(side: 'buy' | 'sell'): void {
+    const sym = this.selectedSymbol(this.state);
+    if (!sym) {
+      this.message = 'NO SYMBOL SELECTED.';
+      return;
+    }
+    if (!this.engine.engine.isListed(sym)) {
+      this.message = `${sym} IS NOT LISTED ON THE DESK.`;
+      return;
+    }
+    const res = this.engine.dispatch(
+      side === 'buy'
+        ? { type: 'buy', symbol: sym, qty: this.qty }
+        : { type: 'sell', symbol: sym, qty: this.qty },
+    );
+    this.note(
+      res,
+      `${side === 'buy' ? 'BOUGHT' : 'SOLD'} ${this.qty} ${sym} @ ${this.priceOf(sym).toFixed(2)}`,
+    );
+  }
+
+  private toggleWatch(): void {
+    const sym = this.selectedSymbol(this.state);
+    if (!sym) {
+      this.message = 'NO SYMBOL SELECTED.';
+      return;
+    }
+    const watching = this.state.watchlist.includes(sym);
+    this.note(
+      this.engine.dispatch({ type: watching ? 'unwatchAsset' : 'watchAsset', symbol: sym }),
+      watching ? `${sym} REMOVED FROM WATCHLIST.` : `${sym} ADDED TO WATCHLIST.`,
+    );
+  }
+
+  private listSelected(): void {
+    const sym = this.selectedSymbol(this.state);
+    if (!sym) {
+      this.message = 'NO SYMBOL SELECTED.';
+      return;
+    }
+    if (this.engine.engine.isListed(sym)) {
+      this.message = `${sym} IS ALREADY LISTED.`;
+      return;
+    }
+    this.note(
+      this.engine.dispatch({ type: 'listAsset', symbol: sym }),
+      `${sym} LISTED. LISTINGS ARE PERMANENT.`,
+    );
+  }
+
+  private buySlot(): void {
+    this.note(this.engine.dispatch({ type: 'buySlot' }), 'DESK SLOT PURCHASED.');
+  }
+
+  private priceOf(symbol: string): number {
+    return this.state.assets.find((a) => a.symbol === symbol)?.price ?? 0;
+  }
+
+  // ---- rendering ----
+
+  private loop = (): void => {
+    this.draw();
+    this.raf = requestAnimationFrame(this.loop);
+  };
+
+  private draw(): void {
+    const s = this.state;
+    this.syncCloses(s);
+    const t = new Term(TradingDosComponent.W, TradingDosComponent.H);
+    t.clear();
+
+    this.drawMenuBar(t, s);
+    switch (this.app) {
+      case 'mail':
+        this.drawMail(t, s);
+        break;
+      case 'finance':
+        this.drawFinance(t, s);
+        break;
+      default:
+        this.drawDesk(t, s);
+        break;
+    }
+    this.drawStatusBar(t, s);
+
+    this.host.nativeElement.innerHTML = t.toHTML();
+  }
+
+  private drawDesk(t: Term, s: GameState): void {
+    this.drawFrame(t);
+    this.drawLeftPanel(t, s);
+    this.drawChart(t, s);
+    this.drawRight(t, s);
+  }
+
+  /**
+   * Row 0 is a classic text-mode menu bar: the active application is inverse video.
+   * MAIL carries an unread count because this game is email-driven — the uncle letter
+   * and its claim link are the entry point to the whole arc, so an unread badge here
+   * is load-bearing, not decoration.
+   */
+  private drawMenuBar(t: Term, s: GameState): void {
+    const W = TradingDosComponent.W;
+    const day = Math.floor(s.elapsedMs / 86_400_000) + 1;
+    const clock = this.clockString(s.elapsedMs);
+    const unread = s.emails.filter(m => !m.read).length;
+
+    t.bar(0, C.grey, C.black);
+    t.str(0, 0, ' JARED SIM 2.1 ', { fg: C.black, bg: C.grey });
+
+    let x = 16;
+    // Mail is F1, and the order mirrors the modern view's tabs (email, finance, trade)
+    // so the two presentations agree on what comes first.
+    for (const [key, id, label] of [
+      ['F1', 'mail', unread > 0 ? `MAIL (${unread})` : 'MAIL'],
+      ['F2', 'finance', 'FINANCE'],
+      ['F3', 'desk', 'DESK'],
+    ] as [string, DosApp, string][]) {
+      const text = ` ${key} ${label} `;
+      const on = this.app === id;
+      t.str(x, 0, text, on ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
+      x += text.length + 1;
+    }
+
+    t.strRight(
+      0,
+      0,
+      ` DAY ${day}  ${clock}  x${s.timeScale} `,
+      W,
+      { fg: C.black, bg: C.grey },
+    );
+  }
+
+  private clockString(elapsedMs: number): string {
+    // market hours 09:30–16:00 mapped onto elapsed time, mirroring the 60x in-game speed
+    const startMin = 9 * 60 + 30;
+    const mins = startMin + Math.floor(elapsedMs / 60_000);
+    const h = Math.floor(mins / 60) % 24;
+    const m = mins % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  private drawFrame(t: Term): void {
+    const st = { fg: C.grey };
+    t.hline(1, 1, TradingDosComponent.W - 2, '─', st);
+    t.hline(1, 21, TradingDosComponent.W - 2, '─', st);
+    t.vline(0, 1, 21, '│', st);
+    t.vline(TradingDosComponent.W - 1, 1, 21, '│', st);
+    // panel dividers
+    t.vline(21, 1, 21, '│', st);
+    t.vline(57, 1, 21, '│', st);
+    t.px(21, 1, '┬', st);
+    t.px(57, 1, '┬', st);
+    t.px(21, 21, '┴', st);
+    t.px(57, 21, '┴', st);
+    t.str(2, 1, ' MARKET ', { fg: C.yellow, bg: C.black });
+    t.str(23, 1, ' CHART ', { fg: C.yellow, bg: C.black });
+    t.str(59, 1, ' POSITIONS ', { fg: C.yellow, bg: C.black });
+  }
+
+  /**
+   * Left panel holds three lists: MARKET (the whole catalog), DESK (slots), WATCH.
+   * Columns are absolute — every right-aligned field is `strRight(LEFT_X, y, text, w)`
+   * so all three lists share one alignment. (An earlier version passed `x + w - 1` as
+   * the origin *and* `w` as the width, which pushed prices off the right edge.)
+   */
+  private drawLeftPanel(t: Term, s: GameState): void {
+    const X = 1; // first inner column of the left panel
+    const W = 20; // inner width (divider sits at x=21)
+    const PRICE_W = 14; // price right edge (leaves a gap after the L/W tag column)
+    const CHG_W = 20; // change right edge
+
+    // ---- MARKET ----
+    t.str(X, 2, 'SYM', { fg: C.dgrey });
+    t.strRight(X, 2, 'PRICE', PRICE_W, { fg: C.dgrey });
+    t.strRight(X, 2, 'CHG%', CHG_W, { fg: C.dgrey });
+
+    let y = 3;
+    s.assets.forEach((a, i) => {
+      const on = this.focus === 'market' && i === this.sel.market;
+      const listed = this.engine.engine.isListed(a.symbol);
+      const watched = s.watchlist.includes(a.symbol);
+      const st = on ? { fg: C.black, bg: C.lcyan } : { fg: listed ? C.white : C.grey };
+      const mark = on ? '▸' : listed ? '*' : ' ';
+      const chg = this.changePct(a.symbol);
+
+      t.str(X, y, `${mark}${a.symbol.padEnd(4)}`, st);
+      let tag = '';
+      if (listed) tag += 'L';
+      if (watched) tag += 'W';
+      if (tag) t.str(X + 6, y, tag, on ? st : { fg: C.lgreen });
+      t.strRight(X, y, a.price.toFixed(2), PRICE_W, st);
+      t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
+      y++;
+    });
+
+    // ---- DESK ----
+    y++;
+    t.str(X, y, 'DESK', { fg: C.yellow });
+    t.strRight(X, y, `${this.listedSymbols(s).length} LISTED`, W, { fg: C.dgrey });
+    y++;
+    if (s.slots.length === 0) {
+      t.strFit(X, y, 'NO SLOTS. PRESS N.', W, { fg: C.lred });
+      y++;
+    }
+    for (let i = 0; i < s.slots.length && y <= 20; i++) {
+      const sym = s.slots[i];
+      const on = this.focus === 'desk' && i === this.sel.desk;
+      const st = on ? { fg: C.black, bg: C.lcyan } : { fg: sym ? C.white : C.dgrey };
+      t.str(X, y, `${i + 1} ${sym ?? '-- EMPTY --'}`, st);
+      if (!sym) t.strRight(X, y, 'PRESS L', W, on ? st : { fg: C.dgrey });
+      y++;
+    }
+    const next = this.engine.engine.nextSlotCost();
+    if (next !== null && y <= 20) {
+      const afford = s.accounts.brokerage >= next;
+      t.strFit(X, y, `+ BUY SLOT $${next}`, W, { fg: afford ? C.lgreen : C.dgrey });
+      y++;
+    }
+
+    // ---- WATCH ----
+    if (y <= 20) {
+      y++;
+      t.str(X, y, 'WATCH', { fg: C.yellow });
+      t.strRight(X, y, `${s.watchlist.length}`, W, { fg: C.dgrey });
+      y++;
+      if (s.watchlist.length === 0) {
+        t.strFit(X, y, 'NOTHING WATCHED', W, { fg: C.dgrey });
+      } else {
+        for (const sym of s.watchlist) {
+          if (y > 20) break;
+          t.strFit(X, y, sym, W, { fg: C.grey });
+          y++;
+        }
+      }
+    }
+  }
+
+  /** Samples in the visible chart window — keeps CHG% tied to what the picture shows. */
+  private static readonly CHG_WINDOW = 29;
+
+  /**
+   * Percentage change over the trailing `CHG_WINDOW` samples.
+   *
+   * Deliberately NOT "change since the seed history began": the seed is a synthetic
+   * random walk, so an all-history figure is meaningless noise (it read +12.7% on a
+   * flat market). Scoping it to the chart window makes the number describe the shape
+   * the player can actually see.
+   */
+  /**
+   * Per-sample colour for the chart: green when a tick closed at or above the previous
+   * one, red when below. Columns with no predecessor in the visible window fall back to
+   * neutral so the left edge doesn't invent a direction.
+   */
+  private changePct(symbol: string): number {
+    const bars = this.closes.get(symbol);
+    if (!bars || bars.length < 2) return 0;
+    const w = Math.min(bars.length, TradingDosComponent.CHG_WINDOW);
+    const first = bars[bars.length - w];
+    const last = bars[bars.length - 1];
+    return first === 0 ? 0 : ((last - first) / first) * 100;
+  }
+
+  private drawChart(t: Term, s: GameState): void {
+    const X = 23; // first inner column of the middle panel
+    const W = 33; // inner width (dividers at x=21 and x=57)
+    const sym = this.selectedSymbol(s);
+    const asset = s.assets.find((a) => a.symbol === sym);
+
+    if (!asset) {
+      t.strCenter(X, 10, 'NO SYMBOL SELECTED', W, { fg: C.dgrey });
+      t.strCenter(X, 12, 'ARROWS + TAB', W, { fg: C.dgrey });
+      return;
+    }
+
+    const listed = this.engine.engine.isListed(asset.symbol);
+    const chg = this.changePct(asset.symbol);
+    const up = chg >= 0;
+
+    t.str(X, 2, asset.symbol, { fg: C.white });
+    t.strFit(X + 5, 2, asset.name, 13, { fg: C.grey });
+    t.strRight(X, 2, `$${asset.price.toFixed(2)}`, W, { fg: C.yellow });
+    t.strFit(X, 3, this.engine.engine.catalogFlavor(asset.symbol), 24, { fg: C.dgrey });
+    t.strRight(X, 3, `${up ? '+' : ''}${chg.toFixed(2)}%`, W, {
+      fg: up ? C.lgreen : C.lred,
+    });
+    if (!listed) {
+      t.strFit(X, 4, 'NOT LISTED — PRESS L', 24, { fg: C.lred });
+    }
+
+    // Chart box: y 5..15 inclusive, inner 9 rows × 31 cols.
+    const BX = X + 1;
+    const BY = 5;
+    const BW = 31;
+    const BH = 11;
+    t.box(BX, BY, BW, BH, { fg: C.dgrey });
+    const bars = this.closes.get(asset.symbol) ?? [];
+    // Colour the data points, not the picture. The whole line used to take one colour from
+    // the aggregate window change, so the entire chart flipped green<->red as that number
+    // crossed zero — a summary signal rendered in the one place that cannot use it. The
+    // summary already lives in the CHG% readout; here each tick is coloured by its own
+    // direction, which is what a ticker tape actually shows.
+    t.area(BX + 1, BY + 1, BW - 2, BH - 2, bars, { fg: C.grey }, (v, prev) =>
+      prev === undefined || v === prev
+        ? { fg: C.grey }
+        : { fg: v > prev ? C.lgreen : C.lred },
+    );
+
+    // LO/HI describe the window the picture actually shows, not the whole 241-sample
+    // buffer — otherwise the readout claims a range the player cannot see drawn.
+    if (bars.length) {
+      // Same window the picture uses: the area is drawn BW-2 columns wide.
+      const win = bars.slice(-(BW - 2));
+      const lo = Math.min(...win);
+      const hi = Math.max(...win);
+      t.strFit(BX, 16, `LO ${lo.toFixed(2)}`, 11, { fg: C.dgrey });
+      t.str(BX + 11, 16, `HI ${hi.toFixed(2)}`, { fg: C.dgrey });
+    }
+    t.strRight(BX, 16, `VOL ${(asset.volatility * 100).toFixed(1)}%`, BW, { fg: C.dgrey });
+
+    // Position readout for the selected symbol.
+    const pos = s.positions.find((pp) => pp.symbol === asset.symbol);
+    if (pos) {
+      const unreal = (asset.price - pos.avgCost) * pos.qty;
+      t.strFit(X, 18, `HOLD ${pos.qty} @ ${pos.avgCost.toFixed(2)}`, 20, { fg: C.white });
+      t.strRight(X, 18, `${unreal >= 0 ? '+' : ''}$${unreal.toFixed(2)}`, W, {
+        fg: unreal >= 0 ? C.lgreen : C.lred,
+      });
+      const val = asset.price * pos.qty;
+      t.strFit(X, 19, `VALUE $${val.toFixed(2)}`, 20, { fg: C.dgrey });
+      t.strRight(X, 19, `COST $${(pos.avgCost * pos.qty).toFixed(2)}`, W, { fg: C.dgrey });
+    } else {
+      t.strFit(X, 18, 'NO POSITION', 20, { fg: C.dgrey });
+    }
+
+    if (listed) {
+      t.strRight(X, 20, `QTY ${this.qty}`, W, { fg: C.dgrey });
+    }
+  }
+
+  private drawRight(t: Term, s: GameState): void {
+    const X = 59;
+    const W = 19; // inner width (outer border at x=79)
+    let y = 2;
+
+    if (s.positions.length === 0) {
+      t.strFit(X, y, 'FLAT — NO POSITIONS', W, { fg: C.dgrey });
+      y += 2;
+    }
+    for (const p of s.positions) {
+      if (y > 12) break;
+      const price = this.priceOf(p.symbol);
+      const pnl = (price - p.avgCost) * p.qty;
+      t.str(X, y, p.symbol, { fg: C.white });
+      t.strRight(X, y, `${p.qty} SH`, W, { fg: C.grey });
+      y++;
+      t.strFit(X, y, `AVG ${p.avgCost.toFixed(2)}`, 12, { fg: C.dgrey });
+      t.strRight(X, y, `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`, W, {
+        fg: pnl >= 0 ? C.lgreen : C.lred,
+      });
+      y++;
+    }
+
+    // ---- LEDGER ----
+    y = Math.max(y + 1, 6);
+    t.hline(X, y, W, '─', { fg: C.dgrey });
+    t.str(X, y + 1, 'LEDGER', { fg: C.yellow });
+    let ly = y + 2;
+    for (const tx of s.transactions.slice(-6).reverse()) {
+      if (ly > 20) break;
+      const sign = tx.amount >= 0 ? '+' : '';
+      t.strFit(X, ly, `${sign}${tx.amount.toFixed(0)}`, 6, {
+        fg: tx.amount >= 0 ? C.lgreen : C.lred,
+      });
+      t.strFit(X + 6, ly, tx.label, W - 6, { fg: C.grey });
+      ly++;
+    }
+  }
+
+  // ---- mail client (F1) ----
+
+  /** newest first, matching the modern inbox */
+  private inbox(s: GameState): EmailItem[] {
+    return [...s.emails].reverse();
+  }
+
+  private drawMail(t: Term, s: GameState): void {
+    const W = TradingDosComponent.W;
+    const mail = this.inbox(s);
+    this.mailSel = Math.min(this.mailSel, Math.max(0, mail.length - 1));
+
+    if (this.openMailId !== null) {
+      this.drawMailReader(t, s);
+      return;
+    }
+
+    const unread = mail.filter(m => !m.read).length;
+    t.box(0, 1, W, 21, { fg: C.grey }, ` INBOX — ${mail.length} MSG, ${unread} UNREAD `);
+    t.str(2, 2, 'FROM', { fg: C.cyan });
+    t.str(26, 2, 'SUBJECT', { fg: C.cyan });
+
+    if (mail.length === 0) {
+      t.str(3, 4, 'No mail.', { fg: C.dgrey });
+      t.str(3, 5, 'Check back after the market opens.', { fg: C.dgrey });
+      return;
+    }
+
+    // 17 list rows fit between the header (y=2) and the box floor (y=20)
+    const top = 4;
+    const rows = 17;
+    if (this.mailSel >= top + rows) this.mailScroll = this.mailSel - rows + 1;
+    if (this.mailSel < this.mailScroll) this.mailScroll = this.mailSel;
+    const from = Math.max(0, Math.min(this.mailScroll, mail.length - rows));
+
+    for (let i = 0; i < rows; i++) {
+      const m = mail[from + i];
+      if (!m) break;
+      const y = top + i;
+      const on = from + i === this.mailSel;
+      const st = on ? { fg: C.black, bg: C.cyan } : { fg: C.grey, bg: C.black };
+      t.strFit(1, y, ' ', W - 2, st);
+      t.str(1, y, on ? '>' : ' ', st);
+      // unread marker in bright white so it reads even unselected
+      t.str(3, y, m.read ? '  ' : 'NEW', on ? { fg: C.blue, bg: C.cyan } : { fg: C.white });
+      t.strFit(7, y, m.from, 19, st);
+      t.strFit(27, y, m.subject, W - 29, st);
+    }
+  }
+
+  /**
+   * Message reader. Link actions are a selectable list below the body rather than
+   * inline buttons: the claim-seed link *is* the onboarding entry point, so it has to
+   * be impossible to miss. Enter activates; unknown actions are shown as inert text,
+   * never as a button that does nothing.
+   */
+  private drawMailReader(t: Term, s: GameState): void {
+    const W = TradingDosComponent.W;
+    const m = s.emails.find(e => e.id === this.openMailId);
+    if (!m) {
+      this.openMailId = null;
+      return;
+    }
+
+    t.box(0, 1, W, 21, { fg: C.grey }, ` MESSAGE ${m.id} `);
+    t.strFit(2, 2, `FROM:  ${m.from}`, W - 4, { fg: C.yellow });
+    t.strFit(2, 3, `SUBJ:  ${m.subject}`, W - 4, { fg: C.white });
+    t.hline(1, 4, W - 2, '─', { fg: C.dgrey });
+
+    const segs = this.segments(m);
+    const bodyLines = Term.wrap(
+      segs
+        .filter(g => g.kind === 'text')
+        .map(g => (g as { text: string }).text)
+        .join(' '),
+      W - 4,
+    );
+    const maxBody = 12;
+    if (bodyLines.length > maxBody) {
+      this.mailScroll = Math.max(0, Math.min(this.mailScroll, bodyLines.length - maxBody));
+    } else {
+      this.mailScroll = 0;
+    }
+    for (let i = 0; i < maxBody; i++) {
+      const line = bodyLines[this.mailScroll + i];
+      if (line !== undefined) t.strFit(2, 5 + i, line, W - 4, { fg: C.grey });
+    }
+    if (bodyLines.length > maxBody) {
+      t.strRight(0, 5 + maxBody - 1, ' SCROLL ', W, { fg: C.black, bg: C.dgrey });
+    }
+
+    t.hline(1, 18, W - 2, '─', { fg: C.dgrey });
+    t.str(2, 18, ' LINKS ', { fg: C.cyan });
+
+    const actions = segs.filter(g => g.kind === 'action').map(g => g as Extract<EmailSegment, { kind: 'action' }>);
+    if (actions.length === 0) {
+      t.str(2, 19, '(no actions)', { fg: C.dgrey });
+    } else {
+      this.actionSel = Math.min(this.actionSel, actions.length - 1);
+      let x = 2;
+      actions.forEach((a, i) => {
+        const known = this.engine.engine.isKnownLinkAction(a.action.name);
+        // `label` is the player-facing text; `raw` is only for rendering an *unknown*
+        // action as inert literal text so a typo never becomes a dead button.
+        const label = known ? a.action.label : `${a.action.raw} (unavailable)`;
+        // A spent action drops out of yellow: once the offer is taken there is nothing left
+        // to press, and leaving it yellow invites a click that only earns a refusal.
+        // Brackets mark it inert — the text-mode idiom for "this is not a control".
+        const live = known && this.engine.engine.linkActionAvailable(a.action.name, a.action.payload);
+        const on = live && i === this.actionSel;
+        const st = !live
+          ? { fg: C.dgrey, bg: C.black }
+          : on
+            ? { fg: C.black, bg: C.yellow }
+            : { fg: C.yellow, bg: C.black };
+        const text = live ? ` ${label} ` : `[ ${label} ]`;
+        t.strFit(x, 19, text, W - x - 1, st);
+        x += text.length + 2;
+      });
+    }
+  }
+
+  private segments(m: EmailItem): EmailSegment[] {
+    return parseEmailBody(m.body).map(seg =>
+      seg.kind === 'action' && !this.engine.engine.isKnownLinkAction(seg.action.name)
+        ? { kind: 'text' as const, text: seg.action.raw }
+        : seg,
+    );
+  }
+
+  private openSelectedMail(): void {
+    const m = this.inbox(this.state)[this.mailSel];
+    if (!m) return;
+    this.openMailId = m.id;
+    this.mailScroll = 0;
+    this.actionSel = 0;
+    this.engine.dispatch({ type: 'readEmail', id: m.id });
+  }
+
+  private activateAction(): void {
+    const m = this.state.emails.find(e => e.id === this.openMailId);
+    if (!m) return;
+    const actions = this.segments(m).filter(g => g.kind === 'action');
+    const a = actions[this.actionSel];
+    if (!a) return;
+    const act = (a as Extract<EmailSegment, { kind: 'action' }>).action;
+    if (!this.engine.engine.isKnownLinkAction(act.name)) {
+      this.message = `ACTION "${act.name}" NOT AVAILABLE.`;
+      return;
+    }
+    const res = this.engine.engine.runLinkAction(act.name, act.payload);
+    this.message = res.ok ? 'DONE.' : (res.message ?? 'FAILED.');
+  }
+
+  // ---- finance (F2) ----
+
+  private txTime(atMs: number): string {
+    const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }
+
+  private drawFinance(t: Term, s: GameState): void {
+    const W = TradingDosComponent.W;
+    t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE — ACCOUNTS & LEDGER ');
+
+    const money = (n: number): string => `$${n.toFixed(2)}`;
+    const rows: [string, string, number][] = [
+      ['BROKERAGE', money(s.accounts.brokerage), s.accounts.brokerage],
+      ['PERSONAL', money(s.accounts.personal), s.accounts.personal],
+      ['EQUITY', money(this.engine.engine.equity()), this.engine.engine.equity()],
+    ];
+    if (s.warehouseUnlocked) {
+      rows.splice(2, 0, ['BUSINESS', money(s.accounts.business), s.accounts.business]);
+    }
+    rows.forEach(([label, value], i) => {
+      const y = 2 + i;
+      t.str(2, y, label, { fg: C.cyan });
+      t.strRight(0, y, `${value} `, 30, { fg: C.white });
+    });
+    const after = 2 + rows.length;
+    if (s.marginDebt > 0) {
+      t.str(2, after, 'MARGIN DEBT', { fg: C.cyan });
+      t.strRight(0, after, `${money(s.marginDebt)} `, 30, { fg: C.red });
+    }
+
+    // Bill block sits under the accounts, on its own so the fail state stays visible.
+    const by = after + (s.marginDebt > 0 ? 2 : 1);
+    t.hline(1, by, W - 2, '─', { fg: C.dgrey });
+    t.str(2, by + 1, `NEXT BILL  ${money(s.billAmount)}  DUE IN ${this.engine.engine.billDueInMs() === 0 ? 'NOW' : this.dueString()}`, {
+      fg: C.yellow,
+    });
+    if (this.engine.engine.canDeferBill()) {
+      t.str(2, by + 2, `DEFER FEE ${money(this.deferCost())}  [D]`, { fg: C.green });
+    }
+
+    t.hline(1, by + 3, W - 2, '─', { fg: C.dgrey });
+    t.str(2, by + 3, ' LEDGER ', { fg: C.cyan, bg: C.black });
+
+    const pending = s.transactions.filter(x => x.status === 'pending').reverse();
+    const settled = s.transactions.filter(x => x.status === 'settled').reverse();
+    const all = [
+      ...pending.map(x => ({ ...x, pending: true })),
+      ...settled.map(x => ({ ...x, pending: false })),
+    ];
+    const top = by + 4;
+    const room = 20 - top;
+    if (all.length === 0) {
+      t.str(3, top, 'No transactions yet.', { fg: C.dgrey });
+      return;
+    }
+    for (let i = 0; i < room && i < all.length; i++) {
+      const tx = all[i];
+      const y = top + i;
+      const amt = `${tx.amount >= 0 ? '+' : '-'}${money(Math.abs(tx.amount))}`;
+      t.strFit(2, y, this.txTime(tx.atMs), 18, { fg: C.dgrey });
+      t.strFit(20, y, `${tx.label}${tx.pending ? ' (PENDING)' : ''}`, 38, {
+        fg: tx.pending ? C.dgrey : C.grey,
+      });
+      t.strRight(0, y, `${amt} `, W, { fg: tx.amount >= 0 ? C.green : C.red });
+    }
+  }
+
+  private dueString(): string {
+    const ms = this.engine.engine.billDueInMs();
+    const hrs = Math.floor(ms / 3_600_000);
+    if (hrs >= 24) return `${Math.floor(hrs / 24)}D ${hrs % 24}H`;
+    return `${hrs}H ${Math.floor((ms % 3_600_000) / 60_000)}M`;
+  }
+
+  private deferCost(): number {
+    return this.engine.engine.deferBillCost();
+  }
+
+  private drawStatusBar(t: Term, s: GameState): void {
+    const W = TradingDosComponent.W;
+    t.bar(22, C.blue, C.white);
+
+    if (this.app === 'mail') {
+      if (this.openMailId === null) {
+        const mail = this.inbox(s);
+        const m = mail[this.mailSel];
+        t.str(1, 22, ' MAIL ', { fg: C.white, bg: C.blue });
+        t.str(
+          7,
+          22,
+          m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY',
+          { fg: C.yellow, bg: C.blue },
+        );
+        t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
+          fg: C.white,
+          bg: C.blue,
+        });
+        t.strFit(0, 23, 'UP/DN SELECT  ENTER OPEN  ESC BACK  F2 FINANCE  F3 DESK', W, {
+          fg: C.dgrey,
+        });
+      } else {
+        t.str(1, 22, ' READING ', { fg: C.white, bg: C.blue });
+        t.str(11, 22, 'LEFT/RIGHT ACTION  ENTER GO  ESC BACK', {
+          fg: C.yellow,
+          bg: C.blue,
+        });
+        t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
+          fg: C.white,
+          bg: C.blue,
+        });
+        t.strFit(0, 23, 'F2 FINANCE  F3 DESK', W, { fg: C.dgrey });
+      }
+    } else if (this.app === 'finance') {
+      t.str(1, 22, ' FINANCE ', { fg: C.white, bg: C.blue });
+      t.str(11, 22, `BILL $${s.billAmount.toFixed(2)}  D ${this.dueString()}`, {
+        fg: C.yellow,
+        bg: C.blue,
+      });
+      t.strRight(0, 22, ` EQUITY $${this.engine.engine.equity().toFixed(2)} `, W, {
+        fg: C.white,
+        bg: C.blue,
+      });
+      t.strFit(
+        0,
+        23,
+        'D DEFER BILL  F1 MAIL  F3 DESK   (TRANSFERS NOT IN TERMINAL VIEW YET)',
+        W,
+        { fg: C.dgrey },
+      );
+    } else {
+      const sym = this.selectedSymbol(s) ?? '---';
+      const cost = this.priceOf(sym) * this.qty;
+      t.str(1, 22, ` ${this.focus === 'desk' ? 'DESK ' : 'MKT  '} ORDER `, {
+        fg: C.white,
+        bg: C.blue,
+      });
+      t.str(17, 22, `BUY ${this.qty} ${sym}  $${cost.toFixed(2)}`, {
+        fg: C.yellow,
+        bg: C.blue,
+      });
+      t.strRight(
+        0,
+        22,
+        `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)} `,
+        W,
+        { fg: C.white, bg: C.blue },
+      );
+      t.strFit(
+        0,
+        23,
+        'UP/DN MOVE  TAB PANEL  B BUY  S SELL  W WATCH  L LIST  N SLOT  ,/. QTY  ESC EXIT',
+        W,
+        { fg: C.dgrey },
+      );
+    }
+
+    t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
+  }
+
+}

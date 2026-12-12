@@ -1,5 +1,6 @@
 import { AfterViewInit, Component, OnDestroy, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
+import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
@@ -12,6 +13,10 @@ import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer'
   imports: [DecimalPipe],
 })
 export class WarehouseComponent implements AfterViewInit, OnDestroy {
+  /** DOS terminal mode (T13): the HUD is re-skinned to match the machine, but the
+   *  3D view itself stays real-time — only the overlay is text-mode. */
+  @Input() dos = false;
+
   // method, not computed: engine state is mutated in place (see trading.component.ts)
   protected s(): GameState {
     this.engine.version();

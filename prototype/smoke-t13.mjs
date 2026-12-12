@@ -1,0 +1,488 @@
+// T13 — MS-DOS trading view smoke test. Run: node smoke-t13.mjs
+// Requires `npx ng serve --port 4321` in prototype/.
+import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
+
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+
+let pass = 0;
+let fail = 0;
+const check = (name, cond, extra = '') => {
+  if (cond) {
+    pass++;
+    console.log(`  ok   ${name}`);
+  } else {
+    fail++;
+    console.log(`  FAIL ${name} ${extra}`);
+  }
+};
+
+const b = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
+const p = await b.newPage({ viewport: { width: 1280, height: 800 } });
+const errs = [];
+p.on('console', (m) => {
+  if (m.type() === 'error' || m.type() === 'warning') errs.push(`${m.type()}: ${m.text()}`);
+});
+p.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+
+await p.goto('http://localhost:4321/?dos=1');
+await p.waitForTimeout(2500);
+
+// the view is only reachable in the trading phase
+await p.evaluate(() => {
+  const e = window['__engine'];
+  // Deliberately NO claimSeed here: the mail section below claims the seed through
+  // the terminal UI, so the test walks the real onboarding path instead of skipping it.
+  e.dispatch({ type: 'newGame', slot: 0 });
+});
+await p.waitForTimeout(1200);
+
+/** The whole UI is one text blob in the host element — read it as a character grid. */
+const grid = async () =>
+  (await p.evaluate(() => document.querySelector('app-trading-dos').textContent)).split('\n');
+
+let g = await grid();
+
+// ---- structure: it really is an 80x25 character grid ----
+check('grid is 25 rows', g.length === 25, `got ${g.length}`);
+check(
+  'rows are 80 columns',
+  g.every((r) => r.length === 80),
+  `widths ${[...new Set(g.map((r) => r.length))]}`,
+);
+check('title bar present', g[0].includes('JARED SIM'));
+
+// ---- mail is the entry app, in both views ----
+// The game opens with an unread letter whose link action is the onboarding arc, so the
+// inbox has to be where a player lands. Asserted here rather than assumed by every
+// later test.
+check('starts on the mail client', g[1].includes('INBOX'), g[1]);
+check('menu bar marks MAIL active first', /F1 MAIL/.test(g[0]), g[0]);
+check(
+  'mail is the leftmost menu item',
+  g[0].indexOf('MAIL') < g[0].indexOf('FINANCE') && g[0].indexOf('FINANCE') < g[0].indexOf('DESK'),
+  g[0],
+);
+
+// The rest of the structural checks are about the desk, so go there.
+await p.keyboard.press('F3');
+await p.waitForTimeout(500);
+g = await grid();
+check(
+  'three panel headers',
+  g[1].includes('MARKET') && g[1].includes('CHART') && g[1].includes('POSITIONS'),
+);
+check('key legend present', g[23].includes('TAB PANEL'));
+check('status line present', g[24].startsWith('>'));
+
+// ---- palette + layout constraints actually applied ----
+const css = await p.evaluate(() => {
+  const el = document.querySelector('app-trading-dos');
+  const cs = getComputedStyle(el);
+  const yellow = el.querySelector('span.f14');
+  return {
+    whiteSpace: cs.whiteSpace,
+    fontFamily: cs.fontFamily,
+    yellow: yellow ? getComputedStyle(yellow).color : null,
+  };
+});
+check('white-space: pre (newlines preserved)', css.whiteSpace === 'pre', css.whiteSpace);
+check('monospace font', /Mono|Consolas|monospace/i.test(css.fontFamily), css.fontFamily);
+check('CGA yellow applied to price cells', css.yellow === 'rgb(252, 252, 84)', css.yellow);
+
+// ---- modern chrome is hidden so the DOS screen owns the viewport ----
+check('modern top bar hidden in DOS mode', (await p.locator('.topbar').count()) === 0);
+
+// ---- content reflects engine state ----
+g = await grid();
+check(
+  'market lists the catalog',
+  g.some((r) => r.includes('JRC')) && g.some((r) => r.includes('MEME')),
+);
+check(
+  'no slots yet is stated',
+  g.some((r) => r.includes('NO SLOTS')),
+);
+check(
+  'unpriced buy slot offered',
+  g.some((r) => r.includes('BUY SLOT')),
+);
+
+// ---- application switching (F1/F2/F3) ----
+// The modern top bar is hidden in this view, so mail and finance are otherwise
+// unreachable — and the onboarding arc *is* an email link action.
+await p.keyboard.press('F1');
+await p.waitForTimeout(500);
+check('F1 opens the mail client', (await grid())[1].includes('INBOX'), (await grid())[1]);
+check('menu bar marks MAIL active', (await grid())[0].includes('F1 MAIL'));
+check(
+  'unread count on the MAIL menu item',
+  /F1 MAIL \(\d+\)/.test((await grid())[0]),
+  (await grid())[0],
+);
+const subject = await p.evaluate(() => {
+  const e = window['__engine'];
+  const inbox = [...e.state.emails].reverse();
+  return inbox[0].subject;
+});
+check('inbox shows a real subject', (await grid()).some((r) => r.includes(subject)), subject);
+
+await p.keyboard.press('Enter');
+await p.waitForTimeout(500);
+const reader = await grid();
+check('Enter opens the message', reader.some((r) => r.includes('FROM:')), reader[2]);
+check('link action rendered with its label', reader.some((r) => r.includes('Claim your')),
+  reader[19]);
+check('raw action token never shown', !reader.some((r) => r.includes('[[action:')),
+  reader.find((r) => r.includes('claimSeed')) ?? '');
+const cashBefore = await p.evaluate(() => window['__engine'].state.accounts.brokerage);
+// A spent link-action must stop looking pressable. term.ts palette: C.yellow === 14,
+// C.dgrey === 8. Before the claim the control is yellow (selected = inverse video).
+const linkStyle = () =>
+  p.evaluate(() => {
+    const el = document.querySelector('app-trading-dos');
+    for (const sp of el.querySelectorAll('span')) {
+      const t = sp.textContent || '';
+      if (t.includes('Claim your')) return { cls: sp.className || '', text: t };
+    }
+    return null;
+  });
+const liveStyle = await linkStyle();
+check('live link-action is yellow', /f14|b14/.test(liveStyle?.cls ?? ''), JSON.stringify(liveStyle));
+
+await p.keyboard.press('Enter');
+await p.waitForTimeout(600);
+const cashAfter = await p.evaluate(() => window['__engine'].state.accounts.brokerage);
+check('ENTER activates the link action', cashAfter > cashBefore, `${cashBefore} -> ${cashAfter}`);
+check('status line reports the result', (await grid())[24].startsWith('>'), (await grid())[24]);
+
+// ...and now that it is spent, it greys out instead of staying live yellow.
+const spentStyle = await linkStyle();
+check(
+  'spent link-action turns grey',
+  spentStyle !== null && /\bf8\b/.test(spentStyle.cls) && !/f14|b14/.test(spentStyle.cls),
+  JSON.stringify(spentStyle),
+);
+check(
+  'spent link-action is marked inert',
+  /\[ Claim your/.test(spentStyle?.text ?? ''),
+  JSON.stringify(spentStyle),
+);
+// The grey state must correspond to a real refusal, not just a colour change.
+const cashSpent = await p.evaluate(() => window['__engine'].state.accounts.brokerage);
+await p.keyboard.press('Enter');
+await p.waitForTimeout(500);
+const cashAfterSpent = await p.evaluate(() => window['__engine'].state.accounts.brokerage);
+check(
+  'pressing the spent link grants nothing',
+  cashAfterSpent === cashSpent,
+  `${cashSpent} -> ${cashAfterSpent}`,
+);
+
+await p.keyboard.press('Escape');
+await p.waitForTimeout(400);
+check('Escape returns to the inbox', (await grid())[1].includes('INBOX'));
+await p.keyboard.press('F3');
+await p.waitForTimeout(400);
+check('F3 returns to the desk', (await grid())[1].includes('MARKET'));
+
+// ---- finance ----
+await p.keyboard.press('F2');
+await p.waitForTimeout(500);
+const fin = await grid();
+check('F2 opens finance', fin.some((r) => r.includes('ACCOUNTS')), fin[1]);
+check('accounts listed', fin.some((r) => r.includes('BROKERAGE')) && fin.some((r) => r.includes('EQUITY')));
+const bill = await p.evaluate(() => window['__engine'].state.billAmount);
+check('next bill shown', fin.some((r) => r.includes(`$${bill.toFixed(2)}`)), String(bill));
+check('ledger rows shown', fin.some((r) => r.includes('Seed money') || r.includes('Desk slot')));
+check('transfers flagged as not implemented', fin[23].includes('TRANSFERS NOT'), fin[23]);
+
+await p.keyboard.press('Escape');
+await p.waitForTimeout(400);
+check('Escape in finance returns to the desk', (await grid())[1].includes('MARKET'));
+
+
+// ---- keyboard drives real commands (no new write path) ----
+await p.keyboard.press('n'); // buy a slot
+await p.waitForTimeout(400);
+g = await grid();
+check(
+  'N bought a desk slot',
+  g.some((r) => /1 -- EMPTY --/.test(r)),
+  g.find((r) => r.includes('EMPTY')),
+);
+
+await p.keyboard.press('ArrowDown'); // JRC -> MOD ... start from JRC, go down once
+await p.waitForTimeout(300);
+await p.keyboard.press('l'); // list whatever is selected
+await p.waitForTimeout(400);
+const listed = await p.evaluate(() => window['__engine'].state.slots.filter(Boolean));
+check('L listed the selected symbol', listed.length === 1, JSON.stringify(listed));
+
+// select a listed symbol again and trade it
+await p.keyboard.press('Tab'); // -> desk panel
+await p.waitForTimeout(300);
+g = await grid();
+check('desk panel focus shown in order bar', g[22].includes('DESK'), g[22]);
+
+await p.keyboard.press('.'); // qty up
+await p.keyboard.press('b'); // buy
+await p.waitForTimeout(400);
+const positions = await p.evaluate(() => window['__engine'].state.positions);
+check('B opened a position', positions.length === 1, JSON.stringify(positions));
+
+g = await grid();
+check(
+  'position shown in right panel',
+  g.some((r) => r.includes('AVG')),
+);
+check(
+  'chart drew an area (block chars)',
+  g.some((r) => /[█░]/.test(r)),
+);
+check(
+  'P&L rendered',
+  g.some((r) => /[+-]\$?\d+\.\d\d/.test(r)),
+);
+
+// watch toggle
+await p.keyboard.press('Tab'); // -> market
+await p.keyboard.press('w');
+await p.waitForTimeout(400);
+const watched = await p.evaluate(() => window['__engine'].state.watchlist);
+check('W added to watchlist', watched.length === 1, JSON.stringify(watched));
+g = await grid();
+// Rows carry the panel border, so match inside the left panel rather than on trim().
+const leftCol = (row) => row.slice(1, 21);
+check(
+  'watch panel lists it',
+  g.some((r) => leftCol(r).trim() === watched[0]),
+  JSON.stringify(g[13]),
+);
+
+// ---- the chart must actually move ----
+// Regression: `Term.area` indexed `values[i]` once the series outgrew the box, so it drew
+// the OLDEST samples forever. Prices moved in the MARKET panel while the chart stayed
+// byte-identical. It also normalised over the whole buffer while drawing only the tail,
+// squashing recent action into a flat sliver.
+const chartRows = () =>
+  p.evaluate(() => {
+    const lines = (document.querySelector('app-trading-dos').innerText || '').split('\n');
+    return lines.filter((l) => /[█▁▂▃▄▅▆▇░]/.test(l) && l.includes('│') && l.length > 60);
+  });
+
+const readout = () =>
+  p.evaluate(() => {
+    const lines = (document.querySelector('app-trading-dos').innerText || '').split('\n');
+    const l = lines.find((x) => /LO \d/.test(x) && /HI \d/.test(x));
+    if (!l) return null;
+    const lo = parseFloat(/LO (\d+\.?\d*)/.exec(l)[1]);
+    const hi = parseFloat(/HI (\d+\.?\d*)/.exec(l)[1]);
+    return { lo, hi };
+  });
+
+const priceNow = () =>
+  p.evaluate(() => {
+    const s = window['__engine'].state;
+    const sym = s.slots.find(Boolean);
+    return sym ? s.assets.find((a) => a.symbol === sym).price : null;
+  });
+
+const c0 = await chartRows();
+const p0 = await priceNow();
+const r0 = await readout();
+// Market ticks every 2s of real time; wait long enough for several.
+await p.waitForTimeout(9000);
+const c1 = await chartRows();
+const p1 = await priceNow();
+const r1 = await readout();
+
+check('market prices moved during the wait', p0 !== null && p1 !== null && p0 !== p1, `${p0} -> ${p1}`);
+check('chart picture changes over time', JSON.stringify(c0) !== JSON.stringify(c1), JSON.stringify(c0));
+check('chart uses the vertical range', c1.some((l) => /█/.test(l)), JSON.stringify(c1));
+// LO/HI *may* legitimately stay put when new samples fall inside an existing range, so
+// diffing two idle frames is flaky. Drive the price instead: the readout must pick up a
+// sample the picture is showing, which is what "window-based, not whole-buffer" means.
+const spiked = await p.evaluate(() => {
+  const s = window['__engine'].state;
+  const sym = s.slots.find(Boolean);
+  const a = s.assets.find((x) => x.symbol === sym);
+  if (!a) return null;
+  a.price = 999;
+  return sym;
+});
+await p.waitForTimeout(900);
+const rSpike = await readout();
+check(
+  'LO/HI readout tracks the drawn window',
+  spiked !== null && rSpike !== null && rSpike.hi >= 999,
+  `spiked ${spiked} -> ${JSON.stringify(rSpike)}`,
+);
+
+// ---- chart colour is per data point, not one colour for the whole picture ----
+// The line used to take a single colour from the aggregate window change, so the entire
+// chart flipped green<->red as that number crossed zero. Each block should now carry its
+// own tick's direction; the summary belongs in the CHG% readout.
+// '█' blocks appear only in the chart, so ledger/P&L text can't pollute the count.
+const blockColours = await p.evaluate(() => {
+  const el = document.querySelector('app-trading-dos');
+  const seen = new Set();
+  el.querySelectorAll('span').forEach((sp) => {
+    const cls = sp.className || '';
+    if (!/f\d/.test(cls)) return;
+    const blocks = (sp.textContent || '').match(/█/g);
+    if (!blocks) return;
+    const m = /\bf(\d+)\b/.exec(cls);
+    if (m) seen.add(m[1]);
+  });
+  return [...seen];
+});
+check(
+  'chart colours each data point separately',
+  blockColours.length >= 2,
+  `colours seen: ${JSON.stringify(blockColours)}`,
+);
+
+// Palette indices come from term.ts: C.lgreen === 10, C.lred === 12.
+// ALIGNMENT — the property the colour tests above cannot see. The chart draws the newest
+// `BW-2` samples but the buffer holds up to 241, so a per-column *array* of colours
+// (indexed by column) silently pairs the oldest samples' directions with the newest
+// samples' heights. Checking the RIGHTMOST block (grid column 53) is where that is
+// unmissable: it is the newest sample, so it must match the newest tick.
+const ALIGN = `// ALIGNMENT, which is the property the colour tests above cannot see. The chart draws the
+// newest \`BW-2\` samples but the buffer holds up to 241, so a per-column *array* of colours
+// (indexed by column) silently pairs the oldest samples' directions with the newest
+// samples' heights. The rightmost block (grid column 53) is the newest sample, so checking
+// it against a forced move is where misalignment is unmissable.`;
+
+// Price and rendered block are read in ONE evaluate on purpose. Read them separately and a
+// market tick landing in between makes the newest sample something other than the value we
+// just forced — which failed this assertion intermittently until it was merged.
+const newestBlockAndPrice = () =>
+  p.evaluate(() => {
+    const host = document.querySelector('app-trading-dos');
+    const hr = host.getBoundingClientRect();
+    // Calibrate the cell from a one-character span. Dividing the host width by 80 is WRONG:
+    // the cell is the font's advance width, not contentWidth/80, and the host has padding —
+    // an earlier version landed a couple of columns off and silently found nothing, which is
+    // worse than failing loudly.
+    const one = [...host.querySelectorAll('span')].find((sp) => (sp.textContent || '').length === 1);
+    const st = window['__engine'].state;
+    const sym = st.slots.find(Boolean);
+    let blk = null;
+    if (one) {
+      const cw = one.getBoundingClientRect().width;
+      const pad = parseFloat(getComputedStyle(host).paddingLeft) || 0;
+      host.querySelectorAll('span').forEach((sp) => {
+        const t = sp.textContent || '';
+        const k = t.indexOf('\u2588'); // toHTML merges same-style runs, so a span may hold several cells
+        if (k < 0) return;
+        const m = /\bf(\d+)\b/.exec(sp.className || '');
+        if (!m) return;
+        const col = Math.round((sp.getBoundingClientRect().left - hr.left - pad) / cw) + k;
+        if (blk === null || col > blk.col) blk = { col, fg: +m[1] };
+      });
+    }
+    return { blk, price: sym ? st.assets.find((a) => a.symbol === sym).price : null };
+  });
+
+// `syncCloses` pushes a sample on ANY price change, so the direction can be forced outright
+// instead of waited for. A 2x move dwarfs a 5%-volatility tick. If a tick lands anyway, the
+// price won't match what we set and the attempt is retried rather than guessed at.
+const forceDir = async (factor) => {
+  for (let i = 0; i < 8; i++) {
+    const target = await p.evaluate((f) => {
+      const s = window['__engine'].state;
+      const sym = s.slots.find(Boolean);
+      const a = s.assets.find((x) => x.symbol === sym);
+      a.price = Math.max(0.01, a.price * f);
+      return a.price;
+    }, factor);
+    await p.waitForTimeout(150); // one rAF frame is enough; no tick required
+    const r = await newestBlockAndPrice();
+    if (r.blk && r.price === target) return r.blk;
+  }
+  return null;
+};
+const downBlk = await forceDir(0.5);
+const upBlk = await forceDir(2.0);
+check(
+  'a forced drop paints the newest block red',
+  downBlk !== null && downBlk.col === 53 && downBlk.fg === 12,
+  JSON.stringify(downBlk),
+);
+check(
+  'a forced rise paints the newest block green',
+  upBlk !== null && upBlk.col === 53 && upBlk.fg === 10,
+  JSON.stringify(upBlk),
+);
+
+const countBlocks = (idx) =>
+  p.evaluate((i) => {
+    const el = document.querySelector('app-trading-dos');
+    let n = 0;
+    el.querySelectorAll('span').forEach((sp) => {
+      if (!new RegExp(`\\bf${i}\\b`).test(sp.className || '')) return;
+      n += (sp.textContent || '').match(/█/g)?.length ?? 0;
+    });
+    return n;
+  }, idx);
+
+// Deterministic half of the above, and the one that actually pins the behaviour down:
+// drive a SUSTAINED decline and demand that green blocks still appear. A whole-chart colour
+// taken from the aggregate change would paint this window entirely red — the presence of
+// green inside a net-down window is only possible if each block carries its own tick.
+const installDrift = (factor) =>
+  p.evaluate((f) => {
+    const s = window['__engine'].state;
+    const sym = s.slots.find(Boolean);
+    window.__drift = setInterval(() => {
+      const a = s.assets.find((x) => x.symbol === sym);
+      if (a) a.price = Math.max(0.01, a.price * f);
+    }, 250);
+  }, factor);
+const clearDrift = () => p.evaluate(() => clearInterval(window.__drift));
+const sym = await p.evaluate(() => window['__engine'].state.slots.find(Boolean));
+
+await installDrift(0.985); // sustained fall
+await p.waitForTimeout(6000);
+const greenDuringFall = await countBlocks(10);
+await clearDrift();
+
+await installDrift(1.015); // sustained rise
+await p.waitForTimeout(6000);
+const redDuringRise = await countBlocks(12);
+await clearDrift();
+
+check(
+  `a net-DOWN window still shows green ticks (${sym})`,
+  greenDuringFall > 0,
+  `green blocks during fall: ${greenDuringFall}`,
+);
+check(
+  `a net-UP window still shows red ticks (${sym})`,
+  redDuringRise > 0,
+  `red blocks during rise: ${redDuringRise}`,
+);
+
+// ---- Escape returns to the modern view ----
+await p.keyboard.press('Escape');
+await p.waitForTimeout(600);
+check('Escape leaves the DOS view', (await p.locator('app-trading-dos').count()) === 0);
+check('modern top bar returns', (await p.locator('.topbar').count()) === 1);
+check('DOS toggle button present', await p.locator('button.dos-toggle').isVisible());
+
+// ---- toggling back keeps engine state (view swap is not a state reset) ----
+const before = await p.evaluate(() => window['__engine'].state.positions.length);
+await p.locator('button.dos-toggle').click();
+await p.waitForTimeout(700);
+check('DOS view returns via the button', (await p.locator('app-trading-dos').count()) === 1);
+const after = await p.evaluate(() => window['__engine'].state.positions.length);
+check('switching views preserves positions', before === after, `${before} -> ${after}`);
+
+check('no console warnings/errors', errs.length === 0, errs.join(' | '));
+
+console.log(`\n${pass}/${pass + fail} passing`);
+await p.screenshot({ path: '/tmp/dos-final.png' });
+await b.close();
+process.exit(fail ? 1 : 0);

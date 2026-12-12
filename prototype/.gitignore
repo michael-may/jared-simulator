@@ -42,3 +42,6 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Generated test bundles (source is test-*.ts, bundled by esbuild)
+test-*.mjs

@@ -8,18 +8,27 @@ const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=sw
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
-await page.goto('http://localhost:4321');
+await page.goto('http://localhost:4321/?modern=1');
 await sleep(1500);
 const out = await page.evaluate(async () => {
   const eng = window['__engine'];
   const results = [];
   const check = (name, cond, detail = '') => results.push({ name, pass: !!cond, detail });
   eng.dispatch({ type: 'newGame', slot: 0 });
+  // T10 moved the money: a run now starts at $0 and the seed arrives as the uncle's
+  // email link action. Everything below needs that grant, so claim it here.
+  eng.dispatch({ type: 'claimSeed' });
   const S = eng.state;
 
-  // 1. seeded inbox
-  check('seed inbox: 4 emails', S.emails.length === 4, `got ${S.emails.length}`);
-  check('seed senders', JSON.stringify(S.emails.map(e => e.from)) === JSON.stringify(['Broker Bob', 'Landlord Larry', 'MemeCorp PR', 'Mom']), S.emails.map(e => e.from).join(','));
+  // 1. seeded inbox (5 now — the uncle letter is the onboarding entry point)
+  check('seed inbox: 5 emails', S.emails.length === 5, `got ${S.emails.length}`);
+  check('seed senders', JSON.stringify(S.emails.map(e => e.from)) === JSON.stringify(['Broker Bob', 'Landlord Larry', 'MemeCorp PR', 'Mom', 'Uncle Ray']), S.emails.map(e => e.from).join(','));
+  check('seed grant arrived', S.accounts.brokerage === 1000, `got ${S.accounts.brokerage}`);
+
+  // Bills only accrue once the desk is live (T12 onboarding gate), so every bill test
+  // below needs a listed asset first.
+  eng.dispatch({ type: 'buySlot' });
+  eng.dispatch({ type: 'listAsset', symbol: 'JRC' });
   check('seed all unread', S.emails.every(e => !e.read));
 
   // 2. pending bill row at start

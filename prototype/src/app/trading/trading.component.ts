@@ -21,6 +21,7 @@ import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { EngineService } from '../engine.service';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
+import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 
 /** one candle per 5s of wall-clock time (~2.5 market ticks) */
 const BAR_SEC = 5;
@@ -51,7 +52,14 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   readonly selected = signal('JRC');
   /** right-panel tab (prototype of the tabbed trading UI — DESIGN.md §7 2e) */
-  readonly tab = signal<'trade' | 'positions' | 'finance' | 'email'>('trade');
+  /**
+   * Starts on **email**, and email is the first tab. The game opens with an unread
+   * letter whose link action is the onboarding arc, so the inbox is where a player has
+   * to be — landing them on an empty trade ticket buries the only thing that moves the
+   * game forward. Tab order in the template already matches (email, finance, trade,
+   * positions); this makes the initial view agree with it.
+   */
+  readonly tab = signal<'trade' | 'positions' | 'finance' | 'email'>('email');
 
   /** single quantity field shared by buy and sell (they used to be separate — sell was stuck at 1) */
   readonly qty = signal(1);
@@ -69,6 +77,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   });
 
   private chart!: IChartApi;
+  private chartRb?: ResizeObserver;
   private series!: ISeriesApi<'Candlestick'>;
   private candles = new Map<string, Candle[]>();
   /** session opening price per symbol — basis for the change-% column */
@@ -89,6 +98,95 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   selectTab(t: TrackedView): void {
     this.tab.set(t);
     this.telemetry.recordOpen(t);
+  }
+
+  // ---- investable slots (DESIGN.md §4.8) ----
+
+  /** left panel tab: the desk's slots, or the player's watchlist */
+  readonly sideTab = signal<'desk' | 'watch'>('desk');
+
+  /** which empty slot the browser is filling, null when browsing without listing */
+  readonly listingSlot = signal<number | null>(null);
+  readonly browserOpen = signal(false);
+
+  /** the whole catalog — the universe slots draw from (DESIGN.md §4.8) */
+  readonly catalog = computed(() => this.s().assets);
+
+  readonly watchedSymbols = computed(() => this.s().watchlist);
+
+  flavor(symbol: string): string {
+    this.s();
+    return this.engine.engine.catalogFlavor(symbol);
+  }
+
+  isWatched(symbol: string): boolean {
+    this.s();
+    return this.s().watchlist.includes(symbol);
+  }
+
+  hasEmptySlot(): boolean {
+    this.s();
+    return this.engine.state.slots.includes(null);
+  }
+
+  openBrowser(slotIndex: number | null = null): void {
+    this.listingSlot.set(slotIndex);
+    this.browserOpen.set(true);
+  }
+
+  closeBrowser(): void {
+    this.browserOpen.set(false);
+    this.listingSlot.set(null);
+  }
+
+  watch(symbol: string): void {
+    this.engine.dispatch({ type: 'watchAsset', symbol });
+  }
+
+  unwatch(symbol: string): void {
+    this.engine.dispatch({ type: 'unwatchAsset', symbol });
+  }
+
+  /** list from the browser, then jump the chart to it */
+  listFromBrowser(symbol: string): void {
+    const r = this.engine.dispatch({ type: 'listAsset', symbol });
+    if (r.ok) {
+      this.closeBrowser();
+      this.selected.set(symbol);
+      this.sideTab.set('desk');
+    }
+  }
+
+  /** the slot strip: owned slots, then the buyable next slot when there is one */
+  readonly slots = computed(() => {
+    const st = this.s();
+    const owned = st.slots.map((sym, i) => ({ index: i, symbol: sym }));
+    const cost = this.engine.engine.nextSlotCost();
+    return { owned, nextCost: cost };
+  });
+
+  /** catalog assets that could be listed: not already on the desk */
+  readonly listableAssets = computed(() => {
+    const st = this.s();
+    return st.assets.filter(a => !st.slots.includes(a.symbol));
+  });
+
+  /** assets that are on the desk (tradable) */
+  readonly listedSymbols = computed(() =>
+    this.s().slots.filter((sym): sym is string => sym !== null)
+  );
+
+  isListed(symbol: string): boolean {
+    this.s();
+    return this.engine.engine.isListed(symbol);
+  }
+
+  slotLabel(index: number): string {
+    return `Slot ${index + 1}`;
+  }
+
+  buySlot(): void {
+    this.engine.dispatch({ type: 'buySlot' });
   }
 
   private startDwell(): void {
@@ -143,11 +241,38 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
       borderVisible: false,
     });
     this.loadSelectedSeries();
+    this.watchChartVisibility();
+  }
+
+  /**
+   * The chart pane stays in the DOM but is `display:none` on every tab but trade, so the
+   * chart is *created* at zero size and `fitContent()` computes a degenerate range that
+   * never recovers: `autoSize` resizes the canvas later but does not refit the time scale.
+   * Since the view now opens on **email**, that left the candles piled against the right
+   * edge on the player's first trip to the chart.
+   *
+   * Refit on the 0 -> visible transition only. Refitting on *every* resize would throw
+   * away the player's own scroll position whenever the window changed size.
+   */
+  private watchChartVisibility(): void {
+    const el = document.getElementById('price-chart');
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastW = el.clientWidth;
+    this.chartRb = new ResizeObserver(() => {
+      const w = el.clientWidth;
+      if (lastW === 0 && w > 0) {
+        this.chart?.timeScale().fitContent();
+        this.series?.applyOptions({}); // nudge a repaint at the new size
+      }
+      lastW = w;
+    });
+    this.chartRb.observe(el);
   }
 
   ngOnDestroy(): void {
     this.unsub();
     clearInterval(this.dwellTimer);
+    this.chartRb?.disconnect();
     this.chart?.remove();
   }
 
@@ -280,6 +405,30 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   openEmail(id: number): void {
     this.run(() => this.engine.dispatch({ type: 'readEmail', id }));
+  }
+
+  /**
+   * Render an email body as text + link-action buttons. Unknown actions fall back to
+   * their raw token as plain text — never a button that does nothing.
+   */
+  emailSegments(m: EmailItem): EmailSegment[] {
+    return parseEmailBody(m.body).map(seg =>
+      seg.kind === 'action' && !this.engine.engine.isKnownLinkAction(seg.action.name)
+        ? { kind: 'text' as const, text: seg.action.raw }
+        : seg,
+    );
+  }
+
+  /**
+   * A link-action whose underlying command would refuse is rendered disabled rather than
+   * left clickable — the DOS view does the same, so the two agree on what "spent" looks like.
+   */
+  actionAvailable(action: EmailAction): boolean {
+    return this.engine.engine.linkActionAvailable(action.name, action.payload);
+  }
+
+  runAction(action: EmailAction): void {
+    this.run(() => this.engine.engine.runLinkAction(action.name, action.payload));
   }
 
   transfer(): void {

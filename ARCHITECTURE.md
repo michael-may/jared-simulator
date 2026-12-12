@@ -2,7 +2,7 @@
 
 > Status: **LOCKED** (2026-12-09) — frozen pending playtest data from the prototype.
 > Changes require playtest findings or an explicit un-lock decision. Prototype-phase
-> tooling notes (§5) may still be updated as discoveries happen — the *decisions* are what's frozen.
+> tooling notes (§5) may still be updated as discoveries happen — the _decisions_ are what's frozen.
 > Companion to `DESIGN.md` (game design). Where the two disagree, DESIGN.md wins on game rules; this doc owns technical structure.
 
 ## 1. Guiding Constraints (from design)
@@ -44,6 +44,7 @@ src/render/       Three.js warehouse renderer (owns the WebGL canvas)
 ## 3. Engine Core
 
 ### 3.1 GameClock
+
 - Single `requestAnimationFrame`-driven loop at the app level (started once; runs regardless of active screen)
 - Fixed simulation timestep (proposal: 10 Hz tick) + render loop decoupled for the FPS view
 - All time-based mechanics (rust, rat spawns, delivery deadlines, market updates, cooldowns) register as **timers/schedules against the clock**, not raw `setTimeout` — so they can be serialized, paused, and simulated in tests
@@ -51,11 +52,13 @@ src/render/       Three.js warehouse renderer (owns the WebGL canvas)
 - **Confirmed: pause on focus loss** — when the window/tab loses focus, the clock pauses (no catch-up simulation on return). Rationale: protects the player from rust/rodent/market losses they can't act on. (Implementation note: pause the clock on `visibilitychange`/blur, resume on focus; a manual pause menu can reuse the same mechanism.)
 
 ### 3.2 EventBus
+
 - Engine emits **domain events** (`TradeUpdated`, `PositionPnLChanged`, `GunRusted`, `RodentSpawned`, `ItemContaminated`, `DeliveryDue`, `HealthChanged`, `BalanceHitZero`, `GoalAchieved`…)
 - Delivered to subscribers as an immutable event stream; Angular adapts it to RxJS `Observable`s
-- Cross-subsystem reactions (e.g., trading balance ≤ 0 → kick to warehouse; disorder → rodent population growth) are expressed as **event handlers in the engine core**, not in UI components — the UI only ever *displays* consequences
+- Cross-subsystem reactions (e.g., trading balance ≤ 0 → kick to warehouse; disorder → rodent population growth) are expressed as **event handlers in the engine core**, not in UI components — the UI only ever _displays_ consequences
 
 ### 3.3 GameState
+
 - Single authoritative state object owned by the engine; views are read-only
 - Proposal: state held in a small store with immutable updates + change notification (signals or RxJS `BehaviorSubject` at the Angular boundary)
 - Top-level shape (proposal):
@@ -79,52 +82,151 @@ GameState {
 ```
 
 ### 3.4 Commands (the only write path)
+
 - UI and renderer never mutate state; they issue **commands** (`BuyAsset`, `SellAsset`, `TransferFunds`, `CashOut`, `CleanItem`, `PhotographGun`, `ShipDelivery`, `CollectHolster`, `SwitchJob`…)
 - Commands are validated in the engine (e.g., transfers require positive balances; sells require logged items or incur penalties) and either applied or rejected with a reason the UI can display
 - This keeps rules in one place and makes the engine testable headlessly
 
 ### 3.5 SaveSystem
+
 - **Confirmed: multiple save slots** (proposal: 3+, each with name/metadata: playtime, net worth, last-saved timestamp)
-- **Confirmed: periodic autosave** — proposal: autosave the active slot every N seconds of *game* time (pauses with the clock) + on important events + on unload/blur
+- **Confirmed: periodic autosave** — proposal: autosave the active slot every N seconds of _game_ time (pauses with the clock) + on important events + on unload/blur
 - Storage: **localStorage** (proposal), keyed per slot; versioned schema with migration path (the state shape will churn a lot early on)
 - Since there is no offline progress, saves only need to capture world state — no elapsed-time reconciliation on load
 
 ### 3.6 Unified notifications & finance ledger (prototype: implemented)
+
 Design in DESIGN.md §4.3.3. Engine-side shape: `GameState.emails: EmailItem[]` ({id, from, subject, body, atMs, read}) and `GameState.transactions: Transaction[]` ({id, kind: 'bill'|'earnings'|'transfer', status: 'pending'|'settled', amount signed, label, atMs}). Single write paths: `email(from, subject, body, delivery)` (always inbox; `delivery: 'normal'|'silent'` also fires a toast) and `tx(kind, amount, label, atMs?, status?)`. Engine balance fields stay authoritative — the ledger is a record, not a source of truth, so nothing reads balances from it. Bill lifecycle: exactly one `pending` bill row at a time (created at newGame, follows deferrals, settles on pay/waive, renewed for the next bill); `loadSlot` migration defaults `emails`/`transactions` to `[]` and repairs a missing pending row. `readEmail` is a command (the only inbox write path from UI). Trade P&L is deliberately not ledgered (cash moves inside brokerage; only balance-settling events are).
 
 **Debug options** live under `GameState.debug` (typed `DebugOptions`, currently just `pauseOnBlur`) and serialize with the save, so playtest preferences survive reloads; `loadSlot` merges saved options over defaults. The EngineService gates its blur/visibilitychange pause handlers on this flag — disabling it lets the sim keep running while the window is unfocused (the PAUSED overlay follows the clock). Toggled from the 🛠 debug menu; written via the `debugSetOption` command.
 
+### 3.7 Persistence & data lifecycle (design settled, not built)
+
+**Spec: [docs/persistence.md](docs/persistence.md).** Headline decisions:
+
+- **IndexedDB** (via the `idb` wrapper) for anything that grows; SQLite considered and deferred —
+  a save is a snapshot document, not a database, and WASM SQLite would leak async into a
+  synchronous, headless-testable engine. Revisit for a native build or real ad-hoc analytics.
+- **Data splits by access pattern:** bounded hot snapshot (one record per slot) vs append-only cold
+  logs (ledger, inbox, event log) vs candles. One DB with a `slot` discriminator.
+- **Logs move out of the snapshot**, which concentrates schema churn where a version field belongs
+  and shrinks the autosave `JSON.stringify`. Safe because §3.6 already makes the ledger a record,
+  not the source of truth.
+- **Candles:** fine (2 game-min ticks) for the **last 3 trading days**, then **daily OHLC forever**.
+  Compression triggers at session close. The coarsest level _is_ the archive.
+- **Not event sourcing** — the event log is a record, never a replayable source of truth.
+
 ## 4. Rendering Layers
 
 ### 4.1 Trading (HTML/DOM — no WebGL)
+
 - Pure Angular components: portfolio tables, order entry, P&L, charts
 - Charting library: proposal **TradingView lightweight-charts** (small, purpose-built, embeddable); Chart.js as fallback
 - Real-time chart updates driven by `TradeUpdated`/`PriceTick` events, throttled to render sensibly
 
+#### 4.1.1 DOS terminal view (the baseline presentation)
+
+An 80x25 character-grid trading UI (`src/app/dos/`), entered with the `DOS view` button or
+`?dos=1`. It is **the baseline presentation**, not an alternative mode: the modern UI survives
+only as the future smartphone unlock (DESIGN.md §4.8b), so the terminal has to be complete on
+its own terms.
+
+- **Three applications, not one screen.** A row-0 menu bar (`F1 DESK  F2 MAIL  F3 FINANCE`,
+  inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
+  whichever app is drawn, with a status line below. `desk` (market, positions, chart, ledger,
+  order entry), `mail` (inbox + reader with link-action buttons), `finance` (accounts, margin
+  debt, next bill, defer, transaction ledger). The shell exists because a single-screen terminal
+  would be a regression, not a trade-off: the onboarding arc _is_ an email link action
+  (`[[action:claimSeed|…]]`), and email/finances live in the topbar in the modern UI, so a
+  player who only ever sees the terminal could not start the game.
+- **Escape nests**: message → inbox → app → exit-to-warehouse. Mail and finance deliberately do
+  _not_ exit at their top level — one keystroke must never yank the player out of what they are
+  doing. Only the desk's Escape emits `exitView`.
+
+- **Framework-free terminal buffer** (`dos/term.ts`): a `Term` is just `chars: string[]` of
+  length `w*h`, drawn with `px/str/bar/box/meter/area`, and `toHTML()` emits
+  run-length-encoded `<span>` classes. Same shape as `Rules.ts` — a pure helper with no Angular
+  import, per §3. It maps to the CGA 16-colour palette but colours are **semantic** (green money,
+  red loss, cyan labels), not period-authentic.
+- **The host element is the screen.** No template: the component writes `innerHTML` on its own
+  `ElementRef`, which avoids an intermediate `<pre>` and the innerHTML-over-own-template trap.
+- **Mail is the entry app** (`F1 MAIL  F2 FINANCE  F3 DESK`), matching the modern view's tab
+  order. The onboarding arc is an email link action, so the terminal has to open where the
+  letter is — see DESIGN.md §4.3.3.
+- **A spent link-action renders disabled, in both views.** The
+  mail reader picks its style from `engine.linkActionAvailable(name, payload)` — grey and bracketed
+  (`[ Claim your $1,000 ]`) when the command behind it would refuse, yellow only while it's live.
+  The modern view applies the same predicate to `[disabled]` + `.spent` on the chip, so the two
+  presentations can't disagree about what "used" looks like. Full rationale in
+  `docs/event-system.md` §7.
+- **The chart is created hidden and needs a visibility refit.** The chart pane stays in the DOM
+  but is `display:none` on every tab but trade, so `createChart` runs at zero size and
+  `fitContent()` computes a degenerate time scale; `autoSize: true` resizes the canvas later but
+  does **not** refit. A `ResizeObserver` on the pane refits on the **0 → visible** transition
+  only — refitting on every resize would discard the player's own scroll position. (An
+  `afterNextRender` hook in `selectTab` does not work here: it throws NG0203 outside an
+  injection context.)
+- **Font scales to the viewport** with `font-size: min(1.9vw, 3.3vh)` so 80 columns actually fill
+  the window the way a real text mode does. Verified no overflow at 1280x800, 1600x900 and
+  1024x700.
+- **No new write path.** Every action (buy/sell/watch/list/buy-slot/qty) dispatches the same
+  commands as the modern UI; it reads state through the same facade. A wrong-UI change would show
+  up in both views at once.
+- **Deliberate loss:** a character grid cannot draw an OHLC candle body, so the chart is an area
+  picture and the open/high/low/volume move to a readout line. If a real candle is wanted in text,
+  the trick is two lines per candle (wick above, `█` body below).
+- **The chart scale is the window, not the buffer** — `Term.area` slices the trailing window _first_
+  and normalises over that slice. Scaling over the whole buffer while drawing only its tail is the
+  bug that froze this chart twice: once by indexing `values[i]` (drawing the oldest samples forever
+  while prices moved underneath), and once by normalising over all 241 samples so recent action was
+  a flat sliver. `LO`/`HI` on the readout line use the same window, so the numbers describe the
+  picture. Any reimplementation should keep "window first, then scale" as one invariant.
+- **Chart colour is per data point, never per picture.** Each `█` carries the direction of _its own_
+  tick (up vs the previous close); the `░` fill underneath stays neutral so the shape still reads as
+  one object. The aggregate window change belongs in the `CHG%` readout only. The first build took a
+  single colour from that aggregate, so the entire chart flipped green↔red as the number crossed
+  zero — a summary signal masquerading as detail. `Term.area` takes an optional `colorFor`
+  **callback** for this; the invariant to keep is that nothing in the plot area depends on a
+  window-wide scalar.
+- **Per-point data must be indexed against the window, and a callback beats an array.** The first
+  per-point implementation passed a `perCol` _array_ built from the whole 241-sample buffer while
+  `area` indexed it by **column** — so once the buffer outgrew the box, the newest samples' heights
+  were painted with the oldest samples' directions. Same windowing bug, third appearance, and it
+  survived a passing test suite because "the chart shows two colours" is true either way. `area`
+  now calls `colorFor(v, prev)` with the value _and its predecessor from the full series_, which
+  makes the misalignment unrepresentable rather than merely avoided.
+- **Known compromise:** candle history lives in `TradingComponent`, not the engine, so the DOS view
+  keeps its own close-price series seeded independently — **switching views resets the visible
+  history**. If both views must be live at once, the series moves to a shared service or the engine.
+- Rendering is a `requestAnimationFrame` loop rather than Angular bindings, because diffing 2,000
+  character cells through change detection is exactly the cost the rest of the app avoids.
+
 ### 4.2 WebGL library evaluation: Three.js vs Babylon.js
 
 **Requirements driving the choice:**
+
 - Intentionally **simple graphics** for the warehouse (boxes, guns, rooms, rodents, holsters) — we should not pay for engine features we won't use
 - First-person controller (pointer lock, WASD) with object interaction (pick up / move / clean / photograph)
 - **Room to grow**: advanced lighting (shadows, PBR), post-effects (bloom, SSAO, DOF), later unlockable visual upgrades (lighting gear for the photo mechanic)
 - Good Angular integration; must not fight the Angular shell or our RxJS facade
 - Playable on modest hardware (DOM-heavy trading screen shares the page)
 
-| Criterion | Three.js (vanilla) | Babylon.js |
-|---|---|---|
-| Footprint | ~150KB gz core, fully tree-shakeable ESM | ~1MB+ min; slimmer via slot system but fiddly |
-| Fit for "simple graphics" | Excellent — assemble only what's needed | Batteries included whether wanted or not |
-| Advanced lighting/effects headroom | Mature: PBR materials, shadow maps, `EffectComposer` (bloom, SSAO, DOF, motion blur via passes) | Excellent out of the box: DefaultRenderingPipeline (bloom, SSAO2, DOF, TAA, sharpening) with less setup |
-| FPS controller | `PointerLockControls` example; hand-roll movement (trivial for this game) | Built-in `UniversalCamera`/collisions + gravity — more turnkey |
-| Object interaction | `Raycaster` for picking; move/rotate is manual transforms | Built-in picking, drag behavior, collider helpers |
-| Physics | None built-in — would add Rapier/Cannon if needed (**needed now:** most interactables are physics objects, DESIGN.md §4.2) | Built-in physics plugin (Havok now WASM) — big download for capability we likely won't use |
-| TypeScript | Good typings; engine is JS | Written in TS; first-class typings, but its own Observable/event system partially overlaps our RxJS facade |
-| Debugging | Good; editor-agnostic | **Scene Inspector** is a standout devtool for tuning lighting/scene graphs |
-| Ecosystem/examples | Largest community; tons of FPS + postprocessing examples | Strong but smaller; more "engine docs" than community examples |
-| Angular integration | Trivial — it's just a canvas + imperative API | Also fine, but heavier runtime and its own scene lifecycle conventions |
+| Criterion                          | Three.js (vanilla)                                                                                                         | Babylon.js                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Footprint                          | ~150KB gz core, fully tree-shakeable ESM                                                                                   | ~1MB+ min; slimmer via slot system but fiddly                                                              |
+| Fit for "simple graphics"          | Excellent — assemble only what's needed                                                                                    | Batteries included whether wanted or not                                                                   |
+| Advanced lighting/effects headroom | Mature: PBR materials, shadow maps, `EffectComposer` (bloom, SSAO, DOF, motion blur via passes)                            | Excellent out of the box: DefaultRenderingPipeline (bloom, SSAO2, DOF, TAA, sharpening) with less setup    |
+| FPS controller                     | `PointerLockControls` example; hand-roll movement (trivial for this game)                                                  | Built-in `UniversalCamera`/collisions + gravity — more turnkey                                             |
+| Object interaction                 | `Raycaster` for picking; move/rotate is manual transforms                                                                  | Built-in picking, drag behavior, collider helpers                                                          |
+| Physics                            | None built-in — would add Rapier/Cannon if needed (**needed now:** most interactables are physics objects, DESIGN.md §4.2) | Built-in physics plugin (Havok now WASM) — big download for capability we likely won't use                 |
+| TypeScript                         | Good typings; engine is JS                                                                                                 | Written in TS; first-class typings, but its own Observable/event system partially overlaps our RxJS facade |
+| Debugging                          | Good; editor-agnostic                                                                                                      | **Scene Inspector** is a standout devtool for tuning lighting/scene graphs                                 |
+| Ecosystem/examples                 | Largest community; tons of FPS + postprocessing examples                                                                   | Strong but smaller; more "engine docs" than community examples                                             |
+| Angular integration                | Trivial — it's just a canvas + imperative API                                                                              | Also fine, but heavier runtime and its own scene lifecycle conventions                                     |
 
 **Analysis:**
-- The rendering bar is low *today*, but the stated headroom (shadows, PBR, post-effects, unlockable lighting) is well covered by **both**. The differentiators are footprint and overlap with the rest of the stack.
+
+- The rendering bar is low _today_, but the stated headroom (shadows, PBR, post-effects, unlockable lighting) is well covered by **both**. The differentiators are footprint and overlap with the rest of the stack.
 - Babylon's main wins (built-in physics, camera collisions, GUI, its own observables) mostly **duplicate what we've already assigned to Angular and the engine core** — we'd be importing a second framework to avoid writing ~a few hundred lines of controller/picking code.
 - Three.js's main risk is hand-rolling a bit more (movement, picking glue), which is small, well-trodden code for a simple warehouse FPS.
 - If the warehouse later grows into physics-heavy gameplay (destructibles, moving crates with real dynamics), that argument flips — and Three.js + Rapier still covers it without switching engines.
@@ -135,26 +237,29 @@ Design in DESIGN.md §4.3.3. Engine-side shape: `GameState.emails: EmailItem[]` 
 
 **Update (post-decision design change):** the physics-heavy trigger has **emerged** — most interactables (guns, boxes) are rigid-body physics objects (DESIGN.md §4.2). Per the analysis above this keeps Three.js and adds a physics lib — **Rapier** (`@dimforge/rapier3d-compat`) is the natural web fit.
 
-**Resolved at prototype time (T08):** physics is **renderer-side only**, exactly as hypothesized — the engine core never imports Rapier. Division of labor: engine state stays authoritative for game-relevant facts (ownership, fouling, staged-vs-inventory, carried); Rapier owns *where loose props look* (position + rotation of unstaged guns and delivery crates). The player is a kinematic capsule that shoves dynamic crates; dynamic bodies are removed/recreated when gameplay takes an item out of the physical set (pickup/carry/stage) or back in (drop/unstage). Interaction targeting reads physics positions when a body exists, engine coords otherwise — so staged/settled logic is untouched by jitter.
+**Resolved at prototype time (T08):** physics is **renderer-side only**, exactly as hypothesized — the engine core never imports Rapier. Division of labor: engine state stays authoritative for game-relevant facts (ownership, fouling, staged-vs-inventory, carried); Rapier owns _where loose props look_ (position + rotation of unstaged guns and delivery crates). The player is a kinematic capsule that shoves dynamic crates; dynamic bodies are removed/recreated when gameplay takes an item out of the physical set (pickup/carry/stage) or back in (drop/unstage). Interaction targeting reads physics positions when a body exists, engine coords otherwise — so staged/settled logic is untouched by jitter.
 
 Prototype gotchas that must survive into the proper build:
+
 - `@dimforge/rapier3d-compat` inlines its WASM as base64 in JS: initial bundle went 4.0 → 5.5 MB raw. Angular budgets raised to 3 MB warn / 6 MB error. If bundle size matters in the proper build, load Rapier lazily (dynamic `import()` on warehouse entry) or switch to `rapier3d` + a wasm loader with a separate asset file.
 - Perf headroom is huge: 120 steps at 55 dynamic bodies measured **0.10 ms/step** (headless swiftshader), vs a 16.7 ms frame budget. Aggressive sleeping isn't needed at this scale; the ~50-body cap in T08 is about scene composition, not CPU.
-- **Timestep units bit us once:** the render loop's `dt` is in *seconds*, and `stepPhysics` originally wrote `timestep = Math.min(dt, 50)/1000` (treating it as ms) — the sim ran 1000× slow-mo, which looked like "gravity disabled": props floated at spawn height and spun lazily when shoved. Correct form: `timestep = Math.min(dt, 0.05)` (seconds). When physics looks floaty, check timestep units before touching gravity. Bodies that spawn above the floor should visibly fall and rest at y≈0 within a second — that's the cheap regression check.
-- Collider convention: body origin sits at the *mesh origin* (prop base), collider rides above it via `setTranslation(0, halfHeight, 0)` — keeps mesh sync a direct copy of body translation/rotation with no offsets.
+- **Timestep units bit us once:** the render loop's `dt` is in _seconds_, and `stepPhysics` originally wrote `timestep = Math.min(dt, 50)/1000` (treating it as ms) — the sim ran 1000× slow-mo, which looked like "gravity disabled": props floated at spawn height and spun lazily when shoved. Correct form: `timestep = Math.min(dt, 0.05)` (seconds). When physics looks floaty, check timestep units before touching gravity. Bodies that spawn above the floor should visibly fall and rest at y≈0 within a second — that's the cheap regression check.
+- Collider convention: body origin sits at the _mesh origin_ (prop base), collider rides above it via `setTranslation(0, halfHeight, 0)` — keeps mesh sync a direct copy of body translation/rotation with no offsets.
 - **Dropped props spawn in front of the player** (`dropSpot()`, ~0.9 m along facing), never at the player's feet: a dynamic body spawned overlapping the kinematic capsule gets odd ejection/interactions on drop.
 - **Visibility is not physics-owned:** carrying hides the world mesh (the carried copy rides the camera), so when a prop re-enters the physical set (drop/unstage) the sync must set `group.visible = true` again. Missing this once made every dropped gun/crate invisible — the body existed and settled fine, the mesh just stayed hidden.
 
 ### 4.3 Warehouse (WebGL via Three.js)
+
 - `src/render/` owns a Three.js scene: warehouse rooms, guns, rodents, holsters, first-person controller (pointer lock)
 - Renderer subscribes to engine events/state for entity sync (spawn rodent → add mesh; contaminate gun → change material/overlay); issues commands for player actions (pick up, clean, photograph, collect holster)
 - **Canvas lifecycle proposal:** create/destroy the WebGL context on warehouse enter/exit rather than keeping it alive across screens (avoids context-loss hazards and frees GPU for the DOM-heavy trading screen). Trade-off: scene re-init cost on switching — acceptable given switching will be occasional early on.
-- Rendering is *presentation only* — authoritative positions/values live in engine state; renderer interpolates for smoothness
+- Rendering is _presentation only_ — authoritative positions/values live in engine state; renderer interpolates for smoothness
 - Steadiness/sway (photo mechanic) and health/dirtiness effects are engine-computed; renderer just reflects them
-- **Post chain + perf overlay (prototype):** the warehouse renders through an `EffectComposer` — `RenderPass` → `SSAOPass` (contact darkening) → radial chromatic-aberration `ShaderPass` → `OutputPass` (tonemap/sRGB last). Two gotchas hit in the prototype: (1) `SSAOPass` as the *first* pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
-- **Audio (aspiration — research needed):** spatial/positioned audio for warehouse ambience and delirium phantoms (DESIGN.md §4.8) — phantom chimes should come *from* their source device/location. Three.js provides `AudioListener`/`PositionalAudio` over the Web Audio API natively, so a baseline exists; research whether that suffices or helper libs are needed. Note the canvas-lifecycle proposal above interacts with audio: a destroyed/recreated context must also tear down/rebuild the audio graph.
+- **Post chain + perf overlay (prototype):** the warehouse renders through an `EffectComposer` — `RenderPass` → `SSAOPass` (contact darkening) → radial chromatic-aberration `ShaderPass` → `OutputPass` (tonemap/sRGB last). Two gotchas hit in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
+- **Audio (aspiration — research needed):** spatial/positioned audio for warehouse ambience and delirium phantoms (DESIGN.md §4.8) — phantom chimes should come _from_ their source device/location. Three.js provides `AudioListener`/`PositionalAudio` over the Web Audio API natively, so a baseline exists; research whether that suffices or helper libs are needed. Note the canvas-lifecycle proposal above interacts with audio: a destroyed/recreated context must also tear down/rebuild the audio graph.
 
 ### 4.4 Angular ↔ Engine bridge
+
 - Thin facade services (`EngineService`, `TradingFacade`, `WarehouseFacade`) wrap engine events into signals for components
 - One place converts engine events → notifications/toasts (later: smartphone notifications reuse this path)
 - **Gotcha (hit in prototype):** engine state is mutated in place, so components must NOT read it through a `computed()` that returns the state object — the computed's `Object.is` equality check sees the same reference and never notifies consumers (UI silently freezes). Pattern used: components read state through a plain method that bumps on a `version` signal (`s() { this.engine.version(); return this.engine.state; }`). If we later move to immutable state updates, computed snapshots become safe.
@@ -172,6 +277,7 @@ Prototype gotchas that must survive into the proper build:
 **Toolchain:** Blender 5.3.1 + the `mcp-for-blender` addon (`uvx mcp-for-blender install-addon` installs it; enable headlessly once with `Blender --background --python-expr "import bpy; bpy.ops.preferences.addon_enable(module='blender_mcp'); bpy.ops.wm.save_userpref()"`, then relaunch). The addon's bridge listens on **127.0.0.1:9876**; safe mode via env `BLENDER_MCP_SAFE_MODE=1`. Socket protocol is `{"type": "<handler>", "params": {...}}` with handlers `execute_code` (param `code`, `bpy` in namespace), `get_scene_info`, `get_viewport_screenshot`, etc.
 
 **pi MCP wiring gotchas (cost real time):**
+
 - `mcp.json` lives in three places that all need the entry: `$PI_CODING_AGENT_DIR/`, `~/.pi/agent/`, project `.pi/`. Project config is ignored unless the project is trusted.
 - **`exposure` defaults to `codemode`** (script-only) — set `"direct"` for first-class tools.
 - **New servers/tools only register in a fresh session.** A running pi session does not pick them up, `/reload` included (verified: the session never spawns the `uvx` child process). Restart pi.
@@ -181,16 +287,17 @@ Prototype gotchas that must survive into the proper build:
 
 **Assets so far** (all low-poly placeholder quality, screenshot-verified):
 
-| File | Size | Dims (m) | Materials |
-|---|---|---|---|
-| `models/guns/pistol_placeholder.glb` | 39 KB | 0.217 × 0.024 × 0.126 | Gunmetal, BluedSteel, GripRubber, BrassAccent |
-| `models/guns/shotgun_placeholder.glb` | 37.6 KB | 1.033 × 0.042 × 0.123 | + GunWood |
-| `models/guns/ar15_placeholder.glb` | 42.6 KB | 0.892 × 0.036 × 0.203 | + ARBlack |
-| `models/office/cot_placeholder.glb` | 51 KB | 1.93 × 0.68 × 0.42 | Cot_MetalFrame, Cot_Fabric |
+| File                                  | Size    | Dims (m)              | Materials                                     |
+| ------------------------------------- | ------- | --------------------- | --------------------------------------------- |
+| `models/guns/pistol_placeholder.glb`  | 39 KB   | 0.217 × 0.024 × 0.126 | Gunmetal, BluedSteel, GripRubber, BrassAccent |
+| `models/guns/shotgun_placeholder.glb` | 37.6 KB | 1.033 × 0.042 × 0.123 | + GunWood                                     |
+| `models/guns/ar15_placeholder.glb`    | 42.6 KB | 0.892 × 0.036 × 0.203 | + ARBlack                                     |
+| `models/office/cot_placeholder.glb`   | 51 KB   | 1.93 × 0.68 × 0.42    | Cot_MetalFrame, Cot_Fabric                    |
 
 Builders live in `references/blender-asset-builders.py` (semi-durable; verified). Verification loop: run builders → `get_viewport_screenshot` → look at the image (screenshots caught a floating trigger guard and detached grip that code review missed; the first screenshot attempt can time out — retry).
 
 **Modeling gotchas (verified while building the cot):**
+
 - **Don't set `ob.rotation_quaternion`/`rotation_euler` after creation and `transform_apply` per part** — two cot attempts with that pattern produced scrambled, scattered geometry (despite correct reported bounds). The gun builders are fine because they bake rotation **at creation time** (`primitive_*_add(rotation=...)`). For arbitrary orientations, the reliable path is **raw `bmesh.ops` (`create_cube`, `create_cone`) + `mathutils.Matrix` placement** — the verified cot builder (`build_cot`) does this; helper for a cylinder between two points: `Matrix.Translation(mid) @ d.to_track_quat('Z','Y').to_matrix().to_4x4()`.
 - The MCP `look` tool's `target=` framing was unreliable (kept framing unrelated objects). Reliable verification: **temp camera + Workbench render to a PNG file, then view the image** (`scene.render.filepath` + `bpy.ops.render.render(write_still=True)`).
 
@@ -204,6 +311,8 @@ Builders live in `references/blender-asset-builders.py` (semi-durable; verified)
 - [x] ~~WebGL library~~ — resolved: Three.js (§4.2), pivot if outgrown
 - [ ] Pointer-lock/desktop-only assumption for v1 (from DESIGN.md)
 - [ ] Where do "manual check" gates live — UI-level (info hidden until checked) or engine-level (data not emitted until checked)? (proposed: engine-level flag, so the smartphone unlock is just flipping visibility rules)
+- [ ] Chart time axis for persisted candles: `elapsedMs` (gaps at closes/weekends) vs lightweight-charts business-day format (lean) vs ordinal axis — needs a spike. Blocks the candle work in [docs/persistence.md](docs/persistence.md) §4/§5.
+- [ ] Seeded simulation RNG for reproducibility — does **not** complicate system-event price changes (unlike deriving history from a seed, which it does). Optional; see docs/persistence.md §5.
 
 ## 7. Suggested Build Order (when we start coding)
 

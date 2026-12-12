@@ -1,0 +1,334 @@
+/**
+ * Minimal CP437-ish character-cell terminal buffer.
+ *
+ * The point of this file is the *constraint*: every visual in the DOS view has to
+ * be expressible as one character in one of 16 colors on one of 16 backgrounds.
+ * No gradients, no antialiasing, no sub-cell positioning. Building on a real
+ * grid means the palette and resolution limits are enforced by the data
+ * structure instead of by taste.
+ *
+ * Deliberately framework-free (see ARCHITECTURE.md §3) — it is a buffer, not a
+ * component, and could move to `engine/` if it ever needed to be headless.
+ */
+
+/** Standard CGA/EGA 16-colour text-mode palette, in order. */
+export const PALETTE: readonly string[] = [
+  '#000000', //  0 black
+  '#0000a8', //  1 blue
+  '#00a800', //  2 green
+  '#00a8a8', //  3 cyan
+  '#a80000', //  4 red
+  '#a800a8', //  5 magenta
+  '#a85400', //  6 brown
+  '#a8a8a8', //  7 light grey
+  '#545454', //  8 dark grey
+  '#5454fc', //  9 light blue
+  '#54fc54', // 10 light green
+  '#54fcfc', // 11 light cyan
+  '#fc5454', // 12 light red
+  '#fc54fc', // 13 light magenta
+  '#fcfc54', // 14 yellow
+  '#fcfcfc', // 15 white
+];
+
+/** Named aliases so layout code reads as intent rather than magic numbers. */
+export const C = {
+  black: 0,
+  blue: 1,
+  green: 2,
+  cyan: 3,
+  red: 4,
+  magenta: 5,
+  brown: 6,
+  grey: 7,
+  dgrey: 8,
+  lblue: 9,
+  lgreen: 10,
+  lcyan: 11,
+  lred: 12,
+  lmagenta: 13,
+  yellow: 14,
+  white: 15,
+} as const;
+
+export interface Style {
+  fg?: number;
+  bg?: number;
+}
+
+/** Sparkline ramp, darkest to brightest block (CP437 lower eighths → full block). */
+const RAMP = '▁▂▃▄▅▆▇█';
+
+const SINGLE = { tl: '┌', tr: '┐', bl: '└', br: '┘', h: '─', v: '│' };
+const DOUBLE = { tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║' };
+
+export class Term {
+  readonly w: number;
+  readonly h: number;
+  private readonly ch: string[];
+  private readonly fg: Uint8Array;
+  private readonly bg: Uint8Array;
+
+  constructor(w: number, h: number) {
+    this.w = w;
+    this.h = h;
+    this.ch = new Array<string>(w * h).fill(' ');
+    this.fg = new Uint8Array(w * h);
+    this.bg = new Uint8Array(w * h);
+  }
+
+  clear(fg = C.grey, bg = C.black): void {
+    this.ch.fill(' ');
+    this.fg.fill(fg);
+    this.bg.fill(bg);
+  }
+
+  private at(x: number, y: number): number {
+    return y * this.w + x;
+  }
+
+  /** Write one character, clipped at the buffer edge. */
+  px(x: number, y: number, ch: string, st: Style = {}): void {
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h) return;
+    const i = this.at(x, y);
+    this.ch[i] = ch;
+    if (st.fg !== undefined) this.fg[i] = st.fg;
+    if (st.bg !== undefined) this.bg[i] = st.bg;
+  }
+
+  /** Write a string left-to-right, clipped. Never wraps. */
+  str(x: number, y: number, text: string, st: Style = {}): void {
+    for (let i = 0; i < text.length; i++) this.px(x + i, y, text[i], st);
+  }
+
+  /** Write a string truncated (with an ellipsis) so it always fits `w`. */
+  strFit(x: number, y: number, text: string, w: number, st: Style = {}): void {
+    const s = text.length > w ? text.slice(0, Math.max(0, w - 1)) + '…' : text;
+    this.str(x, y, s, st);
+  }
+
+  /** Right-aligned string inside [x, x+w). */
+  strRight(x: number, y: number, text: string, w: number, st: Style = {}): void {
+    const s = text.length > w ? text.slice(text.length - w) : text;
+    this.str(x + w - s.length, y, s, st);
+  }
+
+  /** Centered string inside [x, x+w). */
+  strCenter(x: number, y: number, text: string, w: number, st: Style = {}): void {
+    this.str(x + Math.max(0, Math.floor((w - text.length) / 2)), y, text, st);
+  }
+
+  /** Full-width bar of one colour (inverse-video style), with optional text. */
+  bar(y: number, bg: number, fg: number, text?: string): void {
+    for (let x = 0; x < this.w; x++) this.px(x, y, ' ', { fg, bg });
+    if (text) this.str(1, y, text, { fg, bg });
+  }
+
+  hline(x: number, y: number, w: number, ch = '─', st: Style = {}): void {
+    for (let i = 0; i < w; i++) this.px(x + i, y, ch, st);
+  }
+
+  vline(x: number, y0: number, y1: number, ch = '│', st: Style = {}): void {
+    for (let y = y0; y <= y1; y++) this.px(x, y, ch, st);
+  }
+
+  /** Box with all four sides; optional title stamped into the top edge. */
+  box(x: number, y: number, w: number, h: number, st: Style = {}, title?: string): void {
+    const b = SINGLE;
+    this.px(x, y, b.tl, st);
+    this.px(x + w - 1, y, b.tr, st);
+    this.px(x, y + h - 1, b.bl, st);
+    this.px(x + w - 1, y + h - 1, b.br, st);
+    this.hline(x + 1, y, w - 2, b.h, st);
+    this.hline(x + 1, y + h - 1, w - 2, b.h, st);
+    this.vline(x, y + 1, y + h - 2, b.v, st);
+    this.vline(x + w - 1, y + 1, y + h - 2, b.v, st);
+    if (title) this.str(x + 2, y, ` ${title} `, st);
+  }
+
+  /** Draw a box using double-line characters (used for the outer frame). */
+  boxDouble(x: number, y: number, w: number, h: number, st: Style = {}, title?: string): void {
+    const b = DOUBLE;
+    this.px(x, y, b.tl, st);
+    this.px(x + w - 1, y, b.tr, st);
+    this.px(x, y + h - 1, b.bl, st);
+    this.px(x + w - 1, y + h - 1, b.br, st);
+    this.hline(x + 1, y, w - 2, b.h, st);
+    this.hline(x + 1, y + h - 1, w - 2, b.h, st);
+    this.vline(x, y + 1, y + h - 2, b.v, st);
+    this.vline(x + w - 1, y + 1, y + h - 2, b.v, st);
+    if (title) this.str(x + 2, y, ` ${title} `, st);
+  }
+
+  /** Fill a rectangle with one character. */
+  fill(x: number, y: number, w: number, h: number, ch = ' ', st: Style = {}): void {
+    for (let yy = y; yy < y + h; yy++) {
+      for (let xx = x; xx < x + w; xx++) this.px(xx, yy, ch, st);
+    }
+  }
+
+  /**
+   * Sparkline: map `values` across `w` columns using the 8-level block ramp.
+   * Used instead of candles — the ramp is what a text-mode chart can actually do,
+   * and it keeps OHLC in a readout line rather than trying to fake candle bodies.
+   */
+  spark(x: number, y: number, w: number, values: readonly number[], st: Style = {}): void {
+    if (values.length === 0 || w <= 0) return;
+    let lo = values[0];
+    let hi = values[0];
+    for (const v of values) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    const span = hi - lo;
+    for (let i = 0; i < w; i++) {
+      // sample the last w values so the newest data sits at the right edge
+      const src = values.length <= w ? values[values.length - w + i] : values[i];
+      if (src === undefined) continue;
+      const t = span === 0 ? 1 : (src - lo) / span;
+      const level = Math.min(RAMP.length - 1, Math.max(0, Math.round(t * (RAMP.length - 1))));
+      this.px(x + i, y, RAMP[level], st);
+    }
+  }
+
+  /**
+   * Filled area chart over a `w`×`h` cell block: one column per sample, filled down
+   * to the bottom of the box with `░` and capped with `█`.
+   *
+   * This is why the DOS view has no candlesticks. A text grid can express a *shape*
+   * per column but not an open/body/close triplet, so OHLC moves to a readout line and
+   * the chart becomes a trend picture. That is a real difference in what the player can
+   * see, not just a restyle.
+   */
+  area(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    values: readonly number[],
+    st: Style = {},
+    colorFor?: (v: number, prev: number | undefined) => Style,
+  ): void {
+    if (values.length === 0 || w <= 0 || h <= 0) return;
+    // Window FIRST, then normalise over the window. Scaling over the whole series while
+    // drawing only its tail made recent price action a flat sliver against an old high —
+    // the picture barely moved even when it was updating. The caller owns the window; the
+    // scale must describe what is actually on screen.
+    const start = Math.max(0, values.length - w);
+    const win = values.slice(start);
+    let lo = win[0];
+    let hi = win[0];
+    for (const v of win) {
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    const span = hi - lo;
+    const track: Style = { fg: C.dgrey };
+    for (let i = 0; i < w; i++) {
+      // Right-anchored: the newest sample sits on the right edge. Negative indices
+      // self-skip, so a series shorter than the box grows from the right.
+      const gi = values.length - w + i; // index into the FULL series, not the column
+      const src = values[gi];
+      if (src === undefined) continue;
+      const t = span === 0 ? 1 : (src - lo) / span;
+      const row = y + h - 1 - Math.round(t * (h - 1));
+      for (let yy = row; yy < y + h; yy++) this.px(x + i, yy, '░', track);
+      // Per-point colour (tick direction); the fill below stays on the neutral track either
+      // way, so the shape still reads as one picture.
+      //
+      // `colorFor` is a CALLBACK rather than a per-column array on purpose. An array is
+      // indexed by column here but a caller building it from the series naturally indexes it
+      // by sample — and once the buffer outgrew the box those disagree, painting the oldest
+      // samples' colours onto the newest samples' heights. That is the same windowing bug
+      // that froze this chart once already, so the alignment is now structural: the callback
+      // receives the value AND its predecessor from the full series.
+      this.px(x + i, row, '█', colorFor?.(src, values[gi - 1]) ?? st);
+    }
+  }
+
+  /** Horizontal bar meter, `█` blocks over `░` track — used for cash/equity gauges. */
+  meter(x: number, y: number, w: number, frac: number, st: Style = {}): void {
+    const f = Math.max(0, Math.min(1, frac));
+    const n = Math.round(f * w);
+    for (let i = 0; i < w; i++) {
+      this.px(x + i, y, i < n ? '█' : '░', st);
+    }
+  }
+
+  private static esc(s: string): string {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /**
+   * Greedy word wrap into `cols`-wide lines. Word-level, never character-level: a
+   * terminal reads as a terminal because words stay whole. A single word longer than
+   * the column is hard-split rather than dropped, since prices and tickers must not
+   * silently vanish.
+   */
+  static wrap(text: string, cols: number): string[] {
+    const out: string[] = [];
+    for (const para of text.split('\n')) {
+      if (para.trim() === '') {
+        out.push('');
+        continue;
+      }
+      let line = '';
+      for (const word of para.trim().split(/\s+/)) {
+        let w = word;
+        while (w.length > cols) {
+          if (line !== '') {
+            out.push(line);
+            line = '';
+          }
+          out.push(w.slice(0, cols));
+          w = w.slice(cols);
+        }
+        if (line === '') line = w;
+        else if (line.length + 1 + w.length <= cols) line += ' ' + w;
+        else {
+          out.push(line);
+          line = w;
+        }
+      }
+      if (line !== '') out.push(line);
+    }
+    return out;
+  }
+
+  /**
+   * Render to HTML as run-length-encoded spans: adjacent cells sharing a colour
+   * collapse into one `<span class="fN bM">`. 80×25 is 2000 cells but usually
+   * only a few hundred runs, so re-rendering every frame stays cheap.
+   */
+  toHTML(): string {
+    const rows: string[] = [];
+    for (let y = 0; y < this.h; y++) {
+      const out: string[] = [];
+      let run = '';
+      let curFg = -1;
+      let curBg = -1;
+      const flush = (): void => {
+        if (run === '') return;
+        out.push(`<span class="f${curFg} b${curBg}">${Term.esc(run)}</span>`);
+        run = '';
+      };
+      for (let x = 0; x < this.w; x++) {
+        const i = this.at(x, y);
+        const fg = this.fg[i];
+        const bg = this.bg[i];
+        const c = this.ch[i];
+        if (fg !== curFg || bg !== curBg) {
+          flush();
+          curFg = fg;
+          curBg = bg;
+        }
+        run += c;
+      }
+      flush();
+      rows.push(out.join(''));
+    }
+    // Joined, not appended: a trailing newline after the last row makes a <pre>
+    // render one extra blank line, which reads as a 26th row.
+    return rows.join('\n');
+  }
+}

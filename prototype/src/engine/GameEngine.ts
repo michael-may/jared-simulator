@@ -2,11 +2,22 @@ import { EventBus } from './EventBus';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './Env';
 import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
+import rulesJson from '../assets/game/rules.json';
+import progressionJson from '../assets/game/progression.json';
+import {
+  ConditionSpec,
+  EffectSpec,
+  RuleDef,
+  RuleDispatcher,
+  TriggerSpec,
+  loadRules,
+} from './Rules';
 import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
 import { Session, isBusinessDay, isoDate, marketSession } from './MarketCalendar';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
 import {
+  AccountName,
   Asset,
   CalendarEventDef,
   Command,
@@ -26,7 +37,17 @@ import {
 
 
 // ---- tuning constants (prototype values) ----
-export const START_CAPITAL = 1_000; // lives in brokerage; discovery of the warehouse should come fast
+/**
+ * The seed-money grant from the rich uncle. **Tuning, and deliberately not yet
+ * settled** (docs/event-system.md §11): a small grant makes the investable-slot
+ * price gate actually bind, a large one makes it decorative. Arrives by *claiming*
+ * the onboarding email, not at newGame — the run starts at $0.
+ */
+export const SEED_GRANT = 1_000;
+/** @deprecated the starting allotment moved to the seed-money claim; kept for save compat */
+export const START_CAPITAL = SEED_GRANT;
+/** inbox tag tying the uncle's letter to the claim (rules.json + claimSeed agree on this) */
+const UNCLE_TAG = 'uncle-seed';
 export const HOLSTER_VALUE = 500;
 export const BROKER_GOAL = 5_000; // brokerEarned needed to return to trading
 export const RUST_VALUE_LOSS = 0.8; // fully rusted gun keeps 20% of base value
@@ -66,8 +87,9 @@ function freshState(slot: number): GameState {
     elapsedMs: 0,
     phase: 'trading',
     slot,
-    // brokerage = trading bucket (start allotment); business = gun-broker bucket
-    accounts: { business: 0, brokerage: START_CAPITAL, personal: 0 },
+    // The run starts broke: the seed money arrives by claiming the uncle's email.
+    // deskOpen gates both the clock and the broke-kick check, so $0 here is safe.
+    accounts: { business: 0, brokerage: 0, personal: 0 },
     assets: loadInvestables(),
     positions: [],
     realizedPnl: 0,
@@ -90,6 +112,11 @@ function freshState(slot: number): GameState {
     emails: [],
     transactions: [],
     debug: { pauseOnBlur: true },
+    flags: {},
+    triggers: [],
+    deskOpen: false,
+    slots: [],
+    watchlist: [],
   };
 }
 
@@ -167,6 +194,9 @@ export function loadCalendarEvents(): CalendarEventDef[] {
 
 const EVENTS = loadCalendarEvents();
 const BILL_EVENT = EVENTS.find(e => e.type === 'bill') ?? null;
+
+/** declarative rules (src/assets/game/rules.json — docs/event-system.md) */
+const RULES: RuleDef[] = loadRules(rulesJson);
 
 const GUN_NAMES = [
   'Rusty Revolver',
@@ -272,6 +302,22 @@ export class GameEngine {
     inGameDate: elapsedMs => new Date(BASE_GAME_EPOCH_MS + elapsedMs * INGAME_SPEED),
   });
 
+  /**
+   * Bounded rule dispatcher. Re-entrant-safe: rules raised from inside an effect are
+   * queued and drained, never recursed into. See RuleDispatcher + docs §4.
+   */
+  readonly rules = new RuleDispatcher({
+    rules: () => RULES,
+    fired: id => this.state.triggers.some(t => t.id === id && t.fired),
+    markFired: id => {
+      const t = this.state.triggers.find(t => t.id === id);
+      if (t) t.fired = true;
+      else this.state.triggers.push({ id, fired: true });
+    },
+    check: cond => this.checkCondition(cond),
+    apply: effect => this.applyEffect(effect),
+  });
+
   constructor() {
     this.clock.onTick = dt => this.tick(dt);
     this.scheduler.sync(EVENTS, this.state);
@@ -281,8 +327,257 @@ export class GameEngine {
 
   dispatch(cmd: Command): CommandResult {
     const result = this.apply(cmd);
+    if (result.ok) {
+      // rules may listen for any command; they react *after* the command's own
+      // effect has applied, so a rule never sees half-applied state
+      this.rules.raise({ trigger: 'command', command: cmd.type });
+      // A fresh run persists here rather than inside newGame, because rules can add
+      // state (the uncle's letter) and the onboarding clock gate stops autosave from
+      // ever running until the desk opens. Saving before the rules fire would lose it.
+      if (cmd.type === 'newGame') this.save.save(this.state.slot, this.state);
+    }
     this.notify();
     return result;
+  }
+
+  // ---- investable slots (DESIGN.md §4.8) ----
+
+  /**
+   * Is the desk actually running? True once the player has listed at least one asset
+   * (or holds a position, so a pre-slot save isn't frozen). This is the clock and
+   * broke-kick gate: claiming money unlocks the desk, but time only starts when the
+   * player commits to a first asset.
+   */
+  get deskLive(): boolean {
+    if (!this.state.deskOpen) return false;
+    return this.state.slots.some(s => s !== null) || this.state.positions.length > 0;
+  }
+
+  /**
+   * Flavor text for an asset, read from the content catalog. Lives on `InvestableDef`,
+   * not on the runtime `Asset`, so the market browser has to look it up by symbol.
+   */
+  catalogFlavor(symbol: string): string {
+    const defs = investablesJson as unknown as InvestableDef[];
+    return defs.find(d => d.symbol === symbol)?.flavor ?? '';
+  }
+
+  /** Is this asset listed on the desk? Unlisted catalog assets can't be traded. */
+  isListed(symbol: string): boolean {
+    return this.state.slots.includes(symbol);
+  }
+
+  /** Cost of the next slot, or null when the desk is at capacity. */
+  nextSlotCost(): number | null {
+    const costs: number[] = (progressionJson as { slotCosts?: number[] }).slotCosts ?? [];
+    return costs[this.state.slots.length] ?? null;
+  }
+
+  /**
+   * Buy the next investable slot. Shared by the `buySlot` command and the `slots`
+   * unlock so both paths charge the same price and hit the same cap.
+   */
+  private buySlotInternal(): { ok: true } | { ok: false; error: string } {
+    const cost = this.nextSlotCost();
+    if (cost === null) return { ok: false, error: 'No more slots available' };
+    const s = this.state;
+    if (s.accounts.brokerage < cost) {
+      return {
+        ok: false,
+        error: `Need $${cost.toLocaleString()} for the next slot (you have $${s.accounts.brokerage.toFixed(2)})`,
+      };
+    }
+    s.accounts.brokerage -= cost;
+    this.tx('expense', -cost, `Desk slot ${s.slots.length + 1}`, this.state.elapsedMs, 'settled', 'brokerage');
+    s.slots.push(null);
+    return { ok: true };
+  }
+
+  // ---- email link-actions ----
+
+  /**
+   * The link-action vocabulary. Deliberately tiny: these are **shortcuts to existing
+   * commands**, not a new write path, and content that invents new UI is out of scope
+   * (docs/event-system.md §7). Anything not listed here renders as plain text.
+   */
+  private static readonly LINK_ACTIONS = new Set(['claimSeed', 'deferBill', 'goto']);
+
+  isKnownLinkAction(name: string): boolean {
+    return GameEngine.LINK_ACTIONS.has(name);
+  }
+
+  /**
+   * Resolve a link-action to the command it issues. `null` = unknown, so the client
+   * renders the raw token instead of a button that does nothing.
+   */
+  linkActionCommand(name: string, payload?: string): Command | null {
+    if (!GameEngine.LINK_ACTIONS.has(name)) {
+      console.warn(`[jared-sim] unknown link-action "${name}" — rendering as plain text`);
+      return null;
+    }
+    switch (name) {
+      case 'claimSeed':
+        return { type: 'claimSeed' };
+      case 'deferBill':
+        return { type: 'deferBill' };
+      case 'goto': {
+        if (payload !== 'trading' && payload !== 'warehouse') {
+          console.warn(`[jared-sim] link-action "goto" needs payload trading|warehouse, got "${payload}"`);
+          return null;
+        }
+        return payload === 'warehouse' ? { type: 'goToWarehouse' } : { type: 'returnToTrading' };
+      }
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * Whether a link-action can still do anything, so clients can render a *disabled* control
+   * instead of letting the player click into a refusal.
+   *
+   * Deliberately a predicate over existing state rather than a recorded "this button was
+   * clicked" list: an action is spent exactly when the command behind it would refuse, so the
+   * two can never drift apart, and it survives save/load for free. It also means the grey state
+   * is *informative* — a `deferBill` link greys out when a deferral isn't actually allowed,
+   * which a click-history flag could not express.
+   *
+   * Note this is not the same question as `isKnownLinkAction`: unknown (a typo in content) and
+   * spent (a real action, already used) are different states and render differently.
+   */
+  linkActionAvailable(name: string, payload?: string): boolean {
+    if (!GameEngine.LINK_ACTIONS.has(name)) return false;
+    const s = this.state;
+    switch (name) {
+      case 'claimSeed':
+        return !s.flags['seedClaimed'];
+      case 'deferBill':
+        return this.canDeferBill();
+      case 'goto':
+        return true; // navigation is never "spent"
+      default:
+        // In LINK_ACTIONS but unhandled: better to show a dead-looking control than a live
+        // button that does nothing. Same guard shape as linkActionCommand's default.
+        console.warn(`[jared-sim] link-action "${name}" has no availability rule — rendering disabled`);
+        return false;
+    }
+  }
+
+  /** fire a link-action from a client; returns the command result (or a refusal) */
+  runLinkAction(name: string, payload?: string): CommandResult {
+    const cmd = this.linkActionCommand(name, payload);
+    if (!cmd) return fail(`Unknown action "${name}"`);
+    return this.dispatch(cmd);
+  }
+
+  // ---- rule conditions (read-only; a failing condition drops the rule silently) ----
+
+  private checkCondition(cond: ConditionSpec): boolean {
+    const s = this.state;
+    switch (cond.cond) {
+      case 'flag':
+        return s.flags[cond.flag ?? ''] === true;
+      case 'flagNot':
+        return s.flags[cond.flag ?? ''] !== true;
+      case 'phase':
+        return s.phase === cond.phase;
+      case 'warehouseUnlocked':
+        return s.warehouseUnlocked;
+      case 'balanceAtLeast':
+        return s.accounts[(cond.account as AccountName) ?? 'brokerage'] >= (cond.amount ?? 0);
+      case 'balanceBelow':
+        return s.accounts[(cond.account as AccountName) ?? 'brokerage'] < (cond.amount ?? 0);
+      case 'holdsPosition':
+        return s.positions.some(p => p.symbol === cond.symbol && p.qty !== 0);
+      default:
+        // loader rejects unknown conditions, so this is a code bug, not content
+        console.warn(`[jared-sim] rules: unhandled condition "${cond.cond}"`);
+        return false;
+    }
+  }
+
+  // ---- rule effects (the open code-extension registry) ----
+
+  /**
+   * Effect payloads are an open bag, so every read goes through a coercer. That also
+   * means bad content yields a fallback rather than a crash mid-run — the loader is
+   * what rejects nonsense, not this.
+   */
+  private applyEffect(effect: EffectSpec): void {
+    const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
+    const num = (v: unknown, d = 0) => (typeof v === 'number' ? v : d);
+    switch (effect.effect) {
+      case 'email':
+        this.email(
+          str(effect['from'], '???'),
+          str(effect['subject']),
+          str(effect['body']),
+          (effect['delivery'] === 'silent' ? 'silent' : 'normal') as DeliveryMode,
+          str(effect['tag']) || undefined,
+        );
+        return;
+      case 'tx':
+        this.tx(
+          (str(effect['kind'], 'grant') as TxKind),
+          num(effect['amount']),
+          str(effect['label']),
+          this.state.elapsedMs,
+          'settled',
+          (str(effect['account'], 'brokerage') as AccountName),
+        );
+        return;
+      case 'setFlag':
+        this.setFlag(str(effect['flag']));
+        return;
+      case 'toast':
+        this.toast(str(effect['message']));
+        return;
+      case 'raise':
+        this.rules.raise({ trigger: 'raise', name: str(effect['name']) });
+        return;
+      case 'unlock':
+        this.unlock(str(effect['what']));
+        return;
+      default:
+        // bill/schedule/priceShock are wired separately; anything else is a bug
+        console.warn(`[jared-sim] rules: no handler for effect "${effect.effect}"`);
+        return;
+    }
+  }
+
+  /** set a progression flag; fires `flagSet` triggers. Idempotent. */
+  private setFlag(flag: string): void {
+    if (!flag || this.state.flags[flag]) return;
+    this.state.flags[flag] = true;
+    this.rules.raise({ trigger: 'flagSet', flag });
+  }
+
+  /**
+   * Progression unlocks. `deskOpen` is the onboarding gate; the rest are placeholders
+   * for the §4.4 ladder. Unlocks are idempotent and fire `flagSet` too, so rules can
+   * react to an unlock without knowing the unlock vocabulary.
+   */
+  private unlock(what: string): void {
+    switch (what) {
+      case 'slots':
+        // Slots are normally bought one at a time (buySlot). This case lets a rule
+        // hand out a free slot without new plumbing.
+        this.buySlotInternal();
+        return;
+      case 'desk':
+        if (this.state.deskOpen) return;
+        this.state.deskOpen = true;
+        this.rules.raise({ trigger: 'flagSet', flag: 'deskOpen' });
+        return;
+      case 'warehouse':
+        if (this.state.warehouseUnlocked) return;
+        this.state.warehouseUnlocked = true;
+        this.rules.raise({ trigger: 'flagSet', flag: 'warehouseUnlocked' });
+        return;
+      default:
+        console.warn(`[jared-sim] rules: unknown unlock "${what}"`);
+        return;
+    }
   }
 
   private apply(cmd: Command): CommandResult {
@@ -298,7 +593,7 @@ export class GameEngine {
         this.scheduler.sync(EVENTS, this.state);
         this.seedInbox();
         this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT?.id)?.nextFireMs);
-        this.save.save(cmd.slot, this.state);
+        // NOTE: persisted by dispatch() *after* rules fire, not here — see dispatch().
         return { ok: true };
       }
       case 'loadSlot': {
@@ -319,6 +614,16 @@ export class GameEngine {
           transactions: loaded.transactions ?? [],
           // defaults first (inside a spread — TS2783), saved options win
           debug: { ...{ pauseOnBlur: true }, ...(loaded.debug ?? {}) },
+          flags: loaded.flags ?? {},
+          triggers: loaded.triggers ?? [],
+          // Pre-rule saves predate onboarding entirely. Treating them as already-open
+          // is the safe default: an old save keeps playing normally instead of having
+          // its clock frozen forever waiting for a claim it will never see.
+          deskOpen: loaded.deskOpen ?? true,
+          // Pre-slot saves have no slots. Repair to an empty desk rather than
+          // freezing the clock — a save with positions clearly already has one.
+          slots: Array.isArray(loaded.slots) ? loaded.slots : [],
+          watchlist: Array.isArray(loaded.watchlist) ? loaded.watchlist : [],
         };
         this.scheduler.sync(EVENTS, this.state);
         // older saves predate the ledger — make sure the owed bill has a pending row
@@ -330,6 +635,9 @@ export class GameEngine {
       case 'buy': {
         const asset = s.assets.find(a => a.symbol === cmd.symbol);
         if (!asset) return fail('Unknown asset');
+        if (!this.isListed(cmd.symbol)) {
+          return fail(`${cmd.symbol} isn't on your desk — list it in a slot first`);
+        }
         if (cmd.qty <= 0) return fail('Quantity must be positive');
         const sess = this.session();
         if (sess === 'closed') return fail('Market is closed — trading resumes 9:30 AM on the next business day');
@@ -633,6 +941,14 @@ export class GameEngine {
         return { ok: true };
       }
       case 'debugBillNow': {
+        // tick() is gated on deskLive (the onboarding rule: billing time must not
+        // accrue before the first listing). Forcing the schedule and then having tick()
+        // bail left nextFireMs stomped to elapsedMs with the bill never firing — a
+        // silent half-application that also corrupted a later defer. Refuse loudly
+        // instead; a debug tool that quietly does nothing is worse than one that says no.
+        if (!this.deskLive) {
+          return { ok: false, message: 'Desk not live — list a first asset before testing bills.' };
+        }
         if (BILL_EVENT) this.scheduler.forceNow(s, BILL_EVENT.id);
         this.tick(0); // process the bill immediately
         return { ok: true };
@@ -642,10 +958,64 @@ export class GameEngine {
         if (s.phase === 'trading') s.phase = 'warehouse';
         return { ok: true };
       }
+      case 'buySlot': {
+        const r = this.buySlotInternal();
+        // Toast both ways: these are buttons in the desk strip, and a click that
+        // silently does nothing reads as a broken UI rather than a refusal.
+        if (r.ok) this.toast(`Bought desk slot ${s.slots.length} — pick an asset for it`);
+        else this.toast(r.error);
+        return r;
+      }
+      case 'listAsset': {
+        const asset = s.assets.find(a => a.symbol === cmd.symbol);
+        if (!asset) return fail('Unknown asset');
+        if (s.slots.includes(cmd.symbol)) {
+          this.toast(`${cmd.symbol} is already on your desk`);
+          return fail(`${cmd.symbol} is already listed`);
+        }
+        const empty = s.slots.indexOf(null);
+        if (empty === -1) {
+          this.toast('No empty slots — buy another slot first');
+          return fail('No empty slots — buy another slot first');
+        }
+        // Permanent by design (DESIGN.md §4.8): a listing is a decision, not a filter.
+        s.slots[empty] = cmd.symbol;
+        this.toast(`${cmd.symbol} listed — the market clock starts now`);
+        return { ok: true };
+      }
+      case 'watchAsset': {
+        if (!s.assets.some(a => a.symbol === cmd.symbol)) return fail('Unknown asset');
+        if (s.watchlist.includes(cmd.symbol)) return { ok: true };
+        s.watchlist.push(cmd.symbol);
+        return { ok: true };
+      }
+      case 'unwatchAsset': {
+        s.watchlist = s.watchlist.filter(x => x !== cmd.symbol);
+        return { ok: true };
+      }
       case 'readEmail': {
         const m = s.emails.find(e => e.id === cmd.id);
         if (!m) return fail('No such email');
+        const firstRead = !m.read;
         m.read = true;
+        // emailOpened fires on *first* read only — re-opening an already-read message
+        // isn't an event. (Any client that displays it marks it read, regardless of tier.)
+        if (firstRead) {
+          this.rules.raise({ trigger: 'emailOpened', id: m.id, tag: m.tag });
+        }
+        return { ok: true };
+      }
+      case 'claimSeed': {
+        // once per run — the flag is what the desk-unlock rule listens for
+        if (s.flags['seedClaimed']) return fail('You already claimed the seed money');
+        // the offer has to actually be in the inbox: the grant is *because of* the email,
+        // so a claim with no letter behind it is a content/state bug, not a free $1,000
+        const offer = s.emails.find(e => e.tag === UNCLE_TAG);
+        if (!offer) return fail('No seed-money offer in your inbox');
+        s.accounts.brokerage += SEED_GRANT;
+        this.tx('grant', SEED_GRANT, 'Seed money \u2014 Uncle Ray', s.elapsedMs, 'settled', 'brokerage');
+        this.setFlag('seedClaimed'); // fires flagSet -> onboarding-desk-unlock
+        this.toast(`Claimed $${SEED_GRANT.toLocaleString()} from Uncle Ray.`);
         return { ok: true };
       }
       case 'debugAddFunds': {
@@ -777,6 +1147,11 @@ export class GameEngine {
   private tick(dt: number): void {
     const s = this.state;
     if (s.phase === 'menu' || s.phase === 'gameover' || s.phase === 'credits') return;
+    // Onboarding gate: the clock does not run until the player has actually chosen a
+    // first asset. Onboarding time is unbounded by nature (a reader reads slowly, and
+    // choosing a first asset is the whole decision), so billing and market time must
+    // not accrue against it. docs/event-system.md §10, DESIGN.md §4.8.
+    if (!this.deskLive) return;
 
     // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
     dt *= s.timeScale;
@@ -928,6 +1303,10 @@ export class GameEngine {
 
   private checkKick(): void {
     const s = this.state;
+    // Not started yet: a fresh run is legitimately at $0 while the seed money is still
+    // unclaimed, or claimed but not yet put to work. Without this gate, starting broke
+    // would insta-kick the player to the warehouse before they ever traded.
+    if (!this.deskLive) return;
     // "balance sheet hits zero or negative": broke everywhere = out of money
     if (s.phase === 'trading' && s.accounts.business <= 0 && s.accounts.brokerage <= 0 && s.positions.length === 0) {
       s.phase = 'warehouse';
@@ -947,18 +1326,32 @@ export class GameEngine {
    * whether a toast also fires: 'normal' = toast + inbox, 'silent' = inbox only.
    * Player-initiated confirmations stay toast-only; this is for system notifications.
    */
-  private email(from: string, subject: string, body: string, delivery: DeliveryMode = 'normal'): void {
+  private email(
+    from: string,
+    subject: string,
+    body: string,
+    delivery: DeliveryMode = 'normal',
+    tag?: string,
+  ): void {
     const s = this.state;
     const id = s.emails.reduce((m, e) => Math.max(m, e.id), 0) + 1;
-    s.emails.push({ id, from, subject, body, atMs: s.elapsedMs, read: false });
+    s.emails.push({ id, from, subject, body, atMs: s.elapsedMs, read: false, tag });
     if (delivery === 'normal') this.toast(`${from}: ${subject}`);
   }
 
   /** append a ledger row; engine fields stay authoritative, this is the record */
-  private tx(kind: TxKind, amount: number, label: string, atMs = this.state.elapsedMs, status: TxStatus = 'settled'): Transaction {
+  private tx(
+    kind: TxKind,
+    amount: number,
+    label: string,
+    atMs = this.state.elapsedMs,
+    status: TxStatus = 'settled',
+    account?: AccountName,
+    to?: AccountName,
+  ): Transaction {
     const s = this.state;
     const id = s.transactions.reduce((m, t) => Math.max(m, t.id), 0) + 1;
-    const row: Transaction = { id, kind, status, amount, label, atMs };
+    const row: Transaction = { id, kind, status, amount, label, atMs, account, to };
     s.transactions.push(row);
     return row;
   }

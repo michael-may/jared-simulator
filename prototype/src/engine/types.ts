@@ -94,12 +94,22 @@ export interface EmailItem {
   /** elapsed-game-ms timestamp */
   atMs: number;
   read: boolean;
+  /**
+   * stable selector so catalog rules can reference this message (the `emailOpened`
+   * trigger selects by tag). Content-authored, unlike `id`. See docs/event-system.md §7.
+   */
+  tag?: string;
 }
 
 /** how a notification is delivered: toast + inbox, or inbox only */
 export type DeliveryMode = 'normal' | 'silent';
 
-export type TxKind = 'bill' | 'earnings' | 'transfer';
+/**
+ * `grant` = money arriving from outside the two working accounts (an inheritance,
+ * a gift, a rebate). Not `earnings` — the player did no work — and not `transfer`,
+ * which only moves money between working accounts.
+ */
+export type TxKind = 'bill' | 'earnings' | 'transfer' | 'grant' | 'expense';
 export type TxStatus = 'pending' | 'settled';
 
 /**
@@ -116,6 +126,14 @@ export interface Transaction {
   label: string;
   /** elapsed-game-ms — for pending rows, when the bill is due */
   atMs: number;
+  /**
+   * Which account this row moved — the account whose balance changed, for
+   * single-leg movements (grant, bill payment, broker earnings).
+   * Unsettled for legacy rows; see docs/event-system.md §6.1.
+   */
+  account?: AccountName;
+  /** two-leg movements only (transfer, cash-out): the receiving account */
+  to?: AccountName;
 }
 
 /**
@@ -167,6 +185,37 @@ export interface GameState {
   transactions: Transaction[];
   /** debug options (persisted; see DebugOptions) */
   debug: DebugOptions;
+  /**
+   * progression flags set by rule effects (`setFlag`), which fire `flagSet` triggers.
+   * Plain boolean map — flags are engine state, not content.
+   */
+  flags: Record<string, boolean>;
+  /** which rules have fired — persists `once: true` semantics across saves */
+  triggers: import('./Rules').TriggerState[];
+  /**
+   * false until the player claims the seed money and opens the desk. Gates the
+   * clock (tick) *and* the broke-kick check, so onboarding time can't bill you and
+   * a $0 starting balance can't insta-kick you to the warehouse.
+   */
+  deskOpen: boolean;
+  /**
+   * Investable slots (DESIGN.md §4.8). The array length is how many slots the
+   * player owns; each entry is the symbol listed there, or null when the slot is
+   * owned but still empty.
+   *
+   * The catalog (`assets`) is the universe; slots are the constraint. An asset can
+   * only be traded once it occupies a slot, and **selection is permanent**: a
+   * position can go flat but the listing stays. That is why slots live here and are
+   * not derived from `positions`.
+   */
+  slots: (string | null)[];
+  /**
+   * Player-curated watchlist. Starts empty: the old always-on sidebar showed the whole
+   * catalog, which made "what should I look at" somebody else's decision. Symbols here
+   * are informational only — watching is not the same as listing, and an unwatched asset
+   * can still be listed.
+   */
+  watchlist: string[];
 }
 
 export type Command =
@@ -190,7 +239,15 @@ export type Command =
   | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
   | { type: 'readEmail'; id: number }
+  /** claim the rich uncle's seed money (onboarding; the `claimSeed` link-action) */
+  | { type: 'claimSeed' }
   | { type: 'returnToTrading' }
+  /** buy the next investable slot — cost from progression.json `slotCosts` */
+  | { type: 'buySlot' }
+  /** assign a catalog asset to an empty slot. Permanent: there is no unlist */
+  | { type: 'listAsset'; symbol: string }
+  | { type: 'watchAsset'; symbol: string }
+  | { type: 'unwatchAsset'; symbol: string }
   | { type: 'goToWarehouse' }
   | { type: 'toMenu' }
   // ---- debug commands ----

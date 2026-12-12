@@ -9,31 +9,60 @@
     <button [class.on]="tab() === 'positions'" (click)="selectTab('positions')">Positions</button>
   </nav>
 
-  <!-- left: watchlist -->
+  <!-- left: desk + watchlist, as tabs. The watchlist used to be a permanent sidebar
+       showing the whole catalog; it is now player-curated and starts empty. -->
   <aside class="watchlist">
-    <h3>Watchlist</h3>
-    <table>
-      <thead>
-        <tr><th>Symbol</th><th class="num">Last</th><th class="num">Chg%</th><th class="num">Qty</th></tr>
-      </thead>
-      <tbody>
-        @for (asset of s().assets; track asset.symbol) {
-          <tr [class.selected]="selected() === asset.symbol" (click)="select(asset.symbol)">
-            <td class="sym">
-              <span class="ticker">{{ asset.symbol }}</span>
-              <span class="name">{{ asset.name }}</span>
-            </td>
-            <td class="num">{{ asset.price | number: '1.2-2' }}</td>
-            <td class="num" [class.up]="changePct(asset.symbol) >= 0" [class.down]="changePct(asset.symbol) < 0">
-              {{ changePct(asset.symbol) >= 0 ? '+' : '' }}{{ changePct(asset.symbol) | number: '1.2-2' }}%
-            </td>
-            <td class="num held" [class.short]="positionQty(asset.symbol) < 0">
-              {{ positionQty(asset.symbol) }}
-            </td>
-          </tr>
+    <nav class="side-tabs">
+      <button [class.on]="sideTab() === 'desk'" (click)="sideTab.set('desk')">Desk</button>
+      <button [class.on]="sideTab() === 'watch'" (click)="sideTab.set('watch')">
+        Watch@if (watchedSymbols().length > 0) { <span class="badge">{{ watchedSymbols().length }}</span> }
+      </button>
+      <button class="browse" (click)="openBrowser()">Browse</button>
+    </nav>
+
+    @if (sideTab() === 'desk') {
+      <!-- Investable slots (DESIGN.md §4.8): the catalog is the universe, slots are the
+           constraint. Empty slots show a dashed + so the player sees what they're
+           working toward; locked slots stay visible with their cost. -->
+      @for (slot of slots().owned; track slot.index) {
+        @if (slot.symbol; as sym) {
+          <div class="slot filled" [class.on]="selected() === sym">
+            <span class="slot-no">{{ slot.index + 1 }}</span>
+            <button class="slot-sym" (click)="select(sym)">{{ sym }}</button>
+          </div>
+        } @else {
+          <button class="slot empty" (click)="openBrowser(slot.index)">
+            <span class="plus">+</span>
+            <span class="slot-hint">Choose an asset</span>
+          </button>
         }
-      </tbody>
-    </table>
+      }
+      @if (slots().nextCost !== null) {
+        <button class="slot locked" (click)="buySlot()">
+          <span class="plus">+</span>
+          <span class="slot-hint">Buy slot — ${{ slots().nextCost }}</span>
+        </button>
+      }
+      @if (slots().owned.length === 0 && slots().nextCost === null) {
+        <p class="side-note">No slots. The desk is empty.</p>
+      }
+    } @else {
+      @for (sym of watchedSymbols(); track sym) {
+        <div class="slot filled" [class.on]="selected() === sym">
+          <span class="slot-no">•</span>
+          <button class="slot-sym" (click)="select(sym)">{{ sym }}</button>
+          <button class="slot-x" (click)="unwatch(sym)" title="Remove from watchlist">✕</button>
+        </div>
+      } @empty {
+        <p class="side-note">
+          Nothing watched yet. Browse the market to pick what you want to keep an eye on.
+        </p>
+      }
+      <button class="slot empty" (click)="openBrowser()">
+        <span class="plus">+</span>
+        <span class="slot-hint">Browse assets</span>
+      </button>
+    }
   </aside>
 
   <!-- center: chart (kept in the DOM on other tabs — just hidden — so the
@@ -201,7 +230,22 @@
         <div class="email" [class.unread]="!m.read" (click)="openEmail(m.id)">
           <div class="email-from">{{ m.from }}</div>
           <div class="email-subject">{{ m.subject }}</div>
-          @if (m.read) { <div class="email-preview">{{ m.body }}</div> }
+          @if (m.read) {
+            <div class="email-preview">
+              @for (seg of emailSegments(m); track $index) {
+                @if (seg.kind === 'text') { <span>{{ seg.text }}</span> }
+                @else {
+                  <button
+                    class="link-action"
+                    [class.spent]="!actionAvailable(seg.action)"
+                    [disabled]="!actionAvailable(seg.action)"
+                    (click)="runAction(seg.action)"
+                    >{{ seg.action.label }}</button
+                  >
+                }
+              }
+            </div>
+          }
         </div>
       }
     </div>
@@ -244,3 +288,65 @@
     </div>
   </section>
 </div>
+@if (browserOpen()) {
+  <!-- Trading-terminal-style asset browser. Shared by both entry points: the desk
+       slot's "Choose an asset" and the watchlist tab. Same modal, two decisions —
+       listing on the desk is permanent, watching is not. -->
+  <div class="browser-backdrop" (click)="closeBrowser()">
+    <div class="browser" (click)="$event.stopPropagation()">
+      <header class="browser-head">
+        <span class="browser-title">Market Browser</span>
+        @if (listingSlot() !== null) {
+          <span class="browser-sub">Filling desk slot {{ (listingSlot() ?? 0) + 1 }}</span>
+        }
+        <button class="browser-x" (click)="closeBrowser()">✕</button>
+      </header>
+
+      @if (listingSlot() !== null) {
+        <p class="browser-note">
+          Listings are permanent — you can go flat, but the ticker stays on your desk.
+        </p>
+      }
+
+      <div class="browser-cols">
+        <span>Symbol</span><span class="num">Last</span><span class="num">Chg%</span>
+        <span class="num">Vol</span><span class="wide">About</span>
+      </div>
+
+      @for (a of catalog(); track a.symbol) {
+        <div class="browser-row" [class.listed]="isListed(a.symbol)" [class.watched]="isWatched(a.symbol)">
+          <div class="browser-main">
+            <span class="ticker">{{ a.symbol }}</span>
+            <span class="name">{{ a.name }}</span>
+            @if (isListed(a.symbol)) { <span class="tag listed-tag">on desk</span> }
+            @if (isWatched(a.symbol)) { <span class="tag watched-tag">watching</span> }
+          </div>
+          <span class="num">{{ a.price | number: '1.2-2' }}</span>
+          <span class="num" [class.up]="changePct(a.symbol) >= 0" [class.down]="changePct(a.symbol) < 0">
+            {{ changePct(a.symbol) >= 0 ? '+' : '' }}{{ changePct(a.symbol) | number: '1.2-2' }}%
+          </span>
+          <span class="num vol">{{ (a.volatility * 100) | number: '1.0-0' }}%</span>
+          <span class="wide flavor">{{ flavor(a.symbol) }}</span>
+
+          <div class="browser-actions">
+            @if (!isListed(a.symbol)) {
+              <button
+                class="act list"
+                [disabled]="listingSlot() === null && !hasEmptySlot()"
+                [title]="hasEmptySlot() ? 'List on your desk' : 'No empty slots — buy one first'"
+                (click)="listFromBrowser(a.symbol)"
+              >
+                List on desk
+              </button>
+            }
+            @if (isWatched(a.symbol)) {
+              <button class="act unwatch" (click)="unwatch(a.symbol)">Unwatch</button>
+            } @else {
+              <button class="act watch" (click)="watch(a.symbol)">Watch</button>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </div>
+}

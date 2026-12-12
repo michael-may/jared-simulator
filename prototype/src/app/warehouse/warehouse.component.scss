@@ -232,3 +232,111 @@
     border: 1px solid #3a4456;
   }
 }
+/* ---------------------------------------------------------------------------
+   DOS terminal mode (T13). The 3D view stays real-time; only the overlay is
+   re-skinned, so the warehouse reads as the same machine as the desk screen.
+   Scoped under .dos-hud rather than a separate component: the HUD is bound to
+   live state (carrying, dirt, prompt) that the 3D loop already computes, and a
+   second text renderer would just be a second place for it to be wrong.
+--------------------------------------------------------------------------- */
+.warehouse.dos-hud {
+  font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+  // The overlay panels become text-mode boxes: black field, drawn border, phosphor ink.
+  .hud,
+  .carrying,
+  .dirt,
+  .goal,
+  .prompt,
+  .click-to-play .inner {
+    background: #050605;
+    border: 2px solid #3a3f46;
+    color: #33ff33;
+    text-shadow: 0 0 6px rgba(51, 255, 51, 0.45);
+    box-shadow:
+      0 0 0 1px #000,
+      inset 0 0 24px rgba(0, 0, 0, 0.7);
+  }
+
+  .hud {
+    color: #33ff33;
+  }
+
+  // Labels are the inverse-video tell: amber-on-black, like a highlighted field.
+  .stats,
+  .clock,
+  .room {
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  .clock,
+  .room {
+    color: #ffff55;
+    text-shadow: 0 0 6px rgba(255, 255, 85, 0.45);
+  }
+
+  .hint {
+    color: #555f55;
+    text-shadow: none;
+  }
+
+  // Meters are drawn as character blocks rather than smooth CSS bars — a real
+  // text-mode UI has no gradient, only whole cells.
+  .bar {
+    background: #0b0d0b;
+    border: 1px solid #3a3f46;
+    border-radius: 0;
+    image-rendering: pixelated;
+
+    .fill {
+      background: repeating-linear-gradient(
+        90deg,
+        #33ff33 0 6px,
+        transparent 6px 8px
+      );
+      transition: none;
+    }
+  }
+
+  .goal .bar .fill {
+    background: repeating-linear-gradient(90deg, #ffff55 0 6px, transparent 6px 8px);
+  }
+
+  button {
+    background: #0b0d0b;
+    border: 1px solid #3a3f46;
+    border-radius: 0;
+    color: #33ff33;
+    font: inherit;
+    text-transform: uppercase;
+
+    &:hover {
+      background: #33ff33;
+      color: #000;
+    }
+  }
+
+  kbd {
+    background: #0b0d0b;
+    border: 1px solid #3a3f46;
+    border-radius: 0;
+    color: #ffff55;
+    font: inherit;
+  }
+
+  .crosshair {
+    color: #33ff33;
+    text-shadow: 0 0 6px rgba(51, 255, 51, 0.6);
+  }
+
+  .click-to-play {
+    background: #050605;
+
+    h2,
+    p {
+      color: #33ff33;
+      text-shadow: 0 0 6px rgba(51, 255, 51, 0.45);
+    }
+  }
+}

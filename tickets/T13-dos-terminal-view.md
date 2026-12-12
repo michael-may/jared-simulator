@@ -1,0 +1,110 @@
+# T13 — DOS terminal view (the baseline presentation)
+
+**Status:** built. This is now the **baseline** presentation; the modern UI survives only as the future
+smartphone unlock (DESIGN.md §4.8b). The `DOS view` toggle is scaffolding for development and
+should eventually go away rather than ship.
+
+## What this is
+
+The trading UI redrawn as an 80x25 character grid. Select it with the `DOS view` button or
+`?dos=1`; `Esc` from the desk exits back to the warehouse.
+
+Because it is the floor of the game rather than a variant, it carries **three applications**
+behind a menu bar — `F1 DESK`, `F2 MAIL`, `F3 FINANCE` — not one screen. A single-screen
+terminal would have made email and finances unreachable, and the onboarding arc _is_ an email
+link action, so a player who never saw the modern UI could not start the game.
+
+## How it is built
+
+- `prototype/src/app/dos/term.ts` — framework-free character-cell buffer (`px/str/bar/box/meter/
+area`, `toHTML()` with run-length-encoded spans). No Angular import, same shape as `Rules.ts`.
+- `prototype/src/app/dos/trading-dos.component.ts` — the app shell. Draws the menu bar and status
+  line, then the active app: desk (MARKET/DESK/WATCH, chart, chart readout, POSITIONS, LEDGER,
+  order bar), mail (inbox + reader + link actions, via `parseEmailBody` from `Rules.ts`), finance
+  (accounts, margin debt, next bill + `[D]` to defer, transaction ledger). Redrawn each frame.
+- `prototype/src/app/dos/trading-dos.component.scss` — CRT chrome: phosphor glow, scanlines,
+  `font-size: min(1.9vw, 3.3vh)` so 80 columns fill the viewport.
+- `prototype/smoke-t13.mjs` — 55 assertions: viewport fill, market/desk render, chart readout,
+  keyboard buying, watch toggling, `L` listing, refusal messaging, app switching, mail reading,
+  and `claimSeed` performed **through the terminal's own mail UI** (the real onboarding path).
+- `prototype/src/render/WarehouseRenderer.ts` — the desk is dressed to match (§4.8a): a deep CRT
+  with scanline phosphor, a yellowed tower with floppy drives, a keyboard, and **no mouse**.
+  Collision AABBs added for the desk and tower.
+
+**No new write path.** Every action dispatches the same commands as the modern UI (ARCHITECTURE.md
+§3.4). It reads state through the same facade, so a wrong change would show in both views.
+
+**Deliberate loss:** a character grid cannot draw an OHLC candle body, so the chart is an area
+picture with the open/high/low/volume in a readout line.
+
+**Known compromise:** candle history lives in `TradingComponent`, not the engine, so the DOS view
+keeps its own close-price series — switching views resets the visible history. If both views must be
+live, the series moves to a shared service or the engine.
+
+## Verification
+
+`node prototype/smoke-t13.mjs` — 28 assertions: fills the viewport with no overflow; a full live desk
+renders; the whole catalog is shown with prices and change; chart readout populated; cash, equity,
+qty and a slot cost all correct; **buying through the keyboard updates the grid and the ledger**;
+watch toggling; `L` listing an asset; **a refused buy surfaces a status message**; a rejected
+`buySlot` keeps the message line clear. Zero console errors/warnings.
+
+`npx ng build` clean; rules suite 59 passed; smoke-t10 13/13; smoke-t12 27/27.
+
+## Open question (for the user, not for a ticket)
+
+Whether this is a toggle, an art-direction direction, or a throwaway comparison. Captured in
+DESIGN.md §4.8b; nothing specced as a feature.
+
+## Bug fixed after first build: the chart never moved
+
+`Term.area` had `values.length <= w ? values[values.length - w + i] : values[i]`. Past ~29 samples —
+always, since the seed history is 41 — it took the `values[i]` branch and drew the **oldest** samples
+forever. Prices ticked in the MARKET panel while the picture stayed byte-identical.
+
+It was also normalising over the whole buffer while drawing only the tail, so even once the window was
+right, recent action was a flat sliver against an old high.
+
+Both fixed by one rule: **slice the window first, then normalise over the slice.** `LO`/`HI` moved to
+the same window so the readout describes the picture.
+
+The regression test does _not_ diff two idle frames — LO/HI legitimately stay put when new samples land
+inside an existing range, so that assertion was flaky. It spikes the listed price and requires the
+readout to pick it up, which is what "tracks the drawn window" actually means.
+
+## Bug fixed after first build: the whole chart changed colour at once
+
+The plot took one style from the aggregate window change (`chg >= 0`), so every block flipped
+green↔red together as that single number crossed zero. Colour was carrying a _summary_ signal inside
+the _detail_ layer — and the summary already has a home in the `CHG%` readout.
+
+Now each block is coloured by its own tick (close vs previous close; first sample and unchanged
+closes stay neutral so the left edge doesn't invent a direction). The `░` fill under the line stays
+neutral so the shape still reads as one object rather than 29 stripes.
+
+### ...and then the colours were attached to the wrong samples
+
+The first fix passed `perCol`, an array built from the **whole 241-sample buffer**, while `area`
+indexed it by **column**. Once the buffer outgrew the 29-column box those two disagree: the newest
+samples' heights got the oldest samples' directions. Verified against live values — a tick that went
+42.00 → 42.44 painted its block red, with the colour runs matching the seeded history rather than
+recent action.
+
+This is the third appearance of the same windowing mistake on this one chart, and it walked straight
+through a green test suite, because "the chart shows two colours" is equally true when they're wrong.
+`area` now takes a `colorFor(v, prev)` **callback** instead of an array, so alignment is structural.
+
+The tests, in order of how much they actually pin down:
+
+- **alignment** (the one that catches this bug): force a 2x move and check the colour of the
+  **rightmost** block, grid column 53 — the newest sample. A/B confirmed: reintroducing the
+  column-vs-sample offset fails it.
+- **asymmetry**: drive a sustained decline and require green blocks to still appear, and a sustained
+  rise and require red. A whole-chart colour can only be one or the other.
+
+Two measurement traps cost real time here and are worth not repeating. Reading the price and the
+rendered block in **separate** evaluates is racy — a market tick landing in the gap makes the newest
+sample something other than the value just forced — so they are read in one `evaluate` and retried if
+the price doesn't match. And the chart cell width is the font's advance width, **not** `hostWidth/80`;
+dividing by 80 lands a couple of columns off and finds nothing at all, which is worse than failing
+loudly.

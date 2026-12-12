@@ -1,4 +1,4 @@
-@if (s().phase !== 'menu' && s().phase !== 'gameover' && s().phase !== 'credits') {
+@if (!dosView() && s().phase !== 'menu' && s().phase !== 'gameover' && s().phase !== 'credits') {
   <header class="topbar">
     <span class="title">JARED SIM</span>
     @if (s().warehouseUnlocked) {
@@ -11,6 +11,13 @@
     @if (s().warehouseUnlocked && s().phase === 'trading') {
       <button (click)="leaveDesk()">Leave desk</button>
     }
+    @if (s().phase === 'trading') {
+      <!-- Only shown in the modern view: in DOS mode the topbar is gone and Escape
+           from the desk app is the way back out, so there is nothing to toggle here. -->
+      <button class="dos-toggle" (click)="toggleDos()" title="Swap the desk for the MS-DOS terminal">
+        DOS view
+      </button>
+    }
     <button (click)="saveNow()">Save</button>
     <button (click)="toMenu()">Menu</button>
   </header>
@@ -18,27 +25,33 @@
 
 <main class="content">
   @switch (s().phase) {
-    @case ('menu') { <app-menu /> }
-    @case ('trading') { <app-trading /> }
-    @case ('warehouse') { <app-warehouse /> }
-    @case ('gameover') { <app-gameover /> }
-    @case ('credits') { <app-credits /> }
+    @case ('menu') {
+      @if (dosView()) { <app-menu-dos /> } @else { <app-menu /> }
+    }
+    @case ('trading') {
+      @if (dosView()) { <app-trading-dos (exitView)="toggleDos()" /> } @else { <app-trading /> }
+    }
+    @case ('warehouse') { <app-warehouse [dos]="dosView()" /> }
+    @case ('gameover') { <app-gameover [class.dos-screen]="dosView()" /> }
+    @case ('credits') { <app-credits [class.dos-screen]="dosView()" /> }
   }
 </main>
 
-@if (engine.toast(); as message) {
-  <div class="toast">{{ message }}</div>
-}
+@if (!dosView()) {
+  @if (engine.toast(); as message) {
+    <div class="toast">{{ message }}</div>
+  }
 
-@if (fading()) {
-  <div class="fade-overlay"></div>
-}
+  @if (fading()) {
+    <div class="fade-overlay"></div>
+  }
 
-@if (engine.paused()) {
-  <div class="pause-overlay">
-    <div>
-      <h1>PAUSED</h1>
-      <p>The world waits for no Jared — but it will wait for you.</p>
+  @if (engine.paused()) {
+    <div class="pause-overlay">
+      <div>
+        <h1>PAUSED</h1>
+        <p>The world waits for no Jared — but it will wait for you.</p>
+      </div>
     </div>
-  </div>
+  }
 }

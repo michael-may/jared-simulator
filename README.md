@@ -4,6 +4,7 @@ Simulate "being Jared": juggle the Day Trader and Gun Broker jobs in real time.
 
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Subsystem specs: [`docs/`](docs/README.md) — split out as the root specs grew
 - Prototype: [`prototype/`](prototype/) — the disposable Angular app (see below)
 - References: [`references/`](references/README.md) — verified-working code snippets, semi-durable
 
@@ -11,6 +12,7 @@ Simulate "being Jared": juggle the Day Trader and Gun Broker jobs in real time.
 
 ```
 DESIGN.md / ARCHITECTURE.md / STYLE.md   durable specs & decisions
+docs/                                    subsystem specs (index: docs/README.md)
 references/                              semi-durable verified snippets
 prototype/                               disposable Angular app (npm lives here)
 ```

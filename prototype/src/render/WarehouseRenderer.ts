@@ -397,6 +397,7 @@ export class WarehouseRenderer {
   // stays authoritative for gameplay, physics owns where loose props *look* ----
   private physWorld: RAPIER.World | null = null;
   private physReady = false;
+  private lastState: GameState | null = null;
   private bodies = new Map<string, RAPIER.RigidBody>();
   private playerBody: RAPIER.RigidBody | null = null;
 
@@ -540,6 +541,8 @@ export class WarehouseRenderer {
 
   /** Sync meshes to authoritative engine state. */
   sync(state: GameState): void {
+    // remembered so the async physics init can re-sync itself (see initPhysics)
+    this.lastState = state;
     for (const gun of state.guns) {
       let group = this.gunMeshes.get(gun.id);
       if (!group) {
@@ -834,6 +837,12 @@ export class WarehouseRenderer {
     // Couch w/ arms: x -15.32..-12.68, z -11.65..-10.75. Coffee table: 1.1 x 0.6 at (-14, -9.8).
     this.wallBoxes.push({ x0: -15.32, x1: -12.68, z0: -11.65, z1: -10.75 });
     this.wallBoxes.push({ x0: -14.55, x1: -13.45, z0: -10.1, z1: -9.5 });
+    // Trading desk (top spans x -12.1..-9.9, z -11.65..-10.75) and the tower beside it.
+    // Checked against the transition before adding: PLAYER_R is 0.4, so these stop the
+    // player at z >= -10.35, and DESK_INTERACT sits at z -10.6 — still 0.25 inside
+    // INTERACT_RANGE (2.5). The 3D->2D handoff keeps working.
+    this.wallBoxes.push({ x0: -12.1, x1: -9.9, z0: -11.65, z1: -10.75 });
+    this.wallBoxes.push({ x0: -9.76, x1: -9.54, z0: -11.47, z1: -11.03 });
   }
 
   /** Office-style fluorescents recessed into the drop ceiling: metal frame, emissive
@@ -1121,7 +1130,18 @@ export class WarehouseRenderer {
     });
   }
 
-  /** Desk + monitor placeholder in the office — anchor for the 3D↔2D transition (T02). */
+  /**
+   * Trading desk in the office (T02) — the 3D↔2D transition anchor.
+   *
+   * Deliberately period-correct: a **beige CRT, a yellowed tower and a keyboard, and
+   * no mouse**. The trading UI is an 80×25 text terminal driven entirely from the
+   * keyboard, so a mouse on the desk would contradict what the player is actually
+   * using. The tower also sells that the machine is old — the modern view is meant to
+   * read as the *upgrade*, not the baseline.
+   *
+   * "Yellowed" is the point: 90s ABS plastic goes amber with age, so the beige is
+   * pushed warm rather than clean.
+   */
   private buildDesk(): void {
     const [dx, dz] = DESK_POS;
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b5335, roughness: 0.8 });
@@ -1135,26 +1155,178 @@ export class WarehouseRenderer {
       leg.position.set(lx, 0.375, dz);
       this.scene.add(leg);
     }
-    // monitor
-    const mon = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.45, 0.06),
+
+    // Aged beige shell, shared by CRT, tower and keyboard so they read as one set.
+    const shell = new THREE.MeshStandardMaterial({ color: 0xcfc09a, roughness: 0.85 });
+    const shellDark = new THREE.MeshStandardMaterial({ color: 0xb5a681, roughness: 0.9 });
+    const slotMat = new THREE.MeshStandardMaterial({ color: 0x2a2b2e, roughness: 0.7 });
+
+    const deskSurface = 0.79; // desk top centre 0.75 + half of 0.08
+
+    // ---- CRT: deep body + tapered tube, not a flat panel ----
+    const crtZ = dz - 0.14;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.42, 0.36), shell);
+    body.position.set(dx, deskSurface + 0.21, crtZ);
+    body.castShadow = true;
+    this.scene.add(body);
+    // The tube bulges behind the bezel; a second smaller box reads as that taper.
+    const taper = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.34, 0.14), shellDark);
+    taper.position.set(dx, deskSurface + 0.20, crtZ - 0.25);
+    taper.castShadow = true;
+    this.scene.add(taper);
+
+    // Screen: recessed dark glass with a phosphor glow on top.
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.32, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0x0b0f12, roughness: 0.25 })
+    );
+    glass.position.set(dx, deskSurface + 0.22, crtZ + 0.185);
+    this.scene.add(glass);
+    const phosphor = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.38, 0.28),
       new THREE.MeshStandardMaterial({
-        color: 0x11141a,
-        emissive: 0x1c3a5e,
+        color: 0x05090a,
+        // Scanlines + vignette do most of the "this is a CRT" work; a flat emissive
+        // rectangle reads as a cartoon green screen instead.
+        emissive: 0xffffff,
+        emissiveMap: this.crtScreenTexture(),
         emissiveIntensity: 0.9,
-        roughness: 0.4,
+        roughness: 0.35,
       })
     );
-    mon.position.set(dx, 1.05, dz - 0.15);
-    mon.castShadow = true;
-    this.scene.add(mon);
-    const stand = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 0.18, 0.1),
-      new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.6 })
+    phosphor.position.set(dx, deskSurface + 0.22, crtZ + 0.197);
+    this.scene.add(phosphor);
+
+    // Power LED, bottom-right of the bezel.
+    const led = new THREE.Mesh(
+      new THREE.BoxGeometry(0.016, 0.016, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0x0d3320, emissive: 0x35ff8a, emissiveIntensity: 1.4 })
     );
-    stand.position.set(dx, 0.83, dz - 0.15);
-    this.scene.add(stand);
+    led.position.set(dx + 0.21, deskSurface + 0.045, crtZ + 0.186);
+    this.scene.add(led);
+
+    // ---- keyboard: slab + keycap field. No mouse anywhere. ----
+    const kb = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.022, 0.17), shell);
+    kb.position.set(dx, deskSurface + 0.011, dz + 0.17);
+    kb.rotation.x = -0.05; // keys slope away from the typist, back edge lower
+    kb.castShadow = true;
+    this.scene.add(kb);
+    const keys = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.135),
+      new THREE.MeshStandardMaterial({ map: this.keycapTexture(), roughness: 0.85 })
+    );
+    keys.rotation.x = -Math.PI / 2 - 0.05;
+    keys.position.set(dx, deskSurface + 0.0235, dz + 0.17);
+    this.scene.add(keys);
+
+    // ---- tower: yellowed, on the floor beside the desk ----
+    const twX = dx + 1.35;
+    const twZ = dz - 0.05;
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.46, 0.44), shell);
+    tower.position.set(twX, 0.23, twZ);
+    tower.castShadow = true;
+    tower.receiveShadow = true;
+    this.scene.add(tower);
+    // Recessed front panel
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.42, 0.02), shellDark);
+    panel.position.set(twX, 0.23, twZ + 0.225);
+    this.scene.add(panel);
+    // Two floppy drives
+    for (let i = 0; i < 2; i++) {
+      const drive = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.012), slotMat);
+      drive.position.set(twX, 0.36 - i * 0.055, twZ + 0.235);
+      this.scene.add(drive);
+    }
+    // Power button + activity LED
+    const pwr = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.012), shellDark);
+    pwr.position.set(twX - 0.05, 0.09, twZ + 0.235);
+    this.scene.add(pwr);
+    const tLed = new THREE.Mesh(
+      new THREE.BoxGeometry(0.014, 0.014, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0x331111, emissive: 0xff3b30, emissiveIntensity: 1.2 })
+    );
+    tLed.position.set(twX + 0.05, 0.09, twZ + 0.235);
+    this.scene.add(tLed);
+    // Side vent slots
+    for (let i = 0; i < 5; i++) {
+      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.008, 0.3), slotMat);
+      vent.position.set(twX + 0.112, 0.3 - i * 0.022, twZ - 0.02);
+      this.scene.add(vent);
+    }
+
     this.makeLabel('TRADING DESK', dx, 2.2, dz + 0.3, 0.7);
+  }
+
+  /**
+   * CRT face: horizontal scanlines over a dim green field with a soft vignette, so the
+   * screen glows like phosphor rather than reading as a flat coloured rectangle.
+   */
+  private crtScreenTexture(): THREE.CanvasTexture {
+    const cvs = document.createElement('canvas');
+    cvs.width = 256;
+    cvs.height = 192;
+    const ctx = cvs.getContext('2d')!;
+    ctx.fillStyle = '#0c3a24';
+    ctx.fillRect(0, 0, 256, 192);
+    // soft centre glow
+    const grad = ctx.createRadialGradient(128, 96, 10, 128, 96, 150);
+    grad.addColorStop(0, 'rgba(90, 235, 160, 0.85)');
+    grad.addColorStop(1, 'rgba(10, 60, 38, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 192);
+    // scanlines
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    for (let y = 0; y < 192; y += 4) ctx.fillRect(0, y, 256, 2);
+    // a few "lines of text" so it reads as a terminal, not a blank screen
+    ctx.fillStyle = 'rgba(190, 255, 220, 0.5)';
+    for (let i = 0; i < 7; i++) {
+      const w = 60 + Math.floor(Math.random() * 120);
+      ctx.fillRect(22, 26 + i * 20, w, 5);
+    }
+    const tex = new THREE.CanvasTexture(cvs);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * Keycap field drawn to a canvas rather than modelled as ~70 tiny boxes: the desk is
+   * seen from a few metres away, so a texture reads the same and costs one draw call.
+   * Same canvas-texture pattern as `makeLabel`.
+   */
+  private keycapTexture(): THREE.CanvasTexture {
+    const cvs = document.createElement('canvas');
+    cvs.width = 512;
+    cvs.height = 160;
+    const ctx = cvs.getContext('2d')!;
+    ctx.fillStyle = '#b5a681';
+    ctx.fillRect(0, 0, 512, 160);
+
+    const cols = 15;
+    const rows = 5;
+    const pad = 10;
+    const cw = (512 - pad * 2) / cols;
+    const ch = (160 - pad * 2) / rows;
+    ctx.fillStyle = '#d8cca8';
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        // bottom row is narrower keys plus a wide space bar, as on a real board
+        const wide = r === rows - 1 && c >= 4 && c <= 9;
+        const x = pad + c * cw + 3;
+        const y = pad + r * ch + 3;
+        const w = wide ? cw * 6 - 6 : cw - 6;
+        const h = ch - 6;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 4);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        ctx.fillRect(x, y + h - 3, w, 3); // key shadow
+        ctx.fillStyle = '#d8cca8';
+        if (wide) c += 5; // the space bar consumed the columns it spans
+      }
+    }
+    const tex = new THREE.CanvasTexture(cvs);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   private makeLabel(text: string, x: number, y: number, z: number, scale = 1): void {
@@ -1315,6 +1487,11 @@ export class WarehouseRenderer {
     );
     this.physWorld.createCollider(RAPIER.ColliderDesc.capsule(0.35, 0.35), this.playerBody);
     this.physReady = true;
+    // Physics comes up asynchronously, but bodies are only spawned inside sync(). If
+    // nothing dispatches after init lands, crates render with no rigid bodies at all —
+    // a latent race that shows up as "bodies: 0" until the next state event. Re-sync
+    // here so the world is correct the moment it is ready, whatever the timing.
+    if (this.lastState) this.sync(this.lastState);
   }
 
   private spawnGunBody(gun: Gun): void {

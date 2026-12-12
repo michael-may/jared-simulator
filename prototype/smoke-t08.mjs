@@ -15,7 +15,7 @@ const step = (name, pass, detail = '') => {
 };
 const ev = (fn, arg) => page.evaluate(fn, arg);
 
-await page.goto('http://localhost:4321');
+await page.goto('http://localhost:4321/?modern=1');
 await sleep(1500);
 await ev(() => {
   const w = window['__engine'];
@@ -61,6 +61,9 @@ step('bodies fall to the floor (gravity not slow-mo)', startState.maxY !== null 
 await ev(() => {
   const w = window['__engine'];
   w.state.packages.push({ id: 'pkg-test', x: 0, z: 5, opened: false, carried: false, count: 0 });
+  // Pushing to the array directly fires no engine event, and since T12 the clock only
+  // ticks with a listed asset — so drive the sync explicitly instead of waiting on one.
+  window['__warehouse'].sync(w.state);
 });
 await sleep(400);
 const crateBefore = await ev(() => {
@@ -184,6 +187,7 @@ await ev(() => {
   for (let i = 0; i < 45; i++) {
     w.state.packages.push({ id: `pkg-perf-${i}`, x: 2 + (i % 9) * 1.2, z: -4 - Math.floor(i / 9) * 1.2, opened: false, carried: false, count: 0 });
   }
+  window['__warehouse'].sync(w.state);
 });
 await sleep(800);
 const perf = await ev(() => {

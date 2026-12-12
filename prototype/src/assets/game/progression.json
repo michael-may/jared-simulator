@@ -1,0 +1,5 @@
+{
+  "_comment": "Progression costs. ⚠ PLACEHOLDER VALUES — see tickets/T12-investable-slots.md. Slots cost money (DESIGN.md Decisions Log: confirmed), but the cost CURVE is undesigned. Shape intent: slot 1 is cheap enough to buy straight from the seed, slot 2 is a real stretch, and slot 3+ needs trading profits — so the player realistically works with one or two assets early. Numbers are tuning, not a designed progression.",
+  "_note_on_prices": "This curve constrains the player through SLOT COUNT, not asset prices. The catalog spans $0.95–$128.50, so $900 of leftover seed makes every asset affordable and the price gate never binds (DESIGN.md §4.8). Widening the price range is the economic-ladder decision, still unsettled.",
+  "slotCosts": [100, 400, 900, 1800, 3200, 5500]
+}

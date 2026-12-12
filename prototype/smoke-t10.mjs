@@ -1,0 +1,92 @@
+// T10 smoke: onboarding arc through the real UI — uncle letter, claim link-action,
+// desk unlock, clock gate. Run from prototype/: npx ng serve --port 4321, then: node smoke-t10.mjs
+import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
+
+const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const warns = [];
+page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') warns.push(m.text()); });
+
+const report = { steps: [] };
+const step = (name, pass, detail = '') => {
+  report.steps.push({ name, pass, detail });
+  console.log(`${pass ? 'PASS' : 'FAIL'} — ${name}${detail ? ` (${detail})` : ''}`);
+};
+const ev = (fn, arg) => page.evaluate(fn, arg);
+
+await page.goto('http://localhost:4321/?modern=1');
+await sleep(2000);
+
+// fresh run
+await ev(() => window.__engine.dispatch({ type: 'newGame', slot: 1 }));
+await sleep(500);
+
+// 1. fresh run is broke and desk-closed
+let st = await ev(() => {
+  const s = window.__engine.state;
+  return { brokerage: s.accounts.brokerage, deskOpen: s.deskOpen, hasLetter: s.emails.some(e => e.tag === 'uncle-seed') };
+});
+step('fresh run starts broke', st.brokerage === 0, `brokerage=${st.brokerage}`);
+step('desk starts closed', st.deskOpen === false);
+step('uncle letter present', st.hasLetter);
+
+// 2. clock is gated
+const t0 = await ev(() => window.__engine.state.elapsedMs);
+await sleep(2500);
+const t1 = await ev(() => window.__engine.state.elapsedMs);
+step('clock frozen before desk opens', t0 === t1, `${t0} -> ${t1}`);
+
+// 3. open the Email tab and read the letter through the UI
+await page.getByRole('button', { name: /Email/ }).click();
+await sleep(300);
+await page.locator('.email').filter({ hasText: 'Uncle Ray' }).click();
+await sleep(400);
+
+// 4. the claim renders as a real button, not a raw token
+const btnVisible = await page.getByRole('button', { name: 'Claim your $1,000' }).isVisible();
+step('claim renders as a button', btnVisible);
+const rawToken = await page.locator('.email-preview').innerText();
+step('no raw [[action: token leaks into the UI', !rawToken.includes('[['), rawToken.slice(0, 60));
+
+// 5. clicking it grants + unlocks
+await page.getByRole('button', { name: 'Claim your $1,000' }).click();
+await sleep(600);
+st = await ev(() => {
+  const s = window.__engine.state;
+  return {
+    brokerage: s.accounts.brokerage, deskOpen: s.deskOpen, flag: s.flags['seedClaimed'],
+    grant: s.transactions.find(t => t.kind === 'grant'),
+  };
+});
+step('claim grants $1,000 to brokerage', st.brokerage === 1000, `brokerage=${st.brokerage}`);
+step('grant ledger row records the account', st.grant?.account === 'brokerage', `account=${st.grant?.account}`);
+step('desk unlocked', st.deskOpen === true);
+step('seedClaimed flag set', st.flag === true);
+
+// 6. the clock gate. Claiming the seed unlocks the desk, but (T12) time does not
+// start until an asset is actually listed — so assert both halves rather than the
+// old "deskOpen => clock" assumption, which no longer holds.
+const u0 = await ev(() => window.__engine.state.elapsedMs);
+await sleep(2000);
+const u1 = await ev(() => window.__engine.state.elapsedMs);
+step('clock still frozen with an empty desk', u1 === u0, `${u0} -> ${u1}`);
+
+await ev(() => {
+  const e = window.__engine;
+  e.dispatch({ type: 'buySlot' });
+  e.dispatch({ type: 'listAsset', symbol: 'JRC' });
+});
+await sleep(2500);
+const u2 = await ev(() => window.__engine.state.elapsedMs);
+step('clock runs once the first asset is listed', u2 > u1, `${u1} -> ${u2}`);
+
+// 7. no broken buttons / loader warnings anywhere
+step('no rule-loader or action warnings', warns.length === 0, warns.slice(0, 3).join(' | '));
+
+await page.screenshot({ path: '/tmp/t10-onboarding.png' });
+console.log(`\n${report.steps.filter(s => s.pass).length}/${report.steps.length} passed`);
+await browser.close();
+process.exit(report.steps.every(s => s.pass) ? 0 : 1);
