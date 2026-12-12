@@ -346,50 +346,114 @@
 }
 
 /* ---------------------------------------------------------------------------
-   DOS HUD (grid overlay). The <pre> is a character grid laid over the live 3D
-   view with the SAME metrics as the desk screen, so the warehouse reads as the
-   same machine rather than as a themed skin on a modern HUD.
+   DOS HUD (panel overlays). Each panel is its own character buffer positioned by
+   CSS, over the live 3D view, with the SAME metrics as the desk screen so the
+   warehouse reads as the same machine rather than a themed skin on a modern HUD.
 
-   The container is pointer-events: none and transparent. That is not decoration:
+   Panels rather than one screen-sized grid: the first pass drew a single 80x25
+   buffer at the desk's width-bound font size, so on a wide window the rows stopped
+   short of the bottom and the meters and key bar floated around the middle of the
+   screen instead of pinning to the edges.
+
+   The overlay is transparent and takes no pointer events. That is not decoration:
    the canvas underneath needs every click to reach it for pointer lock, and the
-   player needs to see the room. Only spans carrying a hit region take the
-   pointer, which is what DosMouse resolves against.
+   player needs to see the room. Only spans carrying a hit region take the pointer,
+   which is what DosMouse resolves against.
 --------------------------------------------------------------------------- */
 .warehouse.dos-hud {
   .dos-hud-grid {
-    position: fixed;
+    position: absolute;
     inset: 0;
-    margin: 0;
     // Above .click-to-play, which is inset:0 over the canvas and would otherwise swallow
-    // every click meant for a HUD control. The grid itself takes no pointer events, so
+    // every click meant for a HUD control. The overlay itself takes no pointer events, so
     // raising it only lets the hit spans win — clicks elsewhere still reach the card.
     z-index: 10;
     pointer-events: none;
-    overflow: hidden;
-    // Same font size rule as .dos-screen: 80 columns across the viewport width, or
-    // 25 rows down the height, whichever binds first.
     font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
     font-size: min(1.9vw, 3.3vh);
     line-height: 1.12;
-    white-space: pre;
+    color: #33ff33;
     text-shadow: 0 0 6px rgba(51, 255, 51, 0.35);
   }
 
-  // Scanlines over the whole tube, including the 3D view — cheap, and it is the single
-  // strongest cue that the warehouse is being looked at through the same monitor.
-  &::after {
+  // Panels shrink-wrap their text. A <pre> is a block, so left alone it is as wide as the
+  // viewport — which stretched each panel's scanline overlay across the 3D view, exactly
+  // the artifact this filter is meant to stay off.
+  //
+  // `position: relative` lives HERE and not in the scanline rule: a later rule of equal
+  // specificity wins, and that is what happened on the first pass — the scanline rule's
+  // `position: relative` silently un-anchored the status and carry panels, so the carry
+  // line sat 218 px lower than its own `top` implied.
+  .hud-panel {
+    margin: 0;
+    white-space: pre;
+    width: max-content;
+    position: relative;
+  }
+
+  .hud-status {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  .hud-carry {
+    position: absolute;
+    // Under the status panel, which is 8 rows at 1.12 line height.
+    top: calc(8 * 1.12em + 0.3em);
+    left: 0;
+  }
+
+  // Bottom cluster. A flex column so the key bar is always the last row on the floor and
+  // the meters sit above it on the left, whatever the window shape.
+  .hud-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hud-prompt {
+    align-self: center;
+    margin-bottom: 0.3em;
+  }
+
+  .hud-midrow {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-bottom: 0.3em;
+  }
+
+  // Full-width inverse-video bar. DOM rather than a Term buffer: a buffer's column count
+  // is fixed by its font size, so it could never actually span the viewport.
+  .hud-bar {
+    background: #aaaaaa;
+    color: #000000;
+    white-space: pre;
+    padding-left: 1ch;
+    position: relative;
+  }
+
+  // The CRT filter stays on the UI. Scanlines were screen-wide in the first pass, which
+  // made the 3D room look like a rendering fault rather than a machine — the warehouse is
+  // not a display, so it doesn't get the tube's artifacts. Panels carry their own now.
+  //
+  // Deliberately no `position` in this rule, so it can never undo the anchoring above.
+  .hud-panel::after,
+  .hud-bar::after {
     content: '';
     position: absolute;
     inset: 0;
     pointer-events: none;
     background: repeating-linear-gradient(
       to bottom,
-      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 0,
       rgba(0, 0, 0, 0) 2px,
-      rgba(0, 0, 0, 0.18) 3px,
-      rgba(0, 0, 0, 0.18) 4px
+      rgba(0, 0, 0, 0.22) 3px,
+      rgba(0, 0, 0, 0.22) 4px
     );
-    // Over the HUD text as well: the scanlines belong to the tube, not to the scene.
-    z-index: 12;
   }
 }

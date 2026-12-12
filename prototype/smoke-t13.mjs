@@ -609,11 +609,33 @@ check(
     return !!span && getComputedStyle(span).backgroundColor === 'rgb(0, 0, 0)';
   }),
 );
+// The overlay used to be one screen-sized buffer of mostly-unpainted cells. Panels are
+// shrink-wrapped now, so what matters is that nothing paints the room: the container has
+// no background, no panel spans the viewport, and the screen-wide scanline is gone.
 check(
-  'unpainted cells are transparent, not black',
+  'the overlay container paints nothing over the room',
   await p.evaluate(() => {
-    const span = document.querySelector('.dos-hud-grid .b16');
-    return !!span && getComputedStyle(span).backgroundColor === 'rgba(0, 0, 0, 0)';
+    const el = document.querySelector('.dos-hud-grid');
+    if (!el) return false;
+    const c = getComputedStyle(el);
+    return c.backgroundColor === 'rgba(0, 0, 0, 0)' && c.backgroundImage === 'none';
+  }),
+);
+check(
+  'panels shrink-wrap instead of spanning the viewport',
+  await p.evaluate(() => {
+    const panels = [...document.querySelectorAll('.dos-hud-grid .hud-panel')];
+    return (
+      panels.length > 0 && panels.every((el) => el.getBoundingClientRect().width < innerWidth)
+    );
+  }),
+);
+check(
+  'no screen-wide CRT scanline over the 3D view',
+  await p.evaluate(() => {
+    const host = document.querySelector('.warehouse.dos-hud');
+    const bg = host ? getComputedStyle(host, '::after').backgroundImage : 'none';
+    return bg === 'none';
   }),
 );
 

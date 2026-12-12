@@ -34,9 +34,11 @@ area`, `toHTML()` with run-length-encoded spans). No Angular import, same shape 
 - `prototype/src/app/warehouse/warehouse.component.scss` — `.dos-hud` re-skins the warehouse overlay
   (green phosphor panels, block meters, amber clock). The 3D view stays real-time; only the overlay
   is dressed, because the carrying/dirt/prompt state is already computed by the 3D loop.
-- `prototype/smoke-t13.mjs` — 61 assertions: viewport fill, market/desk render, chart readout,
+- `prototype/smoke-t13.mjs` — 84 assertions: viewport fill, market/desk render, chart readout,
   keyboard buying, watch toggling, `L` listing, refusal messaging, app switching, mail reading,
-  and `claimSeed` performed **through the terminal's own mail UI** (the real onboarding path).
+  and `claimSeed` performed **through the terminal's own mail UI** (the real onboarding path);
+  plus mouse regions, the debug toggle, and the warehouse HUD (panels opaque, container paints
+  nothing over the room, panels shrink-wrapped, no screen-wide scanline, `return` region).
 - `prototype/src/render/WarehouseRenderer.ts` — the desk is dressed to match (§4.8a): a deep CRT
   with scanline phosphor, a yellowed tower with floppy drives, a keyboard, and **no mouse**.
   Collision AABBs added for the desk and tower.
@@ -53,7 +55,7 @@ live, the series moves to a shared service or the engine.
 
 ## Verification
 
-`node prototype/smoke-t13.mjs` — 61 assertions: fills the viewport with no overflow; a full live desk
+`node prototype/smoke-t13.mjs` — 84 assertions: fills the viewport with no overflow; a full live desk
 renders; the whole catalog is shown with prices and change; chart readout populated; cash, equity,
 qty and a slot cost all correct; **buying through the keyboard updates the grid and the ledger**;
 watch toggling; `L` listing an asset; **a refused buy surfaces a status message**; a rejected
@@ -123,6 +125,11 @@ loudly.
   as `data-hit` on the emitted spans (`dos-mouse.ts`); clicks resolve in the DOM, not by
   dividing coordinates by a cell size. Menu save rows, license rows, the F1/F2/F3 bar and
   live email link-actions are all clickable; spent link-actions get no region at all.
+- **The warehouse HUD is panels, not one grid.** Each panel is its own `Term` placed by CSS
+  (status top-left, meters bottom-left, key bar on the floor, done bottom-right), because one
+  80×25 buffer at a width-bound font size left the bottom row floating mid-screen on wide
+  windows. The CRT filter moved onto the panels: scanlines across the whole screen made the 3D
+  room look like a rendering fault. The key bar is DOM — a buffer can't span the viewport.
 - **Debug panel returns** via double `` ` `` (`app.ts` global key handler), pinned over the
   terminal since the 🛠 button lives in chrome this view hides. Suppressed in the warehouse
   phase, where `` ` `` is the renderer's perf-overlay key. `DebugComponent.open` is a

@@ -544,12 +544,24 @@ covers it. The mouse adds routes, it never replaces keys — every clickable thi
 too. Keyboard stays the lead input because the warehouse desk ships without a mouse, so the
 premise has to hold somewhere.
 
-**The warehouse is the same machine, not a themed skin on a modern HUD.** Its HUD is a
-character grid drawn over the live 3D view: box-drawing frames, block meters, an inverse
-key legend, and a prompt that is the one live thing on screen. The 3D view stays real-time
-and the room stays visible — the grid is transparent except where a panel needs a black
-field to be readable over a sunlit wall. That is the one place the terminal metaphor bends,
-and it bends toward legibility rather than purity.
+**The warehouse is the same machine, not a themed skin on a modern HUD.** Its HUD is drawn
+over the live 3D view in character cells: box-drawing frames, block meters, an inverse
+key legend along the very bottom of the screen, and a prompt that is the one live thing on
+screen. The 3D view stays real-time and the room stays visible — panels are opaque only
+where text needs a black field to be readable over a sunlit wall. That is the one place the
+terminal metaphor bends, and it bends toward legibility rather than purity.
+
+**Two consequences of "the warehouse is not a display":**
+
+- **The CRT filter belongs to the UI, not to the room.** Scanlines across the whole screen
+  made the 3D view look like a rendering fault rather than a machine. Each HUD panel carries
+  its own; the warehouse itself gets none. (The desk screens are displays and keep theirs.)
+- **Panels are laid out by position, not by a grid.** A single 80×25 buffer at the desk's
+  fixed font size is width-bound, so on a wide window the rows stopped short of the bottom
+  and the meters and key bar floated around the middle of the screen. Panels are now placed
+  independently — meters pinned bottom-left, key bar on the floor — so they hold their
+  corners at any window shape. Nothing here is grid-locked; the _look_ is a grid, the layout
+  is not.
 
 **Debug stays reachable in the terminal.** Tuning tools are the reason several of these
 screens exist, so they may not live only in chrome the view hides. Opened by doubling

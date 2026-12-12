@@ -27,11 +27,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   readonly brokerGoal = BROKER_GOAL;
 
-  /** The DOS HUD is an 80x25 grid over the 3D view, same metrics as the desk screen. */
-  private static readonly HUD_W = 80;
-  private static readonly HUD_H = 25;
+  /** Panels share the desk's character metrics but are positioned by CSS, not by grid
+   *  coordinates, so each pins to the edge it belongs to on any window shape. */
+  protected readonly keyLegend =
+    ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   ` PERF ';
 
-  @ViewChild('hudGrid') private hudGrid?: ElementRef<HTMLElement>;
+  @ViewChild('hudStatus') private hudStatus?: ElementRef<HTMLElement>;
+  @ViewChild('hudCarry') private hudCarry?: ElementRef<HTMLElement>;
+  @ViewChild('hudPrompt') private hudPrompt?: ElementRef<HTMLElement>;
+  @ViewChild('hudShift') private hudShift?: ElementRef<HTMLElement>;
+  @ViewChild('hudDone') private hudDone?: ElementRef<HTMLElement>;
   private mouse!: DosMouse;
 
   readonly locked = signal(false);
@@ -138,50 +143,44 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    * and two renderers, not two sources of truth.
    */
   private drawDosHud(): void {
-    const el = this.hudGrid?.nativeElement;
-    if (!el || !this.dos) return;
-    const W = WarehouseComponent.HUD_W;
-    const H = WarehouseComponent.HUD_H;
-    const t = new Term(W, H);
+    if (!this.dos) return;
     const st = this.engine.state;
     this.mouse.beginFrame();
 
     const money = (v: number): string =>
       v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    // Panels get an OPAQUE black field. The grid as a whole is transparent so the room
-    // stays visible, but text drawn straight over a sunlit warehouse wall is unreadable —
-    // this is the one place the DOS view is less "see-through" than it looks, and a real
-    // text-mode program would do exactly this.
-    const panel = (x: number, y: number, w: number, h: number, title: string): void => {
-      t.fill(x, y, w, h, ' ', { fg: C.lgreen, bg: C.black });
-      t.box(x, y, w, h, { fg: C.green }, title);
-    };
     const label = { fg: C.dgrey };
     const val = { fg: C.lgreen };
-    const warn = { fg: C.yellow };
+
+    // Panels get an OPAQUE black field. The overlay as a whole is transparent so the room
+    // stays visible, but text drawn straight over a sunlit warehouse wall is unreadable —
+    // a real text-mode program would fill exactly this much.
+    const panel = (t: Term, w: number, h: number, title: string): void => {
+      t.fill(0, 0, w, h, ' ', { fg: C.lgreen, bg: C.black });
+      t.box(0, 0, w, h, { fg: C.green }, title);
+    };
 
     // ---- STATUS, top left. Amber clock matches the desk's status bar. ----
-    // Clock and room get their own rows rather than sharing one: the clock is 18
-    // characters and the room name is up to 20, which collide in a 34-column box.
     const bw = 34;
-    panel(0, 0, bw, 8, ' STATUS ');
+    const a = new Term(bw, 8);
+    panel(a, bw, 8, ' STATUS ');
     const rows: [string, string][] = [
       ['BUSINESS', money(st.accounts.business)],
       ['BROKERAGE', money(st.accounts.brokerage)],
       ['PERSONAL', money(st.accounts.personal)],
     ];
     rows.forEach(([k, v], i) => {
-      t.str(2, i + 1, k, label);
-      t.strRight(2, i + 1, v, bw - 4, val);
+      a.str(2, i + 1, k, label);
+      a.strRight(2, i + 1, v, bw - 4, val);
     });
-    t.hline(1, 4, bw - 2, '─', { fg: C.dgrey });
-    t.str(2, 5, this.gameClock(), { fg: C.yellow });
-    t.strFit(2, 6, this.room().toUpperCase(), bw - 4, { fg: C.lcyan });
+    a.hline(1, 4, bw - 2, '─', { fg: C.dgrey });
+    a.str(2, 5, this.gameClock(), { fg: C.yellow });
+    a.strFit(2, 6, this.room().toUpperCase(), bw - 4, { fg: C.lcyan });
+    this.paint(this.hudStatus, a);
 
     // ---- Carrying, under the status box. One line, truncated rather than wrapped. ----
-    // Not confined to the status box: this line floats over the room with its own black
-    // backing, so it gets the width it needs. Truncating it at the box width cut off the
-    // fouling/photo readouts, which are the numbers the player acts on.
+    // It gets its own buffer at the width it needs: confined to the status box it cut off
+    // the fouling and photo readouts, which are the numbers the player acts on.
     const cw = 52;
     const carry = { fg: C.lcyan, bg: C.black };
     const gun = this.carrying();
@@ -189,31 +188,37 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     if (gun) {
       let line = `CARRYING ${gun.name.toUpperCase()}  FOUL ${Math.round(gun.rust * 100)}%`;
       if (gun.photo !== null) line += `  PHOTO ${Math.round(gun.photo * 100)}%`;
-      t.strFit(2, 9, line, cw, carry);
+      const t = new Term(cw, 1);
+      t.strFit(0, 0, line, cw, carry);
+      this.paint(this.hudCarry, t);
     } else if (pkg) {
-      t.strFit(2, 9, `CARRYING CRATE (${pkg.count} GUNS)`, cw, carry);
+      const t = new Term(cw, 1);
+      t.strFit(0, 0, `CARRYING CRATE (${pkg.count} GUNS)`, cw, carry);
+      this.paint(this.hudCarry, t);
+    } else {
+      this.paint(this.hudCarry, null);
     }
 
     // ---- Meters, bottom left. Block characters: a text grid has no gradients. ----
     const mw = 30;
-    // Rows my..my+4, and the status bar owns H-1 — so the box stops one row short of it.
-    const my = H - 6;
-    panel(0, my, mw, 5, ' SHIFT ');
+    const s = new Term(mw, 5);
+    panel(s, mw, 5, ' SHIFT ');
     const goalFrac = Math.min(1, st.brokerEarned / BROKER_GOAL);
-    t.str(2, my + 1, 'GOAL', label);
-    t.meter(8, my + 1, mw - 16, goalFrac, {
+    s.str(2, 1, 'GOAL', label);
+    s.meter(8, 1, mw - 16, goalFrac, {
       fg: st.brokerEarned >= BROKER_GOAL ? C.lgreen : C.yellow,
     });
-    t.strRight(2, my + 1, `${Math.round(goalFrac * 100)}%`, mw - 4, val);
+    s.strRight(2, 1, `${Math.round(goalFrac * 100)}%`, mw - 4, val);
     // Dirt is a limit, not a score: bright only when it starts costing something.
     const dirt = st.trash.length;
     const dirtFrac = this.dirtPct() / 100;
-    t.str(2, my + 2, 'DIRT', label);
-    t.meter(8, my + 2, mw - 16, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
-    t.strRight(2, my + 2, String(dirt), mw - 4, dirt > 0 ? { fg: C.lred } : val);
-    t.strFit(2, my + 3, 'F scrub · F shoot', mw - 4, { fg: C.dgrey });
+    s.str(2, 2, 'DIRT', label);
+    s.meter(8, 2, mw - 16, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
+    s.strRight(2, 2, String(dirt), mw - 4, dirt > 0 ? { fg: C.lred } : val);
+    s.strFit(2, 3, 'F scrub · F shoot', mw - 4, { fg: C.dgrey });
+    this.paint(this.hudShift, s);
 
-    // ---- Prompt, centred above the status bar. Inverse video: it is the live thing. ----
+    // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----
     const target = this.nearby();
     if (target && this.locked()) {
       const verb =
@@ -238,34 +243,33 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                           : target.kind === 'cot'
                             ? 'SLEEP AT'
                             : 'COLLECT';
-      const line = `[${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()}`;
-      const padded = ` ${line} `;
-      t.strCenter(0, H - 7, padded, W, {
-        fg: C.black,
-        bg: C.yellow,
-      });
+      const line = ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
+      const p = new Term(line.length, 1);
+      p.str(0, 0, line, { fg: C.black, bg: C.yellow });
+      this.paint(this.hudPrompt, p);
+    } else {
+      this.paint(this.hudPrompt, null);
     }
-
-    // ---- Key legend, full-width status bar (inverse video, like the desk). ----
-    t.bar(
-      H - 1,
-      C.dgrey,
-      C.black,
-      ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   ` PERF ',
-    );
 
     // ---- Goal met: the way back to the desk, clickable. ----
     if (st.brokerEarned >= BROKER_GOAL) {
-      const bx = W - 24;
-      panel(bx, H - 6, 24, 4, ' DONE ');
-      t.strCenter(bx + 1, H - 4, 'RETURN TO TRADING', 22, { fg: C.black, bg: C.lgreen });
-      t.hit(bx + 1, H - 4, 22, 1, 'return');
+      const d = new Term(24, 4);
+      panel(d, 24, 4, ' DONE ');
+      d.strCenter(1, 1, 'RETURN TO TRADING', 22, { fg: C.black, bg: C.lgreen });
       this.mouse.on('return', () => this.returnToTrading());
+      d.hit(1, 1, 22, 1, 'return');
+      this.paint(this.hudDone, d);
+    } else {
+      this.paint(this.hudDone, null);
     }
+  }
 
-    if (this.locked()) t.str(Math.floor(W / 2), Math.floor(H / 2), '+', { fg: C.lgreen });
-
-    el.innerHTML = t.toHTML();
+  /** Swap a panel's contents in. A null term empties it, which also drops its hit
+   *  regions — a control that isn't drawn isn't clickable. */
+  private paint(ref: ElementRef<HTMLElement> | undefined, t: Term | null): void {
+    const el = ref?.nativeElement;
+    if (!el) return;
+    el.innerHTML = t ? t.toHTML() : '';
   }
 
   private run(fn: () => { ok: boolean; message?: string }): void {

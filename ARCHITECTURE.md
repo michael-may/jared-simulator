@@ -225,11 +225,27 @@ screens included.
   reachable from the host element. Copying the generated attribute by hand is impossible, so the
   end-screen overrides in `dos-crt.scss` are scoped to `app-gameover.dos-crt` / `app-credits.dos-crt`
   and marked `!important` with that reason written down.
-- **The warehouse HUD is a character grid over the 3D view, not a re-skinned DOM panel.**
-  `<app-warehouse [dos]>` draws a `Term` into a `position: fixed` `<pre>` using the desk's
-  exact metrics, and the DOM HUD is not rendered at all in that mode — two renderings of the
-  same state side by side would drift. The values come from the same signals either way, so
-  there is one source of truth and two renderers. Three things this exposed:
+- **The warehouse HUD is character cells over the 3D view, not a re-skinned DOM panel.**
+  `<app-warehouse [dos]>` draws into `Term` buffers using the desk's exact metrics, and the
+  DOM HUD is not rendered at all in that mode — two renderings of the same state side by side
+  would drift. The values come from the same signals either way, so there is one source of
+  truth and two renderers. Four things this exposed:
+  - **Panels are positioned by CSS, not by grid coordinates.** The first pass drew one
+    80×25 buffer at the desk's width-bound font size, so on a wide window the rows stopped
+    short of the bottom and the meters and key bar floated around the middle of the screen.
+    Each panel is now its own buffer placed independently (status top-left, meters
+    bottom-left, key bar on the floor, done bottom-right), and `width: max-content` because a
+    `<pre>` is a block and would otherwise be viewport-wide — stretching each panel's
+    scanline overlay across the room. The key bar is DOM, not a buffer: a buffer's column
+    count is fixed by its font size, so it could never actually span the viewport.
+  - **Rule order is load-bearing.** The CRT-scanline rule set `position: relative` on
+    `.hud-panel`; coming after the positional rules, it won on equal specificity and silently
+    un-anchored the status and carry panels. The scanline rule now sets no `position` at all.
+    Related trap: padding on the container does _not_ inset absolutely positioned children —
+    they resolve against the padding _edge_, not the content box.
+  - **The CRT filter stays on the UI.** Scanlines were screen-wide, which made the 3D room
+    look like a rendering fault; each panel carries its own now (DESIGN.md: the warehouse is
+    not a display).
   - **Unpainted cells must mean transparent, not black.** `Term` initialised `bg` to index 0,
     which is opaque black, so a grid over the scene came out as a black rectangle with
     panel-shaped holes. There is now a 17th background index (`TRANSPARENT_BG`) meaning "no
