@@ -6,8 +6,10 @@ should eventually go away rather than ship.
 
 ## What this is
 
-The trading UI redrawn as an 80x25 character grid. Select it with the `DOS view` button or
-`?dos=1`; `Esc` from the desk exits back to the warehouse.
+The trading UI redrawn as an 80x25 character grid. **It is the default** — a player who loads the
+game gets the terminal; the modern UI is reached with the `DOS view` button or `?modern=1`. `Esc`
+from the desk app exits back out; `?dos=1` and `?modern=1` both force a view so no test depends on
+what the default happens to be.
 
 Because it is the floor of the game rather than a variant, it carries **three applications**
 behind a menu bar — `F1 DESK`, `F2 MAIL`, `F3 FINANCE` — not one screen. A single-screen
@@ -22,9 +24,17 @@ area`, `toHTML()` with run-length-encoded spans). No Angular import, same shape 
   line, then the active app: desk (MARKET/DESK/WATCH, chart, chart readout, POSITIONS, LEDGER,
   order bar), mail (inbox + reader + link actions, via `parseEmailBody` from `Rules.ts`), finance
   (accounts, margin debt, next bill + `[D]` to defer, transaction ledger). Redrawn each frame.
-- `prototype/src/app/dos/trading-dos.component.scss` — CRT chrome: phosphor glow, scanlines,
-  `font-size: min(1.9vw, 3.3vh)` so 80 columns fill the viewport.
-- `prototype/smoke-t13.mjs` — 55 assertions: viewport fill, market/desk render, chart readout,
+- `prototype/src/app/dos/dos-crt.scss` — CRT chrome, in the **global** `styles` array so the menu
+  (the first DOS screen) is dressed before the desk ever loads. `.dos-crt` is the tube; `.dos-screen`
+  adds the 80x25 cell metrics (`font-size: min(1.9vw, 3.3vh)`, `white-space: pre`). The split exists
+  because the grid metrics break ordinary markup.
+- `prototype/src/app/dos/menu-dos.component.ts` — the main menu, keyboard-only (arrows, `Enter`
+  load, `N` new, `X` erase, `L` licenses). Keyboard-only on purpose: the warehouse desk ships
+  without a mouse, and a click-only save list would contradict that.
+- `prototype/src/app/warehouse/warehouse.component.scss` — `.dos-hud` re-skins the warehouse overlay
+  (green phosphor panels, block meters, amber clock). The 3D view stays real-time; only the overlay
+  is dressed, because the carrying/dirt/prompt state is already computed by the 3D loop.
+- `prototype/smoke-t13.mjs` — 61 assertions: viewport fill, market/desk render, chart readout,
   keyboard buying, watch toggling, `L` listing, refusal messaging, app switching, mail reading,
   and `claimSeed` performed **through the terminal's own mail UI** (the real onboarding path).
 - `prototype/src/render/WarehouseRenderer.ts` — the desk is dressed to match (§4.8a): a deep CRT
@@ -43,7 +53,7 @@ live, the series moves to a shared service or the engine.
 
 ## Verification
 
-`node prototype/smoke-t13.mjs` — 28 assertions: fills the viewport with no overflow; a full live desk
+`node prototype/smoke-t13.mjs` — 61 assertions: fills the viewport with no overflow; a full live desk
 renders; the whole catalog is shown with prices and change; chart readout populated; cash, equity,
 qty and a slot cost all correct; **buying through the keyboard updates the grid and the ledger**;
 watch toggling; `L` listing an asset; **a refused buy surfaces a status message**; a rejected

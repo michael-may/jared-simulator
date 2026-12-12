@@ -126,10 +126,16 @@ Design in DESIGN.md §4.3.3. Engine-side shape: `GameState.emails: EmailItem[]` 
 
 #### 4.1.1 DOS terminal view (the baseline presentation)
 
-An 80x25 character-grid trading UI (`src/app/dos/`), entered with the `DOS view` button or
-`?dos=1`. It is **the baseline presentation**, not an alternative mode: the modern UI survives
-only as the future smartphone unlock (DESIGN.md §4.8b), so the terminal has to be complete on
-its own terms.
+An 80x25 character-grid UI (`src/app/dos/`) that is **the presentation the game ships in** —
+not an alternative mode. The modern UI survives only as the future smartphone unlock
+(DESIGN.md §4.8b), so the terminal has to be complete on its own terms, main menu and end
+screens included.
+
+- **Which view is active is resolved in one place.** `App.dosView` checks the URL, then falls back
+  to a stored `dosView` key: `?dos=1` and `?modern=1` both **force** a view, and the stored choice
+  decides only when neither is given. Forcing explicitly matters because every smoke suite used to
+  depend on the default — flipping the default silently invalidated four of them. The URL flags now
+  let each suite state which UI it means to test instead of inheriting whatever is current.
 
 - **Three applications, not one screen.** A row-0 menu bar (`F1 DESK  F2 MAIL  F3 FINANCE`,
   inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
@@ -200,6 +206,29 @@ its own terms.
   history**. If both views must be live at once, the series moves to a shared service or the engine.
 - Rendering is a `requestAnimationFrame` loop rather than Angular bindings, because diffing 2,000
   character cells through change detection is exactly the cost the rest of the app avoids.
+- **The CRT chrome is global, and split in two.** `src/app/dos/dos-crt.scss` is in the
+  `angular.json` `styles` array, not a component `styleUrl`: component styles are injected lazily
+  on first load, and the menu is the first screen a DOS player sees, so scoping the chrome to the
+  desk meant the menu rendered as unstyled text until the desk happened to load first. It defines
+  `.dos-crt` (the tube: black field, bezel, phosphor glow, scanlines, mono font — no layout
+  opinion) and `.dos-screen` (`.dos-crt` **plus** the 80x25 cell metrics: `white-space: pre` and
+  the `min(1.9vw, 3.3vh)` font size). Keeping them apart is not tidiness: dressing ordinary markup
+  with `.dos-screen` ran the end screens off the right edge, because the grid metrics assume a
+  `term.ts` buffer. **Every chrome rule must list both classes** — CSS does not inherit between
+  them, and listing only `.dos-crt` silently stripped the palette from the terminal screens.
+- **Reaching into a component you don't own needs `!important`, and that is the only place it is
+  used.** Game over and credits use default encapsulation, so Angular compiles their rules to
+  `.gameover[_ngcontent-x] h1[_ngcontent-x]` — three class-level selectors, which beats anything
+  reachable from the host element. Copying the generated attribute by hand is impossible, so the
+  end-screen overrides in `dos-crt.scss` are scoped to `app-gameover.dos-crt` / `app-credits.dos-crt`
+  and marked `!important` with that reason written down.
+- **The warehouse HUD is re-skinned, not re-rendered.** `<app-warehouse [dos]>` adds `.dos-hud`
+  and CSS restyles the existing overlay; the 3D view stays real-time. A second text renderer would
+  just be a second place for the carrying/dirt/prompt state to be wrong, and that state is already
+  computed by the 3D loop. One trap worth naming: `.click-to-play` is `inset: 0` **over the
+  canvas**, so giving it an opaque background ships a black screen — only its inner card is
+  dressed. Read-back checks are useless here (`createImageBitmap` on a WebGL canvas without
+  `preserveDrawingBuffer` returns black either way); compare screenshots instead.
 
 ### 4.2 WebGL library evaluation: Three.js vs Babylon.js
 

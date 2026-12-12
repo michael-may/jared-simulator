@@ -495,9 +495,11 @@ is dressable from code. It carries the terminal presentation into the 3D world:
 
 ### 4.8b Terminal presentation (the baseline; the smartphone is the unlock)
 
-A DOS-style 80x25 presentation of the trading UI now exists as a **second, optional view**
-(`prototype/src/app/dos/`, `DOS view` button or `?dos=1`). It is additive: the modern UI is still
-the view, and this is built to be _compared against it_, not to ship over it.
+The DOS-style 80x25 presentation (`prototype/src/app/dos/`) **is the presentation the game
+ships in**. It is not a mode you opt into: a player who loads the game sees the terminal, and
+the modern UI is reached only by an explicit swap (the `DOS view` button, or `?modern=1`).
+The modern UI is kept working and kept in step — see the two-view commitment below — but it
+is no longer the default anything.
 
 Why it is a design question and not just a style: an 80x25 grid forces **one screen, keyboard-first,
 no scrolling, no mouse**. That is a genuinely different attention economy from the current panel UI,
@@ -529,6 +531,23 @@ Consequences:
   keyboard, and pointedly **no mouse**. The absence of a mouse is content — it says this
   is a command-line world, and it makes the later arrival of a touch device mean
   something.
+- **The terminal is the whole game, not just the desk.** The main menu, the warehouse HUD
+  and the end screens are all text-mode too. The baseline has to hold for the entire run,
+  or the first thing a player does is fall out of it. This is also why the **menu is
+  keyboard-only**: a save-slot list you can only click contradicts the no-mouse premise
+  the desk prop establishes.
+
+**Commitment — both views stay in step.** Because the terminal is the default and the modern
+UI is the future payoff, anything built into one has to exist in the other, or the swap
+becomes a downgrade rather than an upgrade. The two views share no presentation code — they
+share the engine, which is what makes the duplication survivable: the terminal draws from the
+same state the modern UI binds to, so they cannot disagree about what is true, only about how
+it looks. **This is a real ongoing cost, not a one-off**, and it is the main argument for
+keeping the modern UI thin until the phone is designed.
+
+**Still open: what the swap is _narratively_.** Decided that the terminal is the floor and the
+phone is the ceiling; not decided how the player crosses over, or whether the crossing is a
+single unlock or a graded change. See the open question below.
 
 **Still open: how the smartphone is granted.** Whether it is bought with money, earned
 through progression, or delivered by an event; and how much of the modern UI carries over
