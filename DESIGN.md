@@ -67,7 +67,7 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
         │                                  │
         └──────── cash out (ONE-WAY) ─────┘
                        ▼
-                [Personal account]  ← the scoring account
+                [Savings account]  ← the score, and the progression ladder (§4.7)
 ```
 
 - **Money stays in its "own" bucket until the user initiates a transfer** — no implicit cross-bucket spending:
@@ -75,7 +75,7 @@ Each subsystem maintains its **own persistent state across all gameplay modaliti
   - Gun sales and holster restores credit the **business** account
   - Need trading funds? Player transfers business → brokerage manually
 - Player can **freely move positive dollars between the two accounts** (both directions)
-- **Both accounts can cash out to the savings account — one-way.** This is the scoring account and likely replaces a formal win condition.
+- **Both accounts can cash out to the savings account — one-way.** This is the scoring account, likely replaces a formal win condition, **and is the spine of progression**: banked totals unlock things, but savings is never spent out of (§4.7).
 - "Broke" (kick to warehouse) = **both** business and brokerage at ≤ 0 — holdings you can still sell don't count as broke
 
 **Discovery / information hiding (prototype decision):**
@@ -478,6 +478,35 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 - Free two-way transfers of positive dollars between them
 - One-way cash-out from either to **savings** — the score
 
+#### Savings is the progression ladder (settled)
+
+**Savings is one-way and is never spent out of. Progression reads the banked total; it is
+not a wallet.** As you bank more you unlock more, and because nothing can ever leave the
+account, **the balance is monotonic and equal to the lifetime total banked**. There is no
+"current vs. lifetime" ambiguity to design for — one number serves as both.
+
+Three consequences worth stating, because they are what makes this cheap:
+
+- **Unlocking can never cost you score.** Thresholds are read against a balance you cannot
+  reduce, so a player is never choosing between an unlock and their final number.
+- **No new state is needed.** A threshold ladder is just `accounts.savings >= N`. The engine
+  already has the only write it needs (`cashOut`), and `AccountId` excludes savings, so
+  nothing can move money back out — the monotonicity is enforced by the types, not by a rule.
+- **Cash-out is doubly rewarded.** It is both the score and the thing that opens content, so
+  the player never has to choose between banking and progressing.
+
+**Open — what the thresholds unlock, and where this ladder sits.** The obvious candidates
+already exist as _separate_ ladders: phone tiers (§4.3), cleaning supplies (§4.4.1), desk
+slots (§4.8a). Savings-driven unlocks could either sit **above** those as the meta-currency
+that opens them, or **replace** them as the single spine. That choice is the real design
+question here and is **not decided**; thresholds and contents are TBD.
+
+**Open — the obvious exploit.** Because cashing out is both score and unlock, and savings is
+untouchable, the dominant strategy may be "cash out everything the moment you can." That
+removes money from the accounts that actually pay the bills (§4.5 survival pressure) — which
+either sharpens the tension or collapses it, depending on the numbers. Needs a playtest
+before any threshold is tuned.
+
 ### 4.8a The desk in the warehouse
 
 The trading desk is built in Three.js (`WarehouseRenderer.buildDesk`), not Blender, so it
@@ -694,6 +723,7 @@ as-is versus being re-cut for a phone. A design decision, not yet made.
 | —    | Photo quality affects price; steadiness/sway mechanic + photo gear unlocks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Confirmed                                                                                                                                                                                             |
 | —    | Health zero in warehouse → game over (polish later)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Confirmed v1                                                                                                                                                                                          |
 | —    | Free two-way $ transfers business ⇄ brokerage; one-way cash-out to savings from either                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Confirmed                                                                                                                                                                                             |
+| —    | **Savings is one-way, never spent, and is the progression ladder** — banking more unlocks more, but you never spend out of it, so it stays the score                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Confirmed shape (§4.7). Contents, thresholds, and its position relative to the phone / cleaning / desk ladders are open                                                                               |
 | —    | Bucket discipline: brokerage = trading only (buys debit, sells credit); business = gun-broker earnings/holsters; transfers are the only bridge                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Confirmed                                                                                                                                                                                             |
 | —    | No offline progress — game only functions while active                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Confirmed                                                                                                                                                                                             |
 | —    | Pause on focus loss (no catch-up simulation); debug option to disable the pause (playtest convenience), persisted with the save under the `debug` key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Confirmed                                                                                                                                                                                             |
