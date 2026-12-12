@@ -14,14 +14,18 @@ export interface NearbyTarget {
   label: string;
 }
 
+/** Office contents live in x 3..17, z -12..-2 (the office and the storage room traded
+ *  places). Every office coordinate below is the old one shifted +20 in x, which keeps
+ *  the tuned clearances between couch, desk, tower and walls intact — re-deriving them
+ *  by eye is how the couch ended up inside the desk in the first place. */
 /** Trading desk in the office (T02) — the 3D↔2D transition anchor. */
-const DESK_POS: [number, number] = [-11, -11.2];
-const DESK_INTERACT: [number, number] = [-11, -10.6];
+const DESK_POS: [number, number] = [9, -11.2];
+const DESK_INTERACT: [number, number] = [9, -10.6];
 
 /** Pipeline stations (T03): cleaning bench in the work room, photo station in the photo room. */
 // cot in the Office (T07) — glb origin at base center, 1.93 m long along +x
-const COT_POS: [number, number] = [-15.6, -7];
-const COT_INTERACT: [number, number] = [-14.3, -7];
+const COT_POS: [number, number] = [4.4, -7];
+const COT_INTERACT: [number, number] = [5.7, -7];
 const BENCH_POS: [number, number] = [-3.2, 7];
 const BENCH_INTERACT: [number, number] = [-3.2, 7.8];
 const PHOTO_POS: [number, number] = [-1, -10.8];
@@ -38,9 +42,12 @@ export interface Room {
 }
 
 export const ROOMS: Room[] = [
-  { name: 'Office', x0: -17, x1: -5, z0: -12, z1: -2, color: 0x3d4654 },
+  // Office and Storage swapped: the office now sits over the sale floor beside the front
+  // door, and the storage room sits over the loading dock — crates go dock → storage
+  // without crossing the work room.
+  { name: 'Office', x0: 3, x1: 17, z0: -12, z1: -2, color: 0x3d4654 },
   { name: 'Photo Room', x0: -5, x1: 3, z0: -12, z1: -2, color: 0x3a4a44 },
-  { name: 'Storage', x0: 3, x1: 17, z0: -12, z1: -2, color: 0x4a4438 },
+  { name: 'Storage', x0: -17, x1: -5, z0: -12, z1: -2, color: 0x4a4438 },
   { name: 'Loading Dock', x0: -17, x1: -5, z0: -2, z1: 12, color: 0x453f38 },
   { name: 'Main Work Room', x0: -5, x1: 17, z0: -2, z1: 12, color: 0x3a3f47 },
 ];
@@ -342,13 +349,15 @@ function ceilingTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTe
 
 /** Interior walls: axis, plane coordinate, run a..b, door centers along the run. */
 const WALLS: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: number[] }[] = [
-  // north row dividers (run along z)
-  { axis: 'x', plane: -5, a: -12, b: -2, doors: [-7] }, // Office | Photo
-  { axis: 'x', plane: 3, a: -12, b: -2, doors: [-7] }, // Photo | Storage
+  // north row dividers (run along z). No doors here: the office and the storage room are
+  // reached only through the work room and the dock, so neither can be used to cut across
+  // the photo room.
+  { axis: 'x', plane: -5, a: -12, b: -2, doors: [] }, // Storage | Photo
+  { axis: 'x', plane: 3, a: -12, b: -2, doors: [] }, // Photo | Office
   // mid divider (run along x, z = -2)
-  { axis: 'z', plane: -2, a: -17, b: -5, doors: [-11] }, // Office | Dock
+  { axis: 'z', plane: -2, a: -17, b: -5, doors: [-11] }, // Storage | Dock
   { axis: 'z', plane: -2, a: -5, b: 3, doors: [-1] }, // Photo | Work room
-  { axis: 'z', plane: -2, a: 3, b: 17, doors: [10] }, // Storage | Work room
+  { axis: 'z', plane: -2, a: 3, b: 17, doors: [10] }, // Office | Work room
   // south divider (run along z, x = -5)
   { axis: 'x', plane: -5, a: -2, b: 12, doors: [5] }, // Dock | Work room
 ];
@@ -392,6 +401,9 @@ export class WarehouseRenderer {
   private rafId = 0;
   private last = 0;
   locked = false;
+  /** Debug fixture: top-down plan view (see debugPlan). */
+  private planView = false;
+  private planY = 26;
 
   // ---- Rapier physics (T08): guns + crates are rigid bodies; engine state
   // stays authoritative for gameplay, physics owns where loose props *look* ----
@@ -475,8 +487,15 @@ export class WarehouseRenderer {
       // The physics capsule doesn't shrink while crouched — fine for a prototype.
       const targetEye = this.keys.has('KeyC') ? EYE_CROUCH : PLAYER_HEIGHT;
       this.pos.y += (targetEye - this.pos.y) * Math.min(dt * 12, 1);
-      this.camera.position.copy(this.pos);
-      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      if (this.planView) {
+        // Plan view: whole footprint in one frame. Layout is checked from above, not by
+        // walking every room and hoping nothing is welded to a wall.
+        this.camera.position.set(0, this.planY, 0.001);
+        this.camera.rotation.set(-Math.PI / 2, 0, 0);
+      } else {
+        this.camera.position.copy(this.pos);
+        this.camera.rotation.set(this.pitch, this.yaw, 0);
+      }
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
       this.checkRoom();
@@ -490,6 +509,15 @@ export class WarehouseRenderer {
 
   /** Debug fixture (playtest prep): pose the camera directly — headless screenshots
    *  and manual inspection without pointer lock. Also hide `.click-to-play` overlay. */
+  /** Debug fixture: top-down plan view of the whole footprint, for checking a map or
+   *  door change in one screenshot instead of walking every room. */
+  debugPlan(on = true, y = 26): void {
+    this.planY = y;
+    this.planView = on;
+    const overlay = document.querySelector('.click-to-play') as HTMLElement | null;
+    if (overlay && on) overlay.style.display = 'none';
+  }
+
   debugPose(x: number, z: number, yaw = this.yaw, pitch = this.pitch): void {
     this.pos.set(x, this.pos.y, z);
     this.yaw = yaw;
@@ -776,11 +804,9 @@ export class WarehouseRenderer {
     this.buildDesk();
     this.buildStations();
 
-    // Room labels
-    for (const r of ROOMS) {
-      this.makeLabel(r.name.toUpperCase(), (r.x0 + r.x1) / 2, 2.5, (r.z0 + r.z1) / 2, 1.4);
-    }
-    this.makeLabel('OUTGOING — SALE FLOOR', (oz.x0 + oz.x1) / 2, 2.5, (oz.z0 + oz.z1) / 2, 1.1);
+    // No room-name sprites. They floated in the middle of each room at eye height and
+    // read as debug furniture rather than signage; the DOS HUD names the current room
+    // anyway, and in the modern view the HUD does too.
   }
 
   /** Placeholder lounge for the office: couch + coffee table, with full-height
@@ -802,9 +828,9 @@ export class WarehouseRenderer {
       cushion.position.set(dx, 0.39, 0.06);
       couch.add(cushion);
     }
-    // x -14 clears the trading desk (desk top spans x -12.1..-9.9; couch w/ arms
-    // at -13 overlapped it by 0.42 m).
-    couch.position.set(-14, 0, -11.2);
+    // x 6 clears the trading desk (desk top spans x 7.9..10.1; at the old x -13 the
+    // couch overlapped it by 0.42 m). Same +20 shift as the rest of the office.
+    couch.position.set(6, 0, -11.2);
     couch.traverse(o => {
       o.castShadow = true;
     });
@@ -825,7 +851,7 @@ export class WarehouseRenderer {
       leg.position.set(lx, 0.21, lz);
       table.add(leg);
     }
-    table.position.set(-14, 0, -9.8);
+    table.position.set(6, 0, -9.8);
     table.traverse(o => {
       o.castShadow = true;
     });
@@ -834,24 +860,24 @@ export class WarehouseRenderer {
     // Furniture blockers: collision-only AABBs pushed straight into wallBoxes.
     // (wallBox() would also render a visible wall-material slab — wrong tool here;
     // the earlier 'x'-axis slivers were both misoriented and visible.)
-    // Couch w/ arms: x -15.32..-12.68, z -11.65..-10.75. Coffee table: 1.1 x 0.6 at (-14, -9.8).
-    this.wallBoxes.push({ x0: -15.32, x1: -12.68, z0: -11.65, z1: -10.75 });
-    this.wallBoxes.push({ x0: -14.55, x1: -13.45, z0: -10.1, z1: -9.5 });
-    // Trading desk (top spans x -12.1..-9.9, z -11.65..-10.75) and the tower beside it.
+    // Couch w/ arms: x 4.68..7.32, z -11.65..-10.75. Coffee table: 1.1 x 0.6 at (6, -9.8).
+    this.wallBoxes.push({ x0: 4.68, x1: 7.32, z0: -11.65, z1: -10.75 });
+    this.wallBoxes.push({ x0: 5.45, x1: 6.55, z0: -10.1, z1: -9.5 });
+    // Trading desk (top spans x 7.9..10.1, z -11.65..-10.75) and the tower beside it.
     // Checked against the transition before adding: PLAYER_R is 0.4, so these stop the
     // player at z >= -10.35, and DESK_INTERACT sits at z -10.6 — still 0.25 inside
     // INTERACT_RANGE (2.5). The 3D->2D handoff keeps working.
-    this.wallBoxes.push({ x0: -12.1, x1: -9.9, z0: -11.65, z1: -10.75 });
-    this.wallBoxes.push({ x0: -9.76, x1: -9.54, z0: -11.47, z1: -11.03 });
+    this.wallBoxes.push({ x0: 7.9, x1: 10.1, z0: -11.65, z1: -10.75 });
+    this.wallBoxes.push({ x0: 10.24, x1: 10.46, z0: -11.47, z1: -11.03 });
   }
 
   /** Office-style fluorescents recessed into the drop ceiling: metal frame, emissive
    *  tubes, and one shadowless point light each so rooms actually read as lit. */
   private buildFluorescents(): void {
     const spots: Array<[number, number]> = [];
-    for (const x of [-14, -8]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // office
     for (const z of [-9.5, -4.5]) spots.push([-1, z]); // photo room
-    for (const x of [6.5, 13.5]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // storage
+    for (const x of [-13.5, -7.5]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // storage
+    for (const x of [6, 12]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // office
     for (const x of [-14, -8]) for (const z of [2, 8]) spots.push([x, z]); // loading dock
     for (const x of [-1.5, 5.5, 12.5]) for (const z of [2, 8]) spots.push([x, z]); // work room
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, metalness: 0.6, roughness: 0.5 });

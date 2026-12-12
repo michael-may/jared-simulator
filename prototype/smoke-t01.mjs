@@ -89,11 +89,22 @@ s = await state();
 step('walk through doorway -> Photo Room', s.room === 'Photo Room', JSON.stringify(s));
 await page.screenshot({ path: '/tmp/t01-3-photo.png' });
 
-// 6. holsters are in Storage: teleport near the storage door side and check pickups nearby
-await setPos(10, 0, 0); // north of storage door (door at x=10, wall z=-2)
+// 6. holsters are in Storage, which is reached only through the Loading Dock: the old
+// door at x=10 on z=-2 is now the office's, so go through the dock-side door at x=-11.
+await setPos(-11, 0, 0); // south of the storage door (wall z=-2)
 await hold('KeyW', 1500);
 s = await state();
 step('storage door -> Storage room', s.room === 'Storage', JSON.stringify(s));
+
+// 7. office and storage traded places. Checked by position, not by walking: the doorway
+// walk in step 5 is broken at baseline (the player stalls at z=-1), so a walk-based claim
+// here would fail for a reason that has nothing to do with the map.
+await setPos(10, -6, 0);
+s = await state();
+step('office now occupies the old storage footprint', s.room === 'Office', JSON.stringify(s));
+await setPos(-11, -6, 0);
+s = await state();
+step('storage now occupies the old office footprint', s.room === 'Storage', JSON.stringify(s));
 
 console.log('\n' + JSON.stringify(report, null, 2));
 const failed = report.steps.filter((st) => !st.pass);

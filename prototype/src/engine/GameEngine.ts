@@ -267,12 +267,13 @@ function spawnDelivery(s: GameState): Package {
 }
 
 function makeHolsters(): Holster[] {
-  // holsters live in the Storage room (T01 map: x 3..17, z -12..-2)
+  // holsters live in the Storage room (T01 map: x -17..-5, z -12..-2 — the storage room
+  // and the office traded places, so these are the old spots shifted -20 in x)
   const spots: [number, number][] = [
-    [6, -9],
-    [10, -5],
-    [14, -9],
-    [8, -4],
+    [-14, -9],
+    [-10, -5],
+    [-6, -9],
+    [-12, -4],
   ];
   return spots.map(([x, z], i) => ({ id: `holster-${i}`, x, z, collected: false }));
 }
