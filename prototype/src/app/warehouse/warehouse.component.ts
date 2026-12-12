@@ -262,7 +262,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                           ? 'CLEAN UP'
                           : target.kind === 'cot'
                             ? 'SLEEP AT'
-                            : 'COLLECT';
+                            : target.kind === 'door'
+                              ? // The label is the destination; the verb is the action, and
+                                // which action depends on the leaf the renderer owns.
+                                this.renderer.doorOpen(target.id)
+                                ? 'CLOSE'
+                                : 'OPEN'
+                              : 'COLLECT';
       const line = ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
       const p = new Term(line.length, 1);
       p.str(0, 0, line, { fg: C.black, bg: C.yellow });
@@ -344,6 +350,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       case 'cot':
         // sleep stub (T07) — mechanics TBD, this is a feel probe
         this.run(() => this.engine.dispatch({ type: 'sleepAtCot' }));
+        break;
+      case 'door':
+        // Doors are renderer-local: no rule reads them, so this is not an engine command.
+        // If door state ever gates something, it moves behind dispatch().
+        this.renderer.toggleDoor();
         break;
       default:
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));

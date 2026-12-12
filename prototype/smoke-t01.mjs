@@ -66,8 +66,34 @@ let s = await state();
 step('spawn in Main Work Room', s.room === 'Main Work Room', JSON.stringify(s));
 await page.screenshot({ path: '/tmp/t01-1-spawn.png' });
 
+// 1b. Doors are covered by smoke-doors.mjs, which asserts leaf orientation, both sign
+// faces, swing direction and the colliders in about the time this suite spends booting.
+// Doing it here as well cost this suite ~30 s of holds for nothing. All that is left is
+// the setup the walks below need: the door in front of you has to be open.
+/** Open the leaf in the doorway you're standing in, through the real code path (pose,
+ *  toggle) rather than by poking door state. Returns the destination it names. */
+const openDoorHere = () => page.evaluate(() => window['__warehouse'].toggleDoor());
+
+// 1c. One end-to-end proof that a door works on foot, which a collider query cannot give:
+// the player really walks from the work room into the office through the opened gap.
+await setPos(10, 0.2, 0);
+await openDoorHere();
+await sleep(900); // let the swing finish before walking through the gap
+await setPos(10, 1, 0);
+await hold('KeyW', 9000);
+s = await state();
+step('walk through an open door', s.room === 'Office', JSON.stringify(s));
+// shut it again so the rest of the suite measures the map, not a half-open world
+await setPos(10, 0.2, 0);
+await openDoorHere();
+await sleep(900);
+
 // 2. The sale floor is a room now, hung off the work room's south wall behind a door
 // at x=12. Facing +Z is yaw PI: forward is (-sin yaw, -cos yaw).
+await setPos(12, 10.4, Math.PI); // in range of the annex door, on the work-room side
+const annexTo = await openDoorHere();
+step('annex door names the sale floor', annexTo === 'Outgoing (sale floor)', String(annexTo));
+await sleep(900);
 await setPos(12, 8, Math.PI);
 await hold('KeyW', 7000);
 s = await state();
@@ -77,8 +103,14 @@ step(
   JSON.stringify(s),
 );
 await page.screenshot({ path: '/tmp/t01-2-outgoing.png' });
+// Shut the annex door again, then pose for the next step: leaving it open, or leaving the
+// player facing the way it came in, would make the wall test below walk into a doorway.
+await setPos(12, 13.6, 0);
+await openDoorHere();
+await sleep(900);
 
 // 3. keep pushing south: the annex outer wall must block (face 18.9, radius 0.4)
+await setPos(12, 15.5, Math.PI); // deep in the sale floor, facing +Z
 await hold('KeyW', 5000);
 s = await state();
 step('annex south wall blocks', s.z < 18.7 && s.z > 17.5, `z=${s.z.toFixed(2)}`);
@@ -139,17 +171,23 @@ await setPos(0, 4, -Math.PI / 2);
 s = await state();
 step('yaw -90 reads east', s.hdg === '90E', s.hdg);
 
-// 4. wall collision: face north at x=0 (no door there; door spans x -1.9..-0.1)
-await setPos(0, 2, 0);
-await hold('KeyW', 2000);
+// 4. wall collision on a stretch with no doorway anywhere near it. This used to probe
+// x=0; with leaves in every gap the closed door at x=-1 blocks there too (its collider is
+// widened by the player radius), so the test would pass without ever touching the wall.
+// x=5 sits clear of every leaf's widened span (-2.3..0.3, 8.7..11.3) and of every gap.
+await setPos(5, 2, 0);
+await hold('KeyW', 6000);
 s = await state();
-step('mid wall blocks (no door at x=0)', s.z > -1.8, `z=${s.z.toFixed(2)}`);
+step('solid wall blocks (no doorway at x=5)', s.z > -1.8, `z=${s.z.toFixed(2)}`);
 
 // 5. through the door at x=-1 into the Photo Room.
 // Durations here are generous on purpose: under swiftshader the page runs at a few
 // frames a second and movement is dt-scaled, so 2.2 s buys ~3 units of travel and
 // the player never reaches the doorway. Read a failure here as "not enough time",
 // not "the door is blocked".
+await setPos(-1, 0.2, 0); // in range of the photo-room door
+await openDoorHere();
+await sleep(900);
 await setPos(-1, 2, 0);
 await hold('KeyW', 7000);
 s = await state();
@@ -158,7 +196,9 @@ await page.screenshot({ path: '/tmp/t01-3-photo.png' });
 
 // 6. holsters are in Storage, which is reached only through the Loading Dock: the old
 // door at x=10 on z=-2 is now the office's, so go through the dock-side door at x=-11.
-await setPos(-11, 0, 0); // south of the storage door (wall z=-2)
+await setPos(-11, 0, 0); // south of the storage door (wall z=-2), and in range of it
+await openDoorHere();
+await sleep(900);
 await hold('KeyW', 1500);
 s = await state();
 step('storage door -> Storage room', s.room === 'Storage', JSON.stringify(s));

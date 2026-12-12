@@ -9,7 +9,20 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
-  kind: 'gun' | 'holster' | 'computer' | 'bench' | 'photo' | 'stage' | 'unstage' | 'package' | 'openpkg' | 'trash' | 'outside' | 'cot';
+  kind:
+    | 'gun'
+    | 'holster'
+    | 'computer'
+    | 'bench'
+    | 'photo'
+    | 'stage'
+    | 'unstage'
+    | 'package'
+    | 'openpkg'
+    | 'trash'
+    | 'outside'
+    | 'cot'
+    | 'door';
   id: string;
   label: string;
 }
@@ -30,6 +43,39 @@ const COT_INTERACT: [number, number] = [5.7, -7];
 // open straight onto it and there is floor to work on in front of the bench.
 const BENCH_POS: [number, number] = [0, 18];
 const BENCH_INTERACT: [number, number] = [0, 17.2];
+
+/** A door leaf in a wall gap. Doors are read off the walls as built rather than listed
+ *  separately, so a doorway can't gain a sign and lose a door (or vice versa).
+ *  State lives here and not in engine state because nothing reads it yet: the player and the
+ *  HUD pass through it, but no rule or timer depends on it. If a door ever gates progress,
+ *  or something has to path around a closed one, it becomes engine state. */
+interface DoorLeaf {
+  id: string;
+  hinge: THREE.Group;
+  axis: 'x' | 'z';
+  /** wall plane coordinate */
+  plane: number;
+  /** doorway centre along the wall */
+  at: number;
+  /** group rotation with the leaf shut; the swing is added on top of it */
+  base: number;
+  /** +1 or -1: which way this leaf swings, picked when it is first opened */
+  dir: number;
+  open: boolean;
+  /** 0 = shut, 1 = fully open; eased each frame so the swing is visible */
+  t: number;
+  /** collision while shut; added to and removed from `wallBoxes` */
+  box: WallBox;
+  inBoxes: boolean;
+  /** room name each side: axis 'z' is [north, south], axis 'x' is [west, east] */
+  names: [string, string];
+}
+
+const DOOR_SWING = Math.PI * 0.55; // a touch past square, so it reads as open
+const SIGN_H = 0.3; // world metres — capped by the wall band above the doorway
+const DOOR_T = 0.08; // leaf thickness
+const HANDLE_Y = 1.05; // knob height above the floor, measured in world not local space
+const DOOR_SPEED = 3.4; // eased progress per second — ~0.3s to swing
 const PHOTO_POS: [number, number] = [-1, -10.8];
 const PHOTO_INTERACT: [number, number] = [-1, -10];
 
@@ -440,6 +486,13 @@ export class WarehouseRenderer {
   private packageMeshes = new Map<string, THREE.Group>();
   private trashMeshes = new Map<string, THREE.Mesh>();
   private wallBoxes: WallBox[] = [];
+  private doors: DoorLeaf[] = [];
+  /** every wall as built, doorways included — see addWall() */
+  private wallSpecs: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: number[] }[] =
+    [];
+  /** every name plate as built, for asserting which face says what */
+  private signSpecs: { id: string; axis: 'x' | 'z'; plane: number; at: number; side: number; text: string }[] =
+    [];
   private wallMat!: THREE.MeshStandardMaterial;
 
   private rafId = 0;
@@ -495,6 +548,7 @@ export class WarehouseRenderer {
     this.scene.add(sun);
 
     this.buildMap();
+    this.buildDoors();
     this.loadCot();
     this.loadGunGlbs();
 
@@ -540,6 +594,7 @@ export class WarehouseRenderer {
         this.camera.position.copy(this.pos);
         this.camera.rotation.set(this.pitch, this.yaw, 0);
       }
+      this.animateDoors(dt);
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
       this.checkRoom();
@@ -549,6 +604,222 @@ export class WarehouseRenderer {
       this.rafId = requestAnimationFrame(loop);
     };
     this.rafId = requestAnimationFrame(loop);
+  }
+
+  // ---- doors + room signage ----
+
+  /** Every doorway gets a swinging leaf and a sign on each face. Doors come from `wallSpecs`
+   *  (everything addWall() built), not a separate list, so a doorway can't gain a sign and
+   *  lose a door when the map changes. Room names come from `roomAt()` sampled either side of
+   *  the gap, so they cannot drift from the map the way a hand-typed label table would. */
+  private buildDoors(): void {
+    const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a34, roughness: 0.68 });
+    const brass = new THREE.MeshStandardMaterial({
+      color: 0xb08d3f,
+      roughness: 0.35,
+      metalness: 0.7,
+    });
+    for (const w of this.wallSpecs) {
+      for (const c of w.doors) {
+        const id = `door:${w.axis}${w.plane}:${c}`;
+        // Names are read AFTER the map exists; roomAt() is pure geometry so order is safe.
+        const names: [string, string] =
+          w.axis === 'z'
+            ? [this.roomAt(c, w.plane - 1.5), this.roomAt(c, w.plane + 1.5)]
+            : [this.roomAt(w.plane - 1.5, c), this.roomAt(w.plane + 1.5, c)];
+
+        // The leaf is modelled once, in local space: hinge at the origin, width running
+        // along +X, thickness along Z. An axis 'x' wall turns the whole GROUP a quarter
+        // turn instead of re-cutting the slab. Cutting per-axis is what put the dock door
+        // through the wall at 90 degrees: the slab is DOOR_W wide along X but the leaf has
+        // to span Z, and only the push bar got rotated to match.
+        const hinge = new THREE.Group();
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W, DOOR_H, DOOR_T), wood);
+        slab.position.set(DOOR_W / 2, 0, 0);
+        slab.castShadow = true;
+        hinge.add(slab);
+
+        // Knob and rose on the latch edge, both faces, at handle height above the floor.
+        // Local y runs from the hinge, which sits at DOOR_H/2, hence the offset.
+        for (const fz of [1, -1]) {
+          const ky = HANDLE_Y - DOOR_H / 2;
+          const rose = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 12), brass);
+          rose.rotation.x = Math.PI / 2;
+          rose.position.set(DOOR_W - 0.17, ky, (fz * DOOR_T) / 2);
+          const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.06, 8), brass);
+          stem.rotation.x = Math.PI / 2;
+          stem.position.set(DOOR_W - 0.17, ky, fz * (DOOR_T / 2 + 0.03));
+          const knob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), brass);
+          knob.position.set(DOOR_W - 0.17, ky, fz * (DOOR_T / 2 + 0.06));
+          hinge.add(rose, stem, knob);
+        }
+
+        let box: WallBox;
+        let base: number;
+        if (w.axis === 'z') {
+          hinge.position.set(c - DOOR_W / 2, DOOR_H / 2, w.plane);
+          base = 0;
+          box = { x0: c - DOOR_W / 2, x1: c + DOOR_W / 2, z0: w.plane - 0.12, z1: w.plane + 0.12 };
+        } else {
+          hinge.position.set(w.plane, DOOR_H / 2, c - DOOR_W / 2);
+          base = -Math.PI / 2; // local +X now runs along world +Z
+          box = { x0: w.plane - 0.12, x1: w.plane + 0.12, z0: c - DOOR_W / 2, z1: c + DOOR_W / 2 };
+        }
+        hinge.rotation.y = base;
+
+        this.scene.add(hinge);
+        this.buildDoorSigns(id, w.axis, w.plane, c, names);
+        this.doors.push({
+          id,
+          hinge,
+          axis: w.axis,
+          plane: w.plane,
+          at: c,
+          base,
+          // Chosen on the first open, from whichever side the player is standing on: the
+          // leaf swings away from whoever opens it, never into them.
+          dir: 1,
+          open: false, // start shut: you open what you walk up to
+          t: 0,
+          box,
+          inBoxes: false,
+          names,
+        });
+      }
+    }
+    // Nothing is open, so every leaf is a collider from frame one.
+    for (const d of this.doors) this.setDoorBox(d, true);
+  }
+
+  /** Opaque plate above the doorway on each face, naming the room beyond that face. Wall
+   *  signage, not a floating sprite: the removed room banners hung in mid-air and read as
+   *  debug furniture. A plate on the wall says "this is a door to that room". */
+  private buildDoorSigns(
+    id: string,
+    axis: 'x' | 'z',
+    plane: number,
+    c: number,
+    names: [string, string]
+  ): void {
+    // Height is fixed and the width follows the text, because the band of wall above a
+    // doorway is only DOOR_H..CEIL_H — 0.4 m. Sizing the plate off a fixed aspect instead
+    // put long names up through the ceiling and half-ate them.
+    const y = DOOR_H + 0.03 + SIGN_H / 2;
+    const off = WALL_T / 2 + 0.015;
+    for (const side of [0, 1] as const) {
+      const s = side === 0 ? -1 : 1;
+      // The plate on a face names the room the door LEADS TO, not the room it is mounted
+      // in. Naming the room you're already standing in is useless — you know that — and it
+      // made the Storage|Dock doorway read "Loading Dock" from the dock, which is exactly
+      // backwards from what a person walking up to it wants. This also matches the
+      // interaction prompt, which has always named the destination.
+      const text = names[side === 0 ? 1 : 0];
+      if (!text) continue;
+      this.signSpecs.push({ id, axis, plane, at: c, side, text });
+      const tex = WarehouseRenderer.makeSignTexture(text);
+      const wM = SIGN_H * (tex.image.width / tex.image.height);
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(wM, SIGN_H),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: false })
+      );
+      if (axis === 'z') {
+        mesh.position.set(c, y, plane + s * off);
+        mesh.rotation.y = s < 0 ? Math.PI : 0; // face away from the wall
+      } else {
+        mesh.position.set(plane + s * off, y, c);
+        mesh.rotation.y = s < 0 ? -Math.PI / 2 : Math.PI / 2;
+      }
+      this.scene.add(mesh);
+    }
+  }
+
+  /** Name plate: opaque backing with a rule, sized to its text so 'Storage' and
+   *  'Outgoing (sale floor)' both read at the same height. */
+  private static makeSignTexture(text: string): THREE.CanvasTexture {
+    const fs = 56;
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d')!;
+    g.font = `bold ${fs}px monospace`;
+    const pad = 34;
+    const tw = Math.ceil(g.measureText(text).width);
+    c.width = tw + pad * 2;
+    c.height = fs + 40;
+    g.fillStyle = '#1b211b';
+    g.fillRect(0, 0, c.width, c.height);
+    g.strokeStyle = '#7d8a72';
+    g.lineWidth = 5;
+    g.strokeRect(3, 3, c.width - 6, c.height - 6);
+    g.font = `bold ${fs}px monospace`;
+    g.fillStyle = '#e8f0dd';
+    g.textBaseline = 'middle';
+    g.fillText(text, pad, c.height / 2);
+    const tex = new THREE.CanvasTexture(c);
+    tex.magFilter = THREE.NearestFilter;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private setDoorBox(d: DoorLeaf, on: boolean): void {
+    if (on === d.inBoxes) return;
+    d.inBoxes = on;
+    if (on) this.wallBoxes.push(d.box);
+    else {
+      const i = this.wallBoxes.indexOf(d.box);
+      if (i >= 0) this.wallBoxes.splice(i, 1);
+    }
+  }
+
+  private animateDoors(dt: number): void {
+    for (const d of this.doors) {
+      const target = d.open ? 1 : 0;
+      if (d.t === target) continue;
+      d.t += Math.sign(target - d.t) * Math.min(DOOR_SPEED * dt, Math.abs(target - d.t));
+      // Collision drops out as soon as it starts swinging, so you are never wedged in the
+      // gap by a leaf that is two-thirds open.
+      this.setDoorBox(d, d.t < 0.15);
+      d.hinge.rotation.y = d.base + d.dir * d.t * DOOR_SWING;
+    }
+  }
+
+  /** Toggle the nearest door, if any. Returns the room it leads to, else null. */
+  toggleDoor(): string | null {
+    const hit = this.doorTarget();
+    if (!hit) return null;
+    hit.door.open = !hit.door.open;
+    if (hit.door.open) hit.door.dir = this.swingAwayFrom(hit.door);
+    return hit.label;
+  }
+
+  /** Sign for the leaf to rotate so it opens AWAY from the player.
+   *  Local +X maps to world (cos θ, 0, -sin θ) at group rotation θ, so the sign needed to
+   *  send the latch edge to the far side flips between the two wall axes — hence the
+   *  asymmetry, which is easy to get backwards. */
+  private swingAwayFrom(d: DoorLeaf): number {
+    const onLow = d.axis === 'z' ? this.pos.z < d.plane : this.pos.x < d.plane;
+    if (d.axis === 'z') return onLow ? -1 : 1; // leaf at z=plane: +θ sends it to -z
+    return onLow ? 1 : -1; // base -90deg: +θ sends it to +x
+  }
+
+  /** Nearest doorway within reach, plus the room you would walk into. */
+  private doorTarget(): { door: DoorLeaf; label: string } | null {
+    let best: { door: DoorLeaf; d2: number } | null = null;
+    for (const d of this.doors) {
+      const px = d.axis === 'z' ? this.pos.x : this.pos.z;
+      const d2 = (px - d.at) ** 2 + this.distToWall(d) ** 2;
+      if (d2 < INTERACT_RANGE ** 2 && (!best || d2 < best.d2)) best = { door: d, d2 };
+    }
+    if (!best) return null;
+    const d = best.door;
+    // Name the room you'd ENTER, from whichever side you're standing on.
+    const onLow =
+      d.axis === 'z' ? this.pos.z < d.plane : this.pos.x < d.plane;
+    const label = d.names[onLow ? 1 : 0];
+    return { door: d, label: label || 'the next room' };
+  }
+
+  private distToWall(d: DoorLeaf): number {
+    const along = d.axis === 'z' ? this.pos.z - d.plane : this.pos.x - d.plane;
+    return Math.abs(along);
   }
 
   /** Debug fixture (playtest prep): pose the camera directly — headless screenshots
@@ -568,6 +839,57 @@ export class WarehouseRenderer {
     this.pitch = pitch;
     const overlay = document.querySelector('.click-to-play') as HTMLElement | null;
     if (overlay) overlay.style.display = 'none';
+  }
+
+  /** Debug fixture: would the player collide at this spot?
+   *  A walk-based collision test costs ~9 s of swiftshader wall clock and only proves the
+   *  player arrived somewhere; this proves the collider is there, immediately, and can be
+   *  sampled across the whole doorway instead of at one point. */
+  blockedAt(x: number, z: number): boolean {
+    return this.collides(x, z);
+  }
+
+  /** Debug fixture: every name plate and which side of its doorway it is on.
+   *  side 0 is the low-coordinate face, side 1 the high one — for axis 'z' that is
+   *  [north, south], for axis 'x' [west, east]. */
+  doorSigns(): { id: string; axis: 'x' | 'z'; plane: number; at: number; side: number; text: string }[] {
+    return this.signSpecs.map((s) => ({ ...s }));
+  }
+
+  /** Debug fixture: door state plus where the leaf actually is in world space.
+   *  The extents are here because a per-axis modelling bug is invisible to `open`/`t`:
+   *  a leaf cut along the wrong axis still opens and still collides, it just stands
+   *  through the wall. Only the geometry can catch that. */
+  doorState(): {
+    id: string;
+    open: boolean;
+    t: number;
+    axis: 'x' | 'z';
+    plane: number;
+    at: number;
+    min: [number, number];
+    max: [number, number];
+  }[] {
+    const box = new THREE.Box3();
+    return this.doors.map((d) => {
+      const slab = d.hinge.children[0];
+      slab.updateWorldMatrix(true, false);
+      box.setFromObject(slab);
+      // Only the two axes that matter for "does this leaf lie in its wall": the one along
+      // the wall and the one across it. Y is height and says nothing about orientation.
+      const along = d.axis === 'z' ? 'x' : 'z';
+      const across = along === 'x' ? 'z' : 'x';
+      return {
+        id: d.id,
+        open: d.open,
+        t: d.t,
+        axis: d.axis,
+        plane: d.plane,
+        at: d.at,
+        min: [box.min[along], box.min[across]],
+        max: [box.max[along], box.max[across]],
+      };
+    });
   }
 
   dispose(): void {
@@ -779,7 +1101,21 @@ export class WarehouseRenderer {
         best = { kind: 'trash', id: item.id, label: 'packing trash' };
       }
     }
+    // Doors are checked only once nothing closer was found: standing in a doorway should
+    // never out-prompt the gun you came in here to pick up.
+    const door = this.doorTarget();
+    if (!best && door) {
+      // Destination only: the prompt's verb carries open/close (see promptKey/verb ladder in
+      // the warehouse component), so the action isn't stated twice.
+      best = { kind: 'door', id: door.door.id, label: door.label };
+    }
     return best;
+  }
+
+  /** Is this doorway's leaf open? The prompt verb needs it, and it lives here because the
+   *  leaf does. */
+  doorOpen(id: string): boolean {
+    return this.doors.find((d) => d.id === id)?.open ?? false;
   }
 
   // ---- map construction ----
@@ -975,6 +1311,10 @@ export class WarehouseRenderer {
 
   /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
   private addWall(axis: 'x' | 'z', plane: number, a: number, b: number, doors: number[]): void {
+    // Recorded as built, not read back out of WALLS: the perimeter is a list of addWall()
+    // calls rather than table entries, and the annex doors only exist there. Reading WALLS
+    // alone silently gave those two doorways no leaf and no sign.
+    this.wallSpecs.push({ axis, plane, a, b, doors });
     const segs: [number, number][] = [];
     let cursor = a;
     for (const c of [...doors].sort((p, q) => p - q)) {

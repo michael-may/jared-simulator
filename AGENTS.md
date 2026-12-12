@@ -1,11 +1,13 @@
 # Jared Simulator — agent context
 
 ## Project in one paragraph
+
 Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/HTML UI) and Gun Broker (3D FPS warehouse). Angular shell + framework-agnostic engine core + Three.js renderer. Design lives in `DESIGN.md`, technical decisions in `ARCHITECTURE.md`.
 
 **Repo layout:** durable specs (`DESIGN.md`, `ARCHITECTURE.md`, `STYLE.md`) and `references/` at the root; **everything runnable lives in `prototype/`** (Angular app — `prototype/src/engine/`, `prototype/src/app/`, `prototype/src/render/`; `package.json`, `angular.json` are there too). Spec `src/…` path references describe the future proper build, not the prototype's current tree.
 
 ## ⚠️ Current phase: PROTOTYPE — code is disposable
+
 - The prototype exists to **surface design truths through play**, not to be polished. **Hacks are fine.** Don't refactor for elegance, don't invest in test coverage of prototype code, don't obsess over code quality.
 - **The durable artifacts are the specs.** Whenever we make a change and discover something (a mechanic that works, a bug that reveals a design flaw, a tuning number that feels right), **back the discovery up in `DESIGN.md` or `ARCHITECTURE.md`** — that knowledge must survive even if the prototype code is thrown away for the proper build.
 - **`references/` is the semi-durable middle layer.** Verified code/style snippets worth keeping if the prototype gets wiped live there (see `references/README.md` for rules: only verified-working code, header comments with origin/deps/gotchas). Specs record decisions; references record implementations.
@@ -14,22 +16,26 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - When a prototype behavior contradicts the spec, one of them is wrong — figure out which, don't silently diverge.
 
 ## Workflow norms
+
 - Make design decisions **explicitly** and document them; don't invent mechanics unprompted — if something isn't designed yet, flag it as TBD (see "Open design questions" in DESIGN.md) rather than guessing.
-- **Settle before speccing.** While iterating on UI/design experiments, reach a firm decision (with the user) *before* writing it into DESIGN.md — don't spec the journey of trial-and-error, only the landed conclusion. Half-remembered intermediate states in the spec are worse than no entry.
+- **Settle before speccing.** While iterating on UI/design experiments, reach a firm decision (with the user) _before_ writing it into DESIGN.md — don't spec the journey of trial-and-error, only the landed conclusion. Half-remembered intermediate states in the spec are worse than no entry.
 - Tuning numbers are prototype-only until the design pass says otherwise; note them as such.
 - Decisions Log table in DESIGN.md is the running record — add a row when we confirm something.
 
 ## Gotchas (cost us real debugging time)
-- **Engine state is mutated in place.** Angular components must read via a method that touches `engine.version()` (e.g., `protected s(): GameState`), never a `computed()` returning the state object — same reference = no change detection. Documented in ARCHITECTURE.md §4.4.
+
+- **Engine state is mutated in place.** Angular components must read via a method that touches `engine.version()` (e.g., `protected s(): GameState`), never a `computed()` returning the state object — same reference = no change detection. Documented in ARCHITECTURE.md §4.5.
 - Angular is **zoneless**; templates use `@if`/`@for`/`@switch` control flow, not `*ngIf`/`*ngFor`.
 - Chart time axis is **wall clock**, not game `elapsedMs` (lightweight-charts requires ascending unique times).
 - `void =>` arrow bodies can't return values; index-signature window props need bracket access (`w['__engine']`). Comparing `?.` numbers trips TS18048 — use `!== undefined &&` instead.
 - **pi MCP tools only register in fresh sessions.** A server added or reconfigured mid-session (including `exposure` changes; note the default is `codemode`, set `"direct"` for first-class tools) does NOT appear in a running session even after `/reload` — verified: the running session never spawns the `uvx` child process. Restart the pi session. For Blender work in the meantime, fall back to the raw socket on `127.0.0.1:9876` (`{"type":"execute_code","params":{"code":…}}`, `get_viewport_screenshot`) — see ARCHITECTURE.md §5.1.
 - **`edit` tool is all-or-nothing** — one bad `oldText` aborts the whole batch; overlapping/duplicate matches are rejected. Verify exact text with `grep` or `od -c` first (macOS has no `cat -A`).
+- **Targeted tests before end-to-end.** Warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader (a walk needs 7–16 s). For geometry/state changes, add a device fixture and read it — don't append assertions to a walking suite. `smoke-doors.mjs` is the template; the rule and two assertion traps that made a broken build pass green are in ARCHITECTURE.md §4.4.
 - **Playwright contexts are ephemeral** — localStorage does NOT persist across `chromium.launch()`; pass `--use-gl=swiftshader`; `await` `isVisible()`/`boundingBox()` inside report objects.
 - **Jumping the in-game clock fires the whole missed bill schedule at once** — `elapsedMs += N hours` makes every overdue bill fire back-to-back with compounding escalation (six figures of bills in <1 s, then a legit game-over mid-test). In time-jump tests, push calendar events out first: `for (const e of state.scheduled) e.nextFireMs += 1e13`. Also: Monday→Saturday is 122 h, not 98.
 
 ## Verification workflow
+
 - All commands run from `prototype/`.
 - Build check: `npx ng build` (bundle budgets in `prototype/angular.json` are raised for Three.js).
 - Engine tests headlessly: `npx esbuild test.ts --bundle --platform=node --outfile=test.mjs && node test.mjs` (shim `localStorage` on `globalThis` for SaveSystem).
@@ -38,4 +44,5 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - 3D assets: build via `references/blender-asset-builders.py` (Blender 5.3.1 + mcp-for-blender, socket port 9876); verify every geometry change with `get_viewport_screenshot` (first attempt can time out — retry); screenshots catch floating/detached parts that code review misses.
 
 ## Environment
+
 Angular 22.1.5, Node 26.13.1, npm 11.20.0, darwin arm64. Three.js + lightweight-charts installed. Blender 5.3.1 (`/Applications/Blender.app`) + `mcp-for-blender` addon (bridge on 127.0.0.1:9876); `uv` via Homebrew. `pi --version` reports 1.8.0 but the binary/docs path is the 1.5.2 Cellar dir — read docs under that path.

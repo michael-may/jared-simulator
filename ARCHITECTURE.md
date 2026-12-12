@@ -349,7 +349,41 @@ Prototype gotchas that must survive into the proper build:
 - **Post chain + perf overlay (prototype):** the warehouse renders through an `EffectComposer` — `RenderPass` → `SSAOPass` (contact darkening) → radial chromatic-aberration `ShaderPass` → `OutputPass` (tonemap/sRGB last). Two gotchas hit in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
 - **Audio (aspiration — research needed):** spatial/positioned audio for warehouse ambience and delirium phantoms (DESIGN.md §4.8) — phantom chimes should come _from_ their source device/location. Three.js provides `AudioListener`/`PositionalAudio` over the Web Audio API natively, so a baseline exists; research whether that suffices or helper libs are needed. Note the canvas-lifecycle proposal above interacts with audio: a destroyed/recreated context must also tear down/rebuild the audio graph.
 
-### 4.4 Angular ↔ Engine bridge
+### 4.4 Test tiering — targeted before end-to-end
+
+The warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader: a
+walk assertion needs 7–16 s of wall clock, and `smoke-t01` spends **41.5 s across 7 held
+keys** plus ~17 s booting. Bolting new assertions onto a suite that slow makes every future
+change pay for it, so the tiering rule is:
+
+1. **Geometry and state are read, never walked.** Anything the renderer can answer from a
+   database — a leaf's orientation, sign faces, collider extents, swing direction — gets a
+   device fixture and an instant assertion. `blockedAt(x, z)` replaced "hold W for 9 s and see
+   if you got stuck": the walk only proves the player _arrived_, while the query proves the
+   wall is _there_, and it can sample the whole doorway instead of one point.
+2. **Teleport, don't traverse.** `debugPose()` for setup; reserve held keys for the one
+   thing only a walk proves.
+3. **One end-to-end proof per mechanic, not per assertion.** `smoke-doors.mjs` carries the
+   22 door assertions in ~54 s (mostly boot); `smoke-t01` keeps a single
+   "walk through an open door" and dropped the other ten it had been duplicating.
+4. **A fixed sleep on an animation is a flake.** Poll the fixture until it settles
+   (`t === 0 || t === 1`) rather than sleeping a guessed duration — one door measurement
+   came back at `t=0.68` and failed a perfectly good swing.
+
+Two assertion-shaped traps found the hard way, both of which produced a suite that passed
+while the code was broken:
+
+- **Assert the mapping, not the multiset.** The door-plate check compared the two face
+  texts as a sorted set, so reversing which face said what changed nothing and the A/B break
+  still went green. Key expectations _by face_.
+- **Don't re-derive an ordering the fixture already fixed.** `doorState()` returns
+  `[along, across]` in the leaf's own terms; re-indexing it by `axis` in the test made five
+  of six checks nonsense.
+
+Every new assertion here gets an A/B: break the renderer, watch it fail, restore. A
+green suite that cannot fail proves nothing.
+
+### 4.5 Angular ↔ Engine bridge
 
 - Thin facade services (`EngineService`, `TradingFacade`, `WarehouseFacade`) wrap engine events into signals for components
 - One place converts engine events → notifications/toasts (later: smartphone notifications reuse this path)
