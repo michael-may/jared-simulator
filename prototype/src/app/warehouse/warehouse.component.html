@@ -48,7 +48,7 @@
         <span>Personal: {{ s().accounts.personal | number: '1.2-2' }}</span>
       </div>
       <div class="clock">{{ gameClock() }}</div>
-      <div class="room">{{ room() }}</div>
+      <div class="room">{{ room() }} <span class="hdg">{{ heading().deg }}° {{ heading().card }}</span></div>
       @if (carrying(); as gun) {
         <div class="carrying">
           Carrying: <strong>{{ gun.name }}</strong> · fouling

@@ -279,6 +279,11 @@
     letter-spacing: 0;
   }
 
+  .hdg {
+    opacity: 0.6;
+    font-variant-numeric: tabular-nums;
+  }
+
   .clock,
   .room {
     color: #ffff55;

@@ -42,6 +42,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   readonly locked = signal(false);
   readonly nearby = signal<NearbyTarget | null>(null);
   readonly room = signal('');
+  /** Compass bearing, refreshed with the room — see WarehouseRenderer.heading. */
+  readonly heading = signal({ deg: 0, card: 'N' });
   readonly carrying = signal<Gun | null>(null);
   readonly carryingPkg = signal<Package | null>(null);
 
@@ -123,6 +125,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   private onState = (): void => {
     this.renderer.sync(this.engine.state);
+    this.heading.set(this.renderer.heading);
     const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
     this.nearby.set(t);
     this.carrying.set(this.engine.state.guns.find((g) => g.carried) ?? null);
@@ -161,7 +164,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     };
 
     // ---- STATUS, top left. Amber clock matches the desk's status bar. ----
-    const bw = 34;
+    // 44 columns, not 34: the room name and the compass bearing share a line and
+    // at 34 the bearing overwrote the tail of "MAIN WORK ROOM".
+    const bw = 44;
     const a = new Term(bw, 8);
     panel(a, bw, 8, ' STATUS ');
     const rows: [string, string][] = [
@@ -175,7 +180,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     });
     a.hline(1, 4, bw - 2, '─', { fg: C.dgrey });
     a.str(2, 5, this.gameClock(), { fg: C.yellow });
-    a.strFit(2, 6, this.room().toUpperCase(), bw - 4, { fg: C.lcyan });
+    // Heading, on the same line as the room. The map is a grid and the plan view
+    // is north-up, but indoors there is no longer a label to say which way you
+    // came from, so "the office is north-east" needs something to be true against.
+    const hdg = this.renderer.heading;
+    const hdgTxt = `${String(hdg.deg).padStart(3, '0')}° ${hdg.card}`;
+    // Room first, bearing right-aligned in what's left — strFit and strRight over
+    // the same span is what made the two fight before.
+    a.strFit(2, 6, this.room().toUpperCase(), bw - 12, { fg: C.lcyan });
+    a.strRight(2, 6, hdgTxt, bw - 4, { fg: C.dgrey });
     this.paint(this.hudStatus, a);
 
     // ---- Carrying, under the status box. One line, truncated rather than wrapped. ----

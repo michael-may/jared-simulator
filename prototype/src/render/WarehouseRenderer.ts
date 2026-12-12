@@ -54,7 +54,7 @@ export const ROOMS: Room[] = [
 
 /** Designated "out" staging zone (prototype decision: zone inside the work room,
  *  not a dedicated room — flagged as a playtest question, DESIGN.md §4.2). */
-export const OUTGOING_ZONE = { x0: -4, x1: 10, z0: 8, z1: 11.5 };
+export const OUTGOING_ZONE = { x0: 11.5, x1: 16.6, z0: 1, z1: 7 };
 const RUST_TINT = new THREE.Color(0x6b4a2b);
 
 /** half-extents of the placeholder gun GLBs (references/blender-asset-builders.py):
@@ -74,9 +74,12 @@ const WALL_H = 5;
 const WALL_T = 0.2;
 const DOOR_W = 1.8;
 const DOOR_H = 2.6;
-// "Outside Place" front door (T06) — south wall of the work room
-const DOOR_POS: [number, number] = [12, 11.8];
-const DOOR_INTERACT: [number, number] = [12, 10.6];
+// "Outside Place" front door (T06) — EAST wall of the work room, the wall the
+// office backs onto. It used to be on the south wall at [12, 11.8]; moving it
+// here puts the exit at the far end of the floor from the dock, so a shift that
+// ends at the door is a walk across the building rather than a step.
+const DOOR_POS: [number, number] = [16.8, 4];
+const DOOR_INTERACT: [number, number] = [15.6, 4];
 // escalation tiers by distance to the door (prototype calibration)
 const DOOR_TIER_1 = 10;
 const DOOR_TIER_2 = 5.5;
@@ -567,6 +570,30 @@ export class WarehouseRenderer {
     return 'Warehouse';
   }
 
+  /**
+   * Where the player is facing, in degrees clockwise from -Z (north), plus the
+   * cardinal it falls in.
+   *
+   * The map is laid out on a grid and the plan view reads north-up, but inside
+   * the building there is nothing to orient by once the room labels came down —
+   * "the door is on the far wall" is not actionable if you cannot tell which way
+   * is far. This is the cheapest way to make a direction sayable.
+   *
+   * Convention, worked out rather than assumed: the camera's forward vector is
+   * (-sin yaw, 0, -cos yaw), so yaw 0 looks down -Z. The plan view renders
+   * north-up (-Z at the top, +X to the right — confirmed by the office landing
+   * top-right), which makes -Z north, -X west. Hence yaw 0 = N and yaw +90 = W:
+   * Three.js yaw runs counter-clockwise about +Y while compass bearings run
+   * clockwise, so the bearing negates it.
+   */
+  get heading(): { deg: number; card: string } {
+    // Camera yaw is counter-clockwise about +Y in Three.js, so the compass
+    // bearing runs the other way: negate it to get degrees clockwise from north.
+    const deg = (((-this.yaw * 180) / Math.PI) % 360 + 360) % 360;
+    const card = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8];
+    return { deg: Math.round(deg), card };
+  }
+
   /** Sync meshes to authoritative engine state. */
   sync(state: GameState): void {
     // remembered so the async physics init can re-sync itself (see initPhysics)
@@ -943,32 +970,36 @@ export class WarehouseRenderer {
         }
       });
       this.scene.add(cot);
-      this.makeLabel('COT', COT_POS[0] + 0.9, 1.4, COT_POS[1], 0.5);
     }, undefined => console.warn('cot glb failed to load'));
   }
 
-  /** Placeholder front door (T06 wires the mechanics): frame + sign on the south wall. */
+  /**
+   * Placeholder front door (T06 wires the mechanics): frame on the EAST wall,
+   * facing back into the work room.
+   *
+   * The wall runs along z here, so the posts straddle DOOR_POS[1] and the beam
+   * spans z — the same doorway as before, rotated a quarter turn.
+   */
   private buildFrontDoorFrame(): void {
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e323c, roughness: 0.6, metalness: 0.4 });
-    const x = 12;
-    const z = 12 - WALL_T / 2 - 0.05;
-    const post = new THREE.BoxGeometry(0.15, DOOR_H + 0.15, 0.3);
-    for (const px of [x - DOOR_W / 2, x + DOOR_W / 2]) {
+    const x = 17 - WALL_T / 2 - 0.05;
+    const z = DOOR_POS[1];
+    const post = new THREE.BoxGeometry(0.3, DOOR_H + 0.15, 0.15);
+    for (const pz of [z - DOOR_W / 2, z + DOOR_W / 2]) {
       const p = new THREE.Mesh(post, frameMat);
-      p.position.set(px, (DOOR_H + 0.15) / 2, z);
+      p.position.set(x, (DOOR_H + 0.15) / 2, pz);
       p.castShadow = true;
       this.scene.add(p);
     }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(DOOR_W + 0.3, 0.2, 0.3), frameMat);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, DOOR_W + 0.3), frameMat);
     beam.position.set(x, DOOR_H + 0.25, z);
     this.scene.add(beam);
     const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(DOOR_W, DOOR_H, 0.08),
+      new THREE.BoxGeometry(0.08, DOOR_H, DOOR_W),
       new THREE.MeshStandardMaterial({ color: 0x555e6e, roughness: 0.7 })
     );
     slab.position.set(x, DOOR_H / 2, z);
     this.scene.add(slab);
-    this.makeLabel('OUTSIDE PLACE', x, DOOR_H + 0.8, z - 0.4, 0.9);
   }
 
   /** Cleaning bench (work room) + photo station (photo room) — T03 pipeline anchors. */
@@ -985,7 +1016,6 @@ export class WarehouseRenderer {
       new THREE.MeshStandardMaterial({ color: 0x3a3f47, roughness: 0.8 }));
     base.position.set(bx, 0.45, bz);
     this.scene.add(base);
-    this.makeLabel('CLEANING BENCH', bx, 2.1, bz, 0.7);
 
     // photo station: table + backdrop
     const [px, pz] = PHOTO_POS;
@@ -998,7 +1028,6 @@ export class WarehouseRenderer {
       new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.95 }));
     backdrop.position.set(px, 1.6, pz - 0.45);
     this.scene.add(backdrop);
-    this.makeLabel('PHOTO STATION', px, 2.8, pz, 0.7);
   }
 
   // ---- Outside Place escalation (T06) — 3 cheap tiers by proximity ----
@@ -1280,7 +1309,6 @@ export class WarehouseRenderer {
       this.scene.add(vent);
     }
 
-    this.makeLabel('TRADING DESK', dx, 2.2, dz + 0.3, 0.7);
   }
 
   /**
@@ -1353,28 +1381,6 @@ export class WarehouseRenderer {
     const tex = new THREE.CanvasTexture(cvs);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
-  }
-
-  private makeLabel(text: string, x: number, y: number, z: number, scale = 1): void {
-    const cvs = document.createElement('canvas');
-    cvs.width = 512;
-    cvs.height = 128;
-    const ctx = cvs.getContext('2d')!;
-    ctx.fillStyle = 'rgba(18, 20, 26, 0.85)';
-    ctx.fillRect(0, 0, 512, 128);
-    ctx.strokeStyle = 'rgba(140, 150, 165, 0.6)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(2, 2, 508, 124);
-    ctx.fillStyle = '#e8ecf2';
-    ctx.font = 'bold 52px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, 66);
-    const tex = new THREE.CanvasTexture(cvs);
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-    sprite.position.set(x, y, z);
-    sprite.scale.set(3.2 * scale, 0.8 * scale, 1);
-    this.scene.add(sprite);
   }
 
   // ---- props ----

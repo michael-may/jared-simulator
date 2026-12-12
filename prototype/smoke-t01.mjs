@@ -46,7 +46,8 @@ const hold = async (key, ms) => {
 const state = () =>
   page.evaluate(() => {
     const r = window['__warehouse'];
-    return { room: r.room, x: r.pos.x, z: r.pos.z };
+    const h = r.heading;
+    return { room: r.room, x: r.pos.x, z: r.pos.z, hdg: `${h.deg}${h.card}` };
   });
 
 const setPos = (x, z, yaw) =>
@@ -65,16 +66,27 @@ let s = await state();
 step('spawn in Main Work Room', s.room === 'Main Work Room', JSON.stringify(s));
 await page.screenshot({ path: '/tmp/t01-1-spawn.png' });
 
-// 2. walk south (S = backward from yaw 0) into the outgoing zone strip
-await hold('KeyS', 1600);
+// 2. The front door and its outgoing strip are on the EAST wall now, not the south
+// wall, so the walk that reaches the sale floor runs east.
+await setPos(12, 4, -Math.PI / 2); // face +X
+await hold('KeyW', 2000);
 s = await state();
-step('walk south -> Outgoing zone', s.room === 'Outgoing (sale floor)', JSON.stringify(s));
+step('walk east -> Outgoing zone', s.room === 'Outgoing (sale floor)', JSON.stringify(s));
 await page.screenshot({ path: '/tmp/t01-2-outgoing.png' });
 
-// 3. keep pushing south: south wall must block (z clamped near 11.5, wall face 11.9)
-await hold('KeyS', 2000);
+// 3. keep pushing east: the east wall must block (interior face 16.9, player radius 0.4)
+await hold('KeyW', 2000);
 s = await state();
-step('south wall blocks', s.z < 11.6 && s.z > 10.5, `z=${s.z.toFixed(2)}`);
+step('east wall blocks', s.x < 16.7 && s.x > 15.5, `x=${s.x.toFixed(2)}`);
+
+// 3b. heading is a compass, not a yaw dump: +X is east, and Three.js yaw runs the
+// other way from compass bearings, so facing east is yaw -90deg reading 090 E.
+await setPos(0, 4, 0);
+s = await state();
+step('yaw 0 reads north', s.hdg === '0N', s.hdg);
+await setPos(0, 4, -Math.PI / 2);
+s = await state();
+step('yaw -90 reads east', s.hdg === '90E', s.hdg);
 
 // 4. wall collision: face north at x=0 (no door there; door spans x -1.9..-0.1)
 await setPos(0, 2, 0);
@@ -82,9 +94,13 @@ await hold('KeyW', 2000);
 s = await state();
 step('mid wall blocks (no door at x=0)', s.z > -1.8, `z=${s.z.toFixed(2)}`);
 
-// 5. through the door at x=-1 into the Photo Room
+// 5. through the door at x=-1 into the Photo Room.
+// Durations here are generous on purpose: under swiftshader the page runs at a few
+// frames a second and movement is dt-scaled, so 2.2 s buys ~3 units of travel and
+// the player never reaches the doorway. Read a failure here as "not enough time",
+// not "the door is blocked".
 await setPos(-1, 2, 0);
-await hold('KeyW', 2200);
+await hold('KeyW', 7000);
 s = await state();
 step('walk through doorway -> Photo Room', s.room === 'Photo Room', JSON.stringify(s));
 await page.screenshot({ path: '/tmp/t01-3-photo.png' });
