@@ -625,9 +625,7 @@ check(
   'panels shrink-wrap instead of spanning the viewport',
   await p.evaluate(() => {
     const panels = [...document.querySelectorAll('.dos-hud-grid .hud-panel')];
-    return (
-      panels.length > 0 && panels.every((el) => el.getBoundingClientRect().width < innerWidth)
-    );
+    return panels.length > 0 && panels.every((el) => el.getBoundingClientRect().width < innerWidth);
   }),
 );
 check(
