@@ -15,7 +15,7 @@ const SPEEDS = [0.5, 1, 2, 5, 20];
 export class DebugComponent {
   readonly open = signal(false);
   readonly speeds = SPEEDS;
-  readonly views: TrackedView[] = ['trade', 'positions', 'finance', 'email'];
+  readonly views: TrackedView[] = ['email', 'finance', 'trade', 'positions'];
 
   // method, not computed: engine state is mutated in place
   protected s(): GameState {

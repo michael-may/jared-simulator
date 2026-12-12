@@ -1,12 +1,12 @@
 <div class="trading" [attr.data-tab]="tab()">
   <!-- full-width tab bar across the top of the whole trading view -->
   <nav class="tabs">
-    <button [class.on]="tab() === 'trade'" (click)="selectTab('trade')">Trade</button>
-    <button [class.on]="tab() === 'positions'" (click)="selectTab('positions')">Positions</button>
-    <button [class.on]="tab() === 'finance'" (click)="selectTab('finance')">Finance</button>
     <button [class.on]="tab() === 'email'" (click)="selectTab('email')">
       Email@if (unreadEmails() > 0) { <span class="badge">{{ unreadEmails() }}</span> }
     </button>
+    <button [class.on]="tab() === 'finance'" (click)="selectTab('finance')">Finance</button>
+    <button [class.on]="tab() === 'trade'" (click)="selectTab('trade')">Trade</button>
+    <button [class.on]="tab() === 'positions'" (click)="selectTab('positions')">Positions</button>
   </nav>
 
   <!-- left: watchlist -->
