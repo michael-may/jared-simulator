@@ -92,6 +92,8 @@ GameState {
 ### 3.6 Unified notifications & finance ledger (prototype: implemented)
 Design in DESIGN.md §4.3.3. Engine-side shape: `GameState.emails: EmailItem[]` ({id, from, subject, body, atMs, read}) and `GameState.transactions: Transaction[]` ({id, kind: 'bill'|'earnings'|'transfer', status: 'pending'|'settled', amount signed, label, atMs}). Single write paths: `email(from, subject, body, delivery)` (always inbox; `delivery: 'normal'|'silent'` also fires a toast) and `tx(kind, amount, label, atMs?, status?)`. Engine balance fields stay authoritative — the ledger is a record, not a source of truth, so nothing reads balances from it. Bill lifecycle: exactly one `pending` bill row at a time (created at newGame, follows deferrals, settles on pay/waive, renewed for the next bill); `loadSlot` migration defaults `emails`/`transactions` to `[]` and repairs a missing pending row. `readEmail` is a command (the only inbox write path from UI). Trade P&L is deliberately not ledgered (cash moves inside brokerage; only balance-settling events are).
 
+**Debug options** live under `GameState.debug` (typed `DebugOptions`, currently just `pauseOnBlur`) and serialize with the save, so playtest preferences survive reloads; `loadSlot` merges saved options over defaults. The EngineService gates its blur/visibilitychange pause handlers on this flag — disabling it lets the sim keep running while the window is unfocused (the PAUSED overlay follows the clock). Toggled from the 🛠 debug menu; written via the `debugSetOption` command.
+
 ## 4. Rendering Layers
 
 ### 4.1 Trading (HTML/DOM — no WebGL)

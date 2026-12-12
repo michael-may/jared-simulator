@@ -503,7 +503,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | Free two-way $ transfers business ⇄ brokerage; one-way cash-out to personal from either | Confirmed |
 | — | Bucket discipline: brokerage = trading only (buys debit, sells credit); business = gun-broker earnings/holsters; transfers are the only bridge | Confirmed |
 | — | No offline progress — game only functions while active | Confirmed |
-| — | Pause on focus loss (no catch-up simulation) | Confirmed |
+| — | Pause on focus loss (no catch-up simulation); debug option to disable the pause (playtest convenience), persisted with the save under the `debug` key | Confirmed |
 | — | Save system: multiple slots + periodic autosave | Confirmed |
 | — | WebGL layer: Three.js (vanilla); pivot only if outgrown | Confirmed |
 | — | Trading fail state: periodic escalating bill; can't cover → game over | Confirmed |

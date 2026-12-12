@@ -64,3 +64,13 @@
     }
   }
 }
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #b2b5be;
+  cursor: pointer;
+
+  input { accent-color: #d9a441; }
+}

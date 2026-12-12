@@ -60,11 +60,22 @@ export class EngineService implements OnDestroy {
     }
   }
 
-  private onBlur = (): void => this.engine.clock.pause();
+  // debug option (persisted under the save's `debug` key): playtesters can
+  // disable the blur pause so the sim keeps running while they tab out
+  private blurPauseEnabled(): boolean {
+    return this.engine.state.debug?.pauseOnBlur !== false;
+  }
+
+  private onBlur = (): void => {
+    if (this.blurPauseEnabled()) this.engine.clock.pause();
+  };
   private onFocus = (): void => this.engine.clock.resume();
   private onVisibility = (): void => {
-    if (document.hidden) this.engine.clock.pause();
-    else this.engine.clock.resume();
+    if (document.hidden) {
+      if (this.blurPauseEnabled()) this.engine.clock.pause();
+    } else {
+      this.engine.clock.resume();
+    }
   };
 
   private showToast(message: string): void {

@@ -89,6 +89,7 @@ function freshState(slot: number): GameState {
     marginCall: false,
     emails: [],
     transactions: [],
+    debug: { pauseOnBlur: true },
   };
 }
 
@@ -316,6 +317,8 @@ export class GameEngine {
           lastDeliveryDay: loaded.lastDeliveryDay ?? '',
           emails: loaded.emails ?? [],
           transactions: loaded.transactions ?? [],
+          // defaults first (inside a spread — TS2783), saved options win
+          debug: { ...{ pauseOnBlur: true }, ...(loaded.debug ?? {}) },
         };
         this.scheduler.sync(EVENTS, this.state);
         // older saves predate the ledger — make sure the owed bill has a pending row
@@ -647,6 +650,11 @@ export class GameEngine {
       }
       case 'debugAddFunds': {
         s.accounts[cmd.account] += cmd.amount;
+        return { ok: true };
+      }
+      case 'debugSetOption': {
+        s.debug ??= { pauseOnBlur: true };
+        s.debug[cmd.option] = cmd.value;
         return { ok: true };
       }
     }

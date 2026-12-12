@@ -49,6 +49,10 @@ export class DebugComponent {
     this.engine.dispatch({ type: 'debugAddFunds', account, amount });
   }
 
+  setPauseOnBlur(on: boolean): void {
+    this.engine.dispatch({ type: 'debugSetOption', option: 'pauseOnBlur', value: on });
+  }
+
   stats(v: TrackedView) {
     return this.telemetry.statsFor(v);
   }

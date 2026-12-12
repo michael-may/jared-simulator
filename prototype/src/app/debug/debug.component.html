@@ -25,6 +25,13 @@
     </div>
 
     <div class="row">
+      <label class="check-row" title="Uncheck to let the sim keep running while the window loses focus (saved with the game)">
+        <input type="checkbox" [checked]="s().debug?.pauseOnBlur !== false" (change)="setPauseOnBlur($any($event.target).checked)" />
+        Pause on blur
+      </label>
+    </div>
+
+    <div class="row">
       <button (click)="addFunds('brokerage', 1000)">+$1,000 brokerage</button>
       <button (click)="addFunds('business', 1000)">+$1,000 business</button>
     </div>

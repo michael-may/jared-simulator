@@ -118,6 +118,15 @@ export interface Transaction {
   atMs: number;
 }
 
+/**
+ * Debug options — playtest conveniences. Persisted with the save under the
+ * `debug` key (GameState.debug), so a playtester's choices survive reloads.
+ */
+export interface DebugOptions {
+  /** pause the clock + show the pause overlay on window blur / tab hide */
+  pauseOnBlur: boolean;
+}
+
 export interface GameState {
   version: number;
   elapsedMs: number;
@@ -156,6 +165,8 @@ export interface GameState {
   emails: EmailItem[];
   /** finance ledger: settled rows + the pending bill */
   transactions: Transaction[];
+  /** debug options (persisted; see DebugOptions) */
+  debug: DebugOptions;
 }
 
 export type Command =
@@ -187,7 +198,8 @@ export type Command =
   | { type: 'deferBill' }
   | { type: 'debugBillNow' }
   | { type: 'debugUnlockWarehouse' }
-  | { type: 'debugAddFunds'; account: AccountId; amount: number };
+  | { type: 'debugAddFunds'; account: AccountId; amount: number }
+  | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean };
 
 /** a calendar event definition (src/assets/game/events.json) — see DESIGN.md §4.3.2 */
 export interface CalendarEventDef {
