@@ -37,8 +37,13 @@
       padding: 4px 2px;
     }
 
-    dt { color: #6f8a72; }
-    dd { color: #cfe8cf; font-variant-numeric: tabular-nums; }
+    dt {
+      color: #6f8a72;
+    }
+    dd {
+      color: #cfe8cf;
+      font-variant-numeric: tabular-nums;
+    }
   }
 
   .actions {
@@ -52,7 +57,9 @@
       padding: 8px 22px;
       cursor: pointer;
 
-      &:hover { background: #356e4f; }
+      &:hover {
+        background: #356e4f;
+      }
     }
   }
 }

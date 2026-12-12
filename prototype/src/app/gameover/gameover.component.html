@@ -3,11 +3,26 @@
   <p class="reason">{{ s().gameOverReason }}</p>
 
   <dl class="stats">
-    <div><dt>Time survived</dt><dd>{{ (s().elapsedMs / 60000) | number: '1.0-1' }} min</dd></div>
-    <div><dt>Cashed out (score)</dt><dd>${{ s().accounts.personal | number: '1.2-2' }}</dd></div>
-    <div><dt>Bills paid</dt><dd>{{ s().billsPaid }}</dd></div>
-    <div><dt>Broker sales</dt><dd>${{ s().brokerEarned | number: '1.2-2' }}</dd></div>
-    <div><dt>Realized P&amp;L</dt><dd>${{ s().realizedPnl | number: '1.2-2' }}</dd></div>
+    <div>
+      <dt>Time survived</dt>
+      <dd>{{ s().elapsedMs / 60000 | number: '1.0-1' }} min</dd>
+    </div>
+    <div>
+      <dt>Cashed out (score)</dt>
+      <dd>${{ s().accounts.personal | number: '1.2-2' }}</dd>
+    </div>
+    <div>
+      <dt>Bills paid</dt>
+      <dd>{{ s().billsPaid }}</dd>
+    </div>
+    <div>
+      <dt>Broker sales</dt>
+      <dd>${{ s().brokerEarned | number: '1.2-2' }}</dd>
+    </div>
+    <div>
+      <dt>Realized P&amp;L</dt>
+      <dd>${{ s().realizedPnl | number: '1.2-2' }}</dd>
+    </div>
   </dl>
 
   <div class="actions">

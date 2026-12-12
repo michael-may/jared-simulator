@@ -6,7 +6,10 @@
       <div class="inner">
         <h2>Gun Broker Warehouse</h2>
         <p>Click to start</p>
-        <p class="controls">WASD to move · Shift to sprint · C to crouch · Mouse to look · E pick up / set down · F interact · ` perf</p>
+        <p class="controls">
+          WASD to move · Shift to sprint · C to crouch · Mouse to look · E pick up / set down · F
+          interact · ` perf
+        </p>
       </div>
     </div>
   }
@@ -25,10 +28,9 @@
     <div class="room">{{ room() }}</div>
     @if (carrying(); as gun) {
       <div class="carrying">
-        Carrying: <strong>{{ gun.name }}</strong>
-        · fouling {{ (gun.rust * 100) | number: '1.0-0' }}%
+        Carrying: <strong>{{ gun.name }}</strong> · fouling {{ gun.rust * 100 | number: '1.0-0' }}%
         @if (gun.photo !== null) {
-          · photo {{ (gun.photo * 100) | number: '1.0-0' }}%
+          · photo {{ gun.photo * 100 | number: '1.0-0' }}%
         }
         <span class="hint">bench → clean · photo station → shoot · outgoing → stage</span>
       </div>
@@ -46,7 +48,10 @@
       </div>
     </div>
     <div class="goal">
-      <span>Broker goal: {{ s().brokerEarned | number: '1.2-2' }} / {{ brokerGoal | number: '1.2-2' }}</span>
+      <span
+        >Broker goal: {{ s().brokerEarned | number: '1.2-2' }} /
+        {{ brokerGoal | number: '1.2-2' }}</span
+      >
       <div class="bar">
         <div class="fill" [style.width.%]="goalPct()"></div>
       </div>
@@ -64,15 +69,27 @@
         Press <kbd>E</kbd> — pick up {{ target.label }} · <kbd>F</kbd> to open here
       } @else {
         Press <kbd>{{ promptKey(target.kind) }}</kbd> —
-        {{ target.kind === 'gun' ? 'pick up' :
-           target.kind === 'computer' ? 'use' :
-           target.kind === 'bench' ? 'scrub (hold F)' :
-           target.kind === 'photo' ? 'photograph' :
-           target.kind === 'stage' ? 'stage for auction' :
-           target.kind === 'unstage' ? 'retrieve' :
-           target.kind === 'trash' ? 'clean up' :
-           target.kind === 'outside' ? 'walk through' :
-           target.kind === 'cot' ? 'sleep at' : 'collect' }}
+        {{
+          target.kind === 'gun'
+            ? 'pick up'
+            : target.kind === 'computer'
+              ? 'use'
+              : target.kind === 'bench'
+                ? 'scrub (hold F)'
+                : target.kind === 'photo'
+                  ? 'photograph'
+                  : target.kind === 'stage'
+                    ? 'stage for auction'
+                    : target.kind === 'unstage'
+                      ? 'retrieve'
+                      : target.kind === 'trash'
+                        ? 'clean up'
+                        : target.kind === 'outside'
+                          ? 'walk through'
+                          : target.kind === 'cot'
+                            ? 'sleep at'
+                            : 'collect'
+        }}
         {{ target.label }}
       }
     </div>

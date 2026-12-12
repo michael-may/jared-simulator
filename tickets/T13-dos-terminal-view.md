@@ -118,3 +118,12 @@ sample something other than the value just forced — so they are read in one `e
 the price doesn't match. And the chart cell width is the font's advance width, **not** `hostWidth/80`;
 dividing by 80 lands a couple of columns off and finds nothing at all, which is worse than failing
 loudly.
+
+- **Mouse works on the terminal.** Regions declared in grid cells via `Term.hit()`, stamped
+  as `data-hit` on the emitted spans (`dos-mouse.ts`); clicks resolve in the DOM, not by
+  dividing coordinates by a cell size. Menu save rows, license rows, the F1/F2/F3 bar and
+  live email link-actions are all clickable; spent link-actions get no region at all.
+- **Debug panel returns** via double `` ` `` (`app.ts` global key handler), pinned over the
+  terminal since the 🛠 button lives in chrome this view hides. Suppressed in the warehouse
+  phase, where `` ` `` is the renderer's perf-overlay key. `DebugComponent.open` is a
+  `model()` so both paths drive one panel.

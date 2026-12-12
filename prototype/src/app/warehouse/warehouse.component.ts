@@ -37,12 +37,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private photoStart = 0;
   private lastScrub = 0;
 
-
   private renderer!: WarehouseRenderer;
   private unsub: () => void;
 
   constructor(protected readonly engine: EngineService) {
-    this.unsub = this.engine.engine.bus.on(e => {
+    this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
     });
   }
@@ -52,11 +51,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer = new WarehouseRenderer(canvas);
     this.renderer.init();
     this.renderer.sync(this.engine.state);
-    this.renderer.onLockChange = locked => {
+    this.renderer.onLockChange = (locked) => {
       this.locked.set(locked);
       if (locked) this.onState();
     };
-    this.renderer.onRoomChange = room => this.room.set(room);
+    this.renderer.onRoomChange = (room) => this.room.set(room);
     this.room.set(this.renderer.room);
     this.renderer.start();
     window.addEventListener('keydown', this.onKey);
@@ -74,9 +73,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   protected gameClock(): string {
     const d = this.engine.engine.inGameNow();
-    return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
+    return (
+      d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
       ' · ' +
-      d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    );
   }
 
   // public: bound from the template (the click-to-play overlay sits above the canvas)
@@ -101,13 +102,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.sync(this.engine.state);
     const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
     this.nearby.set(t);
-    this.carrying.set(this.engine.state.guns.find(g => g.carried) ?? null);
-    this.carryingPkg.set(this.engine.state.packages.find(p => p.carried) ?? null);
+    this.carrying.set(this.engine.state.guns.find((g) => g.carried) ?? null);
+    this.carryingPkg.set(this.engine.state.packages.find((p) => p.carried) ?? null);
   };
 
   private run(fn: () => { ok: boolean; message?: string }): void {
     const res = fn();
-    if (!res.ok && res.message) this.engine.engine.bus.emit({ type: 'toast', message: res.message });
+    if (!res.ok && res.message)
+      this.engine.engine.bus.emit({ type: 'toast', message: res.message });
     this.onState();
   }
 
@@ -138,7 +140,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // F opens a crate in place (or the carried one); the engine uses the
         // crate's own coords when it isn't carried
         this.run(() =>
-          this.engine.dispatch({ type: 'openPackage', id: target.id, x: this.renderer.pos.x, z: this.renderer.pos.z })
+          this.engine.dispatch({
+            type: 'openPackage',
+            id: target.id,
+            x: this.renderer.pos.x,
+            z: this.renderer.pos.z,
+          }),
         );
         break;
       case 'trash':
@@ -213,8 +220,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         this.run(() => this.engine.dispatch({ type: 'dropPackage', x: dx, z: dz }));
       } else {
         const t = this.nearby();
-        if (t?.kind === 'gun') this.run(() => this.engine.dispatch({ type: 'pickupGun', id: t.id }));
-        else if (t?.kind === 'package') this.run(() => this.engine.dispatch({ type: 'pickupPackage', id: t.id }));
+        if (t?.kind === 'gun')
+          this.run(() => this.engine.dispatch({ type: 'pickupGun', id: t.id }));
+        else if (t?.kind === 'package')
+          this.run(() => this.engine.dispatch({ type: 'pickupPackage', id: t.id }));
       }
       return;
     }
@@ -228,5 +237,4 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       }
     }
   };
-
 }

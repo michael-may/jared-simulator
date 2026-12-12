@@ -10,17 +10,48 @@ import {
 import { EngineService } from '../engine.service';
 import { SaveMeta } from '../../engine/SaveSystem';
 import { C, Term } from './term';
+import { DosMouse } from './dos-mouse';
 
 /** Bundled runtime libraries + their licenses (prototype: links stand in for the real
  *  license texts, which the proper build ships inline). Shared with the modern menu —
  *  one list, two renderings, so they cannot disagree about what is bundled. */
 export const LICENSES = [
-  { name: 'lightweight-charts', license: 'Apache License 2.0', copyright: '© TradingView Team', url: 'https://github.com/tradingview/lightweight-charts/blob/master/LICENSE' },
-  { name: '@dimforge/rapier3d-compat', license: 'Apache License 2.0', copyright: '© Dimforge', url: 'https://github.com/dimforge/rapier.rs' },
-  { name: 'three', license: 'MIT License', copyright: '© 2010–2026 three.js authors', url: 'https://github.com/mrdoob/three.js/blob/dev/LICENSE' },
-  { name: 'Angular', license: 'MIT License', copyright: '© Google', url: 'https://github.com/angular/angular/blob/main/LICENSE' },
-  { name: 'rxjs', license: 'MIT License', copyright: '© Google', url: 'https://github.com/reactivex/rxjs/blob/master/LICENSE.md' },
-  { name: 'tslib', license: '0BSD', copyright: '© Microsoft', url: 'https://github.com/tslib/tslib/blob/main/LICENSE.txt' },
+  {
+    name: 'lightweight-charts',
+    license: 'Apache License 2.0',
+    copyright: '© TradingView Team',
+    url: 'https://github.com/tradingview/lightweight-charts/blob/master/LICENSE',
+  },
+  {
+    name: '@dimforge/rapier3d-compat',
+    license: 'Apache License 2.0',
+    copyright: '© Dimforge',
+    url: 'https://github.com/dimforge/rapier.rs',
+  },
+  {
+    name: 'three',
+    license: 'MIT License',
+    copyright: '© 2010–2026 three.js authors',
+    url: 'https://github.com/mrdoob/three.js/blob/dev/LICENSE',
+  },
+  {
+    name: 'Angular',
+    license: 'MIT License',
+    copyright: '© Google',
+    url: 'https://github.com/angular/angular/blob/main/LICENSE',
+  },
+  {
+    name: 'rxjs',
+    license: 'MIT License',
+    copyright: '© Google',
+    url: 'https://github.com/reactivex/rxjs/blob/master/LICENSE.md',
+  },
+  {
+    name: 'tslib',
+    license: '0BSD',
+    copyright: '© Microsoft',
+    url: 'https://github.com/tslib/tslib/blob/main/LICENSE.txt',
+  },
 ];
 
 /**
@@ -51,6 +82,7 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
   /** status line, DOS-style: the machine answers rather than staying silent */
   private note = '';
   private raf = 0;
+  private mouse!: DosMouse;
 
   constructor(
     private readonly engine: EngineService,
@@ -58,12 +90,14 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
   ) {}
 
   ngAfterViewInit(): void {
+    this.mouse = new DosMouse(this.host.nativeElement);
     this.refresh();
     this.loop();
   }
 
   ngOnDestroy(): void {
     cancelAnimationFrame(this.raf);
+    this.mouse.destroy();
   }
 
   private refresh(): void {
@@ -133,6 +167,9 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     const H = MenuDosComponent.H;
     const t = new Term(W, H);
     t.clear();
+    // Rebuilt every frame alongside the picture: a region and its handler always
+    // describe the same screen state, and nothing stale survives a frame.
+    this.mouse.beginFrame();
 
     // Double-ruled banner — the double line is the period tell for a title screen.
     t.boxDouble(2, 2, W - 4, 5, { fg: C.yellow }, ' JARED SIMULATOR ');
@@ -145,6 +182,17 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     this.slots.forEach((meta, i) => {
       const y = 10 + i;
       const on = i === this.sel;
+      // Two regions per row, not one: clicking the row *selects* it and clicking the
+      // printed hint *acts*. One region would make "load" and "new game" the same
+      // gesture, and the row's own text says which key does what.
+      t.hit(4, y, 46, 1, `slot-${i}`);
+      this.mouse.on(`slot-${i}`, () => (this.sel = i));
+      t.hit(52, y, W - 57, 1, `act-${i}`);
+      this.mouse.on(`act-${i}`, () => {
+        this.sel = i;
+        if (meta) this.load();
+        else this.newGame();
+      });
       const st = on ? { fg: C.black, bg: C.yellow } : { fg: C.grey, bg: C.black };
       // Full-width rows so the selection reads as inverse video across the screen, the
       // way a text-mode list cursor does — not a highlight box floating in whitespace.
@@ -159,9 +207,13 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     });
 
     t.hline(4, 15, W - 8, '─', { fg: C.dgrey });
-    t.str(4, 16, 'UP/DN SELECT   ENTER LOAD   N NEW GAME   X ERASE   L LICENSES', {
+    t.str(4, 16, 'UP/DN SELECT   ENTER LOAD   N NEW GAME   X ERASE   ', {
       fg: C.dgrey,
     });
+    // The key legend doubles as the mouse legend: click the word, get the action.
+    t.str(47, 16, 'L LICENSES', { fg: C.cyan });
+    t.hit(47, 16, 11, 1, 'licenses');
+    this.mouse.on('licenses', () => (this.showLicenses = true));
 
     // The machine answers. A silent menu is indistinguishable from a broken one.
     if (this.note) t.strFit(4, 18, `> ${this.note}`, W - 8, { fg: C.lgreen });
@@ -185,6 +237,8 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
       const st = on ? { fg: C.black, bg: C.cyan } : { fg: C.white, bg: C.black };
       t.strFit(8, y, l.name, W - 16, st);
       t.strRight(0, y, l.license, W - 8, st);
+      t.hit(8, y, W - 16, 2, `lic-${i}`);
+      this.mouse.on(`lic-${i}`, () => (this.licSel = i));
       t.strFit(10, y + 1, l.copyright, W - 20, { fg: C.dgrey });
     });
     t.strCenter(0, 20, 'ESC CLOSE', W - 12, { fg: C.yellow });

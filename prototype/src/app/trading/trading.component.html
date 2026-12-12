@@ -2,7 +2,10 @@
   <!-- full-width tab bar across the top of the whole trading view -->
   <nav class="tabs">
     <button [class.on]="tab() === 'email'" (click)="selectTab('email')">
-      Email@if (unreadEmails() > 0) { <span class="badge">{{ unreadEmails() }}</span> }
+      Email
+      @if (unreadEmails() > 0) {
+        <span class="badge">{{ unreadEmails() }}</span>
+      }
     </button>
     <button [class.on]="tab() === 'finance'" (click)="selectTab('finance')">Finance</button>
     <button [class.on]="tab() === 'trade'" (click)="selectTab('trade')">Trade</button>
@@ -15,7 +18,10 @@
     <nav class="side-tabs">
       <button [class.on]="sideTab() === 'desk'" (click)="sideTab.set('desk')">Desk</button>
       <button [class.on]="sideTab() === 'watch'" (click)="sideTab.set('watch')">
-        Watch@if (watchedSymbols().length > 0) { <span class="badge">{{ watchedSymbols().length }}</span> }
+        Watch
+        @if (watchedSymbols().length > 0) {
+          <span class="badge">{{ watchedSymbols().length }}</span>
+        }
       </button>
       <button class="browse" (click)="openBrowser()">Browse</button>
     </nav>
@@ -72,16 +78,30 @@
       @if (selectedAsset(); as asset) {
         <span class="ticker big">{{ asset.symbol }}</span>
         <span class="name">{{ asset.name }}</span>
-        <span class="last" [class.up]="changePct(asset.symbol) >= 0" [class.down]="changePct(asset.symbol) < 0">
+        <span
+          class="last"
+          [class.up]="changePct(asset.symbol) >= 0"
+          [class.down]="changePct(asset.symbol) < 0"
+        >
           ${{ asset.price | number: '1.2-2' }}
         </span>
-        <span class="chg" [class.up]="changePct(asset.symbol) >= 0" [class.down]="changePct(asset.symbol) < 0">
+        <span
+          class="chg"
+          [class.up]="changePct(asset.symbol) >= 0"
+          [class.down]="changePct(asset.symbol) < 0"
+        >
           {{ changePct(asset.symbol) >= 0 ? '▲' : '▼' }}
           {{ changePct(asset.symbol) | number: '1.2-2' }}%
         </span>
       }
       <span class="session-badge" [attr.data-session]="session()">
-        {{ session() === 'regular' ? 'MARKET OPEN' : session() === 'after-hours' ? 'AFTER HOURS' : 'MARKET CLOSED' }}
+        {{
+          session() === 'regular'
+            ? 'MARKET OPEN'
+            : session() === 'after-hours'
+              ? 'AFTER HOURS'
+              : 'MARKET CLOSED'
+        }}
       </span>
       <span class="game-clock">{{ gameClock() }}</span>
     </div>
@@ -96,16 +116,40 @@
     <div class="qty-row">
       <label>Amt</label>
       <div class="mode-toggle">
-        <button type="button" [class.on]="ticketMode() === 'shares'" (click)="ticketMode.set('shares')" title="Quantity is a share count">Qty</button>
-        <button type="button" [class.on]="ticketMode() === 'dollars'" (click)="ticketMode.set('dollars')" title="Amount is dollars — trades the largest share count under it">$</button>
+        <button
+          type="button"
+          [class.on]="ticketMode() === 'shares'"
+          (click)="ticketMode.set('shares')"
+          title="Quantity is a share count"
+        >
+          Qty
+        </button>
+        <button
+          type="button"
+          [class.on]="ticketMode() === 'dollars'"
+          (click)="ticketMode.set('dollars')"
+          title="Amount is dollars — trades the largest share count under it"
+        >
+          $
+        </button>
       </div>
       <input type="number" min="1" [ngModel]="qty()" (ngModelChange)="qty.set($event)" />
     </div>
     <div class="max-row">
-      <button type="button" class="panic buy-max" (click)="buyMax()" title="PANIC: buy as many shares as you can afford, right now (cash + margin, session caps apply)">
+      <button
+        type="button"
+        class="panic buy-max"
+        (click)="buyMax()"
+        title="PANIC: buy as many shares as you can afford, right now (cash + margin, session caps apply)"
+      >
         Buy Max <span class="panic-n">{{ buyMaxQty() }}</span>
       </button>
-      <button type="button" class="panic sell-all" (click)="sellAll()" title="PANIC: sell your entire position, right now">
+      <button
+        type="button"
+        class="panic sell-all"
+        (click)="sellAll()"
+        title="PANIC: sell your entire position, right now"
+      >
         Sell All <span class="panic-n">{{ sellAllQty() }}</span>
       </button>
     </div>
@@ -135,120 +179,167 @@
   <section class="tabpage">
     @switch (tab()) {
       @case ('positions') {
-    <h3>Positions</h3>
-    @if (s().positions.length === 0) {
-      <div class="empty-note">No open positions. The market awaits your brilliance.</div>
-    } @else {
-      <table class="pos-table">
-        <thead>
-          <tr><th>Sym</th><th class="num">Qty</th><th class="num">Avg</th><th class="num">Value</th><th class="num">P&amp;L</th></tr>
-        </thead>
-        <tbody>
-          @for (p of s().positions; track p.symbol) {
-            <tr (click)="select(p.symbol)">
-              <td class="sym">{{ p.symbol }}</td>
-              <td class="num" [class.short]="p.qty < 0">{{ p.qty }}</td>
-              <td class="num">{{ p.avgCost | number: '1.2-2' }}</td>
-              <td class="num">{{ positionValue(p) | number: '1.2-2' }}</td>
-              <td class="num" [class.up]="positionPnl(p) >= 0" [class.down]="positionPnl(p) < 0">
-                {{ positionPnl(p) >= 0 ? '+' : '' }}{{ positionPnl(p) | number: '1.2-2' }}
-              </td>
-            </tr>
-          }
-        </tbody>
-      </table>
-      <div class="pos-summary">
-        <div>Realized: <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0">${{ s().realizedPnl | number: '1.2-2' }}</span></div>
-        <div>Unrealized: <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0">${{ unrealizedPnl() | number: '1.2-2' }}</span></div>
-      </div>
-    }
+        <h3>Positions</h3>
+        @if (s().positions.length === 0) {
+          <div class="empty-note">No open positions. The market awaits your brilliance.</div>
+        } @else {
+          <table class="pos-table">
+            <thead>
+              <tr>
+                <th>Sym</th>
+                <th class="num">Qty</th>
+                <th class="num">Avg</th>
+                <th class="num">Value</th>
+                <th class="num">P&amp;L</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (p of s().positions; track p.symbol) {
+                <tr (click)="select(p.symbol)">
+                  <td class="sym">{{ p.symbol }}</td>
+                  <td class="num" [class.short]="p.qty < 0">{{ p.qty }}</td>
+                  <td class="num">{{ p.avgCost | number: '1.2-2' }}</td>
+                  <td class="num">{{ positionValue(p) | number: '1.2-2' }}</td>
+                  <td
+                    class="num"
+                    [class.up]="positionPnl(p) >= 0"
+                    [class.down]="positionPnl(p) < 0"
+                  >
+                    {{ positionPnl(p) >= 0 ? '+' : '' }}{{ positionPnl(p) | number: '1.2-2' }}
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+          <div class="pos-summary">
+            <div>
+              Realized:
+              <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0"
+                >${{ s().realizedPnl | number: '1.2-2' }}</span
+              >
+            </div>
+            <div>
+              Unrealized:
+              <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0"
+                >${{ unrealizedPnl() | number: '1.2-2' }}</span
+              >
+            </div>
+          </div>
+        }
       }
 
       @case ('finance') {
-    <h3>Finance</h3>
-    <div class="fin-row"><span>Brokerage</span><b>${{ s().accounts.brokerage | number: '1.2-2' }}</b></div>
-    @if (s().warehouseUnlocked) {
-      <div class="fin-row"><span>Business</span><b>${{ s().accounts.business | number: '1.2-2' }}</b></div>
-    }
-    <div class="fin-row"><span>Personal</span><b>${{ s().accounts.personal | number: '1.2-2' }}</b></div>
-    <div class="fin-row"><span>Equity</span><b>${{ equity() | number: '1.2-2' }}</b></div>
-    @if (s().marginDebt > 0) {
-      <div class="fin-row"><span>Margin debt</span><b class="down">${{ s().marginDebt | number: '1.2-2' }}</b></div>
-    }
-    <div class="fin-bill">
-      <div>🧾 Next bill: ${{ s().billAmount | number: '1.2-2' }} in {{ billDueIn() }}</div>
-      @if (canDeferBill()) {
-        <button class="max" (click)="deferBill()" title="Postpone one interval for a fee">Defer +${{ deferCost() | number: '1.2-2' }}</button>
-      }
-    </div>
-    <div class="treasury-inline">
-      <label>
-        From
-        <select [ngModel]="transferFrom()" (ngModelChange)="transferFrom.set($event)">
-          @if (s().warehouseUnlocked) {
-            <option value="business">Business</option>
+        <h3>Finance</h3>
+        <div class="fin-row">
+          <span>Brokerage</span><b>${{ s().accounts.brokerage | number: '1.2-2' }}</b>
+        </div>
+        @if (s().warehouseUnlocked) {
+          <div class="fin-row">
+            <span>Business</span><b>${{ s().accounts.business | number: '1.2-2' }}</b>
+          </div>
+        }
+        <div class="fin-row">
+          <span>Personal</span><b>${{ s().accounts.personal | number: '1.2-2' }}</b>
+        </div>
+        <div class="fin-row">
+          <span>Equity</span><b>${{ equity() | number: '1.2-2' }}</b>
+        </div>
+        @if (s().marginDebt > 0) {
+          <div class="fin-row">
+            <span>Margin debt</span><b class="down">${{ s().marginDebt | number: '1.2-2' }}</b>
+          </div>
+        }
+        <div class="fin-bill">
+          <div>🧾 Next bill: ${{ s().billAmount | number: '1.2-2' }} in {{ billDueIn() }}</div>
+          @if (canDeferBill()) {
+            <button class="max" (click)="deferBill()" title="Postpone one interval for a fee">
+              Defer +${{ deferCost() | number: '1.2-2' }}
+            </button>
           }
-          <option value="brokerage">Brokerage</option>
-        </select>
-      </label>
-      <label>$ <input type="number" min="1" [ngModel]="transferAmount()" (ngModelChange)="transferAmount.set($event)" /></label>
-      <button (click)="transfer()">Transfer</button>
-      <button class="cashout" (click)="cashOut()">Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal</button>
-    </div>
-    <div class="tx-section">
-      <h4>Pending</h4>
-      @if (pendingTxs().length === 0) {
-        <div class="empty-note">Nothing pending.</div>
-      }
-      @for (t of pendingTxs(); track t.id) {
-        <div class="tx-row">
-          <span class="tx-when">due {{ txTime(t.atMs) }}</span>
-          <span class="tx-label">{{ t.label }}</span>
-          <span class="tx-amt down">−${{ t.amount | number: '1.2-2' }}</span>
         </div>
-      }
-    </div>
-    <div class="tx-section">
-      <h4>Transactions</h4>
-      @if (settledTxs().length === 0) {
-        <div class="empty-note">No transactions yet.</div>
-      }
-      @for (t of settledTxs(); track t.id) {
-        <div class="tx-row">
-          <span class="tx-when">{{ txTime(t.atMs) }}</span>
-          <span class="tx-label">{{ t.label }}</span>
-          <span class="tx-amt" [class.up]="t.amount >= 0" [class.down]="t.amount < 0">{{ t.amount >= 0 ? '+' : '−' }}${{ (t.amount < 0 ? -t.amount : t.amount) | number: '1.2-2' }}</span>
-        </div>
-      }
-    </div>
-      }
-
-      @case ('email') {
-    <h3>Inbox</h3>
-    <div class="email-list">
-      @for (m of emails(); track m.id) {
-        <div class="email" [class.unread]="!m.read" (click)="openEmail(m.id)">
-          <div class="email-from">{{ m.from }}</div>
-          <div class="email-subject">{{ m.subject }}</div>
-          @if (m.read) {
-            <div class="email-preview">
-              @for (seg of emailSegments(m); track $index) {
-                @if (seg.kind === 'text') { <span>{{ seg.text }}</span> }
-                @else {
-                  <button
-                    class="link-action"
-                    [class.spent]="!actionAvailable(seg.action)"
-                    [disabled]="!actionAvailable(seg.action)"
-                    (click)="runAction(seg.action)"
-                    >{{ seg.action.label }}</button
-                  >
-                }
+        <div class="treasury-inline">
+          <label>
+            From
+            <select [ngModel]="transferFrom()" (ngModelChange)="transferFrom.set($event)">
+              @if (s().warehouseUnlocked) {
+                <option value="business">Business</option>
               }
+              <option value="brokerage">Brokerage</option>
+            </select>
+          </label>
+          <label
+            >$
+            <input
+              type="number"
+              min="1"
+              [ngModel]="transferAmount()"
+              (ngModelChange)="transferAmount.set($event)"
+          /></label>
+          <button (click)="transfer()">Transfer</button>
+          <button class="cashout" (click)="cashOut()">
+            Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal
+          </button>
+        </div>
+        <div class="tx-section">
+          <h4>Pending</h4>
+          @if (pendingTxs().length === 0) {
+            <div class="empty-note">Nothing pending.</div>
+          }
+          @for (t of pendingTxs(); track t.id) {
+            <div class="tx-row">
+              <span class="tx-when">due {{ txTime(t.atMs) }}</span>
+              <span class="tx-label">{{ t.label }}</span>
+              <span class="tx-amt down">−${{ t.amount | number: '1.2-2' }}</span>
+            </div>
+          }
+        </div>
+        <div class="tx-section">
+          <h4>Transactions</h4>
+          @if (settledTxs().length === 0) {
+            <div class="empty-note">No transactions yet.</div>
+          }
+          @for (t of settledTxs(); track t.id) {
+            <div class="tx-row">
+              <span class="tx-when">{{ txTime(t.atMs) }}</span>
+              <span class="tx-label">{{ t.label }}</span>
+              <span class="tx-amt" [class.up]="t.amount >= 0" [class.down]="t.amount < 0"
+                >{{ t.amount >= 0 ? '+' : '−' }}${{
+                  (t.amount < 0 ? -t.amount : t.amount) | number: '1.2-2'
+                }}</span
+              >
             </div>
           }
         </div>
       }
-    </div>
+
+      @case ('email') {
+        <h3>Inbox</h3>
+        <div class="email-list">
+          @for (m of emails(); track m.id) {
+            <div class="email" [class.unread]="!m.read" (click)="openEmail(m.id)">
+              <div class="email-from">{{ m.from }}</div>
+              <div class="email-subject">{{ m.subject }}</div>
+              @if (m.read) {
+                <div class="email-preview">
+                  @for (seg of emailSegments(m); track $index) {
+                    @if (seg.kind === 'text') {
+                      <span>{{ seg.text }}</span>
+                    } @else {
+                      <button
+                        class="link-action"
+                        [class.spent]="!actionAvailable(seg.action)"
+                        [disabled]="!actionAvailable(seg.action)"
+                        (click)="runAction(seg.action)"
+                      >
+                        {{ seg.action.label }}
+                      </button>
+                    }
+                  }
+                </div>
+              }
+            </div>
+          }
+        </div>
       }
     }
   </section>
@@ -257,12 +348,14 @@
   <section class="bottom">
     <div class="pnl">
       <h3>P&amp;L</h3>
-      <div>Unrealized:
+      <div>
+        Unrealized:
         <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0">
           ${{ unrealizedPnl() | number: '1.2-2' }}
         </span>
       </div>
-      <div>Realized:
+      <div>
+        Realized:
         <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0">
           ${{ s().realizedPnl | number: '1.2-2' }}
         </span>
@@ -281,10 +374,18 @@
         </select>
       </label>
       <label>
-        $ <input type="number" min="1" [ngModel]="transferAmount()" (ngModelChange)="transferAmount.set($event)" />
+        $
+        <input
+          type="number"
+          min="1"
+          [ngModel]="transferAmount()"
+          (ngModelChange)="transferAmount.set($event)"
+        />
       </label>
       <button (click)="transfer()">Transfer</button>
-      <button class="cashout" (click)="cashOut()">Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal</button>
+      <button class="cashout" (click)="cashOut()">
+        Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal
+      </button>
     </div>
   </section>
 </div>
@@ -314,18 +415,30 @@
       </div>
 
       @for (a of catalog(); track a.symbol) {
-        <div class="browser-row" [class.listed]="isListed(a.symbol)" [class.watched]="isWatched(a.symbol)">
+        <div
+          class="browser-row"
+          [class.listed]="isListed(a.symbol)"
+          [class.watched]="isWatched(a.symbol)"
+        >
           <div class="browser-main">
             <span class="ticker">{{ a.symbol }}</span>
             <span class="name">{{ a.name }}</span>
-            @if (isListed(a.symbol)) { <span class="tag listed-tag">on desk</span> }
-            @if (isWatched(a.symbol)) { <span class="tag watched-tag">watching</span> }
+            @if (isListed(a.symbol)) {
+              <span class="tag listed-tag">on desk</span>
+            }
+            @if (isWatched(a.symbol)) {
+              <span class="tag watched-tag">watching</span>
+            }
           </div>
           <span class="num">{{ a.price | number: '1.2-2' }}</span>
-          <span class="num" [class.up]="changePct(a.symbol) >= 0" [class.down]="changePct(a.symbol) < 0">
+          <span
+            class="num"
+            [class.up]="changePct(a.symbol) >= 0"
+            [class.down]="changePct(a.symbol) < 0"
+          >
             {{ changePct(a.symbol) >= 0 ? '+' : '' }}{{ changePct(a.symbol) | number: '1.2-2' }}%
           </span>
-          <span class="num vol">{{ (a.volatility * 100) | number: '1.0-0' }}%</span>
+          <span class="num vol">{{ a.volatility * 100 | number: '1.0-0' }}%</span>
           <span class="wide flavor">{{ flavor(a.symbol) }}</span>
 
           <div class="browser-actions">

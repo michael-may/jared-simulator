@@ -212,3 +212,10 @@ app-credits.dos-crt {
     }
   }
 }
+
+/* Clickable regions, stamped by Term.hit(). Cursor only — see dos-mouse.ts for why the
+   hover highlight is left to the browser rather than tracked in code. */
+.dos-crt [data-hit],
+.dos-screen [data-hit] {
+  cursor: pointer;
+}

@@ -11,7 +11,8 @@ import {
 } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { EmailItem, GameState } from '../../engine/types';
-import { EmailSegment, parseEmailBody } from '../../engine/Rules';
+import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
+import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 
@@ -79,6 +80,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private actionSel = 0;
 
   private raf = 0;
+  private mouse!: DosMouse;
 
   /**
    * Leaving the DOS view. The component owns Escape rather than `app.ts` doing it with
@@ -95,6 +97,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   ) {}
 
   ngAfterViewInit(): void {
+    this.mouse = new DosMouse(this.host.nativeElement);
     this.seedHistory();
     this.loop();
   }
@@ -105,6 +108,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.mouse.destroy();
     if (this.raf) cancelAnimationFrame(this.raf);
   }
 
@@ -249,10 +253,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           return;
       }
     } else {
-      const open = this.state.emails.find(m => m.id === this.openMailId);
-      const actions = open
-        ? this.segments(open).filter(g => g.kind === 'action').length
-        : 0;
+      const open = this.state.emails.find((m) => m.id === this.openMailId);
+      const actions = open ? this.segments(open).filter((g) => g.kind === 'action').length : 0;
       switch (e.key) {
         case 'ArrowDown':
           this.mailScroll += 1;
@@ -399,6 +401,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     this.syncCloses(s);
     const t = new Term(TradingDosComponent.W, TradingDosComponent.H);
     t.clear();
+    // Regions and handlers are rebuilt with the picture each frame, so a control and
+    // its action can never describe different screen states.
+    this.mouse.beginFrame();
 
     this.drawMenuBar(t, s);
     switch (this.app) {
@@ -434,7 +439,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const W = TradingDosComponent.W;
     const day = Math.floor(s.elapsedMs / 86_400_000) + 1;
     const clock = this.clockString(s.elapsedMs);
-    const unread = s.emails.filter(m => !m.read).length;
+    const unread = s.emails.filter((m) => !m.read).length;
 
     t.bar(0, C.grey, C.black);
     t.str(0, 0, ' JARED SIM 2.1 ', { fg: C.black, bg: C.grey });
@@ -450,16 +455,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       const text = ` ${key} ${label} `;
       const on = this.app === id;
       t.str(x, 0, text, on ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
+      // The menu bar is a menu, so it should behave like one under a pointer.
+      t.hit(x, 0, text.length, 1, `app-${id}`);
+      this.mouse.on(`app-${id}`, () => this.setApp(id));
       x += text.length + 1;
     }
 
-    t.strRight(
-      0,
-      0,
-      ` DAY ${day}  ${clock}  x${s.timeScale} `,
-      W,
-      { fg: C.black, bg: C.grey },
-    );
+    t.strRight(0, 0, ` DAY ${day}  ${clock}  x${s.timeScale} `, W, { fg: C.black, bg: C.grey });
   }
 
   private clockString(elapsedMs: number): string {
@@ -632,9 +634,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // summary already lives in the CHG% readout; here each tick is coloured by its own
     // direction, which is what a ticker tape actually shows.
     t.area(BX + 1, BY + 1, BW - 2, BH - 2, bars, { fg: C.grey }, (v, prev) =>
-      prev === undefined || v === prev
-        ? { fg: C.grey }
-        : { fg: v > prev ? C.lgreen : C.lred },
+      prev === undefined || v === prev ? { fg: C.grey } : { fg: v > prev ? C.lgreen : C.lred },
     );
 
     // LO/HI describe the window the picture actually shows, not the whole 241-sample
@@ -725,7 +725,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    const unread = mail.filter(m => !m.read).length;
+    const unread = mail.filter((m) => !m.read).length;
     t.box(0, 1, W, 21, { fg: C.grey }, ` INBOX — ${mail.length} MSG, ${unread} UNREAD `);
     t.str(2, 2, 'FROM', { fg: C.cyan });
     t.str(26, 2, 'SUBJECT', { fg: C.cyan });
@@ -766,7 +766,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private drawMailReader(t: Term, s: GameState): void {
     const W = TradingDosComponent.W;
-    const m = s.emails.find(e => e.id === this.openMailId);
+    const m = s.emails.find((e) => e.id === this.openMailId);
     if (!m) {
       this.openMailId = null;
       return;
@@ -780,8 +780,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const segs = this.segments(m);
     const bodyLines = Term.wrap(
       segs
-        .filter(g => g.kind === 'text')
-        .map(g => (g as { text: string }).text)
+        .filter((g) => g.kind === 'text')
+        .map((g) => (g as { text: string }).text)
         .join(' '),
       W - 4,
     );
@@ -802,7 +802,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.hline(1, 18, W - 2, '─', { fg: C.dgrey });
     t.str(2, 18, ' LINKS ', { fg: C.cyan });
 
-    const actions = segs.filter(g => g.kind === 'action').map(g => g as Extract<EmailSegment, { kind: 'action' }>);
+    const actions = segs
+      .filter((g) => g.kind === 'action')
+      .map((g) => g as Extract<EmailSegment, { kind: 'action' }>);
     if (actions.length === 0) {
       t.str(2, 19, '(no actions)', { fg: C.dgrey });
     } else {
@@ -816,7 +818,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // A spent action drops out of yellow: once the offer is taken there is nothing left
         // to press, and leaving it yellow invites a click that only earns a refusal.
         // Brackets mark it inert — the text-mode idiom for "this is not a control".
-        const live = known && this.engine.engine.linkActionAvailable(a.action.name, a.action.payload);
+        const live =
+          known && this.engine.engine.linkActionAvailable(a.action.name, a.action.payload);
         const on = live && i === this.actionSel;
         const st = !live
           ? { fg: C.dgrey, bg: C.black }
@@ -825,13 +828,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
             : { fg: C.yellow, bg: C.black };
         const text = live ? ` ${label} ` : `[ ${label} ]`;
         t.strFit(x, 19, text, W - x - 1, st);
+        // Only a live action is a control. A spent or unknown one gets no region at all
+        // rather than a region whose handler refuses: the grey brackets already say it
+        // is not pressable, and a click that quietly does nothing is worse.
+        if (live) {
+          const id = `link-${i}`;
+          t.hit(x, 19, text.length, 1, id);
+          this.mouse.on(id, () => this.runLink(a.action));
+        }
         x += text.length + 2;
       });
     }
   }
 
   private segments(m: EmailItem): EmailSegment[] {
-    return parseEmailBody(m.body).map(seg =>
+    return parseEmailBody(m.body).map((seg) =>
       seg.kind === 'action' && !this.engine.engine.isKnownLinkAction(seg.action.name)
         ? { kind: 'text' as const, text: seg.action.raw }
         : seg,
@@ -848,12 +859,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   private activateAction(): void {
-    const m = this.state.emails.find(e => e.id === this.openMailId);
+    const m = this.state.emails.find((e) => e.id === this.openMailId);
     if (!m) return;
-    const actions = this.segments(m).filter(g => g.kind === 'action');
+    const actions = this.segments(m).filter((g) => g.kind === 'action');
     const a = actions[this.actionSel];
     if (!a) return;
-    const act = (a as Extract<EmailSegment, { kind: 'action' }>).action;
+    this.runLink((a as Extract<EmailSegment, { kind: 'action' }>).action);
+  }
+
+  /**
+   * Run one link action by name. Both input paths go through here — the keyboard
+   * presses the *selected* action, a mouse click presses *whichever region was hit* —
+   * so neither can report success differently from the other.
+   */
+  private runLink(act: EmailAction): void {
     if (!this.engine.engine.isKnownLinkAction(act.name)) {
       this.message = `ACTION "${act.name}" NOT AVAILABLE.`;
       return;
@@ -901,9 +920,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Bill block sits under the accounts, on its own so the fail state stays visible.
     const by = after + (s.marginDebt > 0 ? 2 : 1);
     t.hline(1, by, W - 2, '─', { fg: C.dgrey });
-    t.str(2, by + 1, `NEXT BILL  ${money(s.billAmount)}  DUE IN ${this.engine.engine.billDueInMs() === 0 ? 'NOW' : this.dueString()}`, {
-      fg: C.yellow,
-    });
+    t.str(
+      2,
+      by + 1,
+      `NEXT BILL  ${money(s.billAmount)}  DUE IN ${this.engine.engine.billDueInMs() === 0 ? 'NOW' : this.dueString()}`,
+      {
+        fg: C.yellow,
+      },
+    );
     if (this.engine.engine.canDeferBill()) {
       t.str(2, by + 2, `DEFER FEE ${money(this.deferCost())}  [D]`, { fg: C.green });
     }
@@ -911,11 +935,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.hline(1, by + 3, W - 2, '─', { fg: C.dgrey });
     t.str(2, by + 3, ' LEDGER ', { fg: C.cyan, bg: C.black });
 
-    const pending = s.transactions.filter(x => x.status === 'pending').reverse();
-    const settled = s.transactions.filter(x => x.status === 'settled').reverse();
+    const pending = s.transactions.filter((x) => x.status === 'pending').reverse();
+    const settled = s.transactions.filter((x) => x.status === 'settled').reverse();
     const all = [
-      ...pending.map(x => ({ ...x, pending: true })),
-      ...settled.map(x => ({ ...x, pending: false })),
+      ...pending.map((x) => ({ ...x, pending: true })),
+      ...settled.map((x) => ({ ...x, pending: false })),
     ];
     const top = by + 4;
     const room = 20 - top;
@@ -955,12 +979,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         const mail = this.inbox(s);
         const m = mail[this.mailSel];
         t.str(1, 22, ' MAIL ', { fg: C.white, bg: C.blue });
-        t.str(
-          7,
-          22,
-          m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY',
-          { fg: C.yellow, bg: C.blue },
-        );
+        t.str(7, 22, m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY', {
+          fg: C.yellow,
+          bg: C.blue,
+        });
         t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
           fg: C.white,
           bg: C.blue,
@@ -990,13 +1012,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         fg: C.white,
         bg: C.blue,
       });
-      t.strFit(
-        0,
-        23,
-        'D DEFER BILL  F1 MAIL  F3 DESK   (TRANSFERS NOT IN TERMINAL VIEW YET)',
-        W,
-        { fg: C.dgrey },
-      );
+      t.strFit(0, 23, 'D DEFER BILL  F1 MAIL  F3 DESK   (TRANSFERS NOT IN TERMINAL VIEW YET)', W, {
+        fg: C.dgrey,
+      });
     } else {
       const sym = this.selectedSymbol(s) ?? '---';
       const cost = this.priceOf(sym) * this.qty;
@@ -1026,5 +1044,4 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
   }
-
 }

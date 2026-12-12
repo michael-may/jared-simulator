@@ -7,14 +7,18 @@
     <span class="acct">Brokerage: ${{ s().accounts.brokerage | number: '1.2-2' }}</span>
     <span class="acct personal">Personal: ${{ s().accounts.personal | number: '1.2-2' }}</span>
     <span class="spacer"></span>
-    <app-debug />
+    <app-debug [(open)]="debugOpen" />
     @if (s().warehouseUnlocked && s().phase === 'trading') {
       <button (click)="leaveDesk()">Leave desk</button>
     }
     @if (s().phase === 'trading') {
       <!-- Only shown in the modern view: in DOS mode the topbar is gone and Escape
            from the desk app is the way back out, so there is nothing to toggle here. -->
-      <button class="dos-toggle" (click)="toggleDos()" title="Swap the desk for the MS-DOS terminal">
+      <button
+        class="dos-toggle"
+        (click)="toggleDos()"
+        title="Swap the desk for the MS-DOS terminal"
+      >
         DOS view
       </button>
     }
@@ -26,16 +30,36 @@
 <main class="content">
   @switch (s().phase) {
     @case ('menu') {
-      @if (dosView()) { <app-menu-dos /> } @else { <app-menu /> }
+      @if (dosView()) {
+        <app-menu-dos />
+      } @else {
+        <app-menu />
+      }
     }
     @case ('trading') {
-      @if (dosView()) { <app-trading-dos (exitView)="toggleDos()" /> } @else { <app-trading /> }
+      @if (dosView()) {
+        <app-trading-dos (exitView)="toggleDos()" />
+      } @else {
+        <app-trading />
+      }
     }
-    @case ('warehouse') { <app-warehouse [dos]="dosView()" /> }
-    @case ('gameover') { <app-gameover [class.dos-crt]="dosView()" /> }
-    @case ('credits') { <app-credits [class.dos-crt]="dosView()" /> }
+    @case ('warehouse') {
+      <app-warehouse [dos]="dosView()" />
+    }
+    @case ('gameover') {
+      <app-gameover [class.dos-crt]="dosView()" />
+    }
+    @case ('credits') {
+      <app-credits [class.dos-crt]="dosView()" />
+    }
   }
 </main>
+
+@if (dosView()) {
+  <!-- Debug is a tool, not a screen, so it floats over the terminal rather than
+       becoming an application in the menu bar. -->
+  <app-debug class="dos-debug" [(open)]="debugOpen" />
+}
 
 @if (!dosView()) {
   @if (engine.toast(); as message) {

@@ -465,6 +465,62 @@ check(
   `red blocks during rise: ${redDuringRise}`,
 );
 
+// ---- mouse: the terminal is usable without a keyboard ----
+// A player who does reach for a mouse should not be stuck. Regions are declared by
+// term.hit() and stamped onto the emitted spans, so this asserts the plumbing end to
+// end: a click on a span reaches the engine.
+const hitCount = (prefix) => p.locator(`[data-hit^="${prefix}"]`).count();
+check('menu bar tabs are clickable regions', (await hitCount('app-')) === 3);
+check(
+  'regions show the pointer cursor',
+  await p.evaluate(() => {
+    const el = document.querySelector('[data-hit]');
+    return !!el && getComputedStyle(el).cursor === 'pointer';
+  }),
+);
+await p.evaluate(() => {
+  const el = document.querySelector('[data-hit="app-desk"]');
+  const r = el.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+});
+{
+  const box = await p.evaluate(() => {
+    const el = document.querySelector('[data-hit="app-mail"]');
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await p.mouse.click(box.x, box.y);
+  await p.waitForTimeout(500);
+  check(
+    'clicking a menu bar tab switches app',
+    (await p.evaluate(() => document.querySelector('app-trading-dos').innerText)).includes('INBOX'),
+  );
+  await p.keyboard.press('F3');
+  await p.waitForTimeout(400);
+}
+
+// A spent link-action must not merely look spent — it has to stop being clickable.
+check(
+  'spent link-action has no hit region',
+  (await hitCount('link-')) === 0,
+  `regions: ${await hitCount('link-')}`,
+);
+
+// ---- debug panel: double backquote ----
+// The 🛠 button lives in the modern top bar, which this view hides. Without a keyboard
+// shortcut the tuning tools would be unreachable in the default presentation.
+await p.keyboard.press('`');
+await p.waitForTimeout(150);
+check('single backquote does not open debug', (await p.locator('.debug-panel').count()) === 0);
+await p.keyboard.press('`');
+await p.waitForTimeout(400);
+check('double backquote opens debug', (await p.locator('.debug-panel').count()) === 1);
+await p.keyboard.press('`');
+await p.waitForTimeout(150);
+await p.keyboard.press('`');
+await p.waitForTimeout(400);
+check('double backquote closes debug', (await p.locator('.debug-panel').count()) === 0);
+
 // ---- Escape returns to the modern view ----
 await p.keyboard.press('Escape');
 await p.waitForTimeout(600);

@@ -5,13 +5,14 @@
     <h3>DEBUG</h3>
 
     <div class="row">
-      <span>Time scale: <strong>{{ s().timeScale }}×</strong></span>
+      <span
+        >Time scale: <strong>{{ s().timeScale }}×</strong></span
+      >
       <div class="speeds">
         @for (sp of speeds; track sp) {
-          <button
-            [class.active]="s().timeScale === sp"
-            (click)="setTimeScale(sp)"
-          >{{ sp }}×</button>
+          <button [class.active]="s().timeScale === sp" (click)="setTimeScale(sp)">
+            {{ sp }}×
+          </button>
         }
       </div>
     </div>
@@ -25,8 +26,15 @@
     </div>
 
     <div class="row">
-      <label class="check-row" title="Uncheck to let the sim keep running while the window loses focus (saved with the game)">
-        <input type="checkbox" [checked]="s().debug?.pauseOnBlur !== false" (change)="setPauseOnBlur($any($event.target).checked)" />
+      <label
+        class="check-row"
+        title="Uncheck to let the sim keep running while the window loses focus (saved with the game)"
+      >
+        <input
+          type="checkbox"
+          [checked]="s().debug?.pauseOnBlur !== false"
+          (change)="setPauseOnBlur($any($event.target).checked)"
+        />
         Pause on blur
       </label>
     </div>

@@ -537,6 +537,18 @@ Consequences:
   keyboard-only**: a save-slot list you can only click contradicts the no-mouse premise
   the desk prop establishes.
 
+**Mouse works, keyboard still leads.** The terminal accepts a mouse where it is unambiguous,
+because a player who reaches for one should not be stuck. Regions are declared on the
+character grid and stamped into the rendered output; a click resolves to whatever region
+covers it. The mouse adds routes, it never replaces keys — every clickable thing has its key
+too. Keyboard stays the lead input because the warehouse desk ships without a mouse, so the
+premise has to hold somewhere.
+
+**Debug stays reachable in the terminal.** Tuning tools are the reason several of these
+screens exist, so they may not live only in chrome the view hides. Opened by doubling
+`` ` ``, the shape the warehouse renderer already uses for its perf overlay, and suppressed
+there because `` ` `` is taken.
+
 **Commitment — both views stay in step.** Because the terminal is the default and the modern
 UI is the future payoff, anything built into one has to exist in the other, or the swap
 becomes a downgrade rather than an upgrade. The two views share no presentation code — they

@@ -1,11 +1,4 @@
-import {
-  AfterViewInit,
-  Component,
-  OnDestroy,
-  OnInit,
-  computed,
-  signal,
-} from '@angular/core';
+import { AfterViewInit, Component, OnDestroy, OnInit, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DecimalPipe } from '@angular/common';
 import {
@@ -71,7 +64,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly unrealizedPnl = computed(() => {
     const state = this.s();
     return state.positions.reduce((sum, p) => {
-      const asset = state.assets.find(a => a.symbol === p.symbol);
+      const asset = state.assets.find((a) => a.symbol === p.symbol);
       return sum + (asset ? (asset.price - p.avgCost) * p.qty : 0);
     }, 0);
   });
@@ -85,8 +78,11 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private unsub: () => void;
 
-  constructor(private engine: EngineService, private telemetry: TelemetryService) {
-    this.unsub = this.engine.engine.bus.on(e => {
+  constructor(
+    private engine: EngineService,
+    private telemetry: TelemetryService,
+  ) {
+    this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
     });
   }
@@ -168,12 +164,12 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   /** catalog assets that could be listed: not already on the desk */
   readonly listableAssets = computed(() => {
     const st = this.s();
-    return st.assets.filter(a => !st.slots.includes(a.symbol));
+    return st.assets.filter((a) => !st.slots.includes(a.symbol));
   });
 
   /** assets that are on the desk (tradable) */
   readonly listedSymbols = computed(() =>
-    this.s().slots.filter((sym): sym is string => sym !== null)
+    this.s().slots.filter((sym): sym is string => sym !== null),
   );
 
   isListed(symbol: string): boolean {
@@ -297,7 +293,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   private ticketQty(): number {
     const amount = Number(this.qty()) || 0;
     if (this.ticketMode() === 'shares') return Math.floor(amount);
-    const asset = this.s().assets.find(a => a.symbol === this.selected());
+    const asset = this.s().assets.find((a) => a.symbol === this.selected());
     if (!asset || asset.price <= 0) return 0;
     return Math.floor(amount / asset.price);
   }
@@ -305,7 +301,10 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   /** buying power in dollars: cash + unused margin capacity, respecting session caps */
   private buyingPower(): number {
     const s = this.s();
-    const marginCapacity = Math.max(0, MARGIN_LEVERAGE * this.engine.engine.equity() - s.marginDebt);
+    const marginCapacity = Math.max(
+      0,
+      MARGIN_LEVERAGE * this.engine.engine.equity() - s.marginDebt,
+    );
     let notional = s.accounts.brokerage + marginCapacity;
     if (this.engine.engine.session() === 'after-hours') {
       notional = Math.min(notional, AFTER_HOURS_MAX_NOTIONAL);
@@ -315,7 +314,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** panic button label: how many shares Buy Max would grab right now */
   buyMaxQty(): string {
-    const asset = this.s().assets.find(a => a.symbol === this.selected());
+    const asset = this.s().assets.find((a) => a.symbol === this.selected());
     if (!asset || asset.price <= 0) return '0';
     return String(Math.max(0, Math.floor(this.buyingPower() / asset.price)));
   }
@@ -327,7 +326,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** PANIC: buy as many shares as possible, immediately — no field-filling */
   buyMax(): void {
-    const asset = this.s().assets.find(a => a.symbol === this.selected());
+    const asset = this.s().assets.find((a) => a.symbol === this.selected());
     if (!asset || asset.price <= 0) return;
     const qty = Math.floor(this.buyingPower() / asset.price);
     if (qty < 1) return;
@@ -344,12 +343,12 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   // ---- positions tab helpers ----
 
   positionValue(p: Position): number {
-    const asset = this.s().assets.find(a => a.symbol === p.symbol);
+    const asset = this.s().assets.find((a) => a.symbol === p.symbol);
     return (asset?.price ?? 0) * p.qty;
   }
 
   positionPnl(p: Position): number {
-    const asset = this.s().assets.find(a => a.symbol === p.symbol);
+    const asset = this.s().assets.find((a) => a.symbol === p.symbol);
     return asset ? (asset.price - p.avgCost) * p.qty : 0;
   }
 
@@ -378,18 +377,27 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** pending transactions table: the bill currently owed */
   pendingTxs(): Transaction[] {
-    return this.s().transactions.filter(t => t.status === 'pending').reverse();
+    return this.s()
+      .transactions.filter((t) => t.status === 'pending')
+      .reverse();
   }
 
   /** settled transactions, newest first */
   settledTxs(): Transaction[] {
-    return this.s().transactions.filter(t => t.status === 'settled').reverse();
+    return this.s()
+      .transactions.filter((t) => t.status === 'settled')
+      .reverse();
   }
 
   /** in-game date/time label for a ledger timestamp */
   txTime(atMs: number): string {
     const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
-    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
   }
 
   // ---- email tab (engine-owned inbox — DESIGN.md §4.3.3) ----
@@ -400,7 +408,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   unreadEmails(): number {
-    return this.emails().filter(m => !m.read).length;
+    return this.emails().filter((m) => !m.read).length;
   }
 
   openEmail(id: number): void {
@@ -412,7 +420,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
    * their raw token as plain text — never a button that does nothing.
    */
   emailSegments(m: EmailItem): EmailSegment[] {
-    return parseEmailBody(m.body).map(seg =>
+    return parseEmailBody(m.body).map((seg) =>
       seg.kind === 'action' && !this.engine.engine.isKnownLinkAction(seg.action.name)
         ? { kind: 'text' as const, text: seg.action.raw }
         : seg,
@@ -435,18 +443,22 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     const from = this.transferFrom();
     const to: AccountId = from === 'business' ? 'brokerage' : 'business';
     this.run(() =>
-      this.engine.dispatch({ type: 'transfer', from, to, amount: this.transferAmount() })
+      this.engine.dispatch({ type: 'transfer', from, to, amount: this.transferAmount() }),
     );
   }
 
   cashOut(): void {
     this.run(() =>
-      this.engine.dispatch({ type: 'cashOut', from: this.transferFrom(), amount: this.transferAmount() })
+      this.engine.dispatch({
+        type: 'cashOut',
+        from: this.transferFrom(),
+        amount: this.transferAmount(),
+      }),
     );
   }
 
   positionQty(symbol: string): number {
-    return this.s().positions.find(p => p.symbol === symbol)?.qty ?? 0;
+    return this.s().positions.find((p) => p.symbol === symbol)?.qty ?? 0;
   }
 
   equity(): number {
@@ -458,9 +470,11 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   gameClock(): string {
     this.engine.version();
     const d = this.engine.engine.inGameNow();
-    return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
+    return (
+      d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
       ' ' +
-      d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    );
   }
 
   session(): string {
@@ -469,19 +483,19 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   hasShorts(): boolean {
-    return this.s().positions.some(p => p.qty < 0);
+    return this.s().positions.some((p) => p.qty < 0);
   }
 
   /** change % vs. the session open — drives the red/green color coding */
   changePct(symbol: string): number {
     const open = this.sessionOpen.get(symbol);
-    const asset = this.s().assets.find(a => a.symbol === symbol);
+    const asset = this.s().assets.find((a) => a.symbol === symbol);
     if (!open || !asset) return 0;
     return ((asset.price - open) / open) * 100;
   }
 
   selectedAsset() {
-    return this.s().assets.find(a => a.symbol === this.selected());
+    return this.s().assets.find((a) => a.symbol === this.selected());
   }
 
   // ---- internals ----

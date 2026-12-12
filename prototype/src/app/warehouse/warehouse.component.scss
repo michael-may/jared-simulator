@@ -32,9 +32,16 @@
   .inner {
     text-align: center;
 
-    h2 { margin-bottom: 0.3em; }
-    p { color: #aab3c2; }
-    .controls { font-size: 0.85em; color: #6b7484; }
+    h2 {
+      margin-bottom: 0.3em;
+    }
+    p {
+      color: #aab3c2;
+    }
+    .controls {
+      font-size: 0.85em;
+      color: #6b7484;
+    }
   }
 }
 
@@ -152,7 +159,9 @@
     padding: 4px 12px;
     cursor: pointer;
 
-    &:hover { background: #356e4f; }
+    &:hover {
+      background: #356e4f;
+    }
   }
 }
 
@@ -290,11 +299,7 @@
     image-rendering: pixelated;
 
     .fill {
-      background: repeating-linear-gradient(
-        90deg,
-        #33ff33 0 6px,
-        transparent 6px 8px
-      );
+      background: repeating-linear-gradient(90deg, #33ff33 0 6px, transparent 6px 8px);
       transition: none;
     }
   }

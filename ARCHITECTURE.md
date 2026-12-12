@@ -229,6 +229,28 @@ screens included.
   canvas**, so giving it an opaque background ships a black screen — only its inner card is
   dressed. Read-back checks are useless here (`createImageBitmap` on a WebGL canvas without
   `preserveDrawingBuffer` returns black either way); compare screenshots instead.
+- **Mouse in the terminal is hit regions on the character grid, not coordinates.**
+  `Term.hit(x, y, w, h, id)` declares a region in _grid_ cells and `toHTML()` stamps
+  `data-hit="<id>"` onto the spans it emits, so a click resolves in the DOM
+  (`closest('[data-hit]')`) rather than by arithmetic. That is the point: grid cells are not
+  uniform in pixels — the character advance width is not the CSS line box, and an earlier
+  measurement in this project silently used the wrong one. Dividing a mouse coordinate by a
+  cell size to decide what was clicked reproduces exactly that bug.
+- **Regions are declared per frame and clicks are delegated to the host element.** The spans
+  are discarded and rebuilt every frame, so per-element listeners are impossible; handlers are
+  cleared at the start of each frame so a stale closure cannot fire against state that has
+  moved on. Two consequences worth keeping: a region is declared **only when the control is
+  live**, so a spent link-action has nothing to click rather than a style that can drift out of
+  sync with behaviour; and hover is left to CSS, because highlighting in code means two
+  re-renders and the highlight lands on a span the next frame discards.
+- **A helper class must not have a lifecycle-named method.** `DosMouse` is disposed by the
+  component that owns it but names the method `destroy()`: the Angular compiler infers a
+  component from `ngOnDestroy` and fails the build with NG2007 when the class has no
+  decorator. Cheap to hit, confusing to debug from the message alone.
+- **Debug is a `model()` now, not a `signal()`.** The 🛠 button and the terminal's
+  double-backquote drive one panel, and two-way binding only works if the state lives in
+  `App`. The global key handler returns early in the warehouse phase, where `` ` `` is already
+  the renderer's perf-overlay key.
 
 ### 4.2 WebGL library evaluation: Three.js vs Babylon.js
 

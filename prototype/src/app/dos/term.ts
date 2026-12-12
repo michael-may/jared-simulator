@@ -68,6 +68,7 @@ export class Term {
   private readonly ch: string[];
   private readonly fg: Uint8Array;
   private readonly bg: Uint8Array;
+  private readonly hits: { x: number; y: number; w: number; h: number; id: string }[] = [];
 
   constructor(w: number, h: number) {
     this.w = w;
@@ -260,6 +261,32 @@ export class Term {
   }
 
   /**
+   * Mark a rectangle clickable. `id` is looked up by the host component's delegated
+   * click handler, so regions are declared by identity rather than position.
+   *
+   * Regions exist so the menus can be driven by mouse without abandoning the grid:
+   * a real DOS program was as likely to be mouse-driven as not, and a keyboard-only
+   * rule was a constraint we invented. Clicks are resolved by the **browser** against
+   * the emitted `data-hit` spans rather than by converting mouse coordinates to cell
+   * coordinates — that conversion needs the font's advance width, which is exactly the
+   * measurement that was wrong (and silently so) when the chart was probed. Overlapping
+   * regions resolve to the one declared last, so a small control drawn on top of a
+   * larger row wins.
+   */
+  hit(x: number, y: number, w: number, h: number, id: string): void {
+    this.hits.push({ x, y, w, h, id });
+  }
+
+  /** Hit id covering a cell, or '' — used by tests and by anything hit-testing by hand. */
+  hitAt(x: number, y: number): string {
+    let found = '';
+    for (const r of this.hits) {
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) found = r.id;
+    }
+    return found;
+  }
+
+  /**
    * Greedy word wrap into `cols`-wide lines. Word-level, never character-level: a
    * terminal reads as a terminal because words stay whole. A single word longer than
    * the column is hard-split rather than dropped, since prices and tickers must not
@@ -307,9 +334,13 @@ export class Term {
       let run = '';
       let curFg = -1;
       let curBg = -1;
+      let curHit = '';
       const flush = (): void => {
         if (run === '') return;
-        out.push(`<span class="f${curFg} b${curBg}">${Term.esc(run)}</span>`);
+        // The hit id rides on the span, so a click anywhere inside a region resolves
+        // through the browser instead of through arithmetic on cell widths.
+        const hit = curHit === '' ? '' : ` data-hit="${Term.esc(curHit)}"`;
+        out.push(`<span class="f${curFg} b${curBg}"${hit}>${Term.esc(run)}</span>`);
         run = '';
       };
       for (let x = 0; x < this.w; x++) {
@@ -317,10 +348,15 @@ export class Term {
         const fg = this.fg[i];
         const bg = this.bg[i];
         const c = this.ch[i];
-        if (fg !== curFg || bg !== curBg) {
+        const hit = this.hitAt(x, y);
+        // Hit id joins the colour in the run-break condition. Without it a region
+        // spanning two colours would emit one span carrying only the first id, and
+        // the far half of the control would stop responding to clicks.
+        if (fg !== curFg || bg !== curBg || hit !== curHit) {
           flush();
           curFg = fg;
           curBg = bg;
+          curHit = hit;
         }
         run += c;
       }

@@ -2,16 +2,31 @@
   <h1>YOU WON</h1>
   <p class="tagline">You walked into Outside Place.</p>
   <p class="flavor">
-    No margin calls. No bills. No rust on anything.<br>
+    No margin calls. No bills. No rust on anything.<br />
     The rat race didn't stand a chance.
   </p>
 
   <dl class="stats">
-    <div><dt>Hours on the job</dt><dd>{{ gameHours() }}</dd></div>
-    <div><dt>Guns sold</dt><dd>{{ gunsSold() }}</dd></div>
-    <div><dt>Broker sales</dt><dd>${{ s().brokerEarned | number: '1.2-2' }}</dd></div>
-    <div><dt>Cashed out (abandoned)</dt><dd>${{ s().accounts.personal | number: '1.2-2' }}</dd></div>
-    <div><dt>Bills paid</dt><dd>{{ s().billsPaid }}</dd></div>
+    <div>
+      <dt>Hours on the job</dt>
+      <dd>{{ gameHours() }}</dd>
+    </div>
+    <div>
+      <dt>Guns sold</dt>
+      <dd>{{ gunsSold() }}</dd>
+    </div>
+    <div>
+      <dt>Broker sales</dt>
+      <dd>${{ s().brokerEarned | number: '1.2-2' }}</dd>
+    </div>
+    <div>
+      <dt>Cashed out (abandoned)</dt>
+      <dd>${{ s().accounts.personal | number: '1.2-2' }}</dd>
+    </div>
+    <div>
+      <dt>Bills paid</dt>
+      <dd>{{ s().billsPaid }}</dd>
+    </div>
   </dl>
 
   <div class="actions">

@@ -27,11 +27,18 @@
     padding: 6px 0;
     border-bottom: 1px solid #262d3a;
 
-    &:last-child { border-bottom: none; }
+    &:last-child {
+      border-bottom: none;
+    }
   }
 
-  dt { color: #7c8595; }
-  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  dt {
+    color: #7c8595;
+  }
+  dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 .actions {
@@ -48,5 +55,7 @@ button {
   padding: 8px 20px;
   cursor: pointer;
 
-  &:hover { background: #35496e; }
+  &:hover {
+    background: #35496e;
+  }
 }

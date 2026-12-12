@@ -1,4 +1,4 @@
-import { Component, signal } from '@angular/core';
+import { Component, model, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { GameState } from '../../engine/types';
 import { EngineService } from '../engine.service';
@@ -13,7 +13,10 @@ const SPEEDS = [0.5, 1, 2, 5, 20];
   styleUrl: './debug.component.scss',
 })
 export class DebugComponent {
-  readonly open = signal(false);
+  /** Two-way, and owned by `App`: the 🛠 button and the double-` shortcut are two
+   *  entry points to one panel. If each held its own flag, opening one would leave the
+   *  other showing a stale 🛠 that closes nothing. */
+  readonly open = model(false);
   readonly speeds = SPEEDS;
   readonly views: TrackedView[] = ['email', 'finance', 'trade', 'positions'];
 
@@ -29,7 +32,7 @@ export class DebugComponent {
   ) {}
 
   toggle(): void {
-    this.open.update(v => !v);
+    this.open.update((v) => !v);
   }
 
   setTimeScale(v: number): void {

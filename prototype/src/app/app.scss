@@ -23,10 +23,14 @@
     font-variant-numeric: tabular-nums;
     color: #aab3c2;
 
-    &.personal { color: #4caf7d; }
+    &.personal {
+      color: #4caf7d;
+    }
   }
 
-  .spacer { flex: 1; }
+  .spacer {
+    flex: 1;
+  }
 
   button {
     background: #2c3e5d;
@@ -36,7 +40,9 @@
     padding: 4px 12px;
     cursor: pointer;
 
-    &:hover { background: #35496e; }
+    &:hover {
+      background: #35496e;
+    }
   }
 }
 
@@ -57,8 +63,14 @@
 }
 
 @keyframes fadein {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .pause-overlay {
@@ -71,8 +83,12 @@
   text-align: center;
   z-index: 100;
 
-  h1 { letter-spacing: 0.3em; }
-  p { color: #8a93a3; }
+  h1 {
+    letter-spacing: 0.3em;
+  }
+  p {
+    color: #8a93a3;
+  }
 }
 // T02 v0 transition: brief black fade covering trading<->warehouse phase swaps
 .fade-overlay {
@@ -85,8 +101,26 @@
 }
 
 @keyframes desk-fade {
-  0% { opacity: 0; }
-  35% { opacity: 1; }
-  65% { opacity: 1; }
-  100% { opacity: 0; }
+  0% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The debug panel's position comes from its own `:host { position: relative }`, which
+   only works while it sits inside the top bar. In DOS mode there is no top bar, so pin
+   it: the panel is absolute against the host, so the host has to be somewhere. */
+app-debug.dos-debug {
+  position: fixed;
+  top: 10px;
+  right: 16px;
+  z-index: 60;
 }

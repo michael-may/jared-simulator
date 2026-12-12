@@ -27,7 +27,7 @@ export class CreditsComponent {
   }
 
   protected gunsSold(): number {
-    return this.s().guns.filter(g => g.pickedUp).length;
+    return this.s().guns.filter((g) => g.pickedUp).length;
   }
 
   toMenu(): void {

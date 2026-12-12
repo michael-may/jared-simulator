@@ -26,14 +26,14 @@ export class TelemetryService {
   recordOpen(view: TrackedView): void {
     const s = this.stats.get(view);
     if (s) s.opens++;
-    this.version.update(v => v + 1);
+    this.version.update((v) => v + 1);
   }
 
   /** accumulate dwell time on the currently active view (called ~1×/sec by the UI) */
   tickDwell(view: TrackedView): void {
     const s = this.stats.get(view);
     if (s) s.seconds++;
-    this.version.update(v => v + 1);
+    this.version.update((v) => v + 1);
   }
 
   statsFor(view: TrackedView): ViewStats {
@@ -46,6 +46,6 @@ export class TelemetryService {
       s.opens = 0;
       s.seconds = 0;
     }
-    this.version.update(v => v + 1);
+    this.version.update((v) => v + 1);
   }
 }

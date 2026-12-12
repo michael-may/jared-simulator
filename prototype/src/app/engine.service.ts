@@ -18,16 +18,16 @@ export class EngineService implements OnDestroy {
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private readonly unsub = this.engine.bus.on(e => {
+  private readonly unsub = this.engine.bus.on((e) => {
     if (e.type === 'state') {
-      this.version.update(v => v + 1);
+      this.version.update((v) => v + 1);
     } else if (e.type === 'toast') {
       this.showToast(e.message);
     }
   });
 
   constructor() {
-    this.engine.clock.onPauseChange = p => this.paused.set(p);
+    this.engine.clock.onPauseChange = (p) => this.paused.set(p);
     // pause on focus loss (design decision — no catch-up simulation)
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('focus', this.onFocus);

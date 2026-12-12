@@ -1,4 +1,4 @@
-import { Component, effect, signal } from '@angular/core';
+import { Component, HostListener, effect, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { GameState } from '../engine/types';
 import { EngineService } from './engine.service';
@@ -13,7 +13,17 @@ import { DebugComponent } from './debug/debug.component';
 
 @Component({
   selector: 'app-root',
-  imports: [MenuComponent, TradingComponent, WarehouseComponent, GameoverComponent, CreditsComponent, DebugComponent, TradingDosComponent, MenuDosComponent, DecimalPipe],
+  imports: [
+    MenuComponent,
+    TradingComponent,
+    WarehouseComponent,
+    GameoverComponent,
+    CreditsComponent,
+    DebugComponent,
+    TradingDosComponent,
+    MenuDosComponent,
+    DecimalPipe,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
 })
@@ -33,17 +43,41 @@ export class App {
    * overrides for development, and the choice is remembered so a reload does not
    * silently move the player to a different machine.
    */
-  protected readonly dosView = signal((() => {
-    const q = new URLSearchParams(location.search);
-    // Either URL flag forces a view explicitly, so a smoke test never depends on what
-    // the default happens to be. Otherwise the stored choice decides.
-    if (q.has('dos')) return true;
-    if (q.has('modern')) return false;
-    return typeof localStorage === 'undefined' || localStorage.getItem('dosView') !== '0';
-  })());
+  protected readonly dosView = signal(
+    (() => {
+      const q = new URLSearchParams(location.search);
+      // Either URL flag forces a view explicitly, so a smoke test never depends on what
+      // the default happens to be. Otherwise the stored choice decides.
+      if (q.has('dos')) return true;
+      if (q.has('modern')) return false;
+      return typeof localStorage === 'undefined' || localStorage.getItem('dosView') !== '0';
+    })(),
+  );
+
+  /** Debug panel, owned here so the top bar button and the keyboard shortcut drive
+   *  the same instance. Lost when the DOS view became the default — the top bar, which
+   *  hosted it, is hidden in DOS mode — so it needs a route that does not depend on
+   *  chrome that is not on screen. */
+  protected readonly debugOpen = signal(false);
+  private lastBackquote = 0;
+
+  /** Double-` opens the debug panel. Double, not single: ` is already the warehouse's
+   *  perf-overlay key, and a single press there must stay that. */
+  @HostListener('window:keydown', ['$event'])
+  onGlobalKey(e: KeyboardEvent): void {
+    if (e.code !== 'Backquote' || e.repeat) return;
+    if (this.s().phase === 'warehouse') return;
+    const now = performance.now();
+    if (now - this.lastBackquote < 450) {
+      this.debugOpen.update((v) => !v);
+      this.lastBackquote = 0; // consume the pair, so a third press starts fresh
+    } else {
+      this.lastBackquote = now;
+    }
+  }
 
   protected toggleDos(): void {
-    this.dosView.update(v => {
+    this.dosView.update((v) => {
       localStorage.setItem('dosView', v ? '0' : '1');
       return !v;
     });

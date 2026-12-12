@@ -35,8 +35,13 @@
     cursor: pointer;
     white-space: nowrap;
 
-    &:hover { color: #b2b5be; }
-    &.on { color: #e0e3eb; border-bottom-color: #2962ff; }
+    &:hover {
+      color: #b2b5be;
+    }
+    &.on {
+      color: #e0e3eb;
+      border-bottom-color: #2962ff;
+    }
   }
 
   .badge {
@@ -69,13 +74,21 @@
   .watchlist,
   .chart-pane,
   .ticket,
-  .bottom { display: none; }
+  .bottom {
+    display: none;
+  }
 
-  .tabpage { display: block; }
+  .tabpage {
+    display: block;
+  }
 }
 
-.up { color: #26a69a; }
-.down { color: #ef5350; }
+.up {
+  color: #26a69a;
+}
+.down {
+  color: #ef5350;
+}
 
 // ---- watchlist ----
 .watchlist {
@@ -116,8 +129,12 @@
   tr {
     cursor: pointer;
 
-    &:hover td { background: #1e222d; }
-    &.selected td { background: #2a2e39; }
+    &:hover td {
+      background: #1e222d;
+    }
+    &.selected td {
+      background: #2a2e39;
+    }
   }
 
   .num {
@@ -129,16 +146,25 @@
     display: flex;
     flex-direction: column;
 
-    .ticker { font-weight: 700; }
+    .ticker {
+      font-weight: 700;
+    }
     .name {
       font-size: 0.68rem;
       color: #787b86;
     }
   }
 
-  .held { color: #b2b5be; }
-  .held:not(:empty) { color: #e0e3eb; }
-  .held.short { color: #ef5350; font-weight: 600; }
+  .held {
+    color: #b2b5be;
+  }
+  .held:not(:empty) {
+    color: #e0e3eb;
+  }
+  .held.short {
+    color: #ef5350;
+    font-weight: 600;
+  }
 }
 
 // ---- chart pane ----
@@ -157,8 +183,14 @@
   background: #131722;
   border-bottom: 1px solid #2a2e39;
 
-  .ticker.big { font-size: 1.15rem; font-weight: 700; }
-  .name { color: #787b86; font-size: 0.85rem; }
+  .ticker.big {
+    font-size: 1.15rem;
+    font-weight: 700;
+  }
+  .name {
+    color: #787b86;
+    font-size: 0.85rem;
+  }
   .last {
     margin-left: auto;
     font-size: 1.05rem;
@@ -178,9 +210,18 @@
     padding: 3px 8px;
     border-radius: 3px;
 
-    &[data-session='regular'] { background: rgba(38, 166, 154, 0.18); color: #26a69a; }
-    &[data-session='after-hours'] { background: rgba(217, 164, 65, 0.18); color: #d9a441; }
-    &[data-session='closed'] { background: rgba(239, 83, 80, 0.18); color: #ef5350; }
+    &[data-session='regular'] {
+      background: rgba(38, 166, 154, 0.18);
+      color: #26a69a;
+    }
+    &[data-session='after-hours'] {
+      background: rgba(217, 164, 65, 0.18);
+      color: #d9a441;
+    }
+    &[data-session='closed'] {
+      background: rgba(239, 83, 80, 0.18);
+      color: #ef5350;
+    }
   }
 
   .game-clock {
@@ -276,13 +317,30 @@
       padding: 8px 6px;
       cursor: pointer;
 
-      .panic-n { font-weight: 600; opacity: 0.85; font-variant-numeric: tabular-nums; }
+      .panic-n {
+        font-weight: 600;
+        opacity: 0.85;
+        font-variant-numeric: tabular-nums;
+      }
 
-      &:active { transform: translateY(1px); filter: brightness(0.9); }
+      &:active {
+        transform: translateY(1px);
+        filter: brightness(0.9);
+      }
     }
 
-    .buy-max { background: #1d6e5f; &:hover { background: #268a76; } }
-    .sell-all { background: #8a2f2c; &:hover { background: #a83a36; } }
+    .buy-max {
+      background: #1d6e5f;
+      &:hover {
+        background: #268a76;
+      }
+    }
+    .sell-all {
+      background: #8a2f2c;
+      &:hover {
+        background: #a83a36;
+      }
+    }
 
     .max {
       flex: 1;
@@ -294,7 +352,10 @@
       font-size: 0.72rem;
       padding: 5px 6px;
 
-      &:hover { border-color: #787b86; color: #e0e3eb; }
+      &:hover {
+        border-color: #787b86;
+        color: #e0e3eb;
+      }
 
       .max-n {
         color: #787b86;
@@ -319,11 +380,15 @@
 
     &.buy {
       background: #26a69a;
-      &:hover { background: #2ebdab; }
+      &:hover {
+        background: #2ebdab;
+      }
     }
     &.sell {
       background: #ef5350;
-      &:hover { background: #f16866; }
+      &:hover {
+        background: #f16866;
+      }
     }
   }
 
@@ -342,7 +407,9 @@
     color: #b2b5be;
     font-variant-numeric: tabular-nums;
 
-    div { margin-bottom: 3px; }
+    div {
+      margin-bottom: 3px;
+    }
   }
 
   .margin-call {
@@ -389,7 +456,8 @@
       font-size: 0.8rem;
       color: #b2b5be;
 
-      input, select {
+      input,
+      select {
         background: #1e222d;
         border: 1px solid #2a2e39;
         border-radius: 4px;
@@ -398,7 +466,9 @@
         font-variant-numeric: tabular-nums;
       }
 
-      input { width: 90px; }
+      input {
+        width: 90px;
+      }
     }
 
     button {
@@ -410,7 +480,9 @@
       cursor: pointer;
       font-size: 0.8rem;
 
-      &:hover { border-color: #787b86; }
+      &:hover {
+        border-color: #787b86;
+      }
 
       &.cashout {
         border-color: #4c6e58;
@@ -455,8 +527,15 @@
       cursor: pointer;
     }
 
-    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-    td.short { color: #ef5350; font-weight: 600; }
+    td.num,
+    th.num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    td.short {
+      color: #ef5350;
+      font-weight: 600;
+    }
   }
 
   .pos-summary {
@@ -500,7 +579,9 @@
       cursor: pointer;
       font-variant-numeric: tabular-nums;
 
-      &:hover { color: #e0e3eb; }
+      &:hover {
+        color: #e0e3eb;
+      }
     }
   }
 
@@ -511,9 +592,15 @@
     margin-top: 12px;
     font-size: 0.8rem;
 
-    label { display: flex; align-items: center; gap: 6px; color: #b2b5be; }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #b2b5be;
+    }
 
-    select, input {
+    select,
+    input {
       background: #1e222d;
       border: 1px solid #2a2e39;
       border-radius: 4px;
@@ -522,7 +609,9 @@
       font-variant-numeric: tabular-nums;
     }
 
-    input { width: 90px; }
+    input {
+      width: 90px;
+    }
 
     button {
       background: #2c3e5d;
@@ -533,8 +622,13 @@
       cursor: pointer;
       font-size: 0.78rem;
 
-      &.cashout { background: #1d4a35; border-color: #2a6b4d; }
-      &:hover { filter: brightness(1.15); }
+      &.cashout {
+        background: #1d4a35;
+        border-color: #2a6b4d;
+      }
+      &:hover {
+        filter: brightness(1.15);
+      }
     }
   }
 
@@ -559,11 +653,24 @@
     font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
 
-    .tx-when { color: #787b86; font-size: 0.72rem; white-space: nowrap; }
-    .tx-label { flex: 1; color: #d9dce3; }
-    .tx-amt { white-space: nowrap; }
-    .tx-amt.up { color: #26a69a; }
-    .tx-amt.down { color: #ef5350; }
+    .tx-when {
+      color: #787b86;
+      font-size: 0.72rem;
+      white-space: nowrap;
+    }
+    .tx-label {
+      flex: 1;
+      color: #d9dce3;
+    }
+    .tx-amt {
+      white-space: nowrap;
+    }
+    .tx-amt.up {
+      color: #26a69a;
+    }
+    .tx-amt.down {
+      color: #ef5350;
+    }
   }
 
   .email-list {
@@ -580,11 +687,23 @@
     padding: 8px 10px;
     cursor: pointer;
 
-    &.unread { border-left: 3px solid #2962ff; }
-    &:hover { background: #232838; }
+    &.unread {
+      border-left: 3px solid #2962ff;
+    }
+    &:hover {
+      background: #232838;
+    }
 
-    .email-from { font-size: 0.72rem; color: #787b86; }
-    .email-subject { font-size: 0.82rem; color: #e0e3eb; font-weight: 600; margin: 2px 0; }
+    .email-from {
+      font-size: 0.72rem;
+      color: #787b86;
+    }
+    .email-subject {
+      font-size: 0.82rem;
+      color: #e0e3eb;
+      font-weight: 600;
+      margin: 2px 0;
+    }
     // pre-wrap: authored email bodies use real newlines, and without this the whole
     // letter (and its link-action button) collapses into one run-on line
     .email-preview {
@@ -607,7 +726,9 @@
       border-radius: 3px;
       cursor: pointer;
       vertical-align: baseline;
-      &:hover { background: rgba(79, 195, 247, 0.22); }
+      &:hover {
+        background: rgba(79, 195, 247, 0.22);
+      }
       // spent: the offer is taken, so it stops looking pressable (matches the DOS view)
       &.spent,
       &.spent:hover {
@@ -621,7 +742,13 @@
 }
 
 .tabpage {
-  .pos-table { font-size: 0.78rem; th, td { padding: 5px 6px; } }
+  .pos-table {
+    font-size: 0.78rem;
+    th,
+    td {
+      padding: 5px 6px;
+    }
+  }
 }
 
 // ---- investable slots (DESIGN.md §4.8) ----
