@@ -2,8 +2,9 @@
 // Run from prototype/: node smoke-t04.mjs
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 
-const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -28,7 +29,9 @@ await ev(() => {
 });
 
 // snapshot fouling: gun-0 (to be carried), gun-1 (sitting), staged later
-await ev(() => { window.__t04 = window['__engine'].state.guns.map(g => g.rust); });
+await ev(() => {
+  window.__t04 = window['__engine'].state.guns.map((g) => g.rust);
+});
 await sleep(3000); // ~0.17 fouling gain at 10x (RUST_FULL_MS=180s real)
 
 // 1. sitting gun fouled up
@@ -42,7 +45,8 @@ step('sitting gun fouls over time', delta > 0.05, `delta=${delta.toFixed(4)}`);
 await ev(() => {
   const w = window['__engine'];
   const r = window['__warehouse'];
-  r.pos.x = -2; r.pos.z = 1.6;
+  r.pos.x = -2;
+  r.pos.z = 1.6;
   w.dispatch({ type: 'pickupGun', id: w.state.guns[0].id });
   window.__t04c = w.state.guns[0].rust;
 });
@@ -51,7 +55,9 @@ let cdelta = await ev(() => window['__engine'].state.guns[0].rust - window.__t04
 step('carried gun fouling frozen', cdelta < 1e-9, `delta=${cdelta}`);
 
 // 3. stage it — still frozen; sitting gun still fouling
-await ev(() => window['__engine'].dispatch({ type: 'stageGun', id: window['__engine'].state.guns[0].id }));
+await ev(() =>
+  window['__engine'].dispatch({ type: 'stageGun', id: window['__engine'].state.guns[0].id }),
+);
 await sleep(3000);
 let combo = await ev(() => {
   const s = window['__engine'].state;
@@ -61,28 +67,35 @@ let combo = await ev(() => {
     sittingDelta: s.guns[1].rust - window.__t04[1],
   };
 });
-step('staged gun fouling frozen, sitting gun keeps fouling',
+step(
+  'staged gun fouling frozen, sitting gun keeps fouling',
   combo.staged && combo.cdelta < 1e-9 && combo.sittingDelta > 0.05,
-  JSON.stringify({ ...combo, sittingDelta: combo.sittingDelta.toFixed(4) }));
+  JSON.stringify({ ...combo, sittingDelta: combo.sittingDelta.toFixed(4) }),
+);
 
 // 4. retrieve from staging: nearby -> unstage target; command keeps fouling, resumes timer
 await ev(() => {
   const g = window['__engine'].state.guns[0];
   const r = window['__warehouse'];
-  r.pos.x = g.x; r.pos.z = g.z + 1.2;
+  r.pos.x = g.x;
+  r.pos.z = g.z + 1.2;
 });
 await sleep(300);
 let target = await ev(() => window['__warehouse'].nearby(window['__engine'].state));
 step('staged gun nearby -> unstage target', target?.kind === 'unstage', JSON.stringify(target));
 let rustBefore = await ev(() => window['__engine'].state.guns[0].rust);
-let res = await ev(() => window['__engine'].dispatch({ type: 'unstageGun', id: window['__engine'].state.guns[0].id }));
+let res = await ev(() =>
+  window['__engine'].dispatch({ type: 'unstageGun', id: window['__engine'].state.guns[0].id }),
+);
 let after = await ev(() => {
   const g = window['__engine'].state.guns[0];
   return { staged: g.staged, carried: g.carried, rust: g.rust };
 });
-step('unstage keeps fouling, resumes handling state',
+step(
+  'unstage keeps fouling, resumes handling state',
   res.ok && !after.staged && after.carried && Math.abs(after.rust - rustBefore) < 1e-9,
-  JSON.stringify(after));
+  JSON.stringify(after),
+);
 
 // 5. retrieved (carried) gun fouling still frozen
 await sleep(2000);
@@ -90,5 +103,5 @@ let fdelta = await ev(() => window['__engine'].state.guns[0].rust - window.__t04
 step('retrieved gun still frozen while carried', fdelta < 1e-9, `delta=${fdelta}`);
 
 await browser.close();
-const failed = report.steps.filter(st => !st.pass);
+const failed = report.steps.filter((st) => !st.pass);
 process.exit(failed.length ? 1 : 0);

@@ -2,10 +2,11 @@
 // Run from prototype/: NODE_PATH=/Users/michaelmay/Projects/web-search-mcp/node_modules node smoke-t01.mjs
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 
-const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 const URL = 'http://localhost:4321';
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -31,7 +32,9 @@ step('warehouse canvas visible', await canvas.isVisible());
 
 // keyboard movement requires the renderer's locked flag; force it (pointer lock
 // is unreliable headless) and drive via real key events.
-await page.evaluate(() => { window['__warehouse'].locked = true; });
+await page.evaluate(() => {
+  window['__warehouse'].locked = true;
+});
 
 const hold = async (key, ms) => {
   await page.keyboard.down(key);
@@ -40,15 +43,22 @@ const hold = async (key, ms) => {
   await sleep(150);
 };
 
-const state = () => page.evaluate(() => {
-  const r = window['__warehouse'];
-  return { room: r.room, x: r.pos.x, z: r.pos.z };
-});
+const state = () =>
+  page.evaluate(() => {
+    const r = window['__warehouse'];
+    return { room: r.room, x: r.pos.x, z: r.pos.z };
+  });
 
-const setPos = (x, z, yaw) => page.evaluate(([x, z, yaw]) => {
-  const r = window['__warehouse'];
-  r.pos.x = x; r.pos.z = z; r.yaw = yaw;
-}, [x, z, yaw]);
+const setPos = (x, z, yaw) =>
+  page.evaluate(
+    ([x, z, yaw]) => {
+      const r = window['__warehouse'];
+      r.pos.x = x;
+      r.pos.z = z;
+      r.yaw = yaw;
+    },
+    [x, z, yaw],
+  );
 
 // 1. spawn room
 let s = await state();
@@ -86,6 +96,6 @@ s = await state();
 step('storage door -> Storage room', s.room === 'Storage', JSON.stringify(s));
 
 console.log('\n' + JSON.stringify(report, null, 2));
-const failed = report.steps.filter(st => !st.pass);
+const failed = report.steps.filter((st) => !st.pass);
 await browser.close();
 process.exit(failed.length ? 1 : 0);

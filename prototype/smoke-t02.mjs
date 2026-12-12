@@ -2,8 +2,9 @@
 // Run from prototype/: node smoke-t02.mjs
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 
-const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -25,7 +26,8 @@ await sleep(800);
 // 1. desk is an interactable when close
 await page.evaluate(() => {
   const r = window['__warehouse'];
-  r.pos.x = -11; r.pos.z = -9.8;
+  r.pos.x = -11;
+  r.pos.z = -9.8;
 });
 await sleep(300);
 let target = await page.evaluate(() => window['__warehouse'].nearby(window['__engine'].state));
@@ -36,7 +38,9 @@ let gate = await page.evaluate(() => window['__engine'].dispatch({ type: 'return
 step('desk gated before broker goal', gate.ok === false, gate.message ?? '');
 
 // 3. with goal met, desk enters trading
-await page.evaluate(() => { window['__engine'].state.brokerEarned = 99999; });
+await page.evaluate(() => {
+  window['__engine'].state.brokerEarned = 99999;
+});
 let entered = await page.evaluate(() => window['__engine'].dispatch({ type: 'returnToTrading' }));
 await sleep(400);
 let phase = await page.evaluate(() => window['__engine'].state.phase);
@@ -54,12 +58,14 @@ await page.screenshot({ path: '/tmp/t02-back-in-warehouse.png' });
 // 5. desk visible from office (screenshot for eyeballs)
 await page.evaluate(() => {
   const r = window['__warehouse'];
-  r.pos.x = -11; r.pos.z = -6; r.yaw = Math.PI; // face north toward the desk
+  r.pos.x = -11;
+  r.pos.z = -6;
+  r.yaw = Math.PI; // face north toward the desk
   r.locked = true;
 });
 await sleep(400);
 await page.screenshot({ path: '/tmp/t02-desk-view.png' });
 
-const failed = report.steps.filter(st => !st.pass);
+const failed = report.steps.filter((st) => !st.pass);
 await browser.close();
 process.exit(failed.length ? 1 : 0);

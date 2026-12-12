@@ -31,6 +31,17 @@ export const PALETTE: readonly string[] = [
   '#fcfcfc', // 15 white
 ];
 
+/**
+ * Background index for "not painted". The palette has 16 colours, so this is a 17th
+ * entry that means *no background at all*.
+ *
+ * It has to be the constructor default rather than a caller's choice: an unpainted cell
+ * used to be index 0, i.e. opaque black, which made a character grid over a 3D view a
+ * black rectangle with holes in it. The opaque screens are unaffected — they call
+ * `clear()`, which paints the field explicitly.
+ */
+export const TRANSPARENT_BG = 16;
+
 /** Named aliases so layout code reads as intent rather than magic numbers. */
 export const C = {
   black: 0,
@@ -75,7 +86,7 @@ export class Term {
     this.h = h;
     this.ch = new Array<string>(w * h).fill(' ');
     this.fg = new Uint8Array(w * h);
-    this.bg = new Uint8Array(w * h);
+    this.bg = new Uint8Array(w * h).fill(TRANSPARENT_BG);
   }
 
   clear(fg = C.grey, bg = C.black): void {

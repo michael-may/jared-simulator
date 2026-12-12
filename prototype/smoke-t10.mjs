@@ -2,13 +2,16 @@
 // desk unlock, clock gate. Run from prototype/: npx ng serve --port 4321, then: node smoke-t10.mjs
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 
-const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const warns = [];
-page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') warns.push(m.text()); });
+page.on('console', (m) => {
+  if (m.type() === 'warning' || m.type() === 'error') warns.push(m.text());
+});
 
 const report = { steps: [] };
 const step = (name, pass, detail = '') => {
@@ -27,7 +30,11 @@ await sleep(500);
 // 1. fresh run is broke and desk-closed
 let st = await ev(() => {
   const s = window.__engine.state;
-  return { brokerage: s.accounts.brokerage, deskOpen: s.deskOpen, hasLetter: s.emails.some(e => e.tag === 'uncle-seed') };
+  return {
+    brokerage: s.accounts.brokerage,
+    deskOpen: s.deskOpen,
+    hasLetter: s.emails.some((e) => e.tag === 'uncle-seed'),
+  };
 });
 step('fresh run starts broke', st.brokerage === 0, `brokerage=${st.brokerage}`);
 step('desk starts closed', st.deskOpen === false);
@@ -57,12 +64,18 @@ await sleep(600);
 st = await ev(() => {
   const s = window.__engine.state;
   return {
-    brokerage: s.accounts.brokerage, deskOpen: s.deskOpen, flag: s.flags['seedClaimed'],
-    grant: s.transactions.find(t => t.kind === 'grant'),
+    brokerage: s.accounts.brokerage,
+    deskOpen: s.deskOpen,
+    flag: s.flags['seedClaimed'],
+    grant: s.transactions.find((t) => t.kind === 'grant'),
   };
 });
 step('claim grants $1,000 to brokerage', st.brokerage === 1000, `brokerage=${st.brokerage}`);
-step('grant ledger row records the account', st.grant?.account === 'brokerage', `account=${st.grant?.account}`);
+step(
+  'grant ledger row records the account',
+  st.grant?.account === 'brokerage',
+  `account=${st.grant?.account}`,
+);
 step('desk unlocked', st.deskOpen === true);
 step('seedClaimed flag set', st.flag === true);
 
@@ -87,6 +100,6 @@ step('clock runs once the first asset is listed', u2 > u1, `${u1} -> ${u2}`);
 step('no rule-loader or action warnings', warns.length === 0, warns.slice(0, 3).join(' | '));
 
 await page.screenshot({ path: '/tmp/t10-onboarding.png' });
-console.log(`\n${report.steps.filter(s => s.pass).length}/${report.steps.length} passed`);
+console.log(`\n${report.steps.filter((s) => s.pass).length}/${report.steps.length} passed`);
 await browser.close();
-process.exit(report.steps.every(s => s.pass) ? 0 : 1);
+process.exit(report.steps.every((s) => s.pass) ? 0 : 1);

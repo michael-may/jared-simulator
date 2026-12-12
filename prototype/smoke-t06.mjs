@@ -2,8 +2,9 @@
 // Run from prototype/: node smoke-t06.mjs
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 
-const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({
   executablePath: EXE,
@@ -26,43 +27,72 @@ await ev(() => {
   w.dispatch({ type: 'debugUnlockWarehouse' });
 });
 await sleep(800);
-await ev(() => { window['__warehouse'].locked = true; });
-
-const doorState = async () => ev(() => {
-  const r = window['__warehouse'];
-  return {
-    hemi: r.hemi.intensity,
-    bg: r.scene.background.getHex(),
-    drone: r.droneGain ? r.droneGain.gain.value : null,
-    near: r.nearby(window['__engine'].state),
-  };
+await ev(() => {
+  window['__warehouse'].locked = true;
 });
 
+const doorState = async () =>
+  ev(() => {
+    const r = window['__warehouse'];
+    return {
+      hemi: r.hemi.intensity,
+      bg: r.scene.background.getHex(),
+      drone: r.droneGain ? r.droneGain.gain.value : null,
+      near: r.nearby(window['__engine'].state),
+    };
+  });
+
 // 1. far from the door: calm baseline
-await ev(() => { const r = window['__warehouse']; r.pos.x = -11; r.pos.z = -7; });
+await ev(() => {
+  const r = window['__warehouse'];
+  r.pos.x = -11;
+  r.pos.z = -7;
+});
 await sleep(400);
 let far = await doorState();
-step('far: calm baseline', Math.abs(far.hemi - 1.0) < 0.01 && far.bg === 0x1a1d24, JSON.stringify({ hemi: far.hemi, bg: far.bg.toString(16) }));
+step(
+  'far: calm baseline',
+  Math.abs(far.hemi - 1.0) < 0.01 && far.bg === 0x1a1d24,
+  JSON.stringify({ hemi: far.hemi, bg: far.bg.toString(16) }),
+);
 
 // 2. tier 1 (<10m): flicker — hemi intensity varies over a couple of samples
-await ev(() => { const r = window['__warehouse']; r.pos.x = 12; r.pos.z = 3; });
+await ev(() => {
+  const r = window['__warehouse'];
+  r.pos.x = 12;
+  r.pos.z = 3;
+});
 let tiers = [];
-for (let i = 0; i < 8; i++) { tiers.push((await doorState()).hemi); await sleep(120); }
+for (let i = 0; i < 8; i++) {
+  tiers.push((await doorState()).hemi);
+  await sleep(120);
+}
 const tier1Flickers = Math.max(...tiers) !== Math.min(...tiers);
-step('tier 1: light flicker', tier1Flickers, `samples=${tiers.map(t => t.toFixed(2)).join(',')}`);
+step('tier 1: light flicker', tier1Flickers, `samples=${tiers.map((t) => t.toFixed(2)).join(',')}`);
 
 // 3. tier 2 (<5.5m): red shift + drone ramping up
 // (real players get the AudioContext from the pointer-lock click; here we call it directly)
 await ev(() => window['__warehouse'].ensureAudio());
-await ev(() => { const r = window['__warehouse']; r.pos.x = 12; r.pos.z = 7; });
+await ev(() => {
+  const r = window['__warehouse'];
+  r.pos.x = 12;
+  r.pos.z = 7;
+});
 await sleep(1500); // drone ramps with setTargetAtTime tau=0.4
 let mid = await doorState();
-step('tier 2: red shift + drone', mid.bg !== 0x1a1d24 && mid.drone !== null && mid.drone > 0.02,
-  `bg=${mid.bg.toString(16)} drone=${mid.drone?.toFixed(3)}`);
+step(
+  'tier 2: red shift + drone',
+  mid.bg !== 0x1a1d24 && mid.drone !== null && mid.drone > 0.02,
+  `bg=${mid.bg.toString(16)} drone=${mid.drone?.toFixed(3)}`,
+);
 await page.screenshot({ path: '/tmp/t06-tier2.png' });
 
 // 4. tier 3 (<3m): door becomes the interact target
-await ev(() => { const r = window['__warehouse']; r.pos.x = 12; r.pos.z = 10.4; });
+await ev(() => {
+  const r = window['__warehouse'];
+  r.pos.x = 12;
+  r.pos.z = 10.4;
+});
 await sleep(400);
 let close = await doorState();
 step('tier 3: door interact target', close.near?.kind === 'outside', JSON.stringify(close.near));
@@ -90,5 +120,5 @@ phase = await ev(() => window['__engine'].state.phase);
 step('credits -> menu', phase === 'menu', `phase=${phase}`);
 
 await browser.close();
-const failed = report.steps.filter(st => !st.pass);
+const failed = report.steps.filter((st) => !st.pass);
 process.exit(failed.length ? 1 : 0);

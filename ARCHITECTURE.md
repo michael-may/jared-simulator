@@ -216,13 +216,37 @@ screens included.
   with `.dos-screen` ran the end screens off the right edge, because the grid metrics assume a
   `term.ts` buffer. **Every chrome rule must list both classes** — CSS does not inherit between
   them, and listing only `.dos-crt` silently stripped the palette from the terminal screens.
+  The palette itself is now **unscoped** for the same reason: `fN`/`bN` are generated names
+  with no other users in the app, and a container-scoped definition is one more thing to
+  remember for every future host.
 - **Reaching into a component you don't own needs `!important`, and that is the only place it is
   used.** Game over and credits use default encapsulation, so Angular compiles their rules to
   `.gameover[_ngcontent-x] h1[_ngcontent-x]` — three class-level selectors, which beats anything
   reachable from the host element. Copying the generated attribute by hand is impossible, so the
   end-screen overrides in `dos-crt.scss` are scoped to `app-gameover.dos-crt` / `app-credits.dos-crt`
   and marked `!important` with that reason written down.
-- **The warehouse HUD is re-skinned, not re-rendered.** `<app-warehouse [dos]>` adds `.dos-hud`
+- **The warehouse HUD is a character grid over the 3D view, not a re-skinned DOM panel.**
+  `<app-warehouse [dos]>` draws a `Term` into a `position: fixed` `<pre>` using the desk's
+  exact metrics, and the DOM HUD is not rendered at all in that mode — two renderings of the
+  same state side by side would drift. The values come from the same signals either way, so
+  there is one source of truth and two renderers. Three things this exposed:
+  - **Unpainted cells must mean transparent, not black.** `Term` initialised `bg` to index 0,
+    which is opaque black, so a grid over the scene came out as a black rectangle with
+    panel-shaped holes. There is now a 17th background index (`TRANSPARENT_BG`) meaning "no
+    background"; the opaque screens are unaffected because they call `clear()`.
+  - **Grid cells are transparent; panel interiors are not.** The container is
+    `pointer-events: none` so the canvas keeps every click for pointer lock, but text drawn
+    straight over a sunlit wall is unreadable, so panels fill their field with black. A real
+    text-mode program does exactly this, and pretending otherwise traded legibility for a
+    gimmick.
+  - **The hit-span rules live in the global sheet** because the spans are produced by
+    `innerHTML` and carry no `_ngcontent-*` attribute — a component-scoped
+    `.dos-hud-grid [data-hit]` compiles to a selector that can never match them. Silent
+    failure: the spans inherit `pointer-events: none` and every HUD control stops responding.
+    Same trap as the end screens, third time meeting a variant of it.
+  - `.click-to-play` is `inset: 0` over the canvas, so it outranks a `z-index: auto` sibling
+    and swallows clicks meant for HUD controls; the grid needs an explicit `z-index` above it.
+- **The warehouse HUD used to be re-skinned, not re-rendered.** `<app-warehouse [dos]>` adds `.dos-hud`
   and CSS restyles the existing overlay; the 3D view stays real-time. A second text renderer would
   just be a second place for the carrying/dirt/prompt state to be wrong, and that state is already
   computed by the 3D loop. One trap worth naming: `.click-to-play` is `inset: 0` **over the

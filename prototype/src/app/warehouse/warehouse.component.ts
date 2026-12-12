@@ -1,10 +1,12 @@
-import { AfterViewInit, Component, OnDestroy, signal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
+import { C, Term } from '../dos/term';
+import { DosMouse } from '../dos/dos-mouse';
 
 @Component({
   selector: 'app-warehouse',
@@ -25,6 +27,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   readonly brokerGoal = BROKER_GOAL;
 
+  /** The DOS HUD is an 80x25 grid over the 3D view, same metrics as the desk screen. */
+  private static readonly HUD_W = 80;
+  private static readonly HUD_H = 25;
+
+  @ViewChild('hudGrid') private hudGrid?: ElementRef<HTMLElement>;
+  private mouse!: DosMouse;
+
   readonly locked = signal(false);
   readonly nearby = signal<NearbyTarget | null>(null);
   readonly room = signal('');
@@ -40,7 +49,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private renderer!: WarehouseRenderer;
   private unsub: () => void;
 
-  constructor(protected readonly engine: EngineService) {
+  constructor(
+    protected readonly engine: EngineService,
+    private readonly host: ElementRef<HTMLElement>,
+  ) {
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
     });
@@ -59,12 +71,18 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.room.set(this.renderer.room);
     this.renderer.start();
     window.addEventListener('keydown', this.onKey);
+    this.mouse = new DosMouse(this.host.nativeElement);
     this.onState();
     // dev hook for Playwright smoke tests (prototype-only)
     (window as unknown as Record<string, unknown>)['__warehouse'] = this.renderer;
+    // Same idea for the HUD: `locked` and `nearby` are public signals, so a smoke test
+    // can drive the prompt/crosshair paths without a real pointer-lock gesture (which
+    // headless Chromium will not grant).
+    (window as unknown as Record<string, unknown>)['__warehouseHud'] = this;
   }
 
   ngOnDestroy(): void {
+    this.mouse?.destroy();
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('keydown', this.onKey);
     this.unsub();
@@ -104,7 +122,151 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.nearby.set(t);
     this.carrying.set(this.engine.state.guns.find((g) => g.carried) ?? null);
     this.carryingPkg.set(this.engine.state.packages.find((p) => p.carried) ?? null);
+    this.drawDosHud();
   };
+
+  /**
+   * DOS HUD: a transparent character grid drawn over the live 3D view.
+   *
+   * The overlay is a `Term` buffer rather than restyled DOM because the whole point of
+   * the presentation is the grid — box-drawing frames, inverse-video labels and block
+   * meters are things character cells do natively and CSS approximates badly. Cells stay
+   * TRANSPARENT (the container is `pointer-events: none`; only `data-hit` spans take
+   * clicks) so the warehouse is still visible and still takes pointer lock.
+   *
+   * Values come from the same signals the DOM HUD reads, so there is one source of truth
+   * and two renderers, not two sources of truth.
+   */
+  private drawDosHud(): void {
+    const el = this.hudGrid?.nativeElement;
+    if (!el || !this.dos) return;
+    const W = WarehouseComponent.HUD_W;
+    const H = WarehouseComponent.HUD_H;
+    const t = new Term(W, H);
+    const st = this.engine.state;
+    this.mouse.beginFrame();
+
+    const money = (v: number): string =>
+      v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // Panels get an OPAQUE black field. The grid as a whole is transparent so the room
+    // stays visible, but text drawn straight over a sunlit warehouse wall is unreadable —
+    // this is the one place the DOS view is less "see-through" than it looks, and a real
+    // text-mode program would do exactly this.
+    const panel = (x: number, y: number, w: number, h: number, title: string): void => {
+      t.fill(x, y, w, h, ' ', { fg: C.lgreen, bg: C.black });
+      t.box(x, y, w, h, { fg: C.green }, title);
+    };
+    const label = { fg: C.dgrey };
+    const val = { fg: C.lgreen };
+    const warn = { fg: C.yellow };
+
+    // ---- STATUS, top left. Amber clock matches the desk's status bar. ----
+    // Clock and room get their own rows rather than sharing one: the clock is 18
+    // characters and the room name is up to 20, which collide in a 34-column box.
+    const bw = 34;
+    panel(0, 0, bw, 8, ' STATUS ');
+    const rows: [string, string][] = [
+      ['BUSINESS', money(st.accounts.business)],
+      ['BROKERAGE', money(st.accounts.brokerage)],
+      ['PERSONAL', money(st.accounts.personal)],
+    ];
+    rows.forEach(([k, v], i) => {
+      t.str(2, i + 1, k, label);
+      t.strRight(2, i + 1, v, bw - 4, val);
+    });
+    t.hline(1, 4, bw - 2, '─', { fg: C.dgrey });
+    t.str(2, 5, this.gameClock(), { fg: C.yellow });
+    t.strFit(2, 6, this.room().toUpperCase(), bw - 4, { fg: C.lcyan });
+
+    // ---- Carrying, under the status box. One line, truncated rather than wrapped. ----
+    // Not confined to the status box: this line floats over the room with its own black
+    // backing, so it gets the width it needs. Truncating it at the box width cut off the
+    // fouling/photo readouts, which are the numbers the player acts on.
+    const cw = 52;
+    const carry = { fg: C.lcyan, bg: C.black };
+    const gun = this.carrying();
+    const pkg = this.carryingPkg();
+    if (gun) {
+      let line = `CARRYING ${gun.name.toUpperCase()}  FOUL ${Math.round(gun.rust * 100)}%`;
+      if (gun.photo !== null) line += `  PHOTO ${Math.round(gun.photo * 100)}%`;
+      t.strFit(2, 9, line, cw, carry);
+    } else if (pkg) {
+      t.strFit(2, 9, `CARRYING CRATE (${pkg.count} GUNS)`, cw, carry);
+    }
+
+    // ---- Meters, bottom left. Block characters: a text grid has no gradients. ----
+    const mw = 30;
+    // Rows my..my+4, and the status bar owns H-1 — so the box stops one row short of it.
+    const my = H - 6;
+    panel(0, my, mw, 5, ' SHIFT ');
+    const goalFrac = Math.min(1, st.brokerEarned / BROKER_GOAL);
+    t.str(2, my + 1, 'GOAL', label);
+    t.meter(8, my + 1, mw - 16, goalFrac, {
+      fg: st.brokerEarned >= BROKER_GOAL ? C.lgreen : C.yellow,
+    });
+    t.strRight(2, my + 1, `${Math.round(goalFrac * 100)}%`, mw - 4, val);
+    // Dirt is a limit, not a score: bright only when it starts costing something.
+    const dirt = st.trash.length;
+    const dirtFrac = this.dirtPct() / 100;
+    t.str(2, my + 2, 'DIRT', label);
+    t.meter(8, my + 2, mw - 16, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
+    t.strRight(2, my + 2, String(dirt), mw - 4, dirt > 0 ? { fg: C.lred } : val);
+    t.strFit(2, my + 3, 'F scrub · F shoot', mw - 4, { fg: C.dgrey });
+
+    // ---- Prompt, centred above the status bar. Inverse video: it is the live thing. ----
+    const target = this.nearby();
+    if (target && this.locked()) {
+      const verb =
+        target.kind === 'gun'
+          ? 'PICK UP'
+          : target.kind === 'package'
+            ? 'PICK UP'
+            : target.kind === 'openpkg'
+              ? 'OPEN'
+              : target.kind === 'bench'
+                ? 'SCRUB'
+                : target.kind === 'photo'
+                  ? 'PHOTOGRAPH'
+                  : target.kind === 'computer'
+                    ? 'USE'
+                    : target.kind === 'stage'
+                      ? 'STAGE'
+                      : target.kind === 'unstage'
+                        ? 'RETRIEVE'
+                        : target.kind === 'trash'
+                          ? 'CLEAN UP'
+                          : target.kind === 'cot'
+                            ? 'SLEEP AT'
+                            : 'COLLECT';
+      const line = `[${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()}`;
+      const padded = ` ${line} `;
+      t.strCenter(0, H - 7, padded, W, {
+        fg: C.black,
+        bg: C.yellow,
+      });
+    }
+
+    // ---- Key legend, full-width status bar (inverse video, like the desk). ----
+    t.bar(
+      H - 1,
+      C.dgrey,
+      C.black,
+      ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   ` PERF ',
+    );
+
+    // ---- Goal met: the way back to the desk, clickable. ----
+    if (st.brokerEarned >= BROKER_GOAL) {
+      const bx = W - 24;
+      panel(bx, H - 6, 24, 4, ' DONE ');
+      t.strCenter(bx + 1, H - 4, 'RETURN TO TRADING', 22, { fg: C.black, bg: C.lgreen });
+      t.hit(bx + 1, H - 4, 22, 1, 'return');
+      this.mouse.on('return', () => this.returnToTrading());
+    }
+
+    if (this.locked()) t.str(Math.floor(W / 2), Math.floor(H / 2), '+', { fg: C.lgreen });
+
+    el.innerHTML = t.toHTML();
+  }
 
   private run(fn: () => { ok: boolean; message?: string }): void {
     const res = fn();

@@ -544,6 +544,13 @@ covers it. The mouse adds routes, it never replaces keys — every clickable thi
 too. Keyboard stays the lead input because the warehouse desk ships without a mouse, so the
 premise has to hold somewhere.
 
+**The warehouse is the same machine, not a themed skin on a modern HUD.** Its HUD is a
+character grid drawn over the live 3D view: box-drawing frames, block meters, an inverse
+key legend, and a prompt that is the one live thing on screen. The 3D view stays real-time
+and the room stays visible — the grid is transparent except where a panel needs a black
+field to be readable over a sunlit wall. That is the one place the terminal metaphor bends,
+and it bends toward legibility rather than purity.
+
 **Debug stays reachable in the terminal.** Tuning tools are the reason several of these
 screens exist, so they may not live only in chrome the view hides. Opened by doubling
 `` ` ``, the shape the warehouse renderer already uses for its perf overlay, and suppressed

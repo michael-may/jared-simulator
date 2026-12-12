@@ -14,10 +14,18 @@
     </div>
   }
 
-  @if (locked()) {
+  @if (locked() && !dos) {
     <div class="crosshair">+</div>
   }
 
+  @if (dos) {
+    <!-- Character-cell HUD over the live 3D view. Transparent cells: the container never
+         takes clicks, only the spans carrying a hit region do, so the warehouse is still
+         visible and the canvas still gets its pointer lock. -->
+    <pre #hudGrid class="dos-hud-grid" aria-hidden="true"></pre>
+  }
+
+  @if (!dos) {
   <div class="hud">
     <div class="stats">
       <span>Business: {{ s().accounts.business | number: '1.2-2' }}</span>
@@ -61,7 +69,9 @@
     </div>
   </div>
 
-  @if (locked() && nearby(); as target) {
+  }
+
+  @if (!dos && locked() && nearby(); as target) {
     <div class="prompt">
       @if (target.kind === 'openpkg') {
         Press <kbd>F</kbd> — open {{ target.label }} · <kbd>E</kbd> to set down

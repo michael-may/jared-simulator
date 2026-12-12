@@ -109,17 +109,25 @@ $dos-palette: (
   15: #fcfcfc,
 );
 
-// Keyed to the tube rather than the character grid: any dressed screen may emit them.
-.dos-crt,
-.dos-screen {
-  @each $i, $c in $dos-palette {
-    .f#{$i} {
-      color: $c;
-    }
-    .b#{$i} {
-      background: $c;
-    }
+// UNSCOPED, on purpose. These classes are emitted by `Term.toHTML()`, and scoping them to
+// the containers that were known at the time has now been missed twice: once for the end
+// screens, once for the warehouse HUD grid. Both failures were silent — the text simply
+// rendered with no colour and no cell backgrounds, which looked like a styling glitch
+// rather than a missing rule. `fN`/`bN` are generated names with no other users in the
+// app, so a global definition is the version that cannot be forgotten a third time.
+@each $i, $c in $dos-palette {
+  .f#{$i} {
+    color: $c;
   }
+  .b#{$i} {
+    background: $c;
+  }
+}
+
+// The 17th background: unpainted. Not in $dos-palette because there is no CGA colour for
+// "show what is behind me" — this is what lets a grid overlay sit on a 3D view.
+.b16 {
+  background: transparent;
 }
 /* ---------------------------------------------------------------------------
    End screens in DOS mode. Game over and credits are ordinary markup, so they get
@@ -215,7 +223,19 @@ app-credits.dos-crt {
 
 /* Clickable regions, stamped by Term.hit(). Cursor only — see dos-mouse.ts for why the
    hover highlight is left to the browser rather than tracked in code. */
-.dos-crt [data-hit],
-.dos-screen [data-hit] {
+[data-hit] {
   cursor: pointer;
+}
+
+/* Hit spans live in the GLOBAL sheet for the same reason the palette does: they are
+   produced by innerHTML, so they carry no `_ngcontent-*` attribute, and a component-scoped
+   rule like `.dos-hud-grid [data-hit]` compiles to a selector that can never match them.
+   The failure is silent — the spans simply inherit `pointer-events: none` from the grid
+   and every HUD control stops responding to the mouse. */
+.dos-hud-grid span {
+  pointer-events: none;
+}
+
+.dos-hud-grid [data-hit] {
+  pointer-events: auto;
 }

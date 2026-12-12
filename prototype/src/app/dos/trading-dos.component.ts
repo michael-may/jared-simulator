@@ -141,7 +141,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   // ---- keyboard ----
 
-  /** DOS apps were keyboard-first; there are no clickable widgets in text mode. */
+  /** Keyboard handling for every app. Keys remain the primary input even though the
+   *  screens also accept mouse clicks on their hit regions (see dos-mouse.ts). */
   onKey(e: KeyboardEvent): void {
     const k = e.key;
 

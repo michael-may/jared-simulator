@@ -344,3 +344,52 @@
     text-shadow: 0 0 6px rgba(51, 255, 51, 0.45);
   }
 }
+
+/* ---------------------------------------------------------------------------
+   DOS HUD (grid overlay). The <pre> is a character grid laid over the live 3D
+   view with the SAME metrics as the desk screen, so the warehouse reads as the
+   same machine rather than as a themed skin on a modern HUD.
+
+   The container is pointer-events: none and transparent. That is not decoration:
+   the canvas underneath needs every click to reach it for pointer lock, and the
+   player needs to see the room. Only spans carrying a hit region take the
+   pointer, which is what DosMouse resolves against.
+--------------------------------------------------------------------------- */
+.warehouse.dos-hud {
+  .dos-hud-grid {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    // Above .click-to-play, which is inset:0 over the canvas and would otherwise swallow
+    // every click meant for a HUD control. The grid itself takes no pointer events, so
+    // raising it only lets the hit spans win — clicks elsewhere still reach the card.
+    z-index: 10;
+    pointer-events: none;
+    overflow: hidden;
+    // Same font size rule as .dos-screen: 80 columns across the viewport width, or
+    // 25 rows down the height, whichever binds first.
+    font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+    font-size: min(1.9vw, 3.3vh);
+    line-height: 1.12;
+    white-space: pre;
+    text-shadow: 0 0 6px rgba(51, 255, 51, 0.35);
+  }
+
+  // Scanlines over the whole tube, including the 3D view — cheap, and it is the single
+  // strongest cue that the warehouse is being looked at through the same monitor.
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0) 0px,
+      rgba(0, 0, 0, 0) 2px,
+      rgba(0, 0, 0, 0.18) 3px,
+      rgba(0, 0, 0, 0.18) 4px
+    );
+    // Over the HUD text as well: the scanlines belong to the tube, not to the scene.
+    z-index: 12;
+  }
+}
