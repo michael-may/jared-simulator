@@ -341,6 +341,14 @@ Tasks form a pipeline:
   - Does a manually delayed bill still escalate on its own cadence too, or does deferral replace the next scheduled escalation?
   - Holiday package format: encode the nth/last-weekday rule grammar as data, or ship per-locale compiled date lists?
 
+#### 4.3.3 Unified notifications (email) & the finance ledger (confirmed)
+- **All system notifications live under "email."** The inbox is engine-owned state (`GameState.emails`), so it is save-compatible, visible from any phase, and writable by any subsystem. Every message has a **defined `from` field** (required, typed) — placeholder sender identities for the prototype (Landlord Larry, Broker Bob, Auction House, Shipping & Receiving, Mom…); real sender design is TBD.
+- **Delivery modes:** every notification posts an inbox message *and* declares how loud it is — `normal` (toast + inbox) or `silent` (inbox only). Bills and deliveries are silent (the existing toasts already carry the moment; the inbox keeps the record); auction settlement statements are normal. **Player-initiated confirmations stay toast-only** — the inbox is for things the game does to you.
+- **Bills, earnings, and transfers unify into a transaction ledger** (`GameState.transactions`): `{ kind: bill | earnings | transfer, status: pending | settled, amount (signed: + in / − out), label, atMs }`. Scope rule: **anything that settles a balance** — trades/P&L are deliberately out (they move cash inside the brokerage, they don't settle anything). Engine fields (`billAmount`, `accounts…`) stay authoritative for gameplay; the ledger is the record, not the source of truth.
+- **Bills live in a "pending transactions" table while owed.** Exactly one pending row exists at a time (the bill currently owed): created at newGame with the first due date, follows deferrals (grown amount, pushed due date), settles on payment (−paid) or waiver (amount 0, "waived" label), and a fresh pending row is renewed for the next bill. Saves that predate the ledger get a repaired pending row on load.
+- **UI home:** the Finance tab renders the pending table + settled history (newest first, in-game timestamps); the Email tab renders the engine inbox with an unread badge. The old static component-local inbox is gone — flavor messages are seeded into the engine inbox at newGame instead.
+- **Event-system hook (future):** calendar event defs may carry their own `notify: { from, subject, delivery }` so content authors decide loudness; the `email()` helper is the single write path.
+
 ### 4.4 Progression & Attention Competition
 
 **Ramp order (confirmed):**
@@ -500,6 +508,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | WebGL layer: Three.js (vanilla); pivot only if outgrown | Confirmed |
 | — | Trading fail state: periodic escalating bill; can't cover → game over | Confirmed |
 | — | Warehouse visual language: drop ceiling + fluorescents, 70s carpet (main room) / linoleum (rest), eggshell sheet rock; guns at 1.3× scale | Confirmed (styling pass) |
+| — | Unified notifications under engine-owned email (defined `from` field; normal/silent delivery modes); bills+earnings+transfers unify into a finance ledger with a pending-bills table; trades/P&L out of scope | Confirmed (§4.3.3) |
 
 ## 7. Next Steps
 

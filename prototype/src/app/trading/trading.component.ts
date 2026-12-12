@@ -17,18 +17,10 @@ import {
   createChart,
 } from 'lightweight-charts';
 import { AFTER_HOURS_MAX_NOTIONAL, MARGIN_LEVERAGE } from '../../engine/GameEngine';
+import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { EngineService } from '../engine.service';
 import { TelemetryService, TrackedView } from '../telemetry.service';
-import { AccountId, GameState, Position } from '../../engine/types';
-
-/** prototype inbox message (static content for now) */
-interface Email {
-  id: number;
-  from: string;
-  subject: string;
-  body: string;
-  read: boolean;
-}
+import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
 
 /** one candle per 5s of wall-clock time (~2.5 market ticks) */
 const BAR_SEC = 5;
@@ -256,30 +248,27 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     this.run(() => this.engine.dispatch({ type: 'deferBill' }));
   }
 
-  // ---- email tab (prototype: static content; moves to assets with the event system) ----
+  /** pending transactions table: the bill currently owed */
+  pendingTxs(): Transaction[] {
+    return this.s().transactions.filter(t => t.status === 'pending').reverse();
+  }
 
-  private readonly inbox = signal<Email[]>([
-    {
-      id: 1, from: 'Landlord Larry', subject: 'Rent, as always', read: false,
-      body: 'Just a friendly reminder that rent is due. Friendly reminders escalate. See you soon. — Larry',
-    },
-    {
-      id: 2, from: 'Broker Bob', subject: 'Welcome to the firm!', read: false,
-      body: 'Jared! Great to have you. Reminder: the warehouse guy quit and somehow it’s all on you now. Don’t ask questions, just hit your numbers.',
-    },
-    {
-      id: 3, from: 'MemeCorp PR', subject: 'You’re invited (to nothing)', read: true,
-      body: 'MemeCorp thanks its shareholders for their continued financial support. Please do not contact us about the pyramid.',
-    },
-    {
-      id: 4, from: 'Mom', subject: 'dinner?', read: true,
-      body: ' honey are you still working both jobs?? call me',
-    },
-  ]);
+  /** settled transactions, newest first */
+  settledTxs(): Transaction[] {
+    return this.s().transactions.filter(t => t.status === 'settled').reverse();
+  }
 
-  emails(): Email[] {
-    this.inbox();
-    return this.inbox();
+  /** in-game date/time label for a ledger timestamp */
+  txTime(atMs: number): string {
+    const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  // ---- email tab (engine-owned inbox — DESIGN.md §4.3.3) ----
+
+  /** newest first */
+  emails(): EmailItem[] {
+    return [...this.s().emails].reverse();
   }
 
   unreadEmails(): number {
@@ -287,7 +276,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   openEmail(id: number): void {
-    this.inbox.update(list => list.map(m => (m.id === id ? { ...m, read: true } : m)));
+    this.run(() => this.engine.dispatch({ type: 'readEmail', id }));
   }
 
   transfer(): void {

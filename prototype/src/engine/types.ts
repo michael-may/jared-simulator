@@ -81,6 +81,43 @@ export interface Holster {
 
 export type Phase = 'menu' | 'trading' | 'warehouse' | 'gameover' | 'credits';
 
+/**
+ * Inbox message — the unified notification record (DESIGN.md §4.3.3).
+ * Every system notification posts here; `from` is a required, defined field
+ * (placeholder sender identities for the prototype).
+ */
+export interface EmailItem {
+  id: number;
+  from: string;
+  subject: string;
+  body: string;
+  /** elapsed-game-ms timestamp */
+  atMs: number;
+  read: boolean;
+}
+
+/** how a notification is delivered: toast + inbox, or inbox only */
+export type DeliveryMode = 'normal' | 'silent';
+
+export type TxKind = 'bill' | 'earnings' | 'transfer';
+export type TxStatus = 'pending' | 'settled';
+
+/**
+ * Finance ledger row (DESIGN.md §4.3.3) — anything that settles a balance.
+ * Engine fields (billAmount, accounts…) stay authoritative for gameplay;
+ * the ledger is the record. Bills live here as `pending` while owed.
+ */
+export interface Transaction {
+  id: number;
+  kind: TxKind;
+  status: TxStatus;
+  /** signed: positive = money in, negative = money out */
+  amount: number;
+  label: string;
+  /** elapsed-game-ms — for pending rows, when the bill is due */
+  atMs: number;
+}
+
 export interface GameState {
   version: number;
   elapsedMs: number;
@@ -115,6 +152,10 @@ export interface GameState {
   warehouseUnlocked: boolean;
   /** in-game date string of the last auction settlement (one per business day, 18:00) */
   lastSettledDay: string;
+  /** unified notification inbox (newest appended last) */
+  emails: EmailItem[];
+  /** finance ledger: settled rows + the pending bill */
+  transactions: Transaction[];
 }
 
 export type Command =
@@ -137,6 +178,7 @@ export type Command =
   | { type: 'exitOutside' }
   | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
+  | { type: 'readEmail'; id: number }
   | { type: 'returnToTrading' }
   | { type: 'goToWarehouse' }
   | { type: 'toMenu' }

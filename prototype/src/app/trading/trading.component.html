@@ -166,6 +166,32 @@
       <button (click)="transfer()">Transfer</button>
       <button class="cashout" (click)="cashOut()">Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal</button>
     </div>
+    <div class="tx-section">
+      <h4>Pending</h4>
+      @if (pendingTxs().length === 0) {
+        <div class="empty-note">Nothing pending.</div>
+      }
+      @for (t of pendingTxs(); track t.id) {
+        <div class="tx-row">
+          <span class="tx-when">due {{ txTime(t.atMs) }}</span>
+          <span class="tx-label">{{ t.label }}</span>
+          <span class="tx-amt down">−${{ t.amount | number: '1.2-2' }}</span>
+        </div>
+      }
+    </div>
+    <div class="tx-section">
+      <h4>Transactions</h4>
+      @if (settledTxs().length === 0) {
+        <div class="empty-note">No transactions yet.</div>
+      }
+      @for (t of settledTxs(); track t.id) {
+        <div class="tx-row">
+          <span class="tx-when">{{ txTime(t.atMs) }}</span>
+          <span class="tx-label">{{ t.label }}</span>
+          <span class="tx-amt" [class.up]="t.amount >= 0" [class.down]="t.amount < 0">{{ t.amount >= 0 ? '+' : '−' }}${{ (t.amount < 0 ? -t.amount : t.amount) | number: '1.2-2' }}</span>
+        </div>
+      }
+    </div>
       }
 
       @case ('email') {

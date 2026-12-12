@@ -18,6 +18,10 @@ import {
   Package,
   InvestableDef,
   Position,
+  Transaction,
+  TxKind,
+  TxStatus,
+  DeliveryMode,
 } from './types';
 
 
@@ -83,6 +87,8 @@ function freshState(slot: number): GameState {
     timeScale: 1,
     marginDebt: 0,
     marginCall: false,
+    emails: [],
+    transactions: [],
   };
 }
 
@@ -289,6 +295,8 @@ export class GameEngine {
         spawnDelivery(this.state);
         this.state.lastDeliveryDay = isoDate(this.inGameNow());
         this.scheduler.sync(EVENTS, this.state);
+        this.seedInbox();
+        this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT?.id)?.nextFireMs);
         this.save.save(cmd.slot, this.state);
         return { ok: true };
       }
@@ -306,8 +314,14 @@ export class GameEngine {
           packages: loaded.packages ?? [],
           trash: loaded.trash ?? [],
           lastDeliveryDay: loaded.lastDeliveryDay ?? '',
+          emails: loaded.emails ?? [],
+          transactions: loaded.transactions ?? [],
         };
         this.scheduler.sync(EVENTS, this.state);
+        // older saves predate the ledger — make sure the owed bill has a pending row
+        if (BILL_EVENT && !this.state.transactions.some(t => t.kind === 'bill' && t.status === 'pending')) {
+          this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs);
+        }
         return { ok: true };
       }
       case 'buy': {
@@ -410,6 +424,7 @@ export class GameEngine {
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
         s.accounts[cmd.to] += cmd.amount;
+        this.tx('transfer', -cmd.amount, `Transfer ${cmd.from} → ${cmd.to}`);
         this.checkKick();
         return { ok: true };
       }
@@ -418,6 +433,7 @@ export class GameEngine {
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
         s.accounts.personal += cmd.amount;
+        this.tx('transfer', -cmd.amount, `Cash out ${cmd.from} → personal`);
         this.toast(`Cashed out $${cmd.amount.toFixed(2)} to personal account`);
         this.checkKick();
         return { ok: true };
@@ -604,6 +620,12 @@ export class GameEngine {
         const penalty = BILL_EVENT.delayPenalty ?? 0;
         s.billAmount = Math.round(s.billAmount * (1 + penalty) * 100) / 100;
         this.scheduler.defer(s, BILL_EVENT.id, BILL_EVENT.schedule.everyMs ?? 0);
+        // the pending row follows the deferral: grown amount, pushed due date
+        const owed = this.pendingBillTx();
+        if (owed) {
+          owed.amount = s.billAmount;
+          owed.atMs = s.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs ?? owed.atMs;
+        }
         this.toast(`Deferred the bill to $${s.billAmount.toFixed(2)} (+${Math.round(penalty * 100)}% fee).`);
         return { ok: true };
       }
@@ -615,6 +637,12 @@ export class GameEngine {
       case 'debugUnlockWarehouse': {
         s.warehouseUnlocked = true;
         if (s.phase === 'trading') s.phase = 'warehouse';
+        return { ok: true };
+      }
+      case 'readEmail': {
+        const m = s.emails.find(e => e.id === cmd.id);
+        if (!m) return fail('No such email');
+        m.read = true;
         return { ok: true };
       }
       case 'debugAddFunds': {
@@ -643,7 +671,13 @@ export class GameEngine {
       s.accounts.business += value;
       s.brokerEarned += value;
     }
-    this.toast(`🔨 SOLD at auction — ${staged.length} gun${staged.length > 1 ? 's' : ''} cleared, +$${total.toFixed(2)} to business`);
+    this.tx('earnings', total, `Auction settlement — ${staged.length} gun${staged.length > 1 ? 's' : ''}`);
+    this.email(
+      'Auction House',
+      `Settlement statement — +$${total.toFixed(2)}`,
+      `Today's auction cleared ${staged.length} consignment${staged.length > 1 ? 's' : ''}. Proceeds of $${total.toFixed(2)} have been deposited to the business account. Fees were not disclosed.`,
+      'normal',
+    );
   }
 
   gunValue(gun: Gun): number {
@@ -752,6 +786,8 @@ export class GameEngine {
     if (isBusinessDay(now) && now.getHours() >= 8 && s.lastDeliveryDay !== dayKey) {
       const pkg = spawnDelivery(s);
       this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
+      // silent: the toast already announces it; the inbox keeps the record
+      this.email('Shipping & Receiving', 'Daily delivery arrived', `${pkg.count} guns in one crate, left at the loading dock. Sign for nothing.`, 'silent');
       s.lastDeliveryDay = dayKey;
     }
 
@@ -795,6 +831,8 @@ export class GameEngine {
   /** calendar event handler: type 'bill' — auto-pays unless actively deferred or unpayable */
   private fireBill(def: CalendarEventDef, entry: ScheduledEventState): boolean {
     const s = this.state;
+    // silent: the toast announcements below carry the moment; the inbox keeps the record
+    this.email('Landlord Larry', `Rent due — $${s.billAmount.toFixed(2)}`, def.text ?? 'The landlord always collects.', 'silent');
     if (s.billsPaid === 0) {
       this.toast(`First bill of the month: $${s.billAmount.toFixed(2)} due — it'll keep coming, and getting pricier.`);
     }
@@ -808,6 +846,15 @@ export class GameEngine {
         s.phase = 'warehouse';
         s.billAmount = def.effect.amount ?? s.billAmount;
         entry.nextFireMs = s.elapsedMs + (def.schedule.afterMs ?? def.schedule.everyMs ?? Infinity);
+        // record the waiver, then the bill comes back a full grace period out
+        const owed = this.pendingBillTx();
+        if (owed) {
+          owed.status = 'settled';
+          owed.amount = 0;
+          owed.label = 'Rent & utilities — waived (warehouse kick)';
+          owed.atMs = s.elapsedMs;
+        }
+        this.renewPendingBill(def, entry.nextFireMs);
         this.toast(
           `Couldn't pay the $${s.billAmount.toFixed(2)} bill! The landlord changed the locks — ` +
             `turns out Jared has a warehouse job after all.`,
@@ -830,6 +877,14 @@ export class GameEngine {
     s.billsPaid++;
     const paid = s.billAmount;
     s.billAmount = Math.round(s.billAmount * (def.effect.escalation ?? 1) * 100) / 100;
+    const owed = this.pendingBillTx();
+    if (owed) {
+      owed.status = 'settled';
+      owed.amount = -paid;
+      owed.label = 'Rent & utilities';
+      owed.atMs = s.elapsedMs;
+    }
+    this.renewPendingBill(def);
     this.toast(`Paid the $${paid.toFixed(2)} bill. Next one: $${s.billAmount.toFixed(2)}`);
     this.checkKick(); // a bill draining the accounts to zero can trigger the warehouse kick
     return true;
@@ -875,6 +930,54 @@ export class GameEngine {
 
   private toast(message: string): void {
     this.bus.emit({ type: 'toast', message });
+  }
+
+  // ---- unified notifications & finance ledger (DESIGN.md §4.3.3) ----
+
+  /**
+   * Post an inbox message — the durable notification record. `delivery` controls
+   * whether a toast also fires: 'normal' = toast + inbox, 'silent' = inbox only.
+   * Player-initiated confirmations stay toast-only; this is for system notifications.
+   */
+  private email(from: string, subject: string, body: string, delivery: DeliveryMode = 'normal'): void {
+    const s = this.state;
+    const id = s.emails.reduce((m, e) => Math.max(m, e.id), 0) + 1;
+    s.emails.push({ id, from, subject, body, atMs: s.elapsedMs, read: false });
+    if (delivery === 'normal') this.toast(`${from}: ${subject}`);
+  }
+
+  /** append a ledger row; engine fields stay authoritative, this is the record */
+  private tx(kind: TxKind, amount: number, label: string, atMs = this.state.elapsedMs, status: TxStatus = 'settled'): Transaction {
+    const s = this.state;
+    const id = s.transactions.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+    const row: Transaction = { id, kind, status, amount, label, atMs };
+    s.transactions.push(row);
+    return row;
+  }
+
+  /** the one pending bill row (the bill currently owed), if any */
+  private pendingBillTx(): Transaction | undefined {
+    return this.state.transactions.find(t => t.kind === 'bill' && t.status === 'pending');
+  }
+
+  /**
+   * (Re)new the pending bill row for the upcoming bill. Called at newGame, after a
+   * bill settles/waives, and to repair saves that predate the ledger. The due time
+   * mirrors the scheduler's nextAfter semantics (now + cadence).
+   */
+  private renewPendingBill(def: CalendarEventDef | null | undefined, dueMs?: number): void {
+    if (!def) return;
+    const s = this.state;
+    const due = dueMs ?? s.elapsedMs + (def.schedule.everyMs ?? def.schedule.afterMs ?? 0);
+    this.tx('bill', s.billAmount, 'Rent & utilities', due, 'pending');
+  }
+
+  /** flavor inbox for a fresh run — placeholder sender identities (defined field, TBD names) */
+  private seedInbox(): void {
+    this.email('Broker Bob', 'Welcome to the firm!', 'Jared! Great to have you. Reminder: the warehouse guy quit and somehow it\u2019s all on you now. Don\u2019t ask questions, just hit your numbers.', 'silent');
+    this.email('Landlord Larry', 'Rent, as always', 'Just a friendly reminder that rent is due. Friendly reminders escalate. See you soon. \u2014 Larry', 'silent');
+    this.email('MemeCorp PR', 'You\u2019re invited (to nothing)', 'MemeCorp thanks its shareholders for their continued financial support. Please do not contact us about the pyramid.', 'silent');
+    this.email('Mom', 'dinner?', ' honey are you still working both jobs?? call me', 'silent');
   }
 
   private notify(): void {
