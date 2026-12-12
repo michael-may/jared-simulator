@@ -4,6 +4,7 @@
 **Status:** todo · **Depends on:** T01–T07 (T08 optional)
 
 ## What
+
 Run real playtests against the built prototype and capture findings back into the specs.
 
 - Serve: `npx ng serve --port 4321` from `prototype/`; debug menu (🛠) for pacing tests
@@ -13,6 +14,7 @@ Run real playtests against the built prototype and capture findings back into th
   proximity events, trash opened) — these answer "did they engage the pipeline?".
 
 ## Questions the pass must answer (playtest script)
+
 1. Do players understand the two jobs compete for time, or do they optimize one?
 2. Does the clean→photo→stage pipeline read as work worth doing (T03/T04)?
 3. Does the daily settlement feel like pressure release or anticlimax?
@@ -23,5 +25,6 @@ Run real playtests against the built prototype and capture findings back into th
 7. Does trash management (T05) get ignored, or does it bite?
 
 ## Output
+
 Findings go to DESIGN.md (Decisions Log + relevant sections) per the settle-before-
 speccing rule — landed conclusions only, not the journey of trial and error.

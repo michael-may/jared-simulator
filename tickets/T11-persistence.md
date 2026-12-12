@@ -35,13 +35,13 @@ commit us to a build order built on an open question. Do A, spike the axis, then
 6. **Spike the chart time axis first** (spec §7). Prices only move while the market is open, so
    game-time bars have overnight/weekend gaps. Candidates: `elapsedMs` (gaps show as voids),
    lightweight-charts **business-day format** (current lean), or an ordinal axis with custom labels.
-   **Needs a spike, not a paper decision.** Current code dodges this with a wall-clock axis *and*
+   **Needs a spike, not a paper decision.** Current code dodges this with a wall-clock axis _and_
    fabricated `SEED_BARS` backstory — both are load-bearing fictions that must come out.
 7. **Candles become engine state on `elapsedMs`** (currently component-local, wall-clock bucketed):
    - fine = 1 tick (2 game-min), keep **last 3 trading days** (~585 bars/asset, ≈ today's
      `MAX_BARS = 600`, so no loss in chart feel)
    - **daily OHLC forever** (~1,250 rows/year for the whole catalog)
-   - compress at **session close**; drop fine data beyond the window. The coarsest level *is* the
+   - compress at **session close**; drop fine data beyond the window. The coarsest level _is_ the
      archive — no separate cold tier.
    - keep full **OHLC**, not high/low or close alone — same cost, strictly more information.
 8. **Decouple sim from display.** The §4.4.1 automation thresholds must evaluate on **live ticks,
@@ -54,6 +54,7 @@ commit us to a build order built on an open question. Do A, spike the axis, then
 ## Done when
 
 **Part A**
+
 - [ ] `SaveBackend` port in place; engine still synchronous and headless-testable.
 - [ ] Logs live outside the snapshot; old saves still load (migration test).
 - [ ] Quota failure is **visible to the player** — test by filling storage.
@@ -61,6 +62,7 @@ commit us to a build order built on an open question. Do A, spike the axis, then
 - [ ] Autosave no longer stringifies the whole state on the main thread.
 
 **Part B**
+
 - [ ] Axis decision made and recorded before any candle work starts.
 - [ ] `SEED_BARS` fabrication is gone or explicitly marked as non-real backstory.
 - [ ] Candle history survives a reload; fine data drops past 3 trading days; daily bars persist.
@@ -72,7 +74,7 @@ commit us to a build order built on an open question. Do A, spike the axis, then
 
 - **Event sourcing.** The event log is a record, never a replayable source of truth (spec §3).
 - **Deriving history from a seeded RNG.** System events break it — history stops being a pure
-  function of `(seed, tickIndex)`. (Seeding the *simulation* RNG is a separate, optional idea;
+  function of `(seed, tickIndex)`. (Seeding the _simulation_ RNG is a separate, optional idea;
   it does not complicate events. See ARCHITECTURE.md §6.)
 - **Investable slots** (DESIGN.md §4.8) — captured but undesigned; four forks open.
 - SQLite, unless a native/desktop build is on the table.

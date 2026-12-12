@@ -4,6 +4,7 @@
 **Status:** ✅ done (2026-12-10) · **Depends on:** T01
 
 ## What
+
 A front door on an exterior wall, **labeled "Outside Place"**:
 
 1. **Approach escalation:** as the player nears the door, increasingly unsettling and
@@ -11,20 +12,23 @@ A front door on an exterior wall, **labeled "Outside Place"**:
    color shift/vignette + low drone → heavy shake, discordant stabs, everything tilting).
    Prototype stub: 3 tiers, cheap effects (post tint, camera shake, a few audio clips or
    WebAudio oscillators — no asset pipeline needed).
-2. **Going through the door → roll credits.** A credits screen framing it as *winning*:
+2. **Going through the door → roll credits.** A credits screen framing it as _winning_:
    the player quit the rat race and walked outside. Show run stats if trivially available
    (time played, cashed out, guns sold) — optional garnish.
 
 ## Open (flag for playtest, don't spec)
+
 - Should escalation be flavored by game state (delirium, net worth) or pure proximity?
-- Does leaving count as *the* win vs. an easter-egg alternative to cash-out scoring?
+- Does leaving count as _the_ win vs. an easter-egg alternative to cash-out scoring?
 
 ## Done when
+
 - A player who walks straight to the door and exits **beats the game in under 2 minutes**
   with the credits screen — that's the whole acceptance test.
 - Escalation is noticeable but not yet painful (playtest calibration).
 
 ## What was built (as-built notes)
+
 - **Engine**: `'credits'` phase + `exitOutside` command (no gate — quitting is the
   win). `tick()` early-returns in credits so the sim freezes.
 - **Renderer**: door interact point `[12, 10.6]`; the door target wins whenever the
@@ -43,5 +47,6 @@ A front door on an exterior wall, **labeled "Outside Place"**:
   frozen clock, menu return. The whole route is walkable in well under 2 minutes.
 
 ## Known issues
+
 - Tier thresholds/intensities are first-guess calibration — T09 playtest question
   (escalation painful? flavored by game state? win vs easter egg?) stays open.

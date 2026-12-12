@@ -7,6 +7,7 @@
 below are persisted so nothing is lost if we pause midway.
 
 ## What
+
 Replace the current `type` → handler dispatch with a general declarative **rule** system, and give
 the engine a `raise(trigger)` API so events can chain into consequences.
 
@@ -23,7 +24,7 @@ only write path; save serialization; content-as-data is load-bearing for localiz
 3. **v1 effects**: `email`, `tx`, `setFlag`, `unlock`, `toast`, `priceShock`, `schedule`, `raise`.
    Port `bill` onto it as a **composite** behavior. This step is a pure refactor — **no behavior
    change**.
-4. **Account targeting** (spec §6.1) — *new, found during onboarding planning.* The ledger has no
+4. **Account targeting** (spec §6.1) — _new, found during onboarding planning._ The ledger has no
    account fields, so a money effect can't say where money goes.
    - `Transaction.account?: AccountName` (single-leg) and `Transaction.to?: AccountName` (two-leg).
    - New `TxKind: 'grant'` — money from outside the working accounts (the uncle gift). Not
@@ -47,12 +48,14 @@ only write path; save serialization; content-as-data is load-bearing for localiz
 8. News catalog — **not this ticket**; it rides on `priceShock` once 1–7 land.
 
 ## Save schema changes (take now, while saves are cheap)
+
 - `GameState.triggers: { id: string, fired: boolean }[]`
 - `EmailItem.tag?: string`
 - `Transaction.account?: AccountName`, `Transaction.to?: AccountName`
 - `loadSlot` must default all of the above (same repair pattern as `emails` / `transactions` today).
 
 ## Done when
+
 - [ ] `events.json` entries migrated to the rule shape; `bill` still works **identically** —
       headless test proves the fail ladder + kick waiver + grace period are unchanged.
 - [ ] Old-format saves still load (migration test).
@@ -77,12 +80,14 @@ only write path; save serialization; content-as-data is load-bearing for localiz
 - [ ] Old saves still load with the new ledger fields defaulted.
 
 ## Explicitly NOT in this ticket
+
 - Any phone UI. The desk Email tab is the only client that renders link-actions here.
 - Content that invents new UI (spec §7 boundary).
 - The news catalog / random-shock replacement.
 - `sequence` as a concept — chains use `setFlag` + `flagSet` + `schedule`.
 
 ## Notes / risks
+
 - Step 3 is where regression risk lives (bill ladder + waiver). Do it behind a headless test
   before touching anything else.
 - Step 6 is the first player-visible piece; steps 1–5 are engine-only and invisible.

@@ -4,6 +4,7 @@
 **Status:** ✅ done (2026-12-10) · **Depends on:** T01
 
 ## What
+
 Turn pickup-only into the full loop: **sort → clean → photograph → stage → settle**.
 
 - **Clean:** hold-interact on a gun; reduces fouling toward the tool tier's ceiling
@@ -18,15 +19,18 @@ Turn pickup-only into the full loop: **sort → clean → photograph → stage �
   No jitter, no accessories yet.
 
 ## Includes (settled contradiction fix)
-- **Payout timing:** prototype currently credits Business on *pickup*; design says
+
+- **Payout timing:** prototype currently credits Business on _pickup_; design says
   payment on shipment. Move crediting to settlement (staging = commit, not cash).
 
 ## Done when
+
 - One gun can be run end-to-end: picked up, cleaned, photographed, staged, sold at 18:00.
 - Business account credits at settlement, not pickup.
 - Cleaning a fouled gun visibly raises its sale price.
 
 ## What was built (as-built notes)
+
 - **Engine (`GameEngine.ts`, `types.ts`)**:
   - `Gun` gains `photo: number | null`, `carried: boolean`, `staged: boolean`.
   - `rust` re-documented as unified **fouling**; rust no longer ticks for carried /
@@ -53,6 +57,7 @@ Turn pickup-only into the full loop: **sort → clean → photograph → stage �
   placement, 18:00 settlement sells + pays business & brokerEarned.
 
 ## Known issues
+
 - Settlement while the tab was closed jumps multiple days at once (only settles the
   current day once) — acceptable for prototype; revisit with T04/T09.
 - Business-account delta in the smoke test is smaller than the sale total because

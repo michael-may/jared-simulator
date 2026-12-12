@@ -4,6 +4,7 @@
 **Status:** ✅ done (2026-12-10) · **Depends on:** T03
 
 ## What
+
 - Every inventory gun carries a **single fouling level** that rises on a timer
   (rust/contamination unified — no separate stats).
 - Decay **pauses** while the gun is actively held, being photographed, or staged.
@@ -11,6 +12,7 @@
 - Fouling lowers sale price (subtractive side of the T03 formula).
 
 ## Done when
+
 - A gun ignored for N game-minutes visibly degrades (material/tint change or HUD bar)
   and sells for less.
 - Holding/photographing/staging freezes its fouling; unstaging restores the timer but
@@ -18,6 +20,7 @@
 - Numbers are prototype-only tuning; note the chosen interval in the ticket when set.
 
 ## What was built (as-built notes)
+
 - Most of this landed inside T03 already: single `rust` field re-documented as
   **fouling**, decay paused for carried / handled / staged guns, `gunValue` subtractive
   side (`base × (1 − fouling) × photo`), floor-gun meshes tint steel→brown by fouling,
@@ -33,6 +36,7 @@
   the timer, retrieved-and-carried gun stays frozen.
 
 ## Known issues
+
 - "Being photographed" is only a distinct state insofar as the gun is carried during
   the minigame — fouling is frozen by the carried rule; no separate check needed.
 - Full fouling still tints only (no droppings/hazard coupling — that's the rodent

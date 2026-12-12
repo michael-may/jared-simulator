@@ -4,6 +4,7 @@
 **Status:** ✅ done (2026-12-10) · **Depends on:** —
 
 ## What
+
 Replace the single 30×20 room with a contiguous walkable map containing all six zones
 from the spec: office/computer room, loading dock, storage room (holsters), main work
 room, photography room, outgoing/"out" area — plus an exterior wall reserved for the
@@ -11,11 +12,13 @@ front door (T06). Gray-box only: walls, doorways, floor labels. No props yet bey
 what exists (gun/holster pickups).
 
 ## Prototype decisions (flag, don't spec)
+
 - Outgoing area as **room vs. work-room zone** is an open design choice — pick one for
   the prototype and mark it as a playtest question.
 - Metrics/layout are explicitly TBD in the spec; any numbers here are prototype-only.
 
 ## What was built (as-built notes)
+
 - 34×24 m footprint (`WarehouseRenderer.ts`): Office / Photo Room / Storage (north row,
   z −12..−2), Loading Dock / Main Work Room (south), Outgoing = **green floor zone inside
   the work room** (the room-vs-zone playtest question — chose zone).
@@ -29,11 +32,13 @@ what exists (gun/holster pickups).
   project (NODE_PATH doesn't work for ESM).
 
 ## Known issues (not bugs for this ticket)
+
 - **Old saves load with pre-map gun/holster coordinates** (guns can end up inside walls).
   No save schema versioning in SaveSystem. Playtests start new games; revisit only if
   it bites (candidate backlog item: schema version + coordinate migration).
 
 ## Done when
+
 - Player can walk from every room to every other room without teleporting or clipping. ✅
 - HUD shows the current room name (cheap: zone AABB check). ✅
 - Trading computer sits in the office; holsters in storage; dock has floor space for

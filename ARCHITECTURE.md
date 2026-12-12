@@ -349,6 +349,16 @@ Prototype gotchas that must survive into the proper build:
 - **Post chain + perf overlay (prototype):** the warehouse renders through an `EffectComposer` — `RenderPass` → `SSAOPass` (contact darkening) → radial chromatic-aberration `ShaderPass` → `OutputPass` (tonemap/sRGB last). Two gotchas hit in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
 - **Audio (aspiration — research needed):** spatial/positioned audio for warehouse ambience and delirium phantoms (DESIGN.md §4.8) — phantom chimes should come _from_ their source device/location. Three.js provides `AudioListener`/`PositionalAudio` over the Web Audio API natively, so a baseline exists; research whether that suffices or helper libs are needed. Note the canvas-lifecycle proposal above interacts with audio: a destroyed/recreated context must also tear down/rebuild the audio graph.
 
+**Room locks are derived, not stored.** Storage / Photography / Cleaning-Mod start locked and
+open at savings thresholds (DESIGN.md §4.2). A lock is
+`state.accounts.savings >= threshold` — a pure function of state the engine already owns, so
+there is no second copy of progression to keep in sync and no migration when a threshold moves.
+This also resolves a question the door work left open: the renderer's door state is
+renderer-local _because nothing reads it_, and a locked room looks like exactly the case that
+would change that. It doesn't — the **gate** is derived from engine state while the **leaf**
+stays cosmetic. Doors only move behind the engine if something has to **path around** a closed
+one, which nothing does yet.
+
 ### 4.4 Test tiering — targeted before end-to-end
 
 The warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader: a
