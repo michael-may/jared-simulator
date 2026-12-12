@@ -89,7 +89,7 @@ function freshState(slot: number): GameState {
     slot,
     // The run starts broke: the seed money arrives by claiming the uncle's email.
     // deskOpen gates both the clock and the broke-kick check, so $0 here is safe.
-    accounts: { business: 0, brokerage: 0, personal: 0 },
+    accounts: { business: 0, brokerage: 0, savings: 0 },
     assets: loadInvestables(),
     positions: [],
     realizedPnl: 0,
@@ -744,9 +744,9 @@ export class GameEngine {
         if (cmd.amount <= 0) return fail('Amount must be positive');
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
-        s.accounts.personal += cmd.amount;
-        this.tx('transfer', -cmd.amount, `Cash out ${cmd.from} → personal`);
-        this.toast(`Cashed out $${cmd.amount.toFixed(2)} to personal account`);
+        s.accounts.savings += cmd.amount;
+        this.tx('transfer', -cmd.amount, `Cash out ${cmd.from} → savings`);
+        this.toast(`Cashed out $${cmd.amount.toFixed(2)} to savings account`);
         this.checkKick();
         return { ok: true };
       }

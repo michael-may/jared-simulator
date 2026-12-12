@@ -901,7 +901,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const money = (n: number): string => `$${n.toFixed(2)}`;
     const rows: [string, string, number][] = [
       ['BROKERAGE', money(s.accounts.brokerage), s.accounts.brokerage],
-      ['PERSONAL', money(s.accounts.personal), s.accounts.personal],
+      ['SAVINGS', money(s.accounts.savings), s.accounts.savings],
       ['EQUITY', money(this.engine.engine.equity()), this.engine.engine.equity()],
     ];
     if (s.warehouseUnlocked) {

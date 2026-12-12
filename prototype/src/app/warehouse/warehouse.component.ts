@@ -179,7 +179,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const rows: [string, string][] = [
       ['BUSINESS', money(st.accounts.business)],
       ['BROKERAGE', money(st.accounts.brokerage)],
-      ['PERSONAL', money(st.accounts.personal)],
+      ['SAVINGS', money(st.accounts.savings)],
     ];
     rows.forEach(([k, v], i) => {
       a.str(2, i + 1, k, label);

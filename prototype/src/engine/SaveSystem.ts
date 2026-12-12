@@ -10,6 +10,25 @@ export interface SaveMeta {
 const PREFIX = 'jared-sim-slot-';
 export const SLOT_COUNT = 6;
 
+/**
+ * Fold a saved state forward across renames. Every read path goes through here, so a
+ * rename can never leave `undefined` in a slot: without it the cash-out account reads
+ * undefined, netWorth goes NaN, and the number shows up blank rather than wrong.
+ *
+ * Add a branch here whenever a state field is renamed. Saves are localStorage and the
+ * prototype is disposable, but a slot that silently loads as NaN is worse than a slot
+ * that visibly fails — and this is three lines.
+ */
+function migrate(state: GameState): GameState {
+  const acct = state.accounts as Record<string, number>;
+  // 'personal' was renamed to 'savings' — the account became the progression ladder.
+  if (acct['savings'] === undefined && acct['personal'] !== undefined) {
+    acct['savings'] = acct['personal'];
+    delete acct['personal'];
+  }
+  return state;
+}
+
 export class SaveSystem {
   list(): (SaveMeta | null)[] {
     const out: (SaveMeta | null)[] = [];
@@ -33,7 +52,7 @@ export class SaveSystem {
       const payload = JSON.parse(raw);
       const state = (payload.state ?? payload) as GameState;
       if (typeof state.version !== 'number') return null;
-      return state;
+      return migrate(state);
     } catch {
       return null;
     }
@@ -48,7 +67,7 @@ export class SaveSystem {
     if (!raw) return null;
     try {
       const payload = JSON.parse(raw);
-      const state = (payload.state ?? payload) as GameState;
+      const state = migrate((payload.state ?? payload) as GameState);
       if (typeof state.version !== 'number') return null;
       return {
         slot,
@@ -66,6 +85,6 @@ export class SaveSystem {
       const asset = state.assets.find(a => a.symbol === p.symbol);
       return sum + (asset ? asset.price * p.qty : 0);
     }, 0);
-    return state.accounts.business + state.accounts.brokerage + state.accounts.personal + positions;
+    return state.accounts.business + state.accounts.brokerage + state.accounts.savings + positions;
   }
 }

@@ -69,7 +69,7 @@ GameState {
   accounts: {
     business: Money     // trading
     brokerage: Money    // gun broker
-    personal: Money     // one-way cash-out (score)
+    savings: Money      // one-way cash-out (score)
   }
   player: { health, dirtiness?, unlocks… }
   trading: { positions[], marketPrices, realizedPnl, pendingOrders? }

@@ -1,5 +1,5 @@
 export type AccountId = 'business' | 'brokerage';
-export type AccountName = 'business' | 'brokerage' | 'personal';
+export type AccountName = 'business' | 'brokerage' | 'savings';
 
 export interface Asset {
   symbol: string;

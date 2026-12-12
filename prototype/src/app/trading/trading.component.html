@@ -239,7 +239,7 @@
           </div>
         }
         <div class="fin-row">
-          <span>Personal</span><b>${{ s().accounts.personal | number: '1.2-2' }}</b>
+          <span>Savings</span><b>${{ s().accounts.savings | number: '1.2-2' }}</b>
         </div>
         <div class="fin-row">
           <span>Equity</span><b>${{ equity() | number: '1.2-2' }}</b>
@@ -277,7 +277,7 @@
           /></label>
           <button (click)="transfer()">Transfer</button>
           <button class="cashout" (click)="cashOut()">
-            Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal
+            Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Savings
           </button>
         </div>
         <div class="tx-section">
@@ -384,7 +384,7 @@
       </label>
       <button (click)="transfer()">Transfer</button>
       <button class="cashout" (click)="cashOut()">
-        Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Personal
+        Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Savings
       </button>
     </div>
   </section>

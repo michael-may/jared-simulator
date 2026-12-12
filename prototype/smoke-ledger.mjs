@@ -59,7 +59,7 @@ const out = await page.evaluate(async () => {
   eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 50 });
   const transfers = S.transactions.filter(t => t.kind === 'transfer');
   check('transfer row', transfers.some(t => t.amount === -100 && t.label === 'Transfer brokerage → business'), JSON.stringify(transfers));
-  check('cashOut row', transfers.some(t => t.amount === -50 && t.label === 'Cash out brokerage → personal'));
+  check('cashOut row', transfers.some(t => t.amount === -50 && t.label === 'Cash out brokerage → savings'));
 
   // 6. readEmail
   eng.dispatch({ type: 'readEmail', id: 1 });

@@ -237,7 +237,7 @@ console.log('\n== 5. legacy save repair ==');
     elapsedMs: 1000,
     phase: 'trading',
     slot: 2,
-    accounts: { business: 0, brokerage: 500, personal: 0 },
+    accounts: { business: 0, brokerage: 500, savings: 0 },
     assets: [],
     positions: [],
     realizedPnl: 0,

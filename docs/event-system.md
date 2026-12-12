@@ -179,7 +179,7 @@ broker earnings, but it breaks the moment content needs to say "credit **brokera
 money" — which is exactly what onboarding needs (see §10).
 
 Two-account model in play (DESIGN.md §4.7): **brokerage** (trading), **business** (gun broker),
-plus **personal** as the one-way cash-out destination. So a money effect must name its target.
+plus **savings** as the one-way cash-out destination. So a money effect must name its target.
 
 **Required additions**
 
