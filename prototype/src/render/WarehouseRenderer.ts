@@ -22,16 +22,19 @@ export interface NearbyTarget {
 const DESK_POS: [number, number] = [9, -11.2];
 const DESK_INTERACT: [number, number] = [9, -10.6];
 
-/** Pipeline stations (T03): cleaning bench in the work room, photo station in the photo room. */
+/** Pipeline stations (T03): cleaning bench in the clean/mod room, photo station in the photo room. */
 // cot in the Office (T07) — glb origin at base center, 1.93 m long along +x
 const COT_POS: [number, number] = [4.4, -7];
 const COT_INTERACT: [number, number] = [5.7, -7];
-const BENCH_POS: [number, number] = [-3.2, 7];
-const BENCH_INTERACT: [number, number] = [-3.2, 7.8];
+// Bench against the south wall of the cleaning/mod room, so the door at x=0 does not
+// open straight onto it and there is floor to work on in front of the bench.
+const BENCH_POS: [number, number] = [0, 18];
+const BENCH_INTERACT: [number, number] = [0, 17.2];
 const PHOTO_POS: [number, number] = [-1, -10.8];
 const PHOTO_INTERACT: [number, number] = [-1, -10];
 
-// ---- Map (T01, gray-box). Footprint x -17..17, z -12..12. ----
+// ---- Map (T01, gray-box). Core footprint x -17..17, z -12..12, plus an annex
+// south of the work room at z 12..19 (x -5..17). ----
 export interface Room {
   name: string;
   x0: number;
@@ -50,11 +53,21 @@ export const ROOMS: Room[] = [
   { name: 'Storage', x0: -17, x1: -5, z0: -12, z1: -2, color: 0x4a4438 },
   { name: 'Loading Dock', x0: -17, x1: -5, z0: -2, z1: 12, color: 0x453f38 },
   { name: 'Main Work Room', x0: -5, x1: 17, z0: -2, z1: 12, color: 0x3a3f47 },
+  // Annex hung off the work room's south wall. Kept out of the core footprint so the
+  // dock keeps its whole west half and the work room keeps its sort floor.
+  //
+  // The sale floor is named exactly what roomAt() used to return for the old zone, and
+  // it is now a ROOMS entry rather than a special case: the stage-auction check in
+  // nearby() tests this string, so making it a real room is what turns "zone in the
+  // work room" into "dedicated room" without touching the interaction code.
+  { name: 'Cleaning / Mod', x0: -5, x1: 5, z0: 12, z1: 19, color: 0x3f4a3c },
+  { name: 'Outgoing (sale floor)', x0: 5, x1: 17, z0: 12, z1: 19, color: 0x3d4a54 },
 ];
 
-/** Designated "out" staging zone (prototype decision: zone inside the work room,
- *  not a dedicated room — flagged as a playtest question, DESIGN.md §4.2). */
-export const OUTGOING_ZONE = { x0: 11.5, x1: 16.6, z0: 1, z1: 7 };
+/** Staging patch inside the outgoing room — the green floor, not the room's bounds.
+ *  The room itself is a ROOMS entry; this is only where staged guns are considered
+ *  "on the sale floor" for the floor marking. */
+export const OUTGOING_ZONE = { x0: 7, x1: 16.4, z0: 13.5, z1: 18.4 };
 const RUST_TINT = new THREE.Color(0x6b4a2b);
 
 /** half-extents of the placeholder gun GLBs (references/blender-asset-builders.py):
@@ -91,6 +104,30 @@ const SPRINT_MULT = 1.75; // Shift = sprint
 const CROUCH_SPEED = 0.5; // C = crouch
 const EYE_CROUCH = 0.95; // crouched eye height vs PLAYER_HEIGHT
 const INTERACT_RANGE = 2.5;
+
+/**
+ * Player containment backstop, in world units, derived from ROOMS rather than typed out.
+ *
+ * The clamp in movePlayer() is only meant to stop a physics hiccup from ejecting the
+ * player into the void — the walls are supposed to do the real work. Hardcoding it meant
+ * every map edit had to remember to widen it too, and forgetting produced an invisible
+ * wall that collision tests could not tell apart from a real one.
+ */
+const MAP_BOUNDS = (() => {
+  const pad = WALL_T / 2 + PLAYER_R; // wall centreline -> walkable face
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (const r of ROOMS) {
+    x0 = Math.min(x0, r.x0);
+    x1 = Math.max(x1, r.x1);
+    z0 = Math.min(z0, r.z0);
+    z1 = Math.max(z1, r.z1);
+  }
+  return { x0: x0 + pad, x1: x1 - pad, z0: z0 + pad, z1: z1 - pad };
+})();
+
 const SPAWN: [number, number] = [6, 5];
 
 /** Subtle radial chromatic aberration — reads as a lens, not a glitch effect. */
@@ -305,8 +342,9 @@ function carpetTexture(repX: number, repY: number): { map: THREE.CanvasTexture; 
 /** 512px spans 1.2m: 2x2 acoustic tiles with the T-bar grid.
  *  Height pass: stippled tile face + recessed T-bar channels. */
 function ceilingTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  // Matches the ceiling plane in buildMap(): 34 x 31 over the core footprint plus annex.
   const repX = 34 / 1.2;
-  const repY = 24 / 1.2;
+  const repY = 31 / 1.2;
   const map = makeTexture(512, repX, repY, (ctx, s) => {
     ctx.fillStyle = '#e6e4dc';
     ctx.fillRect(0, 0, s, s);
@@ -363,6 +401,9 @@ const WALLS: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: numb
   { axis: 'z', plane: -2, a: 3, b: 17, doors: [10] }, // Office | Work room
   // south divider (run along z, x = -5)
   { axis: 'x', plane: -5, a: -2, b: 12, doors: [5] }, // Dock | Work room
+  // annex divider (run along z, x = 5). No door: the two annex rooms are reached
+  // from the work room, not through each other — same reasoning as the north row.
+  { axis: 'x', plane: 5, a: 12, b: 19, doors: [] }, // Clean/Mod | Outgoing
 ];
 
 interface WallBox {
@@ -562,8 +603,7 @@ export class WarehouseRenderer {
   }
 
   roomAt(x: number, z: number): string {
-    const oz = OUTGOING_ZONE;
-    if (x >= oz.x0 && x <= oz.x1 && z >= oz.z0 && z <= oz.z1) return 'Outgoing (sale floor)';
+    // The sale floor is a ROOMS entry now, so it needs no special case here.
     for (const r of ROOMS) {
       if (x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1) return r.name;
     }
@@ -802,8 +842,10 @@ export class WarehouseRenderer {
     // Tiled drop ceiling over the whole footprint; casts shadow so the sun can't
     // leak into the interior — the fluorescents do the lighting.
     const ceilTex = ceilingTexture();
+    // 31 deep, not 24: the ceiling is what casts the shadow that keeps the sun out
+    // of the interior, so it has to cover the annex too or daylight leaks in there.
     const ceil = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 24),
+      new THREE.PlaneGeometry(34, 31),
       new THREE.MeshStandardMaterial({
         map: ceilTex.map,
         normalMap: ceilTex.normalMap,
@@ -812,7 +854,7 @@ export class WarehouseRenderer {
       })
     );
     ceil.rotation.x = Math.PI / 2;
-    ceil.position.y = CEIL_H;
+    ceil.position.set(0, CEIL_H, 3.5); // centre of z -12..19
     ceil.castShadow = true;
     this.scene.add(ceil);
     this.buildFluorescents();
@@ -821,11 +863,16 @@ export class WarehouseRenderer {
     // Interior walls with door openings
     for (const w of WALLS) this.addWall(w.axis, w.plane, w.a, w.b, w.doors);
 
-    // Perimeter
+    // Perimeter. The south side is no longer one straight run: the dock keeps its
+    // own wall, and the work room's south wall opens into the annex through a door
+    // per room.
     this.addWall('z', -12, -17, 17, []); // north
-    this.addWall('z', 12, -17, 17, []); // south (front door is a prop here, T06)
+    this.addWall('z', 12, -17, -5, []); // south, dock side
+    this.addWall('z', 12, -5, 17, [0, 12]); // south, work room side: doors into each annex room
+    this.addWall('z', 19, -5, 17, []); // south, annex outer wall
     this.addWall('x', -17, -12, 12, []); // west
-    this.addWall('x', 17, -12, 12, []); // east
+    this.addWall('x', -5, 12, 19, []); // west, annex
+    this.addWall('x', 17, -12, 19, []); // east — runs through the annex, carries the front door
 
     this.buildFrontDoorFrame();
     this.buildDesk();
@@ -907,6 +954,8 @@ export class WarehouseRenderer {
     for (const x of [6, 12]) for (const z of [-9.5, -4.5]) spots.push([x, z]); // office
     for (const x of [-14, -8]) for (const z of [2, 8]) spots.push([x, z]); // loading dock
     for (const x of [-1.5, 5.5, 12.5]) for (const z of [2, 8]) spots.push([x, z]); // work room
+    for (const x of [-2.5, 2.5]) spots.push([x, 15.5]); // clean/mod
+    for (const x of [8, 14]) spots.push([x, 15.5]); // outgoing
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, metalness: 0.6, roughness: 0.5 });
     const tubeMat = new THREE.MeshStandardMaterial({ color: 0xf4fff6, emissive: 0xeafff2, emissiveIntensity: 2.2 });
     for (const [x, z] of spots) {
@@ -1640,9 +1689,12 @@ export class WarehouseRenderer {
     const nz = this.pos.z + dz;
     if (!this.collides(this.pos.x, nz)) this.pos.z = nz;
 
-    // hard safety bounds (walls should already contain the player)
-    this.pos.x = THREE.MathUtils.clamp(this.pos.x, -16.5, 16.5);
-    this.pos.z = THREE.MathUtils.clamp(this.pos.z, -11.5, 11.5);
+    // Backstop, derived from the map — see MAP_BOUNDS. This used to be hardcoded
+    // (-16.5..16.5, -11.5..11.5), which silently became an invisible wall the moment
+    // the annex was added: the whole south side of the work room was unreachable on
+    // foot no matter what the wall boxes said.
+    this.pos.x = THREE.MathUtils.clamp(this.pos.x, MAP_BOUNDS.x0, MAP_BOUNDS.x1);
+    this.pos.z = THREE.MathUtils.clamp(this.pos.z, MAP_BOUNDS.z0, MAP_BOUNDS.z1);
   }
 
   private checkRoom(): void {

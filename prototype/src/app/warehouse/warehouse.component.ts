@@ -74,7 +74,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.locked.set(locked);
       if (locked) this.onState();
     };
-    this.renderer.onRoomChange = (room) => this.room.set(room);
+    // Redraw, don't just set the signal: the DOM HUD reads room() through an Angular
+    // binding, but the DOS HUD is imperative innerHTML that only refreshes when
+    // onState() runs. Without this the terminal's room line lagged a state tick behind
+    // the door you just walked through.
+    this.renderer.onRoomChange = (room) => {
+      this.room.set(room);
+      this.drawDosHud();
+    };
     this.room.set(this.renderer.room);
     this.renderer.start();
     window.addEventListener('keydown', this.onKey);

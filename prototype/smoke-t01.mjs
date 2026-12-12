@@ -66,16 +66,67 @@ let s = await state();
 step('spawn in Main Work Room', s.room === 'Main Work Room', JSON.stringify(s));
 await page.screenshot({ path: '/tmp/t01-1-spawn.png' });
 
-// 2. The front door and its outgoing strip are on the EAST wall now, not the south
-// wall, so the walk that reaches the sale floor runs east.
-await setPos(12, 4, -Math.PI / 2); // face +X
-await hold('KeyW', 2000);
+// 2. The sale floor is a room now, hung off the work room's south wall behind a door
+// at x=12. Facing +Z is yaw PI: forward is (-sin yaw, -cos yaw).
+await setPos(12, 8, Math.PI);
+await hold('KeyW', 7000);
 s = await state();
-step('walk east -> Outgoing zone', s.room === 'Outgoing (sale floor)', JSON.stringify(s));
+step(
+  'walk south through the door -> Outgoing',
+  s.room === 'Outgoing (sale floor)',
+  JSON.stringify(s),
+);
 await page.screenshot({ path: '/tmp/t01-2-outgoing.png' });
 
-// 3. keep pushing east: the east wall must block (interior face 16.9, player radius 0.4)
-await hold('KeyW', 2000);
+// 3. keep pushing south: the annex outer wall must block (face 18.9, radius 0.4)
+await hold('KeyW', 5000);
+s = await state();
+step('annex south wall blocks', s.z < 18.7 && s.z > 17.5, `z=${s.z.toFixed(2)}`);
+
+// 3a. The annex rooms do not connect to each other — the x=5 divider has no door, so
+// walking west out of the sale floor must not put you in the clean/mod room. Checked by
+// position rather than by walking across the divider, since the walk would have to find
+// the door first and there isn't one.
+await setPos(6, 15.5, 0);
+s = await state();
+step('divider has no passage', s.room === 'Outgoing (sale floor)', JSON.stringify(s));
+await setPos(4, 15.5, 0);
+s = await state();
+step('clean/mod room is a real room', s.room === 'Cleaning / Mod', JSON.stringify(s));
+
+// 3b. The cleaning bench moved out of the work room into the clean/mod room; the prompt
+// is how the player finds it, so assert the prompt rather than the prop's coordinates.
+// Reuse a real gun rather than inventing one: nearby() reads the whole Gun shape, and a
+// hand-rolled literal would pass for the wrong reason if a field were missing.
+const gunId = await page.evaluate(() => {
+  const st = window.__engine.engine.state;
+  const g = st.guns[0];
+  if (!g) return null;
+  g.carried = true;
+  g.pickedUp = false;
+  return g.id;
+});
+// Pose BEFORE the state event: nearby() is computed from the player's position at the
+// moment the event is handled, so emitting first reads the prompt for wherever the
+// player happened to be standing.
+await page.evaluate(() => window.__warehouse.debugPose(0, 16.5, 0));
+await page.waitForTimeout(400);
+s = await page.evaluate(() => {
+  window.__engine.engine.bus.emit({ type: 'state' });
+  return null;
+});
+await page.waitForTimeout(400);
+s = await page.evaluate(() => window.__warehouseHud.nearby()?.label ?? '');
+step('bench prompt lives in the clean/mod room', /clean /.test(s), s);
+await page.evaluate((id) => {
+  const g = window.__engine.engine.state.guns.find((x) => x.id === id);
+  if (g) g.carried = false;
+  window.__engine.engine.bus.emit({ type: 'state' });
+}, gunId);
+
+// 3c. The front door is still on the east wall, and it still blocks.
+await setPos(12, 4, -Math.PI / 2); // face +X
+await hold('KeyW', 6000);
 s = await state();
 step('east wall blocks', s.x < 16.7 && s.x > 15.5, `x=${s.x.toFixed(2)}`);
 
