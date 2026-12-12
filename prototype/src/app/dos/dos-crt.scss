@@ -16,6 +16,19 @@
  * supply the 16 foreground / 16 background classes the buffer emits.
  */
 
+// Two levels, because two different kinds of screen want the same tube:
+//   .dos-crt    — the monitor: black field, bezel, phosphor glow, scanlines. No opinion
+//                 about layout, so ordinary markup can be dressed as a terminal.
+//   .dos-screen — a real 80x25 text mode: adds the cell metrics (pre, 80-col font size)
+//                 that term.ts's buffer depends on.
+// Dressing the game-over screen with `.dos-screen` was a mistake the first pass made:
+// `white-space: pre` plus an 80-column font size made ordinary markup run off the right
+// edge. Chrome is not the same thing as a character grid.
+//
+// Both classes are listed on every chrome rule below. `.dos-screen` implies `.dos-crt`
+// conceptually, but CSS has no inheritance between classes — listing only `.dos-crt`
+// stripped the tube and the whole palette from the terminal screens.
+.dos-crt,
 .dos-screen {
   display: block;
   box-sizing: border-box;
@@ -43,6 +56,12 @@
 
   font-family:
     'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  position: relative;
+  overflow: hidden;
+}
+
+// The character-grid half. Only screens that render a term.ts buffer need this.
+.dos-screen {
   // Scale the cell so 80x25 actually fills the viewport, the way a real text mode
   // does. Width bound: 80 cells x ~0.6 advance = 48em. Height bound: 25 lines x
   // line-height. min() picks whichever binds first, so small windows shrink instead
@@ -52,11 +71,10 @@
   white-space: pre;
   user-select: none;
   cursor: default;
-  position: relative;
-  overflow: hidden;
 }
 
 // Scanlines — decorative only, so they overlay the text without affecting layout.
+.dos-crt::after,
 .dos-screen::after {
   content: '';
   position: absolute;
@@ -91,6 +109,8 @@ $dos-palette: (
   15: #fcfcfc,
 );
 
+// Keyed to the tube rather than the character grid: any dressed screen may emit them.
+.dos-crt,
 .dos-screen {
   @each $i, $c in $dos-palette {
     .f#{$i} {
@@ -98,6 +118,97 @@ $dos-palette: (
     }
     .b#{$i} {
       background: $c;
+    }
+  }
+}
+/* ---------------------------------------------------------------------------
+   End screens in DOS mode. Game over and credits are ordinary markup, so they get
+   the tube plus enough restyling to stop looking like the modern UI pasted into it:
+   amber-on-black headings, a drawn stats block, and buttons that read as commands.
+   Scoped to these two hosts so nothing here can reach the term.ts screens.
+
+   The `!important`s are not sloppiness: gameover/credits use default view
+   encapsulation, so Angular compiles their rules to
+   `.gameover[_ngcontent-x] h1[_ngcontent-x]` — three class-level selectors, which
+   out-specifies anything reachable from the host element. Overriding from here needs
+   either a copy of their selectors plus the generated attribute (impossible to write
+   by hand) or `!important`. These two screens are the only place we reach into a
+   component we don't own.
+--------------------------------------------------------------------------- */
+app-gameover.dos-crt,
+app-credits.dos-crt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  text-align: center;
+
+  h1 {
+    margin: 0 0 0.2em;
+    font-size: 2.2em;
+    letter-spacing: 0.14em;
+    color: #ffff55 !important;
+    text-shadow: 0 0 10px rgba(255, 255, 85, 0.45);
+  }
+
+  .reason,
+  .tagline {
+    color: #33ff33 !important;
+  }
+
+  .flavor {
+    color: #55ff55 !important;
+  }
+
+  // A text-mode stat block: no card, no fill — a rule above and below, like a report.
+  .stats {
+    margin: 0.8em 0;
+    width: min(34em, 90%);
+    border-top: 2px solid #3a3f46;
+    border-bottom: 2px solid #3a3f46;
+    padding: 0.6em 0;
+    font-size: 1.1em;
+    background: transparent !important;
+    border-radius: 0 !important;
+
+    > div {
+      display: flex;
+      justify-content: space-between;
+      gap: 1em;
+    }
+
+    dt {
+      color: #a8a8a8 !important;
+    }
+
+    dd {
+      margin: 0;
+      color: #33ff33 !important;
+    }
+  }
+
+  .actions {
+    display: flex;
+    gap: 1em;
+    margin-top: 0.4em;
+  }
+
+  button {
+    background: #0b0d0b;
+    border: 2px solid #3a3f46;
+    border-radius: 0;
+    color: #33ff33;
+    font: inherit;
+    font-size: 1.1em;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 0.35em 1.1em;
+    cursor: pointer;
+
+    &:hover {
+      background: #33ff33;
+      color: #000;
     }
   }
 }

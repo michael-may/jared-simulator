@@ -330,13 +330,12 @@
     text-shadow: 0 0 6px rgba(51, 255, 51, 0.6);
   }
 
-  .click-to-play {
-    background: #050605;
-
-    h2,
-    p {
-      color: #33ff33;
-      text-shadow: 0 0 6px rgba(51, 255, 51, 0.45);
-    }
+  // NOTE: `.click-to-play` is inset:0 over the canvas. It must stay translucent — an
+  // opaque field here hides the 3D view entirely, which is exactly how the first pass
+  // of this skin shipped a black screen. Only its inner card is dressed.
+  .click-to-play h2,
+  .click-to-play p {
+    color: #33ff33;
+    text-shadow: 0 0 6px rgba(51, 255, 51, 0.45);
   }
 }

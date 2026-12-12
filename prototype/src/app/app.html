@@ -32,8 +32,8 @@
       @if (dosView()) { <app-trading-dos (exitView)="toggleDos()" /> } @else { <app-trading /> }
     }
     @case ('warehouse') { <app-warehouse [dos]="dosView()" /> }
-    @case ('gameover') { <app-gameover [class.dos-screen]="dosView()" /> }
-    @case ('credits') { <app-credits [class.dos-screen]="dosView()" /> }
+    @case ('gameover') { <app-gameover [class.dos-crt]="dosView()" /> }
+    @case ('credits') { <app-credits [class.dos-crt]="dosView()" /> }
   }
 </main>
 
