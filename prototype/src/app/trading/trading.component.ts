@@ -115,6 +115,9 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
         background: { color: '#131722' },
         textColor: '#b2b5be',
         fontSize: 11,
+        // no TradingView watermark in the game interface — the official option;
+        // Apache-2.0 does not require attribution (see the View licenses menu)
+        attributionLogo: false,
       },
       grid: {
         vertLines: { color: '#1e222d' },

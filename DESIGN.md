@@ -509,6 +509,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 | — | Trading fail state: periodic escalating bill; can't cover → game over | Confirmed |
 | — | Warehouse visual language: drop ceiling + fluorescents, 70s carpet (main room) / linoleum (rest), eggshell sheet rock; guns at 1.3× scale | Confirmed (styling pass) |
 | — | Unified notifications under engine-owned email (defined `from` field; normal/silent delivery modes); bills+earnings+transfers unify into a finance ledger with a pending-bills table; trades/P&L out of scope | Confirmed (§4.3.3) |
+| — | No TradingView watermark in the chart (official `attributionLogo: false`; Apache-2.0 doesn’t require attribution); “View licenses” menu item lists bundled libraries — links stand in for license texts until the proper build | Confirmed |
 
 ## 7. Next Steps
 

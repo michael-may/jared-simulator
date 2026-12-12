@@ -19,4 +19,27 @@
       </div>
     }
   </div>
+
+  <button class="licenses-toggle" (click)="showLicenses.set(true)">View licenses</button>
+
+  @if (showLicenses()) {
+    <div class="license-overlay" (click)="showLicenses.set(false)">
+      <div class="license-panel" (click)="$event.stopPropagation()">
+        <h2>Third-party licenses</h2>
+        <p class="license-note">
+          Bundled libraries and their licenses. The TradingView watermark on the price
+          chart is disabled through the library’s official <code>attributionLogo</code>
+          option — Apache-2.0 does not require attribution.
+        </p>
+        @for (l of licenses; track l.name) {
+          <div class="license-row">
+            <div class="license-head"><strong>{{ l.name }}</strong><span class="license-kind">{{ l.license }}</span></div>
+            <div class="license-copy">{{ l.copyright }}</div>
+            <a [href]="l.url" target="_blank" rel="noopener">{{ l.url }}</a>
+          </div>
+        }
+        <button class="license-close" (click)="showLicenses.set(false)">Close</button>
+      </div>
+    </div>
+  }
 </div>
