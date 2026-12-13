@@ -16,6 +16,7 @@ import { MoneyPipe } from '../money.pipe';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
+import { isPnl } from '../ledger';
 
 /** one candle per 5s of wall-clock time (~2.5 market ticks) */
 const BAR_SEC = 5;
@@ -373,17 +374,22 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     this.run(() => this.engine.dispatch({ type: 'deferBill' }));
   }
 
-  /** pending transactions table: the bill currently owed */
+  /**
+   * pending transactions table: the bill currently owed.
+   *
+   * Moves between Jared's own accounts are not P&L, so they are not shown here —
+   * the rule lives in ledger.ts so the terminal's panel cannot drift from this one.
+   */
   pendingTxs(): Transaction[] {
     return this.s()
-      .transactions.filter((t) => t.status === 'pending')
+      .transactions.filter((t) => t.status === 'pending' && isPnl(t))
       .reverse();
   }
 
   /** settled transactions, newest first */
   settledTxs(): Transaction[] {
     return this.s()
-      .transactions.filter((t) => t.status === 'settled')
+      .transactions.filter((t) => t.status === 'settled' && isPnl(t))
       .reverse();
   }
 

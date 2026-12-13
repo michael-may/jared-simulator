@@ -15,6 +15,7 @@ import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
+import { isPnl } from '../ledger';
 
 /**
  * The DOS machine runs *applications*, not tabs. `app.ts` hides the modern top bar in
@@ -758,7 +759,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.hline(X, y, W, '─', { fg: C.dgrey });
     t.str(X, y + 1, 'LEDGER', { fg: C.yellow });
     let ly = y + 2;
-    for (const tx of s.transactions.slice(-6).reverse()) {
+    for (const tx of s.transactions.filter(isPnl).slice(-6).reverse()) {
       if (ly > 20) break;
       // Only a '+' is prepended: `toFixed` already prints the minus, so adding one
       // here rendered every outflow as "--250". Zero gets no sign and no colour —
@@ -1013,8 +1014,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.hline(1, by + 3, W - 2, '─', { fg: C.dgrey });
     t.str(2, by + 3, ' LEDGER ', { fg: C.cyan, bg: C.black });
 
-    const pending = s.transactions.filter((x) => x.status === 'pending').reverse();
-    const settled = s.transactions.filter((x) => x.status === 'settled').reverse();
+    // Moves between Jared's own accounts are not P&L (see ledger.ts).
+    const pnl = s.transactions.filter(isPnl);
+    const pending = pnl.filter((x) => x.status === 'pending').reverse();
+    const settled = pnl.filter((x) => x.status === 'settled').reverse();
     const all = [
       ...pending.map((x) => ({ ...x, pending: true })),
       ...settled.map((x) => ({ ...x, pending: false })),

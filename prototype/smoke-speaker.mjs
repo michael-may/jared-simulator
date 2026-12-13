@@ -6,6 +6,17 @@
 // verifies the wiring — engine event -> app layer -> Web Audio — and that the
 // gate on `delivery` is real. It does NOT prove the chime is audible or pleasant;
 // that is an ear test, and the frequencies are in src/app/pc-speaker.ts.
+
+// Nor can it prove the chime is ever heard a third time, because there is nothing
+// left to announce. A player reported "the chime was working, now I can't hear it";
+// the wiring was fine — Larry's letter and Uncle Ray's offer are the only two mail
+// in the game with `normal` delivery, both in the first minute of a run, and every
+// mail after that is `silent` (it toasts instead, per DESIGN.md §4.8b). So the
+// sound is an onboarding sound, and judging it needs more mail worth announcing
+// (T15's flavour mail), not a louder beep. Nothing here asserts that, because a
+// count of non-silent mail can't be read from state — `delivery` is on the event,
+// not on `EmailItem` — and ticking days to find out would be a brittle way to say
+// what a paragraph in DESIGN.md says better.
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 
 const EXE =

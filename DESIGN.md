@@ -424,7 +424,7 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
 - **UI home:** the Finance tab renders the pending table + settled history (newest first, in-game timestamps); the Email tab renders the engine inbox with an unread badge. The old static component-local inbox is gone — flavor messages are seeded into the engine inbox at newGame instead.
 - **The inbox is the entry point, in both trading views.** Email is the **first tab** and the view the player lands on; the DOS terminal opens on `F1 MAIL` rather than the desk. The reason is the onboarding arc itself: the game opens with an unread letter from Uncle Ray whose link action is the seed grant, so a player who lands on an empty trade ticket or an empty desk has to go hunting for the only thing that moves the game forward. Landing them in the inbox means the first thing they see is the thing they must do. (This also makes the two presentations agree on ordering — email, finance, trade.)
 - **Event-system hook (future):** calendar event defs may carry their own `notify: { from, subject, delivery }` so content authors decide loudness; the `email()` helper is the single write path.
-- **Open — a transfer reads as a loss on one side only.** Banking money shows a single ledger row, `Cash out brokerage → savings  −$2,000.00`, because `amount` is signed per account and the money did leave brokerage. But the ledger has no savings column, so a player who has just cleared $2,000 of back rent sees a $2,000 minus with nothing on the other side of it, on the screen that is supposed to be reporting their progress. Candidates: ledger transfers as a matched pair, drop them from the ledger entirely (savings is the ladder, not a spending account), or give the finance panel a savings-side line. Not decided — the report that found the pending-bill sign bug (§ Decisions Log) is what surfaced it.
+- **Transfers are not profit-and-loss (settled).** Banking money showed a single row, `Cash out brokerage → savings  −$2,000.00`, with no savings column on the other side of it — a player who had just cleared $2,000 of back rent saw a $2,000 minus on the screen that was supposed to be reporting their progress. Of the three candidates (matched pair, drop, savings-side line), **the rows are dropped from the P&L view**: savings is the ladder, not a spending account, and a match pair would print a gain the player never got to spend. The rows stay in `state.transactions` — the record is complete, the view is narrower. Both the terminal's finance panel and the modern ledger filter through one shared predicate (`prototype/src/app/ledger.ts`) so the two views cannot drift into disagreeing. This also removes the business → brokerage transfer, which was the same problem in a smaller coat: an internal move, and written with only its outgoing leg. **Revisit when the P&L grows a real cost basis** (what a crate cost, what a gun fetched) — at that point "which accounts count as income" needs an answer rather than a kind filter.
 
 ### 4.4 Progression & Attention Competition
 
@@ -699,9 +699,23 @@ hallucinations copy the player's current device, and the office computer is the 
 Jared owns — so this chime is eventually the sound the game turns against the player. It is
 written as a reusable palette entry (`src/app/pc-speaker.ts`) for that reason.
 
-**Open: there is no mute.** No sound toggle exists anywhere in the game, so this chime is
-unconditional. Whether a system beep needs an off switch — and whether that belongs in the
-debug options or in real settings — is not decided. Flagged rather than guessed.
+**There is no mute, for now.** No sound toggle exists anywhere in the game, so this chime is
+unconditional. That is a decision rather than an oversight: there is exactly one sound, it is
+three short notes, and it fires only on mail the player hasn't already been told about by a
+toast — so the thing an off switch would fix (a sound you want gone) barely occurs. Building a
+settings surface, a debug flag, and a key legend entry for it now would be more code than the
+annoyance it prevents. **Revisit when a second sound lands** — the device palette (§4.8) is
+where this stops being one chirp, and a delirium ladder that invents sirens is not something a
+player should be unable to silence.
+
+**The chime has almost nothing to say, and that is worth knowing before blaming the sound.**
+Only two mail in the whole game announce: Larry's back-rent letter and Uncle Ray's offer, both
+in the first minute of a run. Everything after that is `silent` — the daily delivery notice and
+the bill both toast, so per the rule above they stay quiet. A player who plays past onboarding
+hears the chime twice and then never again, which reads exactly like "the sound broke". The
+fix is not louder or more frequent beeps; it is **more mail worth announcing** (T15's flavour
+mail — Broker Bob, MemeCorp PR, Mom). Until that exists, the chime is an onboarding sound and
+should be judged as one.
 
 **Debug stays reachable in the terminal.** Tuning tools are the reason several of these
 screens exist, so they may not live only in chrome the view hides. Opened by doubling
@@ -981,7 +995,9 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | **The terminal shows one app until the seed is offered.** Mail is always reachable because it _is_ the onboarding; finance and desk are **hidden, not greyed**, until Ray's letter lands | Confirmed (§4.9) — a dimmed tab still promises a click, and the menu bar is the mouse hit-region source, so hiding removes both |
 | — | **The opening inbox is content, not engine code.** `seedInbox()` is a documented no-op; every opening letter lives in `rules.json`. Flavour mail (Broker Bob, MemeCorp, Mom) is cut from the opening | Confirmed (§4.9) — flavour mail competes with the one message the player has to read |
 | — | **The lost broke-kick route during the back rent is an accepted gap, to be judged by playtest rather than by rule** | Open by choice (§4.5) — the kick condition is intact; only the bill that guaranteed reaching it is disarmed. Designing a replacement now would be guessing |
-| — | **Mail arrival is announced by a PC-speaker chime** (three ascending square-wave notes out of the office PC's internal speaker); no envelope, no music, one voice; **silent mail stays silent** — the bill already toasts, so beeping twice for one event is refused by gating on the mail's own delivery mode | Confirmed (§4.8b) — no mute exists yet, flagged open |
+| — | **Mail arrival is announced by a PC-speaker chime** (three ascending square-wave notes out of the office PC's internal speaker); no envelope, no music, one voice; **silent mail stays silent** — the bill already toasts, so beeping twice for one event is refused by gating on the mail's own delivery mode | Confirmed (§4.8b) |
+| — | **There is no mute, for now.** One sound, three notes, fired only for mail no toast already covered; a settings/debug/key-legend surface would cost more than the annoyance it prevents. Revisit when a second sound lands or when delirium starts inventing sirens | Confirmed (§4.8b) |
+| — | **Transfers are not profit-and-loss.** Moving money between accounts Jared owns (cash-out to savings, business → brokerage) is neither earning nor spending, and `cashOut` writes only its outgoing leg so it cannot reconcile. The rows stay in the record; the P&L view filters them via one shared predicate both views use | Confirmed (§4.3.3) |
 | — | **Sound is presentation, never engine.** The engine reports the arrival and the app layer synthesizes it; the chime is the first entry in the device palette delirium will later mimic (§4.8), so it is written as a reusable palette entry rather than a one-off | Confirmed (§4.8b) |
 | — | **Desk slots unlock at savings thresholds, not at a price: `[-2000, 0]`, two rungs only.** Rung 1 is the balance a new run starts on, so the desk opens with its slot already paid for; rung 2 is clearing the back rent. The buy button becomes a readout in both views, and `buySlot` is kept as a loud refusal rather than deleted | Confirmed (§4.8) — room locks specced in T14, not built |
 

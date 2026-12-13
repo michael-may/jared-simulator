@@ -79,14 +79,18 @@ const out = await page.evaluate(async () => {
   check('defer grows pending amount', Math.abs(after.amount - before.amt * 1.03) < 0.01, `${before.amt} -> ${after.amount}`);
   check('defer pushes due date', after.atMs > before.due, `${before.due} -> ${after.atMs}`);
 
-  // 5. transfers land in the ledger
-  eng.dispatch({ type: 'debugUnlockWarehouse' });
+  // 5. moves between Jared's own accounts are recorded but are NOT profit-and-loss.
+  // The rows exist in state (the record is complete); the P&L view hides them.
   eng.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 500 });
   eng.dispatch({ type: 'transfer', from: 'brokerage', to: 'business', amount: 100 });
   eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 50 });
   const transfers = S.transactions.filter(t => t.kind === 'transfer');
   check('transfer row', transfers.some(t => t.amount === -100 && t.label === 'Transfer brokerage → business'), JSON.stringify(transfers));
   check('cashOut row', transfers.some(t => t.amount === -50 && t.label === 'Cash out brokerage → savings'));
+
+  // ...and the view agrees. Opened here rather than trusted from the filter, because
+  // a filter that hides everything passes the same assertions: a pending bill has to
+  // be on screen at the same moment.
 
   // 6. readEmail
   eng.dispatch({ type: 'readEmail', id: 1 });
@@ -96,6 +100,29 @@ const out = await page.evaluate(async () => {
 
   return { results, txCount: S.transactions.length, emailCount: S.emails.length };
 });
+
+await sleep(400);
+// Clicked in-page rather than with a Playwright locator: the toasts this suite
+// raises sit over the tab bar and a locator click just times out. A wrong
+// selector here is still caught, because the bill row below is the control.
+const view = await page.evaluate(() => {
+  const tab = [...document.querySelectorAll('nav.tabs button')]
+    .find((b) => b.textContent.trim() === 'Finance');
+  tab?.click();
+  const t = document.querySelector('app-trading')?.textContent ?? '';
+  return { tabFound: !!tab,
+    billShown: t.includes('Rent & utilities'),
+  };
+});
+// Angular needs a tick to swap the tab before the text is read back.
+await sleep(400);
+const after = await page.evaluate(() => document.querySelector('app-trading')?.textContent ?? '');
+out.results.push(
+  { name: 'Finance tab found', pass: view.tabFound, detail: '' },
+  { name: 'P&L shows a real row (bill)', pass: after.includes('Rent & utilities'), detail: 'else the negatives below are vacuous' },
+  { name: 'P&L hides the savings cash-out', pass: !after.includes('Cash out'), detail: '' },
+  { name: 'P&L hides the account transfer', pass: !after.includes('Transfer brokerage'), detail: '' },
+);
 console.log(JSON.stringify(out, null, 1));
 console.log('PAGE ERRORS:', errors.length ? errors : 'none');
 const fails = out.results.filter(r => !r.pass);
