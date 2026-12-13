@@ -898,7 +898,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const W = TradingDosComponent.W;
     t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE — ACCOUNTS & LEDGER ');
 
-    const money = (n: number): string => `$${n.toFixed(2)}`;
+    // Sign goes OUTSIDE the dollar: `$-2,000.00` reads as a typo, `-$2,000.00` reads as
+    // money owed. Savings starts negative (back rent), so this is not an edge case here.
+    const money = (n: number): string =>
+      `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const rows: [string, string, number][] = [
       ['BROKERAGE', money(s.accounts.brokerage), s.accounts.brokerage],
       ['SAVINGS', money(s.accounts.savings), s.accounts.savings],
@@ -907,10 +910,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (s.warehouseUnlocked) {
       rows.splice(2, 0, ['BUSINESS', money(s.accounts.business), s.accounts.business]);
     }
-    rows.forEach(([label, value], i) => {
+    rows.forEach(([label, value, amount], i) => {
       const y = 2 + i;
       t.str(2, y, label, { fg: C.cyan });
-      t.strRight(0, y, `${value} `, 30, { fg: C.white });
+      // A negative balance is the point of the tutorial, not an error — red says
+      // "this needs attention" without pretending the run is broken.
+      t.strRight(0, y, `${value} `, 30, { fg: amount < 0 ? C.red : C.white });
     });
     const after = 2 + rows.length;
     if (s.marginDebt > 0) {
@@ -921,14 +926,27 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Bill block sits under the accounts, on its own so the fail state stays visible.
     const by = after + (s.marginDebt > 0 ? 2 : 1);
     t.hline(1, by, W - 2, '─', { fg: C.dgrey });
-    t.str(
-      2,
-      by + 1,
-      `NEXT BILL  ${money(s.billAmount)}  DUE IN ${this.engine.engine.billDueInMs() === 0 ? 'NOW' : this.dueString()}`,
-      {
-        fg: C.yellow,
-      },
-    );
+    // While the back rent stands there IS no next bill, so printing a countdown would be
+    // a lie (and billDueInMs() is Infinity, which renders as "InfinityD"). Say what the
+    // grace period actually is instead, and name the number that ends it.
+    if (this.engine.engine.billOnHold) {
+      const owed = this.engine.engine.debtOutstanding;
+      t.str(
+        2,
+        by + 1,
+        `BACK RENT  ${money(owed)} OWED — bank it to start paying rent`,
+        { fg: C.red },
+      );
+    } else {
+      t.str(
+        2,
+        by + 1,
+        `NEXT BILL  ${money(s.billAmount)}  DUE IN ${this.engine.engine.billDueInMs() === 0 ? 'NOW' : this.dueString()}`,
+        {
+          fg: C.yellow,
+        },
+      );
+    }
     if (this.engine.engine.canDeferBill()) {
       t.str(2, by + 2, `DEFER FEE ${money(this.deferCost())}  [D]`, { fg: C.green });
     }
@@ -962,6 +980,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private dueString(): string {
     const ms = this.engine.engine.billDueInMs();
+    // Mirrors trading.component.ts. Without this a disarmed schedule (back-rent grace,
+    // or a maxOccurrences stop) formats Infinity as "InfinityD" on screen.
+    if (!Number.isFinite(ms)) return '—';
     const hrs = Math.floor(ms / 3_600_000);
     if (hrs >= 24) return `${Math.floor(hrs / 24)}D ${hrs % 24}H`;
     return `${hrs}H ${Math.floor((ms % 3_600_000) / 60_000)}M`;

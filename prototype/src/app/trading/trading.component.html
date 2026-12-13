@@ -83,7 +83,7 @@
           [class.up]="changePct(asset.symbol) >= 0"
           [class.down]="changePct(asset.symbol) < 0"
         >
-          ${{ asset.price | number: '1.2-2' }}
+          {{ asset.price | money }}
         </span>
         <span
           class="chg"
@@ -159,8 +159,8 @@
 
     @if (s().marginDebt > 0 || hasShorts()) {
       <div class="margin-stats">
-        <div>Margin debt: ${{ s().marginDebt | number: '1.2-2' }}</div>
-        <div>Equity: ${{ equity() | number: '1.2-2' }}</div>
+        <div>Margin debt: {{ s().marginDebt | money }}</div>
+        <div>Equity: {{ equity() | money }}</div>
       </div>
     }
     @if (s().marginCall) {
@@ -215,13 +215,13 @@
             <div>
               Realized:
               <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0"
-                >${{ s().realizedPnl | number: '1.2-2' }}</span
+                >{{ s().realizedPnl | money }}</span
               >
             </div>
             <div>
               Unrealized:
               <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0"
-                >${{ unrealizedPnl() | number: '1.2-2' }}</span
+                >{{ unrealizedPnl() | money }}</span
               >
             </div>
           </div>
@@ -231,29 +231,29 @@
       @case ('finance') {
         <h3>Finance</h3>
         <div class="fin-row">
-          <span>Brokerage</span><b>${{ s().accounts.brokerage | number: '1.2-2' }}</b>
+          <span>Brokerage</span><b>{{ s().accounts.brokerage | money }}</b>
         </div>
         @if (s().warehouseUnlocked) {
           <div class="fin-row">
-            <span>Business</span><b>${{ s().accounts.business | number: '1.2-2' }}</b>
+            <span>Business</span><b>{{ s().accounts.business | money }}</b>
           </div>
         }
         <div class="fin-row">
-          <span>Savings</span><b>${{ s().accounts.savings | number: '1.2-2' }}</b>
+          <span>Savings</span><b>{{ s().accounts.savings | money }}</b>
         </div>
         <div class="fin-row">
-          <span>Equity</span><b>${{ equity() | number: '1.2-2' }}</b>
+          <span>Equity</span><b>{{ equity() | money }}</b>
         </div>
         @if (s().marginDebt > 0) {
           <div class="fin-row">
-            <span>Margin debt</span><b class="down">${{ s().marginDebt | number: '1.2-2' }}</b>
+            <span>Margin debt</span><b class="down">{{ s().marginDebt | money }}</b>
           </div>
         }
         <div class="fin-bill">
-          <div>🧾 Next bill: ${{ s().billAmount | number: '1.2-2' }} in {{ billDueIn() }}</div>
+          <div>🧾 Next bill: {{ s().billAmount | money }} in {{ billDueIn() }}</div>
           @if (canDeferBill()) {
             <button class="max" (click)="deferBill()" title="Postpone one interval for a fee">
-              Defer +${{ deferCost() | number: '1.2-2' }}
+              Defer +{{ deferCost() | money }}
             </button>
           }
         </div>
@@ -289,7 +289,7 @@
             <div class="tx-row">
               <span class="tx-when">due {{ txTime(t.atMs) }}</span>
               <span class="tx-label">{{ t.label }}</span>
-              <span class="tx-amt down">−${{ t.amount | number: '1.2-2' }}</span>
+              <span class="tx-amt down">−{{ t.amount | money }}</span>
             </div>
           }
         </div>
@@ -351,13 +351,13 @@
       <div>
         Unrealized:
         <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0">
-          ${{ unrealizedPnl() | number: '1.2-2' }}
+          {{ unrealizedPnl() | money }}
         </span>
       </div>
       <div>
         Realized:
         <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0">
-          ${{ s().realizedPnl | number: '1.2-2' }}
+          {{ s().realizedPnl | money }}
         </span>
       </div>
     </div>

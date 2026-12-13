@@ -2,6 +2,7 @@ import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal } fr
 import { DecimalPipe } from '@angular/common';
 import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
+import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -12,7 +13,7 @@ import { DosMouse } from '../dos/dos-mouse';
   selector: 'app-warehouse',
   templateUrl: './warehouse.component.html',
   styleUrl: './warehouse.component.scss',
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, MoneyPipe],
 })
 export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** DOS terminal mode (T13): the HUD is re-skinned to match the machine, but the
@@ -157,8 +158,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const st = this.engine.state;
     this.mouse.beginFrame();
 
+    // Sign outside the dollar so a savings deficit reads as owed money, not a typo.
     const money = (v: number): string =>
-      v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      `${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const label = { fg: C.dgrey };
     const val = { fg: C.lgreen };
 

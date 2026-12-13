@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { EngineService } from '../engine.service';
+import { MoneyPipe } from '../money.pipe';
 
 /**
  * "Outside Place" credits (T06 / DESIGN §4.6): walking out the front door
@@ -10,7 +11,7 @@ import { EngineService } from '../engine.service';
   selector: 'app-credits',
   templateUrl: './credits.component.html',
   styleUrl: './credits.component.scss',
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, MoneyPipe],
 })
 export class CreditsComponent {
   // method, not computed: engine state is mutated in place

@@ -44,11 +44,34 @@ import {
  * the onboarding email, not at newGame — the run starts at $0.
  */
 export const SEED_GRANT = 1_000;
+/**
+ * The hole Jared starts in, held as a NEGATIVE savings balance (back rent).
+ *
+ * Savings was chosen over a business/brokerage debt because those three are the only
+ * places the broke-kick, the bill payment split and the game-over `liquid` check read,
+ * and all three misbehave on a negative: the kick condition stays true forever, the
+ * bill split inverts sign (a $250 bill measured moving $2,250 out of business while
+ * erasing a $2,000 brokerage debt), and an unpayable bill is instant game over.
+ * Savings is read in four places total — init, the cashOut `+=`, the save migration and
+ * the netWorth sum — none of which care about sign.
+ *
+ * Consequences this buys: cashing out the seed does NOT unlock anything (1,000 banked
+ * against 2,000 owed is still a deficit), so the "cash out everything to unlock the
+ * ladder" exploit is gone structurally rather than by special case; and netWorth
+ * correctly reports a negative number, which is the truth.
+ *
+ * Prototype tuning: 2,000 is a first guess, not a settled balance. See T15.
+ */
+export const STARTING_DEBT = 2_000;
 /** @deprecated the starting allotment moved to the seed-money claim; kept for save compat */
 export const START_CAPITAL = SEED_GRANT;
 /** inbox tag tying the uncle's letter to the claim (rules.json + claimSeed agree on this) */
 const UNCLE_TAG = 'uncle-seed';
-export const HOLSTER_VALUE = 500;
+// HOLSTER_VALUE (a $500 business-account pickup) was removed deliberately: holsters are
+// being recontextualized as a gag whose payoff is delirium relief, and the delirium system
+// does not exist yet (DESIGN §4.8 sleep is TBD; sleepAtCot is a stub). Removing the cash
+// also removes the "safety valve when you run out of money" role DESIGN §1.1 gave them —
+// that gap is accepted for now and is tracked in DESIGN.md, not silently papered over.
 export const BROKER_GOAL = 5_000; // brokerEarned needed to return to trading
 export const RUST_VALUE_LOSS = 0.8; // fully rusted gun keeps 20% of base value
 // pipeline (T03) — prototype tuning
@@ -89,7 +112,12 @@ function freshState(slot: number): GameState {
     slot,
     // The run starts broke: the seed money arrives by claiming the uncle's email.
     // deskOpen gates both the clock and the broke-kick check, so $0 here is safe.
-    accounts: { business: 0, brokerage: 0, savings: 0 },
+    //
+    // Savings starts NEGATIVE (STARTING_DEBT): that deficit is the back rent the
+    // landlord's letter explains, and banking it away to zero is what opens the economy.
+    // Note this is a different negative from "broke" — broke is business+brokerage empty,
+    // which is the warehouse kick. Don't conflate the two.
+    accounts: { business: 0, brokerage: 0, savings: -STARTING_DEBT },
     assets: loadInvestables(),
     positions: [],
     realizedPnl: 0,
@@ -594,6 +622,7 @@ export class GameEngine {
         this.scheduler.sync(EVENTS, this.state);
         this.seedInbox();
         this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT?.id)?.nextFireMs);
+        this.syncBillGate();
         // NOTE: persisted by dispatch() *after* rules fire, not here — see dispatch().
         return { ok: true };
       }
@@ -744,9 +773,17 @@ export class GameEngine {
         if (cmd.amount <= 0) return fail('Amount must be positive');
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
+        // captured before the credit: this is the crossing test, not the balance
+        const wasInDebt = s.accounts.savings < 0;
         s.accounts.savings += cmd.amount;
         this.tx('transfer', -cmd.amount, `Cash out ${cmd.from} → savings`);
         this.toast(`Cashed out $${cmd.amount.toFixed(2)} to savings account`);
+        // The back rent is the one moment the game should say something out loud: it is
+        // the first real win condition, and nothing else in the run marks it.
+        if (wasInDebt && s.accounts.savings >= 0) {
+          this.toast('Back rent cleared — the landlord will start collecting in earnest now.');
+        }
+        this.syncBillGate();
         this.checkKick();
         return { ok: true };
       }
@@ -870,8 +907,10 @@ export class GameEngine {
         if (!holster || holster.collected) return fail('Holster not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
         holster.collected = true;
-        s.accounts.business += HOLSTER_VALUE;
-        this.toast(`Found a holster! +$${HOLSTER_VALUE} to business account`);
+        // Deliberately no payout. The toast says so out loud rather than letting the
+        // player pick one up and wonder whether the game ignored them — a pickup that
+        // silently does nothing reads as a broken game, not an unfinished one.
+        this.toast('Found a holster. Nothing happens yet — their payoff needs the delirium system.');
         return { ok: true };
       }
       case 'returnToTrading': {
@@ -928,6 +967,12 @@ export class GameEngine {
         }
         if (s.phase === 'menu' || s.phase === 'gameover') {
           return { ok: false, message: 'No game in progress.' };
+        }
+        // Checked BEFORE the escalation below. scheduler.defer() refuses a held schedule,
+        // so growing billAmount first would charge a 3% fee for a deferral that never
+        // happened and still toast "Deferred the bill" — a silent half-application.
+        if (this.billOnHold) {
+          return { ok: false, message: 'No rent is due yet — clear the back rent first.' };
         }
         const penalty = BILL_EVENT.delayPenalty ?? 0;
         s.billAmount = Math.round(s.billAmount * (1 + penalty) * 100) / 100;
@@ -1282,9 +1327,30 @@ export class GameEngine {
     return Math.max(0, entry.nextFireMs - this.state.elapsedMs);
   }
 
+  /**
+   * Is rent held back by the back-rent deficit? The UI must read this rather than infer
+   * it from billDueInMs() === Infinity: "no date" also means "no bill catalog entry",
+   * and printing a countdown from Infinity is how a readout ends up saying "InfinityD".
+   */
+  get billOnHold(): boolean {
+    if (!BILL_EVENT) return false;
+    const entry = this.state.scheduled.find(e => e.id === BILL_EVENT.id);
+    return entry != null && !Number.isFinite(entry.nextFireMs) && entry.occurrences === 0;
+  }
+
+  /**
+   * How much back rent stands, as a positive number. Zero once savings is clear, so a UI
+   * can render "owes nothing" without special-casing the sign of the account balance.
+   */
+  get debtOutstanding(): number {
+    return Math.max(0, -this.state.accounts.savings);
+  }
+
   /** can the player defer the current bill right now? (for UI) */
   canDeferBill(): boolean {
-    return !!BILL_EVENT?.canDelay;
+    // A held bill cannot be deferred: there is no due date to push. Reporting it as
+    // deferable would invite a command that inflates the bill and changes nothing else.
+    return !!BILL_EVENT?.canDelay && !this.billOnHold;
   }
 
   /** what deferring the current bill would cost, in dollars (for UI) */
@@ -1367,6 +1433,35 @@ export class GameEngine {
    * bill settles/waives, and to repair saves that predate the ledger. The due time
    * mirrors the scheduler's nextAfter semantics (now + cadence).
    */
+  /**
+   * The landlord's grace period, expressed as mechanics instead of prose: while the
+   * back-rent deficit stands, the rent schedule is DISARMED (nextFireMs = Infinity) so the
+   * bill never fires and never escalates. Banking past zero arms it with the normal
+   * first-fire delay, which is what starts the economy running.
+   *
+   * Disarming rather than blocking-at-fire-time matters: a bill allowed to fire and be
+   * waived would eat its waiver and reset the amount, and the catch-up guard would keep
+   * re-entering. There is no rent to collect from someone who hasn't started paying rent.
+   *
+   * Savings has exactly one write path (cashOut), so this only has to run there plus at
+   * the two arm points — no polling needed to notice the crossing.
+   */
+  private syncBillGate(): void {
+    if (!BILL_EVENT) return;
+    const s = this.state;
+    const entry = s.scheduled.find(e => e.id === BILL_EVENT.id);
+    if (!entry) return;
+    if (s.accounts.savings < 0) {
+      entry.nextFireMs = Infinity;
+      return;
+    }
+    // Gate just opened and nothing has fired yet: arm it. Once occurrences > 0 the
+    // schedule is live and left alone, so this never resurrects a stopped bill.
+    if (entry.occurrences === 0 && !Number.isFinite(entry.nextFireMs)) {
+      entry.nextFireMs = s.elapsedMs + (BILL_EVENT.schedule.afterMs ?? BILL_EVENT.schedule.everyMs ?? 0);
+    }
+  }
+
   private renewPendingBill(def: CalendarEventDef | null | undefined, dueMs?: number): void {
     if (!def) return;
     const s = this.state;

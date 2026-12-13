@@ -26,6 +26,7 @@ no deliveries, no door, no physics.
 | T13 | [DOS terminal view (the baseline)](T13-dos-terminal-view.md)                                 | —          | built — baseline view |
 | T11 | [Persistence rework (SaveBackend, hot/cold split, candles)](T11-persistence.md)              | —          | todo (Part B blocked) |
 | T14 | [Savings ladder: slots unlock, three rooms start locked](T14-savings-ladder-locked-rooms.md) | T12, T13   | 🔜 next               |
+| T15 | [Onboarding: the back rent](T15-onboarding-back-rent.md)                                     | T10, T13   | 🔜 next — half built  |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a

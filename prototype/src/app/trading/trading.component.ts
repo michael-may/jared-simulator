@@ -12,6 +12,7 @@ import {
 import { AFTER_HOURS_MAX_NOTIONAL, MARGIN_LEVERAGE } from '../../engine/GameEngine';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { EngineService } from '../engine.service';
+import { MoneyPipe } from '../money.pipe';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
@@ -31,7 +32,7 @@ interface Candle extends BarData {
   selector: 'app-trading',
   templateUrl: './trading.component.html',
   styleUrl: './trading.component.scss',
-  imports: [FormsModule, DecimalPipe],
+  imports: [FormsModule, DecimalPipe, MoneyPipe],
 })
 export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   // NOTE: must be a method, not a computed — the engine state object is mutated

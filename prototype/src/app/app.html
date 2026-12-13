@@ -2,10 +2,10 @@
   <header class="topbar">
     <span class="title">JARED SIM</span>
     @if (s().warehouseUnlocked) {
-      <span class="acct">Business: ${{ s().accounts.business | number: '1.2-2' }}</span>
+      <span class="acct">Business: {{ s().accounts.business | money }}</span>
     }
-    <span class="acct">Brokerage: ${{ s().accounts.brokerage | number: '1.2-2' }}</span>
-    <span class="acct savings">Savings: ${{ s().accounts.savings | number: '1.2-2' }}</span>
+    <span class="acct">Brokerage: {{ s().accounts.brokerage | money }}</span>
+    <span class="acct savings">Savings: {{ s().accounts.savings | money }}</span>
     <span class="spacer"></span>
     <app-debug [(open)]="debugOpen" />
     @if (s().warehouseUnlocked && s().phase === 'trading') {

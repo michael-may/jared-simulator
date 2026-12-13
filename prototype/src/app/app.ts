@@ -2,6 +2,7 @@ import { Component, HostListener, effect, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { GameState } from '../engine/types';
 import { EngineService } from './engine.service';
+import { MoneyPipe } from './money.pipe';
 import { MenuComponent } from './menu/menu.component';
 import { TradingComponent } from './trading/trading.component';
 import { WarehouseComponent } from './warehouse/warehouse.component';
@@ -23,6 +24,7 @@ import { DebugComponent } from './debug/debug.component';
     TradingDosComponent,
     MenuDosComponent,
     DecimalPipe,
+    MoneyPipe,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',

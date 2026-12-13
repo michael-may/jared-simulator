@@ -33,7 +33,12 @@ The game simulates **"being Jared"** — a life/simulation game about maintainin
      - Contaminated items lose value until re-cleaned
      - Environment dirtiness/trash feeds the **infestation level**; direct interaction with rodents/droppings is the candidate **health hazard** (§4.2, refinement open)
      - Several mechanics + **unlockable upgrades** to deal with the infestation (later spec — Section 4.2)
-   - Collect placed **"holsters"** to **restore budget when the player runs out of money** (safety valve between jobs)
+   - Collect placed **"holsters"** — **recontextualized (settled): a gag, not an income source.**
+     Their intended payoff is clearing **delirium** (§4.8), a system that is designed but not yet
+     built, so for now **they pay nothing at all** and the pickup says so out loud. This removes
+     the old "restore budget when the player runs out of money" safety-valve role (§1.2 diagram);
+     that gap is accepted deliberately rather than papered over with a smaller payout, and a
+     replacement safety valve is an **open question** if playtests show one is needed.
 
 3. **Jobs & Progression ladder**
    - Player holds two jobs: **Day Trader** and **Gun Broker**, which **compete for attention** — ramped up gradually:
@@ -52,7 +57,7 @@ start: trading (balance > 0, real-time markets)
 KICKED INTO: gun broker warehouse (3D FPS)
    │  earn by sorting/cleaning/moving/photographing/shipping guns
    │  (value decays: rust timer + rat damage until cleaned)
-   │  holsters restore budget if money runs out mid-run
+   │  (holsters no longer restore budget — see §1.1; safety valve is an open question)
    ▼ achieve gun broker goal
 BACK TO: trading (attention competition ramps from here)
 ```
@@ -197,7 +202,9 @@ the whole delivery→sort→stage→settle loop available from minute one.
 
 What each lock actually gates, because it is **not** just space:
 
-- **Storage** holds the holster pickups (4 × business income). Locking it gates income.
+- **Storage** holds the holster pickups. **No longer an income gate** — holsters stopped paying
+  out (see §1.1), so locking Storage costs the player a gag, not money. It is the weakest of
+  the three locks and may not need to be a lock at all.
 - **Photography** holds the station that produces `photo` quality, which **feeds sale price**.
 - **Cleaning / Mod** holds the bench that removes rust, which also **feeds sale price**.
 
@@ -490,7 +497,9 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 
 ### 4.5 Bills — the trading fail state
 
-- **Bills are onboarded over time, not imposed at start.** No bills during the first in-game day — the early game's fail gates are margin calls (self-inflicted, feels earned) and the trading-hours close (activity gate). After the grace day, the first bill arrives with an explanatory toast.
+- **Bills are gated on the back rent, not on a timer (settled — supersedes "no bills during the first in-game day").** While savings is negative the rent schedule is **disarmed** (`nextFireMs = Infinity`): no bill fires, nothing escalates, and the finance panel says **`BACK RENT $2,000.00 OWED`** instead of printing a due date that will never arrive. Banking past zero arms it with the normal first-fire delay. The landlord's "grace" in the onboarding letter is therefore **mechanical, not just narrative** — the grace period _is_ the no-rent phase (§4.9).
+  - Disarming beats blocking-at-fire-time: a bill allowed to fire and be waived would consume its one waiver and reset the amount, and the catch-up guard would keep re-entering. There is no rent to collect from someone who has not started paying rent.
+  - **Consequence for deferral:** a held bill cannot be deferred. `deferBill` used to grow the amount by the 3% penalty _before_ the scheduler refused the deferral, so pressing D during grace charged a fee for a deferral that never happened and still toasted "Deferred the bill." Guarded, and `canDeferBill()` reports false so the control greys out rather than lying.
 - **Periodic bill** due every ~60s of game time thereafter (prototype tuning: $250 base, ×1.05 each bill)
 - Paid automatically from liquid accounts (brokerage first, overflow from business)
 - **First unpayable bill → not death: the warehouse kick.** If liquid can't cover the bill and the warehouse hasn't been unlocked yet, the bill is waived, a full grace interval resets, and the player is kicked to the warehouse (business side revealed). This is the canonical onboarding fail — escalating bills jump over $0, so a hard "≤ 0 → kick" rule alone would let players die without ever meeting the warehouse.
@@ -498,7 +507,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 - Bills tick in **every** phase (including the warehouse) — the landlord doesn't care where you are
 - Open tuning questions: grace-period length (v1: one in-game day), bill amount/interval/escalation curve, warning lead time before due, whether bills should scale with progression or net worth
 - **Playtest finding (RESOLVED):** the original kick only _delayed_ the bill — the same unpayable bill returned one interval later and instantly triggered game over (a passive playtest died ~2 game-minutes after the reveal). Fixed with the scheduler build-out: the kick now genuinely waives the bill (reset to base amount, full grace period out — see §4.3.2).
-- **Open question:** a scripted warehouse reveal (scheduled event/phone call) is the likely eventual onboarding path — margin calls + close-of-hours forcing may be enough without it; revisit after playtests
+- **Resolved:** the scripted onboarding is the **back-rent letter**, not a warehouse reveal (§4.9). The warehouse is reached the same way it always was — the broke-kick — but the _opening_ is now scripted, and the first bill is held until the player has banked the deficit away.
 
 ### 4.6 Win/Lose — UNRESOLVED
 
@@ -531,17 +540,49 @@ Three consequences worth stating, because they are what makes this cheap:
 - **Cash-out is doubly rewarded.** It is both the score and the thing that opens content, so
   the player never has to choose between banking and progressing.
 
+#### Savings starts in the red (settled)
+
+**A new run begins with a negative savings balance — $2,000 of back rent (prototype tuning).**
+Banking that deficit away to zero is the opening beat of the game (§4.9), and the room/economy
+unlocks read against the same number.
+
+The debt lives **in savings specifically**, not in business or brokerage, and that choice is
+load-bearing rather than cosmetic. Those two accounts are the only ones read by the three places
+that misbehave on a negative balance:
+
+| Read                     | What a negative does                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| broke-kick (`checkKick`) | condition stays true forever → the player is bounced to the warehouse every tick                                                                              |
+| bill payment split       | inverts sign — a **$250 bill measured moving $2,250 out of business** while erasing a $2,000 brokerage debt (net worth stayed correct; the split was garbage) |
+| unpayable-bill check     | `liquid` is below the bill on arrival → instant game over                                                                                                     |
+
+Savings, by contrast, is read in **four places total** — initialisation, the single `cashOut`
+write, the save migration, and the net-worth sum — and none of them care about sign. Net worth
+reports a negative number, which is the truth rather than a bug.
+
+**Two different negatives, and they must not be conflated:**
+
+- **Broke** = business _and_ brokerage empty → the warehouse kick (§4.5). An operational state.
+- **In debt** = savings negative → the back rent. A progression state.
+
+A player can be deeply in debt and operationally fine, and vice versa.
+
 **Open — what the thresholds unlock, and where this ladder sits.** The obvious candidates
 already exist as _separate_ ladders: phone tiers (§4.3), cleaning supplies (§4.4.1), desk
 slots (§4.8a). Savings-driven unlocks could either sit **above** those as the meta-currency
 that opens them, or **replace** them as the single spine. That choice is the real design
 question here and is **not decided**; thresholds and contents are TBD.
 
-**Open — the obvious exploit.** Because cashing out is both score and unlock, and savings is
-untouchable, the dominant strategy may be "cash out everything the moment you can." That
-removes money from the accounts that actually pay the bills (§4.5 survival pressure) — which
-either sharpens the tension or collapses it, depending on the numbers. Needs a playtest
-before any threshold is tuned.
+**Open — the obvious exploit (narrowed, not closed).** Because cashing out is both score and
+unlock, and savings is untouchable, the dominant strategy may be "cash out everything the moment
+you can." That removes money from the accounts that actually pay the bills (§4.5 survival
+pressure) — which either sharpens the tension or collapses it, depending on the numbers.
+
+The **seed-specific** version of this is resolved by the debt: claiming Uncle Ray's $1,000 and
+banking it leaves savings at −$1,000, so the first cash-out unlocks nothing and the "bank the
+seed, unlock the ladder" route is gone **structurally** rather than by special case. The general
+question — is cash-out-always correct once you're out of the hole — is still open and needs a
+playtest before any threshold is tuned.
 
 ### 4.8a The desk in the warehouse
 
@@ -712,6 +753,34 @@ as-is versus being re-cut for a phone. A design decision, not yet made.
 - [ ] Transition UX into the warehouse: cinematic "you're fired/kicked out" sequence? Auto-trigger at $0 (current assumption)?
 - [ ] Pointer lock for FPS on browsers — assume desktop-only for v1?
 
+### 4.9 Onboarding — the back rent (shape settled, wording TBD)
+
+**The opening is a debt, not a grant.** Jared starts $2,000 behind on rent, and the whole first
+act of the game is banking that away. This replaces the "here's $1,000, go" opening with one
+where the seed money is a **bailout** rather than free money — which is both a better character
+beat and the structural fix for the seed/unlock collision in §4.7.
+
+**The sequence:**
+
+1. **Boot into the inbox.** A letter from the landlord: you're behind on rent, he knows things
+   have been hard, and he's giving grace — but **the whole space, the locked rooms, stays closed
+   until the back rent is made up.** This is the letter that explains the ladder the player is
+   about to climb, in the landlord's voice rather than a tutorial's.
+2. **Uncle Ray's seed letter** arrives after it. Claim it: $1,000 to brokerage.
+3. **The trading and finance tabs are revealed** in the terminal (`unlock('desk')`, which already
+   raises a `flagSet` trigger so rules can react without knowing the unlock vocabulary).
+4. **Bank toward zero.** No bills run. This is the low-stakes tutorial phase.
+5. **Savings crosses zero** — the beat, and the moment the rent schedule arms (§4.5). The economy
+   starts running here, and the room unlocks begin reading against the same number.
+
+**Why step 5 is the load-bearing one:** it makes the debt act as a tutorial for _all_ the systems
+before any of them can hurt you, and it gives the game its **first real win condition**, which
+until now it did not have. Crossing zero should be acknowledged out loud by the game.
+
+**Open:** the landlord's exact wording; whether the grace letter and Ray's letter are both in the
+inbox at boot or arrive in sequence; the threshold numbers (T14/T15 playtesting); whether the
+first room unlock is specifically "back rent cleared" or just the first savings threshold.
+
 ## 5. Non-Goals (for now)
 
 - Native mobile builds (web-first)
@@ -828,6 +897,10 @@ as-is versus being re-cut for a phone. A design decision, not yet made.
 | — | **The DOS terminal is the baseline presentation; the modern UI becomes the smartphone unlock.** Not a toggle — the player earns their way off the terminal, so the phone is a payoff rather than a menu option | Confirmed |
 | — | The terminal carries **three apps** (desk / mail / finance) behind a menu bar, because a single screen would strand the onboarding arc, which is itself an email link action | Confirmed |
 | — | The warehouse desk is dressed as a 1980s workstation: deep CRT, yellowed tower, keyboard, and **no mouse** — the missing pointing device is content, and it makes a future touch device mean something | Confirmed |
+| — | **A new run starts $2,000 in debt**, held as a negative savings balance; banking it away to zero is the opening beat (§4.7, §4.9) | Confirmed (§4.9) — number is prototype tuning, to be settled in playtesting |
+| — | **The debt lives in savings specifically, not in business or brokerage.** Those two are read by the broke-kick, the bill split and the unpayable-bill check, and all three misbehave on a negative (the kick never clears; a $250 bill measured moving $2,250 out of business; instant game over). Savings is read in four places and none care about sign | Confirmed (§4.7) — reproduced in the engine, not reasoned about |
+| — | **Rent is gated on the back rent, not on a timer** — the schedule is disarmed while savings is negative and arms when it crosses zero. Supersedes "no bills during the first in-game day". A held bill also cannot be deferred (the old path charged the 3% fee for a deferral that never happened) | Confirmed (§4.5) — the landlord's grace is mechanical, not just narrative |
+| — | **Holsters are a gag, not income.** The $500 business payout is removed; their payoff is delirium relief (§4.8), which is designed but unbuilt, so they currently pay nothing and say so. This drops the "restore budget when out of money" safety valve — accepted deliberately; a replacement is an open question | Confirmed (§1.1) — delirium deferred until the happy path is resolved |
 
 ## 7. Next Steps
 

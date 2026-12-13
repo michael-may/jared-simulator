@@ -17,11 +17,11 @@
     </div>
     <div>
       <dt>Broker sales</dt>
-      <dd>${{ s().brokerEarned | number: '1.2-2' }}</dd>
+      <dd>{{ s().brokerEarned | money }}</dd>
     </div>
     <div>
       <dt>Cashed out (abandoned)</dt>
-      <dd>${{ s().accounts.savings | number: '1.2-2' }}</dd>
+      <dd>{{ s().accounts.savings | money }}</dd>
     </div>
     <div>
       <dt>Bills paid</dt>
