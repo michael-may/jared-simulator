@@ -48,6 +48,8 @@ await p.evaluate(() => {
 });
 await p.waitForTimeout(1200);
 
+const hitCount = (prefix) => p.locator(`[data-hit^="${prefix}"]`).count();
+
 /** The whole UI is one text blob in the host element — read it as a character grid. */
 const grid = async () =>
   (await p.evaluate(() => document.querySelector('app-trading-dos').textContent)).split('\n');
@@ -63,67 +65,26 @@ check(
 );
 check('title bar present', g[0].includes('JARED SIM'));
 
-// ---- mail is the entry app, in both views ----
-// The game opens with an unread letter whose link action is the onboarding arc, so the
-// inbox has to be where a player lands. Asserted here rather than assumed by every
-// later test.
+// ---- boot gate: the terminal has ONE app until the seed is offered ----
+// Finance and the desk are hidden rather than greyed: the menu bar doubles as the mouse
+// hit-region source, so an undrawn tab removes the affordance and the click target at once.
 check('starts on the mail client', g[1].includes('INBOX'), g[1]);
 check('menu bar marks MAIL active first', /F1 MAIL/.test(g[0]), g[0]);
+check('finance tab is hidden before the seed', !g[0].includes('FINANCE'), g[0]);
+check('desk tab is hidden before the seed', !g[0].includes('DESK'), g[0]);
 check(
-  'mail is the leftmost menu item',
-  g[0].indexOf('MAIL') < g[0].indexOf('FINANCE') && g[0].indexOf('FINANCE') < g[0].indexOf('DESK'),
-  g[0],
+  'locked tabs register no click region either',
+  (await hitCount('app-')) === 1,
+  `regions=${await hitCount('app-')}`,
 );
+await p.keyboard.press('F2');
+await p.waitForTimeout(400);
+check('a blocked F2 says why instead of going silent', /NOT YET/.test((await grid())[24]), (await grid())[24]);
+check('blocked F2 did not switch app', (await grid())[1].includes('INBOX'), (await grid())[1]);
 
-// The rest of the structural checks are about the desk, so go there.
-await p.keyboard.press('F3');
-await p.waitForTimeout(500);
-g = await grid();
-check(
-  'three panel headers',
-  g[1].includes('MARKET') && g[1].includes('CHART') && g[1].includes('POSITIONS'),
-);
-check('key legend present', g[23].includes('TAB PANEL'));
-check('status line present', g[24].startsWith('>'));
-
-// ---- palette + layout constraints actually applied ----
-const css = await p.evaluate(() => {
-  const el = document.querySelector('app-trading-dos');
-  const cs = getComputedStyle(el);
-  const yellow = el.querySelector('span.f14');
-  return {
-    whiteSpace: cs.whiteSpace,
-    fontFamily: cs.fontFamily,
-    yellow: yellow ? getComputedStyle(yellow).color : null,
-  };
-});
-check('white-space: pre (newlines preserved)', css.whiteSpace === 'pre', css.whiteSpace);
-check('monospace font', /Mono|Consolas|monospace/i.test(css.fontFamily), css.fontFamily);
-check('CGA yellow applied to price cells', css.yellow === 'rgb(252, 252, 84)', css.yellow);
-
-// ---- modern chrome is hidden so the DOS screen owns the viewport ----
-check('modern top bar hidden in DOS mode', (await p.locator('.topbar').count()) === 0);
-
-// ---- content reflects engine state ----
-g = await grid();
-check(
-  'market lists the catalog',
-  g.some((r) => r.includes('JRC')) && g.some((r) => r.includes('MEME')),
-);
-check(
-  'no slots yet is stated',
-  g.some((r) => r.includes('NO SLOTS')),
-);
-check(
-  'unpriced buy slot offered',
-  g.some((r) => r.includes('BUY SLOT')),
-);
-
-// ---- application switching (F1/F2/F3) ----
-// The modern top bar is hidden in this view, so mail and finance are otherwise
-// unreachable — and the onboarding arc *is* an email link action.
+// ---- the arc is sequenced, not dumped: Larry first, Ray on reading him ----
 await p.keyboard.press('F1');
-await p.waitForTimeout(500);
+await p.waitForTimeout(400);
 check('F1 opens the mail client', (await grid())[1].includes('INBOX'), (await grid())[1]);
 check('menu bar marks MAIL active', (await grid())[0].includes('F1 MAIL'));
 check(
@@ -131,34 +92,46 @@ check(
   /F1 MAIL \(\d+\)/.test((await grid())[0]),
   (await grid())[0],
 );
-const subject = await p.evaluate(() => {
-  const e = window['__engine'];
-  const inbox = [...e.state.emails].reverse();
-  return inbox[0].subject;
-});
+const firstSubject = await p.evaluate(() => window['__engine'].state.emails[0].subject);
+check('the landlord letter is the only mail', (await grid()).some((r) => r.includes(firstSubject)), firstSubject);
 check(
-  'inbox shows a real subject',
-  (await grid()).some((r) => r.includes(subject)),
-  subject,
+  'the seed offer has not arrived yet',
+  await p.evaluate(() => window['__engine'].engine.seedDelivered === false),
 );
 
 await p.keyboard.press('Enter');
-await p.waitForTimeout(500);
-const reader = await grid();
+await p.waitForTimeout(400);
+const landlord = await grid();
+check('Enter opens the message', landlord.some((r) => r.includes('FROM:')), landlord[2]);
+check('the landlord letter carries no claim link', !landlord.some((r) => r.includes('Claim your')), '');
+check('raw action token never shown', !landlord.some((r) => r.includes('[[')), '');
+
+// Reading Larry is the hinge: his emailOpened trigger is what delivers Ray's offer.
+await p.keyboard.press('Escape');
+await p.waitForTimeout(400);
 check(
-  'Enter opens the message',
-  reader.some((r) => r.includes('FROM:')),
-  reader[2],
+  'reading the landlord letter delivered the seed offer',
+  await p.evaluate(() => window['__engine'].engine.seedDelivered === true),
 );
+const opened = (await grid())[0];
+check('finance tab appears with the offer', opened.includes('FINANCE'), opened);
+check('desk tab appears with the offer', opened.includes('DESK'), opened);
+check(
+  'mail is still the leftmost menu item',
+  opened.indexOf('MAIL') < opened.indexOf('FINANCE') && opened.indexOf('FINANCE') < opened.indexOf('DESK'),
+  opened,
+);
+
+await p.keyboard.press('ArrowUp');
+await p.waitForTimeout(300);
+await p.keyboard.press('Enter');
+await p.waitForTimeout(400);
+const reader = await grid();
+check('the uncle letter opens', reader.some((r) => r.includes('Uncle Ray')), reader[1]);
 check(
   'link action rendered with its label',
   reader.some((r) => r.includes('Claim your')),
   reader[19],
-);
-check(
-  'raw action token never shown',
-  !reader.some((r) => r.includes('[[action:')),
-  reader.find((r) => r.includes('claimSeed')) ?? '',
 );
 const cashBefore = await p.evaluate(() => window['__engine'].state.accounts.brokerage);
 // A spent link-action must stop looking pressable. term.ts palette: C.yellow === 14,
@@ -211,9 +184,52 @@ check(
 await p.keyboard.press('Escape');
 await p.waitForTimeout(400);
 check('Escape returns to the inbox', (await grid())[1].includes('INBOX'));
+
+// ---- the desk: reachable only now that the seed has been claimed ----
 await p.keyboard.press('F3');
-await p.waitForTimeout(400);
-check('F3 returns to the desk', (await grid())[1].includes('MARKET'));
+await p.waitForTimeout(500);
+g = await grid();
+check('F3 opens the desk', g[1].includes('MARKET'), g[1]);
+check(
+  'three panel headers',
+  g[1].includes('MARKET') && g[1].includes('CHART') && g[1].includes('POSITIONS'),
+);
+check('key legend present', g[23].includes('TAB PANEL'));
+check('status line present', g[24].startsWith('>'));
+
+// ---- palette + layout constraints actually applied ----
+const css = await p.evaluate(() => {
+  const el = document.querySelector('app-trading-dos');
+  const cs = getComputedStyle(el);
+  const yellow = el.querySelector('span.f14');
+  return {
+    whiteSpace: cs.whiteSpace,
+    fontFamily: cs.fontFamily,
+    yellow: yellow ? getComputedStyle(yellow).color : null,
+  };
+});
+check('white-space: pre (newlines preserved)', css.whiteSpace === 'pre', css.whiteSpace);
+check('monospace font', /Mono|Consolas|monospace/i.test(css.fontFamily), css.fontFamily);
+check('CGA yellow applied to price cells', css.yellow === 'rgb(252, 252, 84)', css.yellow);
+
+// ---- modern chrome is hidden so the DOS screen owns the viewport ----
+check('modern top bar hidden in DOS mode', (await p.locator('.topbar').count()) === 0);
+
+// ---- content reflects engine state ----
+g = await grid();
+check(
+  'market lists the catalog',
+  g.some((r) => r.includes('JRC')) && g.some((r) => r.includes('MEME')),
+);
+check(
+  'no slots yet is stated',
+  g.some((r) => r.includes('NO SLOTS')),
+);
+check(
+  'unpriced buy slot offered',
+  g.some((r) => r.includes('BUY SLOT')),
+);
+
 
 // ---- finance ----
 await p.keyboard.press('F2');
@@ -525,8 +541,8 @@ check(
 // A player who does reach for a mouse should not be stuck. Regions are declared by
 // term.hit() and stamped onto the emitted spans, so this asserts the plumbing end to
 // end: a click on a span reaches the engine.
-const hitCount = (prefix) => p.locator(`[data-hit^="${prefix}"]`).count();
-check('menu bar tabs are clickable regions', (await hitCount('app-')) === 3);
+
+check('all three menu bar tabs are clickable now', (await hitCount('app-')) === 3);
 check(
   'regions show the pointer cursor',
   await p.evaluate(() => {

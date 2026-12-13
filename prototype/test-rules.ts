@@ -4,7 +4,8 @@
  *   npx esbuild test-rules.ts --bundle --platform=node --format=esm --outfile=test-rules.mjs \
  *     --loader:.json=json && node test-rules.mjs
  */
-import { GameEngine, SEED_GRANT } from './src/engine/GameEngine';
+import { GameEngine, SEED_GRANT, STARTING_DEBT } from './src/engine/GameEngine';
+import eventsJson from './src/assets/game/events.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
 
@@ -125,17 +126,31 @@ const SLOT_COST_1 = (progressionJson as { slotCosts: number[] }).slotCosts[0];
   engine.dispatch({ type: 'newGame', slot: 1 });
   check('fresh run starts broke', s().accounts.brokerage === 0, `brokerage=${s().accounts.brokerage}`);
   check('desk starts closed', s().deskOpen === false);
-  const letter = s().emails.find(e => e.tag === 'uncle-seed');
-  check('uncle letter is in the inbox at newGame', letter !== undefined);
-  check('letter carries the claim link-action', letter?.body.includes('[[action:claimSeed|') === true);
-  check('letter body quotes the real grant amount', letter?.body.includes(`$${SEED_GRANT.toLocaleString()}`) === true,
-    `SEED_GRANT=${SEED_GRANT}`);
+  // The arc is sequenced, not dumped: Larry's letter is the ONLY mail at newGame, and
+  // reading it is what makes Ray's offer arrive (emailOpened -> onboarding-uncle-letter).
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  check('landlord letter is in the inbox at newGame', landlord !== undefined);
+  check('landlord letter is the only mail at newGame', s().emails.length === 1,
+    `emails=${s().emails.length}`);
+  check('uncle letter has NOT arrived yet', s().emails.every(e => e.tag !== 'uncle-seed'));
+  check('seed is not yet offered', engine.seedDelivered === false);
+  check('landlord letter states the arrears', landlord?.body.includes('$2,000') === true,
+    landlord?.body.slice(0, 60));
 
   // the clock gate: tick() must be a no-op before the desk opens
   const before = s().elapsedMs;
   (engine as unknown as { tick(dt: number): void }).tick(60_000);
   check('clock does not run while the desk is closed', s().elapsedMs === before, `${before} -> ${s().elapsedMs}`);
   check('no bill fired during closed-desk time', s().transactions.filter(t => t.kind === 'bill').every(t => t.status === 'pending'));
+
+  // reading the landlord letter is the hinge: it delivers the seed offer
+  engine.dispatch({ type: 'readEmail', id: landlord!.id });
+  const letter = s().emails.find(e => e.tag === 'uncle-seed');
+  check('reading the landlord letter delivers the uncle letter', letter !== undefined);
+  check('seed offer now exists', engine.seedDelivered === true);
+  check('letter carries the claim link-action', letter?.body.includes('[[action:claimSeed|') === true);
+  check('letter body quotes the real grant amount', letter?.body.includes(`$${SEED_GRANT.toLocaleString()}`) === true,
+    `SEED_GRANT=${SEED_GRANT}`);
 
   // reading alone changes nothing
   engine.dispatch({ type: 'readEmail', id: letter!.id });
@@ -255,6 +270,81 @@ console.log('\n== 5. legacy save repair ==');
   check('triggers defaulted', Array.isArray(engine.state.triggers));
   // a legacy save has no uncle letter — it must NOT be frozen waiting for a claim
   check('legacy save gets deskOpen=true (clock not frozen forever)', engine.state.deskOpen === true);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is cleared) ==');
+// The landlord's "grace" is mechanical, not narrative: while savings is negative the
+// bill entry is disarmed (nextFireMs = Infinity) so it can never fire, escalate, or eat
+// the one free waiver. Covered here as well as in smoke-ledger because it is pure engine
+// logic and this suite is the fast one.
+{
+  const engine = new GameEngine();
+  const s = () => engine.state;
+  const entry = () => s().scheduled.find(e => e.id === 'monthly-bill');
+  const bill = (eventsJson as { type: string; schedule: { afterMs: number } }[]).find(
+    e => e.type === 'bill',
+  )!;
+
+  engine.dispatch({ type: 'newGame', slot: 1 });
+  check('a run starts in debt', s().accounts.savings === -STARTING_DEBT, `savings=${s().accounts.savings}`);
+  check('debtOutstanding reports the arrears', engine.debtOutstanding === STARTING_DEBT,
+    `${engine.debtOutstanding}`);
+  check('the bill is on hold', engine.billOnHold === true);
+  check('the schedule is disarmed', entry()?.nextFireMs === Infinity, `nextFireMs=${entry()?.nextFireMs}`);
+
+  // A held bill must survive a long stretch of game time untouched.
+  const amountBefore = s().billAmount;
+  const atBefore = s().transactions.find(t => t.kind === 'bill')?.atMs;
+  (engine as unknown as { tick(dt: number): void }).tick(60_000);
+  (engine as unknown as { tick(dt: number): void }).tick(3_600_000);
+  check('time passing does not fire a held bill', s().transactions.every(t => t.kind !== 'bill' || t.status === 'pending'));
+  check('a held bill does not escalate', s().billAmount === amountBefore, `${amountBefore} -> ${s().billAmount}`);
+  // (atMs lives on the pending ledger row, not on the scheduler entry — the entry only
+  // carries nextFireMs, which the disarmed check above already pins to Infinity.)
+  check('a held bill keeps its due row', s().transactions.find(t => t.kind === 'bill')?.atMs === atBefore,
+    `${atBefore} -> ${s().transactions.find(t => t.kind === 'bill')?.atMs}`);
+
+  // Deferring is refused BEFORE the 3% escalation — a fee charged for changing nothing
+  // would be worse than a dead button.
+  const defer = engine.dispatch({ type: 'deferBill' });
+  check('deferring a held bill is refused', !defer.ok, defer.message ?? '');
+  check('a refused defer charges nothing', s().billAmount === amountBefore, `billAmount=${s().billAmount}`);
+  check('canDeferBill is false while held', engine.canDeferBill() === false);
+
+  // Banking is the only crossing that arms the schedule. Fund first: this run never
+  // claimed the seed, so brokerage is empty and a cashOut would fail for want of money
+  // rather than testing the gate at all.
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 500 });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 500 });
+  check('banking against the debt leaves it short', s().accounts.savings === -STARTING_DEBT + 500,
+    `savings=${s().accounts.savings}`);
+  check('still on hold while short', engine.billOnHold === true);
+  check('still disarmed while short', entry()?.nextFireMs === Infinity, `nextFireMs=${entry()?.nextFireMs}`);
+
+  // The remainder, not the whole debt again: $500 is already banked, so re-funding
+  // STARTING_DEBT would overshoot to a positive balance and the crossing would be
+  // proven by a number that never was zero.
+  const remaining = STARTING_DEBT - 500;
+  const top = engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: remaining });
+  check('debug funds land', top.ok);
+  const out = engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: remaining });
+  check('banking the rest clears the debt', out.ok && s().accounts.savings === 0, `savings=${s().accounts.savings}`);
+  check('clearing the debt lifts the hold', engine.billOnHold === false);
+  check('debtOutstanding is zero once clear', engine.debtOutstanding === 0, `${engine.debtOutstanding}`);
+  check('the schedule arms on clearing', entry()?.nextFireMs === bill.schedule.afterMs,
+    `nextFireMs=${entry()?.nextFireMs} afterMs=${bill.schedule.afterMs}`);
+  check('arming does not invent a charge', s().billAmount === amountBefore, `${amountBefore} -> ${s().billAmount}`);
+
+  // From here the ordinary schedule runs: deferring is allowed and costs 3%.
+  check('canDeferBill is true once current', engine.canDeferBill() === true);
+  const dueBefore = entry()?.nextFireMs ?? 0;
+  const deferNow = engine.dispatch({ type: 'deferBill' });
+  check('deferring works once the rent is live', deferNow.ok, deferNow.message ?? '');
+  check('a live defer grows the bill', Math.abs(s().billAmount - amountBefore * 1.03) < 0.01,
+    `${amountBefore} -> ${s().billAmount}`);
+  check('a live defer pushes the due date', (entry()?.nextFireMs ?? 0) > dueBefore,
+    `${dueBefore} -> ${entry()?.nextFireMs}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

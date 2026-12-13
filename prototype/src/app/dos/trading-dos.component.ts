@@ -148,9 +148,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     // Application switch — F1..F3 work from any app, which is the whole point of the
     // menu bar: without it the modern top bar is gone and mail/finance are unreachable.
+    // Finance and the desk stay shut until the seed money has been offered; see appOpen().
     const fn: Record<string, DosApp> = { F1: 'mail', F2: 'finance', F3: 'desk' };
     if (fn[k]) {
-      this.setApp(fn[k]);
+      const target = fn[k];
+      if (!this.appOpen(target)) {
+        // Not silent: the key is unreachable by mouse (the tab isn't drawn) but a stray
+        // F2 still deserves an answer rather than looking like a dead keyboard. It points
+        // at mail rather than at the back rent on purpose — the tabs open the moment the
+        // seed is *offered*, not when the debt is cleared, so "clear the rent" would be a
+        // promise the screen doesn't keep.
+        this.message = 'NOT YET. Read your mail first.';
+        e.preventDefault();
+        return;
+      }
+      this.setApp(target);
       e.preventDefault();
       return;
     }
@@ -218,6 +230,26 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         return;
     }
     e.preventDefault();
+  }
+
+  /**
+   * Is this app reachable right now? Mail always is — it's where the onboarding happens.
+   * Finance and the desk open once Uncle Ray's letter is in the inbox, so the player
+   * can't wander into an empty terminal before the story has said anything.
+   *
+   * Derived from the engine rather than a copied flag: the letter IS the offer.
+   */
+  private appOpen(app: DosApp): boolean {
+    return app === 'mail' || this.engine.engine.seedDelivered;
+  }
+
+  /**
+   * The F2/F3 part of the status-bar hints, or nothing while those apps are shut. The
+   * footer must not advertise a key that refuses — and both apps unlock on the same
+   * condition, so one check covers the pair.
+   */
+  private appNavHint(): string {
+    return this.appOpen('finance') ? '  F2 FINANCE  F3 DESK' : '';
   }
 
   private setApp(app: DosApp): void {
@@ -453,6 +485,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       ['F2', 'finance', 'FINANCE'],
       ['F3', 'desk', 'DESK'],
     ] as [string, DosApp, string][]) {
+      // Locked tabs are INVISIBLE, not greyed — a dimmed tab promises a click that does
+      // nothing, and the menu bar is also the mouse hit-region source, so an invisible
+      // tab is the only way to remove both the affordance and the click target at once.
+      if (!this.appOpen(id)) continue;
       const text = ` ${key} ${label} `;
       const on = this.app === id;
       t.str(x, 0, text, on ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
@@ -1009,7 +1045,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           fg: C.white,
           bg: C.blue,
         });
-        t.strFit(0, 23, 'UP/DN SELECT  ENTER OPEN  ESC BACK  F2 FINANCE  F3 DESK', W, {
+        t.strFit(0, 23, `UP/DN SELECT  ENTER OPEN  ESC BACK${this.appNavHint()}`, W, {
           fg: C.dgrey,
         });
       } else {
@@ -1022,7 +1058,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           fg: C.white,
           bg: C.blue,
         });
-        t.strFit(0, 23, 'F2 FINANCE  F3 DESK', W, { fg: C.dgrey });
+        t.strFit(0, 23, this.appNavHint() || 'READ THE MAIL', W, { fg: C.dgrey });
       }
     } else if (this.app === 'finance') {
       t.str(1, 22, ' FINANCE ', { fg: C.white, bg: C.blue });
@@ -1034,9 +1070,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         fg: C.white,
         bg: C.blue,
       });
-      t.strFit(0, 23, 'D DEFER BILL  F1 MAIL  F3 DESK   (TRANSFERS NOT IN TERMINAL VIEW YET)', W, {
-        fg: C.dgrey,
-      });
+      // The defer hint follows canDeferBill(): during the back-rent grace there is no bill
+      // to defer, and advertising a key that refuses is the same lie as a dead button.
+      t.strFit(
+        0,
+        23,
+        `${this.engine.engine.canDeferBill() ? 'D DEFER BILL  ' : ''}F1 MAIL  F3 DESK   (TRANSFERS NOT IN TERMINAL VIEW YET)`,
+        W,
+        { fg: C.dgrey },
+      );
     } else {
       const sym = this.selectedSymbol(s) ?? '---';
       const cost = this.priceOf(sym) * this.qty;

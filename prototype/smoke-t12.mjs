@@ -17,6 +17,10 @@ const ck = (n, c, x = '') => R.push([c, n, x]);
 await p.evaluate(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'newGame', slot: 1 });
+  // The arc is sequenced: reading the landlord's letter is what delivers Ray's offer, so
+  // the claim has nothing to work with until that hinge is walked.
+  const Larry = w.state.emails.find((e) => e.tag === 'landlord-back-rent');
+  w.dispatch({ type: 'readEmail', id: Larry.id });
   const L = w.state.emails.find((e) => e.tag === 'uncle-seed');
   w.dispatch({ type: 'readEmail', id: L.id });
   w.dispatch({ type: 'claimSeed' });

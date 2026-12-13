@@ -383,6 +383,25 @@ export class GameEngine {
   }
 
   /**
+   * Has the seed money been *offered*? True once Uncle Ray's letter is in the inbox —
+   * note that is deliberately earlier than claiming it. The desk and finance apps stay
+   * hidden until the offer exists, so the player cannot wander into an empty terminal
+   * before the onboarding has said anything.
+   *
+   * Read from the inbox rather than a flag: the letter IS the offer, and `claimSeed`
+   * already refuses without it, so a second copy of this fact could only disagree.
+   *
+   * Opening early is safe because there is nothing to do with the extra reach: before the
+   * claim, brokerage is $0 and equity() excludes savings, so equity is $0 and the margin
+   * cap (`marginDebt + shortfall > LEVERAGE * equity`) refuses every purchase. The only
+   * action unlocked ahead of `deskOpen` is listing a symbol in a slot, which costs nothing
+   * and cannot be traded until the claim flips `deskOpen` anyway.
+   */
+  get seedDelivered(): boolean {
+    return this.state.emails.some(e => e.tag === UNCLE_TAG);
+  }
+
+  /**
    * Flavor text for an asset, read from the content catalog. Lives on `InvestableDef`,
    * not on the runtime `Asset`, so the market browser has to look it up by symbol.
    */
@@ -1469,12 +1488,18 @@ export class GameEngine {
     this.tx('bill', s.billAmount, 'Rent & utilities', due, 'pending');
   }
 
-  /** flavor inbox for a fresh run — placeholder sender identities (defined field, TBD names) */
+  /**
+   * The opening inbox is deliberately EMPTY. Every opening message is now content in
+   * rules.json, sequenced by the trigger system: the landlord's back-rent letter fires on
+   * `newGame`, and Uncle Ray's seed letter fires when that letter is *read*. Flavour mail
+   * (Broker Bob, MemeCorp, Mom) is saved for later — shipping it alongside the onboarding
+   * letters would compete with the one thing the player has to read.
+   *
+   * The landlord letter's tag lives in rules.json, not here: the engine no longer knows
+   * which letters exist, only that reading any of them raises `emailOpened`.
+   */
   private seedInbox(): void {
-    this.email('Broker Bob', 'Welcome to the firm!', 'Jared! Great to have you. Reminder: the warehouse guy quit and somehow it\u2019s all on you now. Don\u2019t ask questions, just hit your numbers.', 'silent');
-    this.email('Landlord Larry', 'Rent, as always', 'Just a friendly reminder that rent is due. Friendly reminders escalate. See you soon. \u2014 Larry', 'silent');
-    this.email('MemeCorp PR', 'You\u2019re invited (to nothing)', 'MemeCorp thanks its shareholders for their continued financial support. Please do not contact us about the pyramid.', 'silent');
-    this.email('Mom', 'dinner?', ' honey are you still working both jobs?? call me', 'silent');
+    // no-op by design; kept so newGame's call site documents that the inbox is intentional
   }
 
   private notify(): void {

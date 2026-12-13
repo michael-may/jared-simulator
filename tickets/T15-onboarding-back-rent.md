@@ -21,36 +21,50 @@ Already landed in this ticket's first pass:
 - Signed money everywhere: `-$2,000.00`, never `$-2,000.00`. New `MoneyPipe` + matching logic in
   both DOS `money()` helpers. Negative balances render red in the finance panel.
 - Holsters pay nothing now (the $500 pickup is gone); the toast says so rather than pretending.
+- **The landlord letter, as `rules.json` content** (`onboarding-landlord-letter`, tag
+  `landlord-back-rent`), carrying the arrears, the grace, and that the locked rooms stay closed.
+  `seedInbox()` is now a documented no-op — the engine no longer seeds any mail at all.
+- **The sequence is keyed on reading.** `onboarding-uncle-letter` fires on
+  `emailOpened{tag: landlord-back-rent}` instead of `newGame`, so Ray's letter arrives when the
+  player reads Larry's. Zero new plumbing: `emailOpened` was already a trigger.
+- **The terminal shows one app until the seed is offered.** New `seedDelivered` engine accessor;
+  `appOpen()` gates F2/F3 and the menu bar, and **locked tabs are hidden rather than greyed** so
+  the mouse hit-region disappears with the affordance. A blocked `F2` says `NOT YET. Read your
+mail first.` Footer hints that advertise F2/F3 drop them while the apps are shut.
+- **Tests:** `test-rules` §6 covers the back-rent gate headlessly for the first time (it previously
+  had no coverage of it at all — only ad-hoc probes). `smoke-ledger`, `smoke-t10` and `smoke-t13`
+  all had to be re-walked through the new sequence, and the gate assertions were A/B-proven.
 
 ## What's left
 
-1. **The landlord letter.** Replaces the throwaway `Landlord Larry / Rent, as always` line in
-   `seedInbox()`. It has to carry three things: you're behind, he's giving grace, and **the locked
-   rooms stay closed until the back rent is made up**. Written as content in `rules.json` (the
-   trigger system), not hardcoded — that's what T10 is for.
-2. **Sequencing.** Ray's letter should arrive _after_ the landlord's, and the trading/finance tabs
-   revealed after that. Today both emails are seeded at `newGame`. Decide: both in the inbox at
-   boot, or staggered? (`unlock('desk')` already raises `flagSet`, so a rule can hang the reveal
-   off the seed claim without new plumbing.)
-3. **Start on the inbox.** The run should boot into mail, not into the trading desk.
-4. **The crossing beat.** Savings reaching zero is the game's first real win condition and nothing
-   marks it. A toast exists; decide whether it deserves more (an email from Larry, a state change).
-5. **Threshold numbers** — shared with T14. The first room unlock must be reachable from
+1. **The crossing beat.** Savings reaching zero is the game's first real win condition and a toast
+   is thin for it. Decide whether it deserves more (an email from Larry, a state change).
+2. **Threshold numbers** — shared with T14. The first room unlock must be reachable from
    **Loading Dock deliveries alone**, because holsters are no longer income (they used to be the
    cheap gun source and were themselves gated behind Storage).
+3. **The lost broke-kick route.** With rent held during the back rent, the unpayable-bill path that
+   used to deliver the warehouse kick cannot fire, so the only route to the warehouse in the opening
+   act is zeroing out on bad trades. **Deliberately left alone** (DESIGN.md §4.5) — judge it after a
+   playtest, not by inventing a replacement now.
+4. **Flavour mail** (Broker Bob, MemeCorp PR, Mom) was cut from the opening so it cannot compete
+   with the letter the player has to read. Bring it back later as noise in a running world.
 
 ## Done when
 
-- [ ] A new run boots into the inbox with the landlord letter at the top
-- [ ] The letter states the back rent, the grace, and that locked rooms stay closed
-- [ ] Ray's letter arrives after it; claiming it does **not** unlock anything
-- [ ] Trading + finance tabs are hidden until the desk unlock fires
-- [ ] No rent fires while savings is negative; the finance panel says `BACK RENT … OWED`
-- [ ] Crossing zero arms the schedule and the game says so
-- [ ] `deferBill` during grace is refused and the control is visibly unavailable
-- [ ] No readout anywhere renders `$-` or `Infinity`
-- [ ] `npx ng build` clean; `test-rules`, `smoke-ledger`, `smoke-t10`, `smoke-t12`, `smoke-t13`,
-      `smoke-doors` green
+- [x] A new run boots into the inbox with the landlord letter at the top (and it is the **only** mail)
+- [x] The letter states the back rent, the grace, and that locked rooms stay closed
+- [x] Ray's letter arrives after it; claiming it does **not** unlock anything
+- [x] Trading + finance tabs are hidden until the seed is offered — hidden, not greyed, hit-regions
+      included; a blocked key press answers rather than going silent
+- [x] No rent fires while savings is negative; the finance panel says `BACK RENT … OWED`
+- [x] `deferBill` during grace is refused and the control is visibly unavailable
+- [x] No readout anywhere renders `$-` or `Infinity`
+- [x] `npx ng build` clean; `test-rules` 88/88, `smoke-ledger` ALL PASS, `smoke-t10` 17/17,
+      `smoke-t13` 95/95, `smoke-doors` ALL PASS
+- [ ] Crossing zero arms the schedule and the game says so — the arming is done and tested; the
+      **beat** is still just a toast
+- [x] `smoke-t12` 32/32 — it carried the same "uncle letter at `newGame`" assumption and was
+      re-walked through the hinge like the others
 
 ## Notes
 
@@ -63,3 +77,8 @@ Already landed in this ticket's first pass:
 - Delirium is **designed but unbuilt** (DESIGN.md §4.8, including the settled "delirium is the ONLY
   sleep currency" consolidation). Holster-as-delirium-relief is deferred until the happy path
   works; that's why they currently pay nothing.
+- **`window.__engine` is the `_EngineService` wrapper, not the `GameEngine`.** It exposes `state`
+  and `dispatch` only; engine getters like `seedDelivered`, `billOnHold` and `equity()` live on
+  `window.__engine.engine`. Two smoke assertions failed on exactly this and looked like engine bugs.
+- **The DOS "desk" app is the trading desk**, not the warehouse desk — `drawDesk()` is the market
+  chart and order entry. The warehouse is a separate view.

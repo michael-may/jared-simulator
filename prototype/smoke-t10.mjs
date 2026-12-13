@@ -34,11 +34,16 @@ let st = await ev(() => {
     brokerage: s.accounts.brokerage,
     deskOpen: s.deskOpen,
     hasLetter: s.emails.some((e) => e.tag === 'uncle-seed'),
+    hasLandlord: s.emails.some((e) => e.tag === 'landlord-back-rent'),
+    mailCount: s.emails.length,
   };
 });
 step('fresh run starts broke', st.brokerage === 0, `brokerage=${st.brokerage}`);
 step('desk starts closed', st.deskOpen === false);
-step('uncle letter present', st.hasLetter);
+// The arc is sequenced: Larry's letter is the only mail, and reading it delivers Ray's.
+step('landlord letter present at newGame', st.hasLandlord);
+step('landlord letter is the only mail', st.mailCount === 1, `mail=${st.mailCount}`);
+step('uncle letter withheld until the landlord is read', !st.hasLetter);
 
 // 2. clock is gated
 const t0 = await ev(() => window.__engine.state.elapsedMs);
@@ -46,17 +51,32 @@ await sleep(2500);
 const t1 = await ev(() => window.__engine.state.elapsedMs);
 step('clock frozen before desk opens', t0 === t1, `${t0} -> ${t1}`);
 
-// 3. open the Email tab and read the letter through the UI
+// 3. open the Email tab, read Larry (the hinge), then Ray arrives
 await page.getByRole('button', { name: /Email/ }).click();
 await sleep(300);
+await page.locator('.email').filter({ hasText: 'Larry' }).click();
+await sleep(500);
+const afterLarry = await ev(() => ({
+  hasLetter: window.__engine.state.emails.some((e) => e.tag === 'uncle-seed'),
+  seedOffered: window.__engine.engine.seedDelivered,
+}));
+step('reading the landlord letter delivers the uncle letter', afterLarry.hasLetter);
+step('seed offer exists after the hinge', afterLarry.seedOffered === true);
 await page.locator('.email').filter({ hasText: 'Uncle Ray' }).click();
 await sleep(400);
 
 // 4. the claim renders as a real button, not a raw token
 const btnVisible = await page.getByRole('button', { name: 'Claim your $1,000' }).isVisible();
 step('claim renders as a button', btnVisible);
-const rawToken = await page.locator('.email-preview').innerText();
-step('no raw [[action: token leaks into the UI', !rawToken.includes('[['), rawToken.slice(0, 60));
+// Every preview in the pane, not just one: with two letters in the inbox a single
+// locator would either throw on strict mode or silently check the wrong letter.
+const previews = await page.locator('.email-preview').allInnerTexts();
+const leaked = previews.find((t) => t.includes('[['));
+step(
+  'no raw [[action: token leaks into the UI',
+  leaked === undefined,
+  leaked?.slice(0, 60) ?? `${previews.length} previews checked`,
+);
 
 // 5. clicking it grants + unlocks
 await page.getByRole('button', { name: 'Claim your $1,000' }).click();

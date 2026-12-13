@@ -508,6 +508,7 @@ Both jobs get an **upgrade track**; progression is a sense-of-growth spine acros
 - Open tuning questions: grace-period length (v1: one in-game day), bill amount/interval/escalation curve, warning lead time before due, whether bills should scale with progression or net worth
 - **Playtest finding (RESOLVED):** the original kick only _delayed_ the bill — the same unpayable bill returned one interval later and instantly triggered game over (a passive playtest died ~2 game-minutes after the reveal). Fixed with the scheduler build-out: the kick now genuinely waives the bill (reset to base amount, full grace period out — see §4.3.2).
 - **Resolved:** the scripted onboarding is the **back-rent letter**, not a warehouse reveal (§4.9). The warehouse is reached the same way it always was — the broke-kick — but the _opening_ is now scripted, and the first bill is held until the player has banked the deficit away.
+- **Accepted gap (deliberately left open, revisit after a playtest): with rent held during the back rent, the unpayable-bill path that used to deliver the broke-kick cannot fire, so the _only_ route to the warehouse in the opening act is a player zeroing out on bad trades.** The kick condition itself is intact; it is the bill that used to guarantee reaching it that is disarmed. Whether the opening act needs another forced meet-with-the-warehouse is **TBD by observation, not by rule** — adding one now would be designing against a problem we have not seen yet.
 
 ### 4.6 Win/Lose — UNRESOLVED
 
@@ -760,26 +761,50 @@ act of the game is banking that away. This replaces the "here's $1,000, go" open
 where the seed money is a **bailout** rather than free money — which is both a better character
 beat and the structural fix for the seed/unlock collision in §4.7.
 
-**The sequence:**
+**The sequence (settled: staggered by reading, not dumped at boot):**
 
-1. **Boot into the inbox.** A letter from the landlord: you're behind on rent, he knows things
-   have been hard, and he's giving grace — but **the whole space, the locked rooms, stays closed
-   until the back rent is made up.** This is the letter that explains the ladder the player is
-   about to climb, in the landlord's voice rather than a tutorial's.
-2. **Uncle Ray's seed letter** arrives after it. Claim it: $1,000 to brokerage.
-3. **The trading and finance tabs are revealed** in the terminal (`unlock('desk')`, which already
+1. **Boot into the inbox with exactly one letter** — the landlord's: you're $2,000 behind, two
+   months, and **the whole space, the locked rooms, stays closed until the back rent is made up.**
+   This is the letter that explains the ladder the player is about to climb, in the landlord's voice
+   rather than a tutorial's.
+2. **Reading that letter is the hinge.** It raises `emailOpened`, which is what delivers Uncle
+   Ray's seed letter. Sequencing on _read_ rather than on a timer keeps the player's attention on
+   one message at a time and needs no new plumbing — `emailOpened` already exists as a trigger.
+3. **The terminal has exactly one app until the seed is offered.** Mail is always reachable — it
+   _is_ the onboarding — but the finance and desk tabs are **hidden, not greyed**, until Ray's
+   letter is in the inbox. A dimmed tab still promises a click that does nothing, and because the
+   menu bar doubles as the mouse hit-region source, hiding the tab removes the affordance and the
+   click target in one move. A stray `F2` still answers (`NOT YET. Read your mail first.`) rather
+   than looking like a dead keyboard.
+4. **Claim the seed:** $1,000 to brokerage. Claiming is refused until the letter exists, so the
+   offer cannot be skipped.
+5. **The trading and finance tabs are revealed** in the terminal (`unlock('desk')`, which already
    raises a `flagSet` trigger so rules can react without knowing the unlock vocabulary).
-4. **Bank toward zero.** No bills run. This is the low-stakes tutorial phase.
-5. **Savings crosses zero** — the beat, and the moment the rent schedule arms (§4.5). The economy
+6. **Bank toward zero.** No bills run. This is the low-stakes tutorial phase.
+7. **Savings crosses zero** — the beat, and the moment the rent schedule arms (§4.5). The economy
    starts running here, and the room unlocks begin reading against the same number.
+
+**Opening mail is content, and the flavour mail is deferred.** The engine no longer seeds an inbox:
+`seedInbox()` is a documented no-op and every opening letter lives in `rules.json`. Broker Bob,
+MemeCorp PR and Mom are cut from the opening — shipping them alongside the onboarding letters would
+compete with the one message the player has to read. They come back later, as noise in a world
+that is already running.
+
+**Why the tabs gate on the offer and not on the claim:** the offer is the earliest moment the
+game has said anything worth acting on, and gating on it is safe because there is nothing to do
+with the extra reach — before the claim, brokerage is $0 and equity excludes savings, so the margin
+cap refuses every purchase. The only action unlocked early is listing a symbol, which costs nothing.
 
 **Why step 5 is the load-bearing one:** it makes the debt act as a tutorial for _all_ the systems
 before any of them can hurt you, and it gives the game its **first real win condition**, which
 until now it did not have. Crossing zero should be acknowledged out loud by the game.
 
-**Open:** the landlord's exact wording; whether the grace letter and Ray's letter are both in the
-inbox at boot or arrive in sequence; the threshold numbers (T14/T15 playtesting); whether the
-first room unlock is specifically "back rent cleared" or just the first savings threshold.
+**Open:** the landlord's wording is a **first draft in `rules.json`**, not settled prose — expect a
+playtest pass; the threshold numbers (T14/T15 playtesting); whether the first room unlock is
+specifically "back rent cleared" or just the first savings threshold.
+
+**Settled:** the letters arrive **in sequence, keyed on reading** (not both at boot); the terminal
+shows **one app** until the seed is offered; the opening inbox is **content, not engine code**.
 
 ## 5. Non-Goals (for now)
 
@@ -901,6 +926,10 @@ first room unlock is specifically "back rent cleared" or just the first savings 
 | — | **The debt lives in savings specifically, not in business or brokerage.** Those two are read by the broke-kick, the bill split and the unpayable-bill check, and all three misbehave on a negative (the kick never clears; a $250 bill measured moving $2,250 out of business; instant game over). Savings is read in four places and none care about sign | Confirmed (§4.7) — reproduced in the engine, not reasoned about |
 | — | **Rent is gated on the back rent, not on a timer** — the schedule is disarmed while savings is negative and arms when it crosses zero. Supersedes "no bills during the first in-game day". A held bill also cannot be deferred (the old path charged the 3% fee for a deferral that never happened) | Confirmed (§4.5) — the landlord's grace is mechanical, not just narrative |
 | — | **Holsters are a gag, not income.** The $500 business payout is removed; their payoff is delirium relief (§4.8), which is designed but unbuilt, so they currently pay nothing and say so. This drops the "restore budget when out of money" safety valve — accepted deliberately; a replacement is an open question | Confirmed (§1.1) — delirium deferred until the happy path is resolved |
+| — | **The opening letters arrive in sequence, keyed on reading.** The landlord's back-rent letter is the only mail at boot; reading it (`emailOpened`) delivers Uncle Ray's seed letter. No timers, no new plumbing | Confirmed (§4.9) — `emailOpened` already existed as a trigger, so the sequence cost zero engine code |
+| — | **The terminal shows one app until the seed is offered.** Mail is always reachable because it _is_ the onboarding; finance and desk are **hidden, not greyed**, until Ray's letter lands | Confirmed (§4.9) — a dimmed tab still promises a click, and the menu bar is the mouse hit-region source, so hiding removes both |
+| — | **The opening inbox is content, not engine code.** `seedInbox()` is a documented no-op; every opening letter lives in `rules.json`. Flavour mail (Broker Bob, MemeCorp, Mom) is cut from the opening | Confirmed (§4.9) — flavour mail competes with the one message the player has to read |
+| — | **The lost broke-kick route during the back rent is an accepted gap, to be judged by playtest rather than by rule** | Open by choice (§4.5) — the kick condition is intact; only the bill that guaranteed reaching it is disarmed. Designing a replacement now would be guessing |
 
 ## 7. Next Steps
 

@@ -15,26 +15,49 @@ const out = await page.evaluate(async () => {
   const results = [];
   const check = (name, cond, detail = '') => results.push({ name, pass: !!cond, detail });
   eng.dispatch({ type: 'newGame', slot: 0 });
-  // T10 moved the money: a run now starts at $0 and the seed arrives as the uncle's
-  // email link action. Everything below needs that grant, so claim it here.
-  eng.dispatch({ type: 'claimSeed' });
   const S = eng.state;
 
-  // 1. seeded inbox (5 now — the uncle letter is the onboarding entry point)
-  check('seed inbox: 5 emails', S.emails.length === 5, `got ${S.emails.length}`);
-  check('seed senders', JSON.stringify(S.emails.map(e => e.from)) === JSON.stringify(['Broker Bob', 'Landlord Larry', 'MemeCorp PR', 'Mom', 'Uncle Ray']), S.emails.map(e => e.from).join(','));
-  check('seed grant arrived', S.accounts.brokerage === 1000, `got ${S.accounts.brokerage}`);
+  // 1. the arc is sequenced: Larry's letter is the only mail, and reading it is what
+  // delivers Ray's offer. Claiming before the hinge must be refused, not silently ignored.
+  check('landlord letter is the only mail at newGame', S.emails.length === 1, `got ${S.emails.length}`);
+  check('landlord letter is first', S.emails[0]?.tag === 'landlord-back-rent', S.emails[0]?.from);
+  check('claim refused before the offer exists', !eng.dispatch({ type: 'claimSeed' }).ok);
+  eng.dispatch({ type: 'readEmail', id: S.emails[0].id });
+  const uncle = S.emails.find(e => e.tag === 'uncle-seed');
+  check('reading the landlord letter delivers the uncle letter', uncle !== undefined);
+  const claim = eng.dispatch({ type: 'claimSeed' });
+  check('seed grant arrived', claim.ok && S.accounts.brokerage === 1000, `brokerage=${S.accounts.brokerage}`);
+  check('run starts $2,000 in debt', S.accounts.savings === -2000, `savings=${S.accounts.savings}`);
+  check(
+    'inbox holds the two arc letters only',
+    JSON.stringify(S.emails.map(e => e.from)) === JSON.stringify(['Larry (the landlord)', 'Uncle Ray']),
+    S.emails.map(e => e.from).join(','),
+  );
 
   // Bills only accrue once the desk is live (T12 onboarding gate), so every bill test
   // below needs a listed asset first.
   eng.dispatch({ type: 'buySlot' });
   eng.dispatch({ type: 'listAsset', symbol: 'JRC' });
-  check('seed all unread', S.emails.every(e => !e.read));
+  check('the uncle letter starts unread', uncle?.read === false);
+  check('the landlord letter is read', S.emails.find(e => e.tag === 'landlord-back-rent')?.read === true);
 
-  // 2. pending bill row at start
+  // 2. pending bill row at start — but DISARMED while the back rent stands. The landlord's
+  // "grace" is mechanical: no due date, no escalation, nothing to defer.
   const pend = () => S.transactions.filter(t => t.kind === 'bill' && t.status === 'pending');
   check('one pending bill at start', pend().length === 1, `got ${pend().length}`);
   check('pending bill amount $250', pend()[0]?.amount === 250, `got ${pend()[0]?.amount}`);
+  check('bill is on hold while in debt', eng.engine.billOnHold === true);
+  check('debt outstanding is reported', eng.engine.debtOutstanding === 2000, `${eng.engine.debtOutstanding}`);
+  check('deferring a held bill is refused', !eng.dispatch({ type: 'deferBill' }).ok);
+  check('a held bill does not escalate', pend()[0]?.amount === 250, `amount ${pend()[0]?.amount}`);
+
+  // Clear the back rent the way a player would — bank it — which is also the only path
+  // that re-arms the schedule (debugAddFunds pokes the account and skips syncBillGate).
+  eng.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 2000 });
+  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 2000 });
+  check('banking clears the debt', S.accounts.savings === 0, `savings=${S.accounts.savings}`);
+  check('the bill schedule is armed once current', eng.engine.billOnHold === false);
+  check('arming did not invent a charge', pend()[0]?.amount === 250, `amount ${pend()[0]?.amount}`);
   check('pending bill due in future', (pend()[0]?.atMs ?? 0) > S.elapsedMs);
 
   // 3. pay the bill (debugBillNow) — settle + renew + landlord email
@@ -55,6 +78,7 @@ const out = await page.evaluate(async () => {
 
   // 5. transfers land in the ledger
   eng.dispatch({ type: 'debugUnlockWarehouse' });
+  eng.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 500 });
   eng.dispatch({ type: 'transfer', from: 'brokerage', to: 'business', amount: 100 });
   eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 50 });
   const transfers = S.transactions.filter(t => t.kind === 'transfer');
