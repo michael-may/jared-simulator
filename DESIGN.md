@@ -694,6 +694,23 @@ which keeps the headless-testable core invariant. Consequence for testing: a hea
 prove a voice was _scheduled_ and cannot prove it was audible — `prototype/smoke-speaker.mjs`
 says so in its header rather than implying an ear test passed.
 
+**A refused sound is a bug, not a silence.** The first cut of the chime returned early whenever
+the `AudioContext` was not yet `running` — and `resume()` is asynchronous, so a chime landing
+during the context's wake-up was dropped permanently. A mail sound that goes missing is
+indistinguishable from no mail, which is why the player reported "I can't hear it" against a
+wiring that tested clean. Now a suspended context is resumed and the chime plays when it wakes,
+and `PcSpeaker.stats` counts `attempted / played / refusedSuspended / noAudio` so the question
+"is it broken or is it being refused?" is answerable from the console (`window.__speaker`)
+instead of by ear. **Every announcement must either play or be counted lost** — that is the
+invariant the suite asserts, and it is the same rule as a debug tool that says no rather than
+doing nothing.
+
+**Volume is a tuning number and it was wrong.** `CHIME_VOLUME` opened at 0.06 (~−24 dBFS),
+described at the time as "a chirp", and it undershot so far as to read as absence. It is 0.18
+now, moved by a report rather than an aesthetic judgement, and still prototype-only until a real
+audio pass says otherwise. Notes are also scheduled 20 ms ahead of `currentTime`: starting an
+oscillator in the past clips the attack, and the attack is the click that makes it a beeper.
+
 **This is the first entry in the device sound palette (§4.8), not a one-off.** Delirium
 hallucinations copy the player's current device, and the office computer is the first device
 Jared owns — so this chime is eventually the sound the game turns against the player. It is

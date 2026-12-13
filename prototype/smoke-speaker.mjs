@@ -112,6 +112,35 @@ const after = (await ev(() => window.__osc)).length;
 step('the bill email actually fired', bill.ok && (await ev(() => window.__engine.state.emails.length)) === 3);
 step('silent mail makes no sound', before === after, `${before} -> ${after}`);
 
+// The suspension hole. A chime that arrives before the AudioContext is running
+// used to be dropped outright, which is indistinguishable from the sound being
+// broken. Suspend the live context on purpose and announce anyway.
+const rec = await ev(() => {
+  const sp = window.__speaker;
+  if (!sp) return { missing: true };
+  const before = { ...sp.stats };
+  return sp.ctx.suspend().then(() => new Promise((r) => setTimeout(() => r({ before }), 150)));
+});
+step('the speaker exposes its stats', !rec.missing, JSON.stringify(rec));
+if (!rec.missing) {
+  await ev(() => window.__speaker.chime());
+  await sleep(1200);
+  const after = await ev(() => ({ ...window.__speaker.stats }));
+  step(
+    'a chime into a suspended context is recovered, not dropped',
+    after.played === rec.before.played + 1 && after.refusedSuspended === rec.before.refusedSuspended + 1,
+    JSON.stringify({ before: rec.before, after }),
+  );
+  // Not `played + refusedSuspended + noAudio`: `refusedSuspended` is a path taken,
+  // not an outcome, and a chime that walks it is still recovered into `played`.
+  // The invariant that matters is that nothing vanishes unaccounted for.
+  step(
+    'every announcement either played or is counted lost',
+    after.attempted === after.played + after.noAudio,
+    JSON.stringify(after),
+  );
+}
+
 step('no console errors', errs.length === 0, errs.join(' | '));
 
 const failed = report.steps.filter((s) => !s.pass);

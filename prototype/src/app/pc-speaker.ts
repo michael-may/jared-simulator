@@ -35,8 +35,25 @@ const CHIME_NOTES: readonly [hz: number, ms: number][] = [
 /** Gap between notes. Long enough to read as three distinct beeps, not one warble. */
 const NOTE_GAP_MS = 25;
 
-/** Beeper volume. Low — a system beep is a chirp, and this plays over the drone. */
-const CHIME_VOLUME = 0.06;
+/**
+ * Beeper volume.
+ *
+ * Was 0.06, which is about -24 dBFS, and the player could not hear it at all — so
+ * this is a tuning number moved by a report, not an aesthetic choice. Square waves
+ * are perceptually loud, but "low" here meant "a chirp, not a klaxon" and it
+ * undershot that badly enough to read as the sound being broken. Prototype-only
+ * tuning until a real audio pass says otherwise.
+ */
+const CHIME_VOLUME = 0.18;
+
+/**
+ * How far ahead of `currentTime` the notes are scheduled.
+ *
+ * Scheduling at exactly `currentTime` puts the first oscillator's start in the
+ * past by the time the audio thread picks it up, which clips the attack — and the
+ * attack is the click that makes it sound like a beeper rather than a fade-in.
+ */
+const LOOKAHEAD_S = 0.02;
 
 /** Beeper square-wave duty is 50%, which is exactly what `square` gives us. */
 const WAVEFORM: OscillatorType = 'square';
@@ -50,6 +67,15 @@ const WAVEFORM: OscillatorType = 'square';
 export class PcSpeaker implements OnDestroy {
   private ctx: AudioContext | null = null;
   private unlocked = false;
+
+  /**
+   * Counters for "did it even try?", because the alternative — a chime that
+   * silently does nothing — is indistinguishable from a chime nobody hears.
+   * `attempted` counts every announcement asked for; `played` counts the ones that
+   * reached an audio thread. If those disagree, the sound is not broken, it is
+   * being refused, and the gap says where.
+   */
+  readonly stats = { attempted: 0, played: 0, refusedSuspended: 0, noAudio: 0 };
   private readonly onGesture = (): void => {
     // One-time: the AudioContext is only allowed to start after a user gesture,
     // and mail can arrive from the clock with no click anywhere near it. Waking
@@ -63,6 +89,10 @@ export class PcSpeaker implements OnDestroy {
   constructor() {
     window.addEventListener('pointerdown', this.onGesture, { once: true });
     window.addEventListener('keydown', this.onGesture, { once: true });
+    // Same escape hatch as __engine / __warehouse: when the question is "did the
+    // sound fire or was it refused?", that has to be answerable from the console
+    // rather than guessed at by ear.
+    (window as unknown as Record<string, unknown>)['__speaker'] = this;
   }
 
   /**
@@ -71,13 +101,43 @@ export class PcSpeaker implements OnDestroy {
    * alternative is a broken smoke suite over a missing sound.
    */
   chime(): void {
+    this.stats.attempted++;
     const ctx = this.ensure();
-    if (!ctx || ctx.state !== 'running') return;
-    let at = ctx.currentTime;
+    if (!ctx) {
+      this.stats.noAudio++;
+      return;
+    }
+    if (ctx.state !== 'running') {
+      // resume() is asynchronous, and scheduling into a suspended context is
+      // legal but useless: the notes are queued against a clock that is not
+      // moving, and by the time it starts they have expired. The old code just
+      // returned here, which dropped the announcement permanently — a mail sound
+      // that goes missing looks exactly like no mail. Wait for the context
+      // instead; the only way to reach this branch is mail arriving before the
+      // player has touched anything, which is a narrow window.
+      this.stats.refusedSuspended++;
+      void ctx
+        .resume()
+        .then(() => this.play(ctx))
+        .catch(() => {
+          this.stats.noAudio++;
+        });
+      return;
+    }
+    this.play(ctx);
+  }
+
+  private play(ctx: AudioContext): void {
+    if (ctx.state !== 'running') {
+      this.stats.noAudio++;
+      return;
+    }
+    let at = ctx.currentTime + LOOKAHEAD_S;
     for (const [hz, ms] of CHIME_NOTES) {
       this.beep(ctx, hz, ms / 1000, at);
       at += (ms + NOTE_GAP_MS) / 1000;
     }
+    this.stats.played++;
   }
 
   private beep(ctx: AudioContext, hz: number, seconds: number, at: number): void {
@@ -116,6 +176,8 @@ export class PcSpeaker implements OnDestroy {
   ngOnDestroy(): void {
     window.removeEventListener('pointerdown', this.onGesture);
     window.removeEventListener('keydown', this.onGesture);
+    const w = window as unknown as Record<string, unknown>;
+    if (w['__speaker'] === this) delete w['__speaker'];
     void this.ctx?.close();
   }
 }
