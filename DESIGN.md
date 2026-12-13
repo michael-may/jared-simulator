@@ -1059,6 +1059,9 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | **The key map is one table rendered by the menu bar, both footers and help.** It had been written out four separate ways and free to drift; a help screen would have been a fifth copy | Confirmed (§4.8b) |
 | — | **Terminal help covers keys, not mechanics.** Explaining short selling or margin fees would hand over the lesson §4.1.1 wants the player to feel; the section/row layout is kept so a glossary can be added if playtests ask for it | Confirmed (§4.8b) |
 | — | **Desk slots unlock at savings thresholds, not at a price: `[-2000, 0]`, two rungs only.** Rung 1 is the balance a new run starts on, so the desk opens with its slot already paid for; rung 2 is clearing the back rent. The buy button becomes a readout in both views, and `buySlot` is kept as a loud refusal rather than deleted | Confirmed (§4.8) — room locks specced in T14, not built |
+| — | **Every accepted command persists; the 30 s autosave is a backstop, not the mechanism.** The intro arc ran behind the onboarding clock gate, and the autosave lived inside the gated tick — so the whole onboarding was unpersisted and a reload restored the fresh-run snapshot. A gate on simulation time must not gate persistence | Confirmed (§4.8, T15) |
+| — | **A save file describes somewhere to resume to.** Writes are guarded on the state's phase, never on a command name, so a `menu`/`gameover` state can't be saved into a file that loads back onto the same dead-end screen | Confirmed (ARCH §3.5) |
+| — | **An unknown account is refused, not defaulted.** Arithmetic against a missing account key mints money on savings — the one account that is the progression ladder — and two smoke suites had been passing for the wrong reason on it | Confirmed (ARCH §3.5) |
 
 ## 7. Next Steps
 

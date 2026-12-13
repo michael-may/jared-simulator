@@ -105,6 +105,31 @@ GameState {
 
 - **Confirmed: multiple save slots** (proposal: 3+, each with name/metadata: playtime, net worth, last-saved timestamp)
 - **Confirmed: periodic autosave** — proposal: autosave the active slot every N seconds of _game_ time (pauses with the clock) + on important events + on unload/blur
+- **Settled: every accepted command persists, and the timer is only a backstop.** The original
+  split — save at `newGame`, then a 30 s autosave inside `tick()` — lost the _entire intro arc_.
+  `tick()` returns at the onboarding gate (`!deskLive`) until the player lists a first asset, so
+  nothing was ever written while they read letters and claimed the seed. Reloading mid-intro
+  restored the `newGame` snapshot: correct net worth, unread mail, empty desk — which is exactly
+  what a player reports when they say "it saved my money but not my progress". **A gate that stops
+  simulation time must not also stop persistence**, and a save-on-a-subset-of-command-types is a
+  list that goes stale the next command is added and forgets the one that matters. `dispatch()`
+  now saves after any command that returns `ok`, placed _after_ `rules.raise()` because rules add
+  state (Uncle Ray's letter). The payload is ~4 KB and commands are human-rate.
+- **A save file describes somewhere to resume to, so the write is guarded on the state's phase.**
+  `RUNNING_PHASES` (`trading`, `warehouse`) — not a list of commands to skip. Persisting a
+  `menu`/`gameover` state writes a file that loads back onto the same dead-end screen, which
+  reads as the Load button doing nothing; `toMenu` sets the phase and would have done exactly
+  that. Guarding the _state_ rather than the _command name_ means the next phase-changing command
+  is covered for free. `toMenu` still flushes its own save **before** it mutates the phase, which
+  is why leaving to the menu doesn't lose the last 30 s.
+- **Accounts are a closed set at runtime, so an unknown name must be refused, not defaulted.**
+  `s.accounts[cmd.from]` with a bad `from` reads as `undefined`; `amount > undefined` is `false`,
+  so the funds guard waves the command through, and `savings += amount` credits money that was
+  never debited — minting currency on the one account that is the progression ladder. `cashOut`
+  and `transfer` now check membership (`isAccount()`); `transfer` checks **both** ends, since a
+  bad `to` debits a real account and credits a junk key. Two smoke suites had been calling
+  `cashOut` with a malformed account field and **passing for the wrong reason**: they "cleared the
+  back rent" by inventing $3,000. The calls were fixed, not the assertions relaxed.
 - Storage: **localStorage** (proposal), keyed per slot; versioned schema with migration path (the state shape will churn a lot early on)
 - Since there is no offline progress, saves only need to capture world state — no elapsed-time reconciliation on load
 
