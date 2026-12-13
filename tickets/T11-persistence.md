@@ -86,3 +86,14 @@ commit us to a build order built on an open question. Do A, spike the axis, then
 - Part B step 6 is the only genuine unknown. If the business-day format fights us, fall back to
   the ordinal axis rather than forcing `elapsedMs` gaps.
 - Retention numbers (3 trading days) are **prototype tuning**, not design authority.
+- **Found and fixed outside this ticket: the intro arc was never saved.** A player reported that a
+  reload kept the net worth but not opened mail or desk positions. The engine round-trips fine in
+  isolation, which is the tell that the problem was _when_ we save, not _what_: the only automatic
+  saves were `newGame` and a 30 s autosave inside `tick()`, and `tick()` returns at the onboarding
+  gate until the desk is live. Whole-state snapshots are atomic, so a partially-lost save is
+  impossible — a save that looks half-empty is a save from an earlier moment. Fixed in `90a192f`
+  (per-command save, phase guard, account validation); invariants in ARCHITECTURE.md §3.5, the
+  remaining unload bound in docs/persistence.md §6 item 5. Covered by `prototype/smoke-save.mjs`.
+- **When a save looks "partial", suspect the write time before the serializer.** JSON round-trips
+  a whole state or it round-trips nothing; the only way to lose _some_ of it is to have written a
+  different, earlier state.

@@ -11,7 +11,7 @@ as open (§8) — don't treat this as a build spec until those are resolved.
 **Decision:** IndexedDB (via the `idb` wrapper) for anything that grows. SQLite considered and
 deferred.
 
-Why not SQLite *now*:
+Why not SQLite _now_:
 
 - **A save is a snapshot document, not a database.** The engine reads `state.accounts.business`,
   never queries. SQLite earns its keep on indexes, partial reads, and joins — a save has none.
@@ -28,7 +28,7 @@ migrations actually bite.
 
 IndexedDB notes worth remembering:
 
-- `put()` is insert-or-replace by primary key — that *is* the upsert.
+- `put()` is insert-or-replace by primary key — that _is_ the upsert.
 - Only primary-key or index lookups; anything else is a cursor scan. `index.get()` returns the
   **first** match only — a silent bug if you assume uniqueness.
 - **Auto-commit footgun:** an IDB transaction commits when no requests are pending. Never `await`
@@ -36,8 +36,8 @@ IndexedDB notes worth remembering:
 - Schema changes happen in `onupgradeneeded`; renaming an index = delete + recreate.
 - **Safari ITP evicts site data after ~7 days without user interaction.** This is the real threat
   to a browser-game save, not any deprecation — IndexedDB is not deprecated. Use
-  `navigator.storage.persist()`. *(Vendor roadmap claims here are from memory; verify against
-  caniplus before relying on them.)*
+  `navigator.storage.persist()`. _(Vendor roadmap claims here are from memory; verify against
+  caniplus before relying on them.)_
 
 ---
 
@@ -45,14 +45,14 @@ IndexedDB notes worth remembering:
 
 Sorted by access pattern, because that's what determines the store:
 
-| Category | Contents | Growth | Access | Store |
-|---|---|---|---|---|
-| **Snapshot (hot)** | accounts, prices, positions, margin state, world objects (guns/packages/trash/holsters), flags, `scheduled[]`, `triggers[]`, debug | **bounded** | load whole, replace whole | one record per slot |
-| **Ledger** (append-only) | `transactions` | unbounded | time range, kind/status | IDB, index `(slot, atMs)` |
-| **Inbox** (append-only) | `emails` | unbounded | time range, tag | IDB |
-| **Event log** (append-only) | rules fired, triggers raised, news | unbounded | time range, type | IDB |
-| **Candles** | see §4 | bounded + tiny tail | range per symbol | IDB |
-| **Static config** | investables, events, holidays | fixed | read once at load | bundled assets — **never saved** |
+| Category                    | Contents                                                                                                                           | Growth              | Access                    | Store                            |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------------- | -------------------------------- |
+| **Snapshot (hot)**          | accounts, prices, positions, margin state, world objects (guns/packages/trash/holsters), flags, `scheduled[]`, `triggers[]`, debug | **bounded**         | load whole, replace whole | one record per slot              |
+| **Ledger** (append-only)    | `transactions`                                                                                                                     | unbounded           | time range, kind/status   | IDB, index `(slot, atMs)`        |
+| **Inbox** (append-only)     | `emails`                                                                                                                           | unbounded           | time range, tag           | IDB                              |
+| **Event log** (append-only) | rules fired, triggers raised, news                                                                                                 | unbounded           | time range, type          | IDB                              |
+| **Candles**                 | see §4                                                                                                                             | bounded + tiny tail | range per symbol          | IDB                              |
+| **Static config**           | investables, events, holidays                                                                                                      | fixed               | read once at load         | bundled assets — **never saved** |
 
 **One DB, with a `slot` discriminator** on every record, so cross-run queries stay possible and
 slot deletion is `deleteByIndex('slot')`.
@@ -60,7 +60,7 @@ slot deletion is `deleteByIndex('slot')`.
 ### Logs out of the snapshot reduces migration pain
 
 `loadSlot` currently hand-repairs missing `emails`/`transactions` and a missing pending-bill row.
-That logic exists *because* they live in the snapshot and churn with it. Append-only records
+That logic exists _because_ they live in the snapshot and churn with it. Append-only records
 tolerate missing optional fields far better, so pulling them out concentrates schema churn in the
 snapshot, where a real version field belongs.
 
@@ -88,7 +88,7 @@ replaying events would be elegant and would fight "GameState is the authoritativ
 - **5 assets.** A full trading day is 975 ticks across the catalog.
 
 There is **no capacity problem here.** A year of raw ticks is ~244k points ≈ 2 MB as typed arrays.
-This is a *resolution and legibility* design, not a storage one.
+This is a _resolution and legibility_ design, not a storage one.
 
 ### The scheme (settled)
 
@@ -96,10 +96,10 @@ This is a *resolution and legibility* design, not a storage one.
 live tick (2 game-min)  →  fine candles, last 3 trading days  →  daily OHLC, forever
 ```
 
-| Level | Period | Bars/asset/session | Retention |
-|---|---|---|---|
-| **Fine** | 1 tick (2 game-min) | 195 | **last 3 trading days** (585/asset, rolling) |
-| **Daily** | 1 session | 1 | **forever** (~1,250 rows/year for the whole catalog) |
+| Level     | Period              | Bars/asset/session | Retention                                            |
+| --------- | ------------------- | ------------------ | ---------------------------------------------------- |
+| **Fine**  | 1 tick (2 game-min) | 195                | **last 3 trading days** (585/asset, rolling)         |
+| **Daily** | 1 session           | 1                  | **forever** (~1,250 rows/year for the whole catalog) |
 
 - **3 trading days ≈ 585 bars**, which is essentially the current `MAX_BARS = 600` chart window —
   we lose nothing in how the chart feels today.
@@ -109,7 +109,7 @@ live tick (2 game-min)  →  fine candles, last 3 trading days  →  daily OHLC,
 - **Compression trigger: session close (16:00).** Roll the session's ticks into a daily bar, drop
   fine data beyond the 3-day window. `MarketCalendar` already knows sessions, so this is not new
   machinery.
-- **The archive question answers itself.** The coarsest level *is* the archive — daily bars for a
+- **The archive question answers itself.** The coarsest level _is_ the archive — daily bars for a
   year are 250 rows/asset. Don't build a separate cold-archive tier for data that's already tiny.
   The only reason to would be tick-level replay of an old period; nothing needs that.
 
@@ -157,7 +157,7 @@ system events break — once a news shock intervenes, history is no longer a pur
 `(seed, tickIndex)`, and regenerating it means replaying the event log in lockstep. Event sourcing
 for prices is more machinery than the problem is worth.
 
-Note this is *different from* seeding the simulation RNG, which does **not** complicate events at
+Note this is _different from_ seeding the simulation RNG, which does **not** complicate events at
 all (events still mutate prices directly) and would buy reproducibility for debugging. That option
 remains open (§8) — it's a nice-to-have, not load-bearing.
 
@@ -175,6 +175,19 @@ remains open (§8) — it's a nice-to-have, not load-bearing.
 4. **`assets[]` is written into the save** but is static catalog config plus one dynamic field. Only
    `price` belongs in the snapshot; name/category/volatility are duplicated into every save for
    nothing.
+5. **Nothing is written on unload, so tick-driven drift since the last command is still lost.** The
+   per-command save (ARCHITECTURE.md §3.5) covers everything the _player_ did; prices moving, rust
+   accruing or a bill firing between commands are only covered by the 30 s autosave. Close the tab
+   5 s after a bill paid and the bill is un-paid again on reload.
+
+   The obvious fix — save on `pagehide` — is not free, because the menu deletes slots _outside_ the
+   command path (`save.remove()`). A game still in memory keeps its slot number, so any command
+   dispatched after a delete would rewrite the file the player just deleted. Unload-saving needs the
+   menu to drop the in-memory slot first; until then the bound stands.
+
+   Note this is the _opposite_ failure from the one that was fixed here: losing 30 s of market drift
+   is annoying, losing the whole intro arc is a broken game. The first is a tuning problem, the
+   second was a correctness one.
 
 ---
 
@@ -208,8 +221,8 @@ Needs a spike, not a paper decision.
 
 ## 8. Open questions
 
-- **Time axis** — (a)/(b)/(c) above. Spike required. *(Highest priority: it gates §4 and §5.)*
-- **Seeded simulation RNG** — reproducible playtests and debuggable bugs, and it does *not*
+- **Time axis** — (a)/(b)/(c) above. Spike required. _(Highest priority: it gates §4 and §5.)_
+- **Seeded simulation RNG** — reproducible playtests and debuggable bugs, and it does _not_
   complicate system events. Optional; not load-bearing.
 - **Backstory seed scope** — per-asset (identical MEME history every run) or per-slot (varies)?
   Leaning per-slot.
