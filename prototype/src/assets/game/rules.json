@@ -14,7 +14,8 @@
         "subject": "About the rent",
         "tag": "landlord-back-rent",
         "delivery": "normal",
-        "body": "Jared,\n\nI'm not going to dress this up. You're $2,000 behind. Two months.\n\nI've collected rent off worse men than you and I'm not going to be the one who does it this month. Get on your feet. No late notices, no escalation, nothing \u2014 until you've made up what you owe.\n\nUnderstand what that means for the place, though. The whole space is closed to you until the back rent is made up. Every door you can't open right now is a door I'm keeping shut, and it isn't me being difficult \u2014 it's the arrears. Bank it away and they open, in that order, and only then.\n\nWhen you're current again the rent starts back up on its normal schedule. No penalty, no interest, nothing I'll bring up later. You just start paying again.\n\n\u2014 Larry"
+        "body": "Jared,\n\nI'm not going to dress this up. You're $2,000 behind. Two months.\n\nI've collected rent off worse men than you and I'm not going to be the one who does it this month. Get on your feet. No late notices, no escalation, nothing — until you've made up what you owe.\n\nUnderstand what that means for the place, though. The whole space is closed to you until the back rent is made up. Every door you can't open right now is a door I'm keeping shut, and it isn't me being difficult — it's the arrears. Bank it away and they open, in that order, and only then.\n\nWhen you're current again the rent starts back up on its normal schedule. No penalty, no interest, nothing I'll bring up later. You just start paying again.\n\n— Larry",
+        "afterMs": 2000
       }
     ],
     "once": true
@@ -23,7 +24,7 @@
     "id": "onboarding-uncle-letter",
     "when": [
       {
-        "trigger": "emailOpened",
+        "trigger": "emailClosed",
         "tag": "landlord-back-rent"
       }
     ],
@@ -34,7 +35,8 @@
         "subject": "For Jared",
         "tag": "uncle-seed",
         "delivery": "normal",
-        "body": "Jared \u2014\n\nI've watched you drift through three jobs and a failed food-truck idea, so I'm not going to pretend this is investment advice. It's not. It's a seed: $1,000.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. The desk is yours; what you do with it isn't my problem.\n\nLove,\nRay"
+        "body": "Jared —\n\nI've watched you drift through three jobs and a failed food-truck idea, so I'm not going to pretend this is investment advice. It's not. It's a seed: $1,000.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. The desk is yours; what you do with it isn't my problem.\n\nLove,\nRay",
+        "afterMs": 2000
       }
     ],
     "once": true

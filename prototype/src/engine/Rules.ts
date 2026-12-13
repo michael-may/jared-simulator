@@ -24,9 +24,9 @@ export interface TriggerSpec {
   command?: string;
   /** `flagSet` / `flag` / `flagNot` — the flag name */
   flag?: string;
-  /** `emailOpened` — select by stable tag */
+  /** `emailOpened` / `emailClosed` — select by stable tag */
   tag?: string;
-  /** `emailOpened` — select by numeric email id */
+  /** `emailOpened` / `emailClosed` — select by numeric email id */
   id?: number;
   /** `raise` — the raised trigger name */
   name?: string;
@@ -69,7 +69,7 @@ export interface TriggerState {
   fired: boolean;
 }
 
-export const KNOWN_TRIGGERS = new Set(['command', 'flagSet', 'emailOpened', 'raise']);
+export const KNOWN_TRIGGERS = new Set(['command', 'flagSet', 'emailOpened', 'emailClosed', 'raise']);
 export const KNOWN_CONDITIONS = new Set([
   'flag',
   'flagNot',

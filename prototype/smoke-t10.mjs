@@ -36,14 +36,25 @@ let st = await ev(() => {
     hasLetter: s.emails.some((e) => e.tag === 'uncle-seed'),
     hasLandlord: s.emails.some((e) => e.tag === 'landlord-back-rent'),
     mailCount: s.emails.length,
+    queuedLandlord: s.pendingMail.some((e) => e.tag === 'landlord-back-rent'),
   };
 });
 step('fresh run starts broke', st.brokerage === 0, `brokerage=${st.brokerage}`);
 step('desk starts closed', st.deskOpen === false);
-// The arc is sequenced: Larry's letter is the only mail, and reading it delivers Ray's.
-step('landlord letter present at newGame', st.hasLandlord);
-step('landlord letter is the only mail', st.mailCount === 1, `mail=${st.mailCount}`);
-step('uncle letter withheld until the landlord is read', !st.hasLetter);
+// The arc is sequenced on the wall clock: the player lands on an empty inbox and Larry's
+// letter arrives ~2 s after the new game.
+step('inbox is empty at newGame', st.mailCount === 0, `mail=${st.mailCount}`);
+step('uncle letter withheld at newGame', !st.hasLetter);
+step('landlord letter is queued', st.queuedLandlord === true);
+await sleep(2600);
+st = await ev(() => ({
+  mailCount: window.__engine.state.emails.length,
+  hasLandlord: window.__engine.state.emails.some((e) => e.tag === 'landlord-back-rent'),
+  queued: window.__engine.state.pendingMail.length,
+}));
+step('landlord letter present 2 s after newGame', st.hasLandlord);
+step('it is the only mail', st.mailCount === 1, `mail=${st.mailCount}`);
+step('the queue drains as it lands', st.queued === 0, `queued=${st.queued}`);
 
 // 2. clock is gated
 const t0 = await ev(() => window.__engine.state.elapsedMs);
@@ -51,16 +62,27 @@ await sleep(2500);
 const t1 = await ev(() => window.__engine.state.elapsedMs);
 step('clock frozen before desk opens', t0 === t1, `${t0} -> ${t1}`);
 
-// 3. open the Email tab, read Larry (the hinge), then Ray arrives
+// 3. open the Email tab, read Larry, CLOSE it — the close is the hinge, and Ray arrives
+// 2 s later.
 await page.getByRole('button', { name: /Email/ }).click();
 await sleep(300);
 await page.locator('.email').filter({ hasText: 'Larry' }).click();
 await sleep(500);
+const afterLarryRead = await ev(() => ({
+  hasLetter: window.__engine.state.emails.some((e) => e.tag === 'uncle-seed'),
+  seedOffered: window.__engine.engine.seedDelivered,
+  closeBtn: document.querySelectorAll('.email-close').length,
+}));
+step('reading alone does NOT deliver the uncle letter', !afterLarryRead.hasLetter);
+step('an open message offers a Close control', afterLarryRead.closeBtn === 1,
+  `close buttons=${afterLarryRead.closeBtn}`);
+await page.getByRole('button', { name: 'Close' }).click();
+await sleep(2600);
 const afterLarry = await ev(() => ({
   hasLetter: window.__engine.state.emails.some((e) => e.tag === 'uncle-seed'),
   seedOffered: window.__engine.engine.seedDelivered,
 }));
-step('reading the landlord letter delivers the uncle letter', afterLarry.hasLetter);
+step('closing the landlord letter delivers the uncle letter', afterLarry.hasLetter);
 step('seed offer exists after the hinge', afterLarry.seedOffered === true);
 await page.locator('.email').filter({ hasText: 'Uncle Ray' }).click();
 await sleep(400);

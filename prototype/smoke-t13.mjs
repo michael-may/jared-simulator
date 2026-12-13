@@ -109,21 +109,25 @@ check('Enter opens the message', landlord.some((r) => r.includes('FROM:')), land
 check('the landlord letter carries no claim link', !landlord.some((r) => r.includes('Claim your')), '');
 check('raw action token never shown', !landlord.some((r) => r.includes('[[')), '');
 
-// Reading Larry is the hinge: his emailOpened trigger is what delivers Ray's offer.
+// CLOSING Larry is the hinge: the emailClosed trigger queues Ray's offer, which lands 2 s
+// later on the wall clock.
 await p.keyboard.press('Escape');
-await p.waitForTimeout(400);
+await p.waitForTimeout(300);
 check(
-  'reading the landlord letter delivered the seed offer',
+  'closing alone does not deliver the seed offer yet',
+  await p.evaluate(() => window['__engine'].engine.seedDelivered === false),
+);
+await p.waitForTimeout(2400);
+check(
+  'closing the landlord letter delivered the seed offer',
   await p.evaluate(() => window['__engine'].engine.seedDelivered === true),
 );
-const opened = (await grid())[0];
-check('finance tab appears with the offer', opened.includes('FINANCE'), opened);
-check('desk tab appears with the offer', opened.includes('DESK'), opened);
-check(
-  'mail is still the leftmost menu item',
-  opened.indexOf('MAIL') < opened.indexOf('FINANCE') && opened.indexOf('FINANCE') < opened.indexOf('DESK'),
-  opened,
-);
+// The offer being IN THE INBOX is not enough to open the terminal: the tabs wait for the
+// claim, not for the letter. Positive control in the next section proves they do appear.
+const offered = (await grid())[0];
+check('finance tab is still hidden before the claim', !offered.includes('FINANCE'), offered);
+check('desk tab is still hidden before the claim', !offered.includes('DESK'), offered);
+check('F2 MAIL is still the only app on the menu bar', /F2 MAIL/.test(offered), offered);
 
 await p.keyboard.press('ArrowUp');
 await p.waitForTimeout(300);
@@ -160,6 +164,22 @@ await p.waitForTimeout(600);
 const cashAfter = await p.evaluate(() => window['__engine'].state.accounts.brokerage);
 check('ENTER activates the link action', cashAfter > cashBefore, `${cashBefore} -> ${cashAfter}`);
 check('status line reports the result', (await grid())[24].startsWith('>'), (await grid())[24]);
+
+// Claiming is what unlocks the terminal. This is the positive control for the two
+// "still hidden before the claim" checks above: same screen, same tab bar, one changed.
+check(
+  'the seed is now claimed',
+  await p.evaluate(() => window['__engine'].engine.seedClaimed === true),
+);
+const claimed = (await grid())[0];
+check('finance tab appears once the seed is claimed', claimed.includes('FINANCE'), claimed);
+check('desk tab appears once the seed is claimed', claimed.includes('DESK'), claimed);
+check(
+  'mail is still the leftmost menu item',
+  claimed.indexOf('MAIL') < claimed.indexOf('FINANCE') &&
+    claimed.indexOf('FINANCE') < claimed.indexOf('DESK'),
+  claimed,
+);
 
 // ...and now that it is spent, it greys out instead of staying live yellow.
 const spentStyle = await linkStyle();

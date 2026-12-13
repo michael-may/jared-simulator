@@ -24,6 +24,7 @@ import {
   CommandResult,
   GameState,
   Gun,
+  PendingMail,
   Phase,
   GunModel,
   Holster,
@@ -156,6 +157,7 @@ function freshState(slot: number): GameState {
     marginDebt: 0,
     marginCall: false,
     emails: [],
+    pendingMail: [],
     transactions: [],
     debug: { pauseOnBlur: true },
     flags: {},
@@ -439,6 +441,15 @@ export class GameEngine {
   }
 
   /**
+   * Has the player actually taken the money? `seedDelivered` says the offer is in the
+   * inbox; this says they clicked it. Clients gate on this one rather than reading
+   * `flags['seedClaimed']` themselves, so the flag name stays an engine detail.
+   */
+  get seedClaimed(): boolean {
+    return this.state.flags['seedClaimed'] === true;
+  }
+
+  /**
    * Flavor text for an asset, read from the content catalog. Lives on `InvestableDef`,
    * not on the runtime `Asset`, so the market browser has to look it up by symbol.
    */
@@ -620,15 +631,26 @@ export class GameEngine {
     const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
     const num = (v: unknown, d = 0) => (typeof v === 'number' ? v : d);
     switch (effect.effect) {
-      case 'email':
-        this.email(
-          str(effect['from'], '???'),
-          str(effect['subject']),
-          str(effect['body']),
-          (effect['delivery'] === 'silent' ? 'silent' : 'normal') as DeliveryMode,
-          str(effect['tag']) || undefined,
-        );
+      case 'email': {
+        const mail = {
+          from: str(effect['from'], '???'),
+          subject: str(effect['subject']),
+          body: str(effect['body']),
+          delivery: (effect['delivery'] === 'silent' ? 'silent' : 'normal') as DeliveryMode,
+          tag: str(effect['tag']) || undefined,
+        };
+        // `afterMs` queues the letter instead of delivering it. The delay is content, so
+        // it is authored per-rule rather than baked into the engine: the onboarding beat
+        // ("an empty inbox, then Larry") is a pacing decision, not a mechanism.
+        const after = num(effect['afterMs']);
+        if (after > 0) {
+          this.state.pendingMail.push({ ...mail, remainingMs: after });
+          this.notify();
+        } else {
+          this.email(mail.from, mail.subject, mail.body, mail.delivery, mail.tag);
+        }
         return;
+      }
       case 'tx':
         this.tx(
           (str(effect['kind'], 'grant') as TxKind),
@@ -730,6 +752,7 @@ export class GameEngine {
           trash: loaded.trash ?? [],
           lastDeliveryDay: loaded.lastDeliveryDay ?? '',
           emails: loaded.emails ?? [],
+          pendingMail: Array.isArray(loaded.pendingMail) ? loaded.pendingMail : [],
           transactions: loaded.transactions ?? [],
           // defaults first (inside a spread — TS2783), saved options win
           debug: { ...{ pauseOnBlur: true }, ...(loaded.debug ?? {}) },
@@ -745,6 +768,10 @@ export class GameEngine {
           watchlist: Array.isArray(loaded.watchlist) ? loaded.watchlist : [],
         };
         this.scheduler.sync(EVENTS, this.state);
+        // A letter still in the queue arrives now rather than resuming its countdown —
+        // see flushMail(). Without this a reload mid-intro loses Larry's letter, and
+        // Uncle Ray's rule waits on it, so the run soft-locks with no way forward.
+        this.flushMail();
         // older saves predate the ledger — make sure the owed bill has a pending row
         if (BILL_EVENT && !this.state.transactions.some(t => t.kind === 'bill' && t.status === 'pending')) {
           this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs);
@@ -1157,6 +1184,17 @@ export class GameEngine {
         }
         return { ok: true };
       }
+      case 'closeEmail': {
+        const m = s.emails.find(e => e.id === cmd.id);
+        if (!m) return fail('No such email');
+        // Closing writes nothing itself. It exists so the *client* can report that the
+        // player is done reading, and rules may react by writing — which they are only
+        // allowed to do from here, since a component calling raise() would be a second
+        // write path. Fires on every close, not just the first: "I've finished this one"
+        // is the event, and `once: true` on the rule is what stops it repeating.
+        this.rules.raise({ trigger: 'emailClosed', id: m.id, tag: m.tag });
+        return { ok: true };
+      }
       case 'claimSeed': {
         // once per run — the flag is what the desk-unlock rule listens for
         if (s.flags['seedClaimed']) return fail('You already claimed the seed money');
@@ -1298,6 +1336,13 @@ export class GameEngine {
 
   private tick(dt: number): void {
     const s = this.state;
+    // Mail delays are pumped here, ABOVE every gate, and they run on wall-clock dt.
+    //
+    // Both halves matter. The intro arrives while the game clock is frozen (the deskLive
+    // gate below), so anything scheduled on game time would never fire — the same trap
+    // that silently stopped autosave during onboarding. And `pendingMail` has to drain
+    // even in a phase that skips the simulation, or a queued letter is stranded.
+    this.pumpMail(dt);
     if (s.phase === 'menu' || s.phase === 'gameover' || s.phase === 'credits') return;
     // Onboarding gate: the clock does not run until the player has actually chosen a
     // first asset. Onboarding time is unbounded by nature (a reader reads slowly, and
@@ -1499,6 +1544,37 @@ export class GameEngine {
    * whether a toast also fires: 'normal' = toast + inbox, 'silent' = inbox only.
    * Player-initiated confirmations stay toast-only; this is for system notifications.
    */
+  /**
+   * Advance queued mail by wall-clock milliseconds. Public because the headless suites
+   * have no rAF: a delay that only a frame loop can move forward is a delay no test can
+   * assert, and `tick()` is the one caller the tests never run.
+   */
+  pumpMail(dtMs: number): void {
+    const q = this.state.pendingMail;
+    if (q.length === 0) return;
+    for (const m of q) m.remainingMs -= dtMs;
+    const due = q.filter((m) => m.remainingMs <= 0);
+    if (due.length === 0) return;
+    // Queue order, so two letters authored with the same delay still arrive in the
+    // order the content was written.
+    this.state.pendingMail = q.filter((m) => m.remainingMs > 0);
+    for (const m of due) this.email(m.from, m.subject, m.body, m.delivery, m.tag);
+    this.notify();
+  }
+
+  /**
+   * Deliver everything still queued, now. Used on load: the deadline is wall-clock and
+   * does not survive a reload, and the onboarding chain is keyed on the letter it
+   * carries (`emailClosed{landlord-back-rent}` → Uncle Ray), so dropping queued mail
+   * would soft-lock the run rather than merely repeating a beat.
+   */
+  private flushMail(): void {
+    const q = this.state.pendingMail;
+    if (q.length === 0) return;
+    this.state.pendingMail = [];
+    for (const m of q) this.email(m.from, m.subject, m.body, m.delivery, m.tag);
+  }
+
   private email(
     from: string,
     subject: string,

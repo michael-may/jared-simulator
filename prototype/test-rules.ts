@@ -128,14 +128,28 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   engine.dispatch({ type: 'newGame', slot: 1 });
   check('fresh run starts broke', s().accounts.brokerage === 0, `brokerage=${s().accounts.brokerage}`);
   check('desk starts closed', s().deskOpen === false);
-  // The arc is sequenced, not dumped: Larry's letter is the ONLY mail at newGame, and
-  // reading it is what makes Ray's offer arrive (emailOpened -> onboarding-uncle-letter).
-  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
-  check('landlord letter is in the inbox at newGame', landlord !== undefined);
-  check('landlord letter is the only mail at newGame', s().emails.length === 1,
-    `emails=${s().emails.length}`);
+  // The arc is sequenced, not dumped, and sequenced on the WALL clock: the player lands on
+  // an empty inbox, Larry's letter arrives 2 s later, and Ray's arrives 2 s after the
+  // landlord letter is CLOSED (emailClosed -> onboarding-uncle-letter).
+  //
+  // It cannot be game time. `tick()` returns at the desk gate before the seed is claimed,
+  // so a game-time delay here would never fire — the same trap that used to break the
+  // autosave during the intro.
+  check('inbox is empty at newGame', s().emails.length === 0, `emails=${s().emails.length}`);
   check('uncle letter has NOT arrived yet', s().emails.every(e => e.tag !== 'uncle-seed'));
   check('seed is not yet offered', engine.seedDelivered === false);
+
+  const landlordQ = s().pendingMail.find(e => e.tag === 'landlord-back-rent');
+  check('landlord letter is queued, not delivered', landlordQ !== undefined);
+  check('it is queued 2 s out', landlordQ?.remainingMs === 2000, `remaining=${landlordQ?.remainingMs}`);
+  // pumpMail is public so a headless client with no rAF loop can advance the delay.
+  engine.pumpMail(1999);
+  check('not delivered 1 ms early', s().emails.length === 0, `emails=${s().emails.length}`);
+  check('it is still queued', s().pendingMail.length === 1);
+  engine.pumpMail(1);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  check('delivered at 2 s', landlord !== undefined);
+  check('the queue empties as it lands', s().pendingMail.length === 0);
   check('landlord letter states the arrears', landlord?.body.includes('$2,000') === true,
     landlord?.body.slice(0, 60));
 
@@ -145,14 +159,34 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   check('clock does not run while the desk is closed', s().elapsedMs === before, `${before} -> ${s().elapsedMs}`);
   check('no bill fired during closed-desk time', s().transactions.filter(t => t.kind === 'bill').every(t => t.status === 'pending'));
 
-  // reading the landlord letter is the hinge: it delivers the seed offer
+  // Reading is the hinge for the flag, but CLOSING is the hinge for the next letter:
+  // reading alone must not start the second delay.
   engine.dispatch({ type: 'readEmail', id: landlord!.id });
+  check('reading marks it read', landlord!.read === true);
+  check('reading alone does NOT deliver the uncle letter',
+    s().emails.every(e => e.tag !== 'uncle-seed'), `emails=${s().emails.length}`);
+  check('the next letter is not queued yet',
+    s().pendingMail.every(e => e.tag !== 'uncle-seed'));
+
+  // Closing it is what queues Ray's letter, 2 s out.
+  const closed = engine.dispatch({ type: 'closeEmail', id: landlord!.id });
+  check('close succeeds', closed.ok, closed.message);
+  check('closing queues the uncle letter',
+    s().pendingMail.some(e => e.tag === 'uncle-seed'), `pending=${s().pendingMail.length}`);
+  check('it is queued 2 s out',
+    s().pendingMail.find(e => e.tag === 'uncle-seed')?.remainingMs === 2000);
+  check('it does not arrive before the delay', s().emails.every(e => e.tag !== 'uncle-seed'));
+  engine.pumpMail(2000);
   const letter = s().emails.find(e => e.tag === 'uncle-seed');
-  check('reading the landlord letter delivers the uncle letter', letter !== undefined);
+  check('the uncle letter arrives 2 s after the close', letter !== undefined);
   check('seed offer now exists', engine.seedDelivered === true);
   check('letter carries the claim link-action', letter?.body.includes('[[action:claimSeed|') === true);
   check('letter body quotes the real grant amount', letter?.body.includes(`$${SEED_GRANT.toLocaleString()}`) === true,
     `SEED_GRANT=${SEED_GRANT}`);
+
+  // closing an unknown id is refused, and refuses loudly rather than raising the trigger
+  const ghost = engine.dispatch({ type: 'closeEmail', id: 9999 });
+  check('closing an unknown message is refused', !ghost.ok, ghost.message);
 
   // reading alone changes nothing
   engine.dispatch({ type: 'readEmail', id: letter!.id });
@@ -377,8 +411,18 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   // Fire it for real: force the due time and let tick() run. tick() is gated on
   // deskLive, so the desk has to be opened the honest way first or nothing fires and
   // the "no sign flip" check below passes on a row that never changed at all.
-  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent')!;
-  engine.dispatch({ type: 'readEmail', id: landlord.id });
+  // The intro letters are wall-clock delayed, so pump the queue rather than waiting on a
+  // clock this headless harness doesn't have.
+  engine.pumpMail(2000);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  check('the landlord letter is in the inbox to read', landlord !== undefined);
+  if (landlord) {
+    engine.dispatch({ type: 'readEmail', id: landlord.id });
+    engine.dispatch({ type: 'closeEmail', id: landlord.id });
+  }
+  engine.pumpMail(2000);
+  check('the uncle letter is in the inbox to read',
+    s().emails.some(e => e.tag === 'uncle-seed'), `emails=${s().emails.length}`);
   check('seed claimed for the setup', engine.dispatch({ type: 'claimSeed' }).ok);
   engine.dispatch({ type: 'listAsset', symbol: 'MEME' });
   check('desk is live so tick() runs', engine.deskLive === true);

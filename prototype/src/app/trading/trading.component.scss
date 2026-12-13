@@ -1114,3 +1114,22 @@ tr.unlisted {
     }
   }
 }
+
+// The dismiss affordance for an open message. Closing is an event, not just hiding the
+// body — rules queue off `emailClosed` — so it has to look like a control.
+.email-close {
+  display: block;
+  margin-top: 8px;
+  padding: 4px 12px;
+  background: transparent;
+  border: 1px solid #3a4a5a;
+  color: #9aa8b8;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+
+  &:hover {
+    border-color: #c8a44c;
+    color: #c8a44c;
+  }
+}

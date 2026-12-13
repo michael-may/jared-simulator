@@ -7,73 +7,80 @@
         <span class="badge">{{ unreadEmails() }}</span>
       }
     </button>
-    <button [class.on]="tab() === 'finance'" (click)="selectTab('finance')">Finance</button>
-    <button [class.on]="tab() === 'trade'" (click)="selectTab('trade')">Trade</button>
-    <button [class.on]="tab() === 'positions'" (click)="selectTab('positions')">Positions</button>
+    @if (appsUnlocked) {
+      <button [class.on]="tab() === 'finance'" (click)="selectTab('finance')">Finance</button>
+      <button [class.on]="tab() === 'trade'" (click)="selectTab('trade')">Trade</button>
+      <button [class.on]="tab() === 'positions'" (click)="selectTab('positions')">Positions</button>
+    }
   </nav>
 
   <!-- left: desk + watchlist, as tabs. The watchlist used to be a permanent sidebar
-       showing the whole catalog; it is now player-curated and starts empty. -->
-  <aside class="watchlist">
-    <nav class="side-tabs">
-      <button [class.on]="sideTab() === 'desk'" (click)="sideTab.set('desk')">Desk</button>
-      <button [class.on]="sideTab() === 'watch'" (click)="sideTab.set('watch')">
-        Watch
-        @if (watchedSymbols().length > 0) {
-          <span class="badge">{{ watchedSymbols().length }}</span>
-        }
-      </button>
-      <button class="browse" (click)="openBrowser()">Browse</button>
-    </nav>
+       showing the whole catalog; it is now player-curated and starts empty.
+       Shut with the rest of the terminal until the seed is claimed: an empty desk
+       sells nothing and a wish list of things you cannot afford is not a game. -->
+  @if (appsUnlocked) {
+    <aside class="watchlist">
+      <nav class="side-tabs">
+        <button [class.on]="sideTab() === 'desk'" (click)="sideTab.set('desk')">Desk</button>
+        <button [class.on]="sideTab() === 'watch'" (click)="sideTab.set('watch')">
+          Watch
+          @if (watchedSymbols().length > 0) {
+            <span class="badge">{{ watchedSymbols().length }}</span>
+          }
+        </button>
+        <button class="browse" (click)="openBrowser()">Browse</button>
+      </nav>
 
-    @if (sideTab() === 'desk') {
-      <!-- Investable slots (DESIGN.md §4.8): the catalog is the universe, slots are the
+      @if (sideTab() === 'desk') {
+        <!-- Investable slots (DESIGN.md §4.8): the catalog is the universe, slots are the
            constraint. Empty slots show a dashed + so the player sees what they're
            working toward; locked slots stay visible with their cost. -->
-      @for (slot of slots().owned; track slot.index) {
-        @if (slot.symbol; as sym) {
-          <div class="slot filled" [class.on]="selected() === sym">
-            <span class="slot-no">{{ slot.index + 1 }}</span>
-            <button class="slot-sym" (click)="select(sym)">{{ sym }}</button>
-          </div>
-        } @else {
-          <button class="slot empty" (click)="openBrowser(slot.index)">
-            <span class="plus">+</span>
-            <span class="slot-hint">Choose an asset</span>
-          </button>
+        @for (slot of slots().owned; track slot.index) {
+          @if (slot.symbol; as sym) {
+            <div class="slot filled" [class.on]="selected() === sym">
+              <span class="slot-no">{{ slot.index + 1 }}</span>
+              <button class="slot-sym" (click)="select(sym)">{{ sym }}</button>
+            </div>
+          } @else {
+            <button class="slot empty" (click)="openBrowser(slot.index)">
+              <span class="plus">+</span>
+              <span class="slot-hint">Choose an asset</span>
+            </button>
+          }
         }
-      }
-      @if (slots().next !== null) {
-        <!-- A readout, not a button: slots unlock on savings, so there is nothing to
+        @if (slots().next !== null) {
+          <!-- A readout, not a button: slots unlock on savings, so there is nothing to
              click and a button that refuses would be a lie. Kept visible because hiding
              locked slots hides the ladder (T14). -->
-        <div class="slot locked">
-          <span class="slot-hint"
-            >Slot {{ slots().owned.length + 1 }} unlocks at {{ slots().next!.threshold | money }} saved</span
-          >
-          @if (slots().next!.missing > 0) {
-            <span class="slot-hint dim">{{ slots().next!.missing | money }} to go</span>
-          }
-        </div>
+          <div class="slot locked">
+            <span class="slot-hint"
+              >Slot {{ slots().owned.length + 1 }} unlocks at
+              {{ slots().next!.threshold | money }} saved</span
+            >
+            @if (slots().next!.missing > 0) {
+              <span class="slot-hint dim">{{ slots().next!.missing | money }} to go</span>
+            }
+          </div>
+        }
+      } @else {
+        @for (sym of watchedSymbols(); track sym) {
+          <div class="slot filled" [class.on]="selected() === sym">
+            <span class="slot-no">•</span>
+            <button class="slot-sym" (click)="select(sym)">{{ sym }}</button>
+            <button class="slot-x" (click)="unwatch(sym)" title="Remove from watchlist">✕</button>
+          </div>
+        } @empty {
+          <p class="side-note">
+            Nothing watched yet. Browse the market to pick what you want to keep an eye on.
+          </p>
+        }
+        <button class="slot empty" (click)="openBrowser()">
+          <span class="plus">+</span>
+          <span class="slot-hint">Browse assets</span>
+        </button>
       }
-    } @else {
-      @for (sym of watchedSymbols(); track sym) {
-        <div class="slot filled" [class.on]="selected() === sym">
-          <span class="slot-no">•</span>
-          <button class="slot-sym" (click)="select(sym)">{{ sym }}</button>
-          <button class="slot-x" (click)="unwatch(sym)" title="Remove from watchlist">✕</button>
-        </div>
-      } @empty {
-        <p class="side-note">
-          Nothing watched yet. Browse the market to pick what you want to keep an eye on.
-        </p>
-      }
-      <button class="slot empty" (click)="openBrowser()">
-        <span class="plus">+</span>
-        <span class="slot-hint">Browse assets</span>
-      </button>
-    }
-  </aside>
+    </aside>
+  }
 
   <!-- center: chart (kept in the DOM on other tabs — just hidden — so the
        lightweight-charts instance survives tab switches) -->
@@ -218,15 +225,15 @@
           <div class="pos-summary">
             <div>
               Realized:
-              <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0"
-                >{{ s().realizedPnl | money }}</span
-              >
+              <span [class.up]="s().realizedPnl >= 0" [class.down]="s().realizedPnl < 0">{{
+                s().realizedPnl | money
+              }}</span>
             </div>
             <div>
               Unrealized:
-              <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0"
-                >{{ unrealizedPnl() | money }}</span
-              >
+              <span [class.up]="unrealizedPnl() >= 0" [class.down]="unrealizedPnl() < 0">{{
+                unrealizedPnl() | money
+              }}</span>
             </div>
           </div>
         }
@@ -325,7 +332,7 @@
             <div class="email" [class.unread]="!m.read" (click)="openEmail(m.id)">
               <div class="email-from">{{ m.from }}</div>
               <div class="email-subject">{{ m.subject }}</div>
-              @if (m.read) {
+              @if (m.read && openEmailId() === m.id) {
                 <div class="email-preview">
                   @for (seg of emailSegments(m); track $index) {
                     @if (seg.kind === 'text') {
@@ -341,6 +348,7 @@
                       </button>
                     }
                   }
+                  <button class="email-close" (click)="closeEmail()">Close</button>
                 </div>
               }
             </div>

@@ -66,15 +66,26 @@ step('Web Audio is available', !(await ev(() => window.__noAudio ?? false)));
 await page.keyboard.press('n');
 await sleep(600);
 
+// The intro letters are wall-clock delayed (2 s), so the chime is not instant: the inbox
+// starts empty and the letter arrives a couple of seconds later.
+await sleep(200);
 let beeps = await ev(() => window.__osc);
-step('new game beeps (landlord letter arrives)', beeps.length === 3, `${beeps.length} notes`);
+step('no chime before the letter lands', beeps.length === 0, `${beeps.length} notes`);
+await sleep(2400);
+beeps = await ev(() => window.__osc);
+step('new game beeps when the landlord letter arrives', beeps.length === 3, `${beeps.length} notes`);
 step('beeps are square-wave beeper notes', beeps.join(',') === '1318,1760,2637', beeps.join(','));
 
-// Reading a letter delivers the next one — the second hinge in the arc.
+// The second hinge is CLOSING the letter, not reading it, and Ray's reply lands 2 s
+// after that. Reading alone must not chime.
 await ev(() => window.__engine.dispatch({ type: 'readEmail', id: 1 }));
 await sleep(600);
 beeps = await ev(() => window.__osc);
-step('reading mail beeps again for the reply', beeps.length === 6, `${beeps.length} notes`);
+step('reading alone does not chime', beeps.length === 3, `${beeps.length} notes`);
+await ev(() => window.__engine.dispatch({ type: 'closeEmail', id: 1 }));
+await sleep(2600);
+beeps = await ev(() => window.__osc);
+step('closing mail chimes when the reply arrives', beeps.length === 6, `${beeps.length} notes`);
 
 // The bill email is `silent` delivery. It is also held at Infinity while the
 // player is in debt, and `debugBillNow` refuses until the desk is live — so the

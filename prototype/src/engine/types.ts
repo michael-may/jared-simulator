@@ -105,6 +105,20 @@ export interface EmailItem {
 export type DeliveryMode = 'normal' | 'silent';
 
 /**
+ * An authored letter waiting out its delay. `remainingMs` counts **down in wall-clock
+ * milliseconds**, not game time — the intro runs with the game clock frozen (see the
+ * `deskLive` gate in `GameEngine.tick`), so a game-time delay would never fire at all.
+ */
+export interface PendingMail {
+  from: string;
+  subject: string;
+  body: string;
+  tag?: string;
+  delivery: DeliveryMode;
+  remainingMs: number;
+}
+
+/**
  * `grant` = money arriving from outside the two working accounts (an inheritance,
  * a gift, a rebate). Not `earnings` — the player did no work — and not `transfer`,
  * which only moves money between working accounts.
@@ -181,6 +195,15 @@ export interface GameState {
   lastSettledDay: string;
   /** unified notification inbox (newest appended last) */
   emails: EmailItem[];
+  /**
+   * Mail that is authored but not delivered yet — an `email` rule effect with `afterMs`.
+   *
+   * On state rather than in a closure so it survives a save: a letter still in the queue
+   * at reload would otherwise be lost forever, and the onboarding chain is keyed on it
+   * (`emailClosed{landlord-back-rent}` → Uncle Ray), so losing the landlord's letter is a
+   * soft-lock, not a missed beat.
+   */
+  pendingMail: PendingMail[];
   /** finance ledger: settled rows + the pending bill */
   transactions: Transaction[];
   /** debug options (persisted; see DebugOptions) */
@@ -239,6 +262,13 @@ export type Command =
   | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
   | { type: 'readEmail'; id: number }
+  /**
+   * The player dismissed an open message. Writes nothing on its own; it exists so
+   * closing a letter can raise the `emailClosed` trigger through the same channel as
+   * every other state change. Rules reacting to it may write, and a component calling
+   * `raise` directly would be a second write path.
+   */
+  | { type: 'closeEmail'; id: number }
   /** claim the rich uncle's seed money (onboarding; the `claimSeed` link-action) */
   | { type: 'claimSeed' }
   | { type: 'returnToTrading' }

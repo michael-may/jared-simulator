@@ -93,6 +93,16 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private dwellTimer?: ReturnType<typeof setInterval>;
 
+  /**
+   * Every pane except mail is shut until the seed money is claimed, mirroring the DOS
+   * view's `appOpen()`. Before that there is no money, no asset and no position, so
+   * those panes are empty furniture — and hidden, not greyed, which is how locked
+   * tabs are handled everywhere else here.
+   */
+  get appsUnlocked(): boolean {
+    return this.engine.engine.seedClaimed;
+  }
+
   selectTab(t: TrackedView): void {
     this.tab.set(t);
     this.telemetry.recordOpen(t);
@@ -106,6 +116,14 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   /** which empty slot the browser is filling, null when browsing without listing */
   readonly listingSlot = signal<number | null>(null);
   readonly browserOpen = signal(false);
+
+  /**
+   * Which message is open, null when the list is showing. A real open/close state rather
+   * than "every read message is expanded" because closing one is now an *event*: Uncle
+   * Ray's letter is queued off `emailClosed`, so a client with no way to close a message
+   * would strand the whole intro on the landlord's.
+   */
+  readonly openEmailId = signal<number | null>(null);
 
   /** the whole catalog — the universe slots draw from (DESIGN.md §4.8) */
   readonly catalog = computed(() => this.s().assets);
@@ -415,8 +433,22 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     return this.emails().filter((m) => !m.read).length;
   }
 
+  /** Clicking a row opens it; clicking the open one closes it. Mirrors the DOS reader. */
   openEmail(id: number): void {
+    const m = this.s().emails.find((e) => e.id === id);
+    if (!m) return;
+    if (this.openEmailId() === id) {
+      this.closeEmail();
+      return;
+    }
+    this.openEmailId.set(id);
     this.run(() => this.engine.dispatch({ type: 'readEmail', id }));
+  }
+
+  closeEmail(): void {
+    const id = this.openEmailId();
+    this.openEmailId.set(null);
+    if (id !== null) this.run(() => this.engine.dispatch({ type: 'closeEmail', id }));
   }
 
   /**

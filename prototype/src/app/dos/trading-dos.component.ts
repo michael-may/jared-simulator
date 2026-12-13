@@ -187,7 +187,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Application switch — the F-keys work from any app, which is the whole point of
     // the menu bar: without it the modern top bar is gone and mail/finance are
     // unreachable. F1 is help and is never gated; finance and the desk stay shut
-    // until the seed money has been offered (see appOpen()).
+    // until the seed money has been claimed (see appOpen()).
     if (k === HELP_KEY) {
       this.toggleHelp();
       e.preventDefault();
@@ -203,11 +203,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       if (this.app === 'help') this.helpFrom = target;
       if (!this.appOpen(target)) {
         // Not silent: the key is unreachable by mouse (the tab isn't drawn) but a stray
-        // F2 still deserves an answer rather than looking like a dead keyboard. It points
-        // at mail rather than at the back rent on purpose — the tabs open the moment the
-        // seed is *offered*, not when the debt is cleared, so "clear the rent" would be a
-        // promise the screen doesn't keep.
-        this.message = 'NOT YET. Read your mail first.';
+        // F2 still deserves an answer rather than looking like a dead keyboard.
+        //
+        // The wording has to survive the whole shut period, which is now two beats long: the
+        // letter may not have landed yet, or may be read and unclaimed. "Read your mail
+        // first" was true of the first beat only and became a lie in the second — the
+        // player had read it. Point at the thing that actually opens the tabs.
+        this.message = 'NOT YET. Claim the seed money in your mail.';
         e.preventDefault();
         return;
       }
@@ -288,13 +290,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   /**
    * Is this app reachable right now? Mail always is — it's where the onboarding happens.
-   * Finance and the desk open once Uncle Ray's letter is in the inbox, so the player
-   * can't wander into an empty terminal before the story has said anything.
+   * Finance and the desk open once the seed money has been **claimed**, so the player
+   * can't wander into an empty terminal, and can't buy anything they have no money for.
    *
-   * Derived from the engine rather than a copied flag: the letter IS the offer.
+   * Gating on the claim rather than the offer (the letter arriving) is deliberate: the
+   * offer is a letter in the mail, and a letter can be read and left. Until the money is
+   * actually in the account the only honest thing to show is the mail that says so.
+   *
+   * Derived from the engine rather than a copied flag.
    */
   private appOpen(app: DosApp): boolean {
-    return app === 'mail' || this.engine.engine.seedDelivered;
+    return app === 'mail' || this.engine.engine.seedClaimed;
   }
 
   /**
@@ -379,8 +385,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           break;
         case 'Escape':
         case 'Backspace':
-          this.openMailId = null;
-          this.mailScroll = 0;
+          this.closeOpenMail();
           break;
         default:
           return;
@@ -1046,6 +1051,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     this.mailScroll = 0;
     this.actionSel = 0;
     this.engine.dispatch({ type: 'readEmail', id: m.id });
+  }
+
+  /**
+   * Dismiss the open message. One method, because the close is an *event*: Uncle Ray's
+   * letter is queued off `emailClosed`, so clearing `openMailId` locally and forgetting
+   * to report it would strand the intro on the landlord's letter.
+   */
+  private closeOpenMail(): void {
+    const id = this.openMailId;
+    this.openMailId = null;
+    this.mailScroll = 0;
+    if (id !== null) this.engine.dispatch({ type: 'closeEmail', id });
   }
 
   private activateAction(): void {
