@@ -154,7 +154,7 @@ screens included.
   depend on the default — flipping the default silently invalidated four of them. The URL flags now
   let each suite state which UI it means to test instead of inheriting whatever is current.
 
-- **Three applications, not one screen.** A row-0 menu bar (`F1 DESK  F2 MAIL  F3 FINANCE`,
+- **Three applications, not one screen.** A row-0 menu bar (`F1 HELP  F2 MAIL  F3 FINANCE  F4 DESK`,
   inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
   whichever app is drawn, with a status line below. `desk` (market, positions, chart, ledger,
   order entry), `mail` (inbox + reader with link-action buttons), `finance` (accounts, margin
@@ -173,7 +173,7 @@ screens included.
   red loss, cyan labels), not period-authentic.
 - **The host element is the screen.** No template: the component writes `innerHTML` on its own
   `ElementRef`, which avoids an intermediate `<pre>` and the innerHTML-over-own-template trap.
-- **Mail is the entry app** (`F1 MAIL  F2 FINANCE  F3 DESK`), matching the modern view's tab
+- **Mail is the entry app** (`F2 MAIL  F3 FINANCE  F4 DESK`), matching the modern view's tab
   order. The onboarding arc is an email link action, so the terminal has to open where the
   letter is — see DESIGN.md §4.3.3.
 - **A spent link-action renders disabled, in both views.** The
@@ -286,6 +286,31 @@ screens included.
   canvas**, so giving it an opaque background ships a black screen — only its inner card is
   dressed. Read-back checks are useless here (`createImageBitmap` on a WebGL canvas without
   `preserveDrawingBuffer` returns black either way); compare screenshots instead.
+- **Help is a screen, and the key map is one table.** `dos/dos-help.ts` holds
+  `APP_KEYS` (key, app, label) and `HELP_TOPICS` (per-app title, blurb, sections); the menu
+  bar, both footers, `appNavHint()` and the help screen all render from it. The map had
+  already been written out four separate ways and free to disagree with the handlers, and a
+  help screen would have been a fifth copy — so the duplication was collapsed rather than
+  copied again. F1 is `HELP_KEY` and the apps sit at F2–F4.
+  - **Help must not be able to advertise a key that refuses.** Two things feed it: which
+    apps are open (`appOpen()`, so a locked tab is never named) and a `HelpFlags` bag
+    (`canDeferBill`, `deskReachable`). A row's description may be a function of those flags
+    that returns `null` to drop the row, which is how finance's `D` disappears while the bill
+    is on hold for the back rent. Both judgements are read from the engine at draw time;
+    copying them into the data file is how the screen ends up lying.
+  - **Gating lives in the data's caller, never in the data.** `switchRows(open)` and
+    `helpSections(topic, flags)` take the answers as arguments, so the module cannot reach
+    for state and quietly cache a stale one.
+  - `helpSections` returns `ResolvedSection`, **not** `HelpSection`. The narrowed type is the
+    point — re-annotating as `HelpSection` hands the renderer back a `rows` type that still
+    admits the flag functions, and `strFit` rejects it (TS2345).
+- **The help box's bottom bound is 20, not 21.** `t.box(0, 1, W, 21)` puts its border _on_
+  row 21, so laying content out to 21 draws over the frame. Related: blank lines between
+  sections cost a row each and cost the desk topic its switching keys — the yellow headings
+  already separate, so they were dropped. When a topic still will not fit the screen says
+  `HELP IS TOO LONG FOR THIS SCREEN.` in red rather than silently truncating; that message was
+  added because truncation used to just stop drawing, which lost exactly the app-switch keys a
+  help screen exists to surface.
 - **Mouse in the terminal is hit regions on the character grid, not coordinates.**
   `Term.hit(x, y, w, h, id)` declares a region in _grid_ cells and `toHTML()` stamps
   `data-hit="<id>"` onto the spans it emits, so a click resolves in the DOM
@@ -425,6 +450,14 @@ green suite that cannot fail proves nothing.
 
 ## 5. Project & Tooling (proposals)
 
+- **`npx ng build` greps differently from `ng serve`.** Angular prints failures as
+  `✘ [ERROR] TS2345: …`, so `grep "error TS"` matches **nothing** and a broken build reads as a
+  clean one. Grep for `ERROR` (and `-a`, the output is ANSI-coloured). This bit once: a type
+  error sat in the dev server for a whole probe cycle while three "PASS" lines were believed.
+- **`ng serve` serves a stale bundle after an edit.** Confirm the change is actually being
+  served before trusting a probe — `curl -s localhost:4321/main.js | grep -c <new-symbol>`.
+  A zero means you are testing the old code and every result is meaningless. Restart with
+  `pkill -f "ng serve"` if it does not pick the file up.
 - Angular CLI (esbuild), standalone components, signals where convenient
 - Engine core in the same project (not a monorepo lib) initially — split out only if/when reuse demands it
 - Engine unit tests headlessly (fake clock injection makes time-based mechanics deterministic in tests)

@@ -422,7 +422,7 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
 - **Bills, earnings, and transfers unify into a transaction ledger** (`GameState.transactions`): `{ kind: bill | earnings | transfer, status: pending | settled, amount (signed: + in / − out), label, atMs }`. Scope rule: **anything that settles a balance** — trades/P&L are deliberately out (they move cash inside the brokerage, they don't settle anything). Engine fields (`billAmount`, `accounts…`) stay authoritative for gameplay; the ledger is the record, not the source of truth.
 - **Bills live in a "pending transactions" table while owed.** Exactly one pending row exists at a time (the bill currently owed): created at newGame with the first due date, follows deferrals (grown amount, pushed due date), settles on payment (−paid) or waiver (amount 0, "waived" label), and a fresh pending row is renewed for the next bill. Saves that predate the ledger get a repaired pending row on load.
 - **UI home:** the Finance tab renders the pending table + settled history (newest first, in-game timestamps); the Email tab renders the engine inbox with an unread badge. The old static component-local inbox is gone — flavor messages are seeded into the engine inbox at newGame instead.
-- **The inbox is the entry point, in both trading views.** Email is the **first tab** and the view the player lands on; the DOS terminal opens on `F1 MAIL` rather than the desk. The reason is the onboarding arc itself: the game opens with an unread letter from Uncle Ray whose link action is the seed grant, so a player who lands on an empty trade ticket or an empty desk has to go hunting for the only thing that moves the game forward. Landing them in the inbox means the first thing they see is the thing they must do. (This also makes the two presentations agree on ordering — email, finance, trade.)
+- **The inbox is the entry point, in both trading views.** Email is the **first tab** and the view the player lands on; the DOS terminal opens on `F2 MAIL` rather than the desk. The reason is the onboarding arc itself: the game opens with an unread letter from Uncle Ray whose link action is the seed grant, so a player who lands on an empty trade ticket or an empty desk has to go hunting for the only thing that moves the game forward. Landing them in the inbox means the first thing they see is the thing they must do. (This also makes the two presentations agree on ordering — email, finance, trade.)
 - **Event-system hook (future):** calendar event defs may carry their own `notify: { from, subject, delivery }` so content authors decide loudness; the `email()` helper is the single write path.
 - **Transfers are not profit-and-loss (settled).** Banking money showed a single row, `Cash out brokerage → savings  −$2,000.00`, with no savings column on the other side of it — a player who had just cleared $2,000 of back rent saw a $2,000 minus on the screen that was supposed to be reporting their progress. Of the three candidates (matched pair, drop, savings-side line), **the rows are dropped from the P&L view**: savings is the ladder, not a spending account, and a match pair would print a gain the player never got to spend. The rows stay in `state.transactions` — the record is complete, the view is narrower. Both the terminal's finance panel and the modern ledger filter through one shared predicate (`prototype/src/app/ledger.ts`) so the two views cannot drift into disagreeing. This also removes the business → brokerage transfer, which was the same problem in a smaller coat: an internal move, and written with only its outgoing leg. **Revisit when the P&L grows a real cost basis** (what a crate cost, what a gun fetched) — at that point "which accounts count as income" needs an answer rather than a kind filter.
 
@@ -755,6 +755,44 @@ single unlock or a graded change. See the open question below.
 through progression, or delivered by an event; and how much of the modern UI carries over
 as-is versus being re-cut for a phone. A design decision, not yet made.
 
+**Help is a screen, not a tooltip — and it lives on F1.** The terminal is keyboard-only and
+has no visible affordances, so the question "what can I do here?" had no answer anywhere in
+the game. F1 opens help for _the application you are in_, not help about help: a player
+pressed F1 because they were trying to use the desk, so the desk is what gets explained.
+Help remembers where you came from and returns there rather than bouncing you to a fixed app.
+
+**Help is never gated.** F1 works when only the inbox is open, which is precisely when it is
+most needed — it is the answer to "why is there no FINANCE tab?" Listing an app you cannot
+open yet would be a lie, so help names only the applications the engine reports as open, the
+same rule that hides locked tabs rather than grey-ing them.
+
+**Help describes the screen that exists, not the one that will.** This is the standing rule
+about never advertising a control that refuses, applied to prose instead of pixels: the finance
+topic does not list `D — Defer the pending bill` while the bill is on hold for the back rent,
+because `D` is genuinely refused then (and the finance footer already knew that — help was the
+only place disagreeing). The mail topic says ESC _leaves the terminal_ until a desk exists to
+return to. Where a key's meaning depends on engine state, help asks the engine; it does not
+keep a copy of the judgement.
+
+**One key table, rendered four ways.** The key map had already been written out separately in
+the menu bar, the navigation hint, and two footers — free to drift from each other and from
+the handlers. Help would have been a fourth copy, so the map is now a single table that the
+menu bar, both footers, and help all render from. A help screen that lists a key the game no
+longer accepts is worse than no help screen, and the only durable defence against that is for
+there to be nothing to go stale.
+
+**Keys only, for now — structured so concepts can follow.** Help explains keys, not mechanics.
+Explaining short selling or margin fees here would hand the player the game's actual lesson,
+and §4.1.1 is where that tension is supposed to be felt rather than pre-taught. The layout
+leaves the door open: a topic is a list of sections, each a heading over rows, so a glossary
+entry ("what is a margin call?") is one more section rather than a rewrite. If playtests show
+players are confused by the _mechanic_ rather than the _key_, that is the signal to add it.
+
+**The warehouse is not covered.** F1 in the warehouse still means what it meant (perf); the
+computer's help is about the computer. Deliberate for now, and a small broken promise — a
+player who presses F1 while standing in the warehouse gets nothing. Worth revisiting if the
+warehouse grows controls that are not self-evident.
+
 ### 4.8 Still TBD
 
 - Levels / worlds: TBD
@@ -1000,7 +1038,7 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | Investable slots: **selection is permanent** for now — no delist/swap; a position can go flat but the listing stays | Confirmed |
 | — | Investable slots: unlisted assets show **real** performance via **one price model at two resolutions** (coarse daily cadence + daily-only bars unlisted; tick simulation + fine bars once listed). No fabricated indication — it would teach a lie the player buys into | Confirmed |
 | — | Investable slots: the **price gate doesn't bind** at the current catalog ($0.95–$128.50 vs $1,000 seed), so scarcity must come from slot count — which raises the stakes of the still-open money-sink-vs-progression-unlock fork | Confirmed (fork open) |
-| — | **The inbox is the entry point in both trading views** — email is the first tab and the DOS terminal opens on `F1 MAIL`, because the onboarding arc is an email link action and a player landing on an empty desk has to hunt for the one thing that moves the game | Confirmed |
+| — | **The inbox is the entry point in both trading views** — email is the first tab and the DOS terminal opens on `F2 MAIL`, because the onboarding arc is an email link action and a player landing on an empty desk has to hunt for the one thing that moves the game | Confirmed |
 | — | **The DOS terminal is the baseline presentation; the modern UI becomes the smartphone unlock.** Not a toggle — the player earns their way off the terminal, so the phone is a payoff rather than a menu option | Confirmed |
 | — | The terminal carries **three apps** (desk / mail / finance) behind a menu bar, because a single screen would strand the onboarding arc, which is itself an email link action | Confirmed |
 | — | The warehouse desk is dressed as a 1980s workstation: deep CRT, yellowed tower, keyboard, and **no mouse** — the missing pointing device is content, and it makes a future touch device mean something | Confirmed |
@@ -1016,6 +1054,10 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | **There is no mute, for now.** One sound, three notes, fired only for mail no toast already covered; a settings/debug/key-legend surface would cost more than the annoyance it prevents. Revisit when a second sound lands or when delirium starts inventing sirens | Confirmed (§4.8b) |
 | — | **Transfers are not profit-and-loss.** Moving money between accounts Jared owns (cash-out to savings, business → brokerage) is neither earning nor spending, and `cashOut` writes only its outgoing leg so it cannot reconcile. The rows stay in the record; the P&L view filters them via one shared predicate both views use | Confirmed (§4.3.3) |
 | — | **Sound is presentation, never engine.** The engine reports the arrival and the app layer synthesizes it; the chime is the first entry in the device palette delirium will later mimic (§4.8), so it is written as a reusable palette entry rather than a one-off | Confirmed (§4.8b) |
+| — | **Help is a per-application screen on F1, and it is never gated.** It explains the app you were in, returns you there, and names only the apps the engine reports open — so it is the answer to "why is there no FINANCE tab?" | Confirmed (§4.8b) |
+| — | **Help never advertises a key that refuses, in prose as well as pixels.** The finance topic drops `D` while the bill is on hold for the back rent, and mail says ESC _leaves the terminal_ until a desk exists. Where a key's meaning depends on state, help asks the engine | Confirmed (§4.8b) |
+| — | **The key map is one table rendered by the menu bar, both footers and help.** It had been written out four separate ways and free to drift; a help screen would have been a fifth copy | Confirmed (§4.8b) |
+| — | **Terminal help covers keys, not mechanics.** Explaining short selling or margin fees would hand over the lesson §4.1.1 wants the player to feel; the section/row layout is kept so a glossary can be added if playtests ask for it | Confirmed (§4.8b) |
 | — | **Desk slots unlock at savings thresholds, not at a price: `[-2000, 0]`, two rungs only.** Rung 1 is the balance a new run starts on, so the desk opens with its slot already paid for; rung 2 is clearing the back rent. The buy button becomes a readout in both views, and `buySlot` is kept as a loud refusal rather than deleted | Confirmed (§4.8) — room locks specced in T14, not built |
 
 ## 7. Next Steps

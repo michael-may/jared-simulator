@@ -12,7 +12,8 @@ from the desk app exits back out; `?dos=1` and `?modern=1` both force a view so 
 what the default happens to be.
 
 Because it is the floor of the game rather than a variant, it carries **three applications**
-behind a menu bar — `F1 DESK`, `F2 MAIL`, `F3 FINANCE` — not one screen. A single-screen
+behind a menu bar — `F2 MAIL`, `F3 FINANCE`, `F4 DESK`, with `F1` reserved for help — not one
+screen. A single-screen
 terminal would have made email and finances unreachable, and the onboarding arc _is_ an email
 link action, so a player who never saw the modern UI could not start the game.
 
@@ -24,6 +25,16 @@ area`, `toHTML()` with run-length-encoded spans). No Angular import, same shape 
   line, then the active app: desk (MARKET/DESK/WATCH, chart, chart readout, POSITIONS, LEDGER,
   order bar), mail (inbox + reader + link actions, via `parseEmailBody` from `Rules.ts`), finance
   (accounts, margin debt, next bill + `[D]` to defer, transaction ledger). Redrawn each frame.
+- `prototype/src/app/dos/dos-help.ts` — the key map and the help topics. `APP_KEYS` (F2 MAIL /
+  F3 FINANCE / F4 DESK, with `F1` reserved for help) is rendered by the menu bar, both footers
+  and `appNavHint()`; `HELP_TOPICS` is per-application help. Neither holds engine state:
+  `switchRows(open)` and `helpSections(topic, flags)` take their answers as arguments, so the
+  data cannot advertise a locked tab or a key the engine will refuse (DESIGN.md §4.8b).
+- `prototype/smoke-help.mjs` — 23 assertions across three engine states: help opens while only
+  mail is open, names only open apps, fits on every topic, returns you to the app you came
+  from, and the keys it advertises actually switch app. The `D`-gating pair (omitted while the
+  bill is on hold, listed once the back rent clears) is checked against the footer that always
+  honoured it.
 - `prototype/src/app/dos/dos-crt.scss` — CRT chrome, in the **global** `styles` array so the menu
   (the first DOS screen) is dressed before the desk ever loads. `.dos-crt` is the tube; `.dos-screen`
   adds the 80x25 cell metrics (`font-size: min(1.9vw, 3.3vh)`, `white-space: pre`). The split exists
@@ -34,7 +45,7 @@ area`, `toHTML()` with run-length-encoded spans). No Angular import, same shape 
 - `prototype/src/app/warehouse/warehouse.component.scss` — `.dos-hud` re-skins the warehouse overlay
   (green phosphor panels, block meters, amber clock). The 3D view stays real-time; only the overlay
   is dressed, because the carrying/dirt/prompt state is already computed by the 3D loop.
-- `prototype/smoke-t13.mjs` — 84 assertions: viewport fill, market/desk render, chart readout,
+- `prototype/smoke-t13.mjs` — 98 assertions: viewport fill, market/desk render, chart readout,
   keyboard buying, watch toggling, `L` listing, refusal messaging, app switching, mail reading,
   and `claimSeed` performed **through the terminal's own mail UI** (the real onboarding path);
   plus mouse regions, the debug toggle, and the warehouse HUD (panels opaque, container paints
@@ -55,13 +66,19 @@ live, the series moves to a shared service or the engine.
 
 ## Verification
 
-`node prototype/smoke-t13.mjs` — 84 assertions: fills the viewport with no overflow; a full live desk
+`node prototype/smoke-t13.mjs` — 98 assertions: fills the viewport with no overflow; a full live desk
 renders; the whole catalog is shown with prices and change; chart readout populated; cash, equity,
 qty and a slot cost all correct; **buying through the keyboard updates the grid and the ledger**;
 watch toggling; `L` listing an asset; **a refused buy surfaces a status message**; a rejected
 `buySlot` keeps the message line clear. Zero console errors/warnings.
 
-`npx ng build` clean; rules suite 59 passed; smoke-t10 13/13; smoke-t12 27/27.
+`npx ng build` clean; rules suite 119 passed; smoke-t10 17/17; smoke-t12 34/34; smoke-help 23/23.
+
+Note on the key map: moving help onto F1 shifted the applications right by one (F2/F3/F4), which
+broke 34 assertions in `smoke-t13.mjs` that hardcoded the old keys. Those were updated to the new
+map rather than relaxed, and two of them changed meaning rather than just the letter — the
+"locked tabs register no click region" count went 1 → 2 and "all three menu bar tabs are clickable"
+3 → 4, because help is deliberately ungated and therefore always has a hit region.
 
 ## Open question (for the user, not for a ticket)
 

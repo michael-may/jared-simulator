@@ -16,13 +16,29 @@ import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 import { isPnl } from '../ledger';
+import {
+  APP_KEYS,
+  HELP_KEY,
+  HELP_TOPICS,
+  helpSections,
+  switchRows,
+  topicTitle,
+  type DosAppId,
+  type HelpFlags,
+  type DosScreen,
+} from './dos-help';
 
 /**
  * The DOS machine runs *applications*, not tabs. `app.ts` hides the modern top bar in
  * this view, so switching apps has to live inside the screen or the player is locked
  * out of mail and finances entirely — F1/F2/F3 do that, the way a text-mode suite did.
  */
-type DosApp = 'desk' | 'mail' | 'finance';
+/**
+ * The key map and the help text live in dos-help.ts, not here — the menu bar, the
+ * footer hints and the help screen are three renderers of one table, and a help
+ * screen written against a second copy is how a locked tab gets advertised.
+ */
+type DosApp = DosScreen;
 
 /**
  * MS-DOS text-mode approximation of the trading interface (T13).
@@ -83,6 +99,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * an empty desk has to go hunting for the one thing that moves the game forward.
    */
   private app: DosApp = 'mail';
+
+  /**
+   * Where help was opened from, so ESC returns to it rather than dumping the player
+   * in the inbox. Help is an overlay over a screen, not a destination you arrive at.
+   */
+  private helpFrom: DosAppId = 'mail';
   private focus: 'market' | 'desk' = 'market';
   private readonly sel = { market: 0, desk: 0 };
   private qty = 10;
@@ -162,12 +184,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   onKey(e: KeyboardEvent): void {
     const k = e.key;
 
-    // Application switch — F1..F3 work from any app, which is the whole point of the
-    // menu bar: without it the modern top bar is gone and mail/finance are unreachable.
-    // Finance and the desk stay shut until the seed money has been offered; see appOpen().
-    const fn: Record<string, DosApp> = { F1: 'mail', F2: 'finance', F3: 'desk' };
+    // Application switch — the F-keys work from any app, which is the whole point of
+    // the menu bar: without it the modern top bar is gone and mail/finance are
+    // unreachable. F1 is help and is never gated; finance and the desk stay shut
+    // until the seed money has been offered (see appOpen()).
+    if (k === HELP_KEY) {
+      this.toggleHelp();
+      e.preventDefault();
+      return;
+    }
+    const fn: Record<string, DosAppId> = Object.fromEntries(
+      APP_KEYS.map((a) => [a.key, a.id]),
+    ) as Record<string, DosAppId>;
     if (fn[k]) {
       const target = fn[k];
+      // Help remembers where it came from, so switching apps out of it does not
+      // strand the player: closing help returns to the app they were reading about.
+      if (this.app === 'help') this.helpFrom = target;
       if (!this.appOpen(target)) {
         // Not silent: the key is unreachable by mouse (the tab isn't drawn) but a stray
         // F2 still deserves an answer rather than looking like a dead keyboard. It points
@@ -183,6 +216,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
+    if (this.app === 'help') {
+      // Escape and F1 both close it; nothing else is live on this screen.
+      if (k === 'Escape' || k === 'Backspace') {
+        this.closeHelp();
+        e.preventDefault();
+      }
+      return;
+    }
     if (this.app === 'mail') {
       this.onMailKey(e);
       return;
@@ -262,11 +303,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * condition, so one check covers the pair.
    */
   private appNavHint(): string {
-    return this.appOpen('finance') ? '  F2 FINANCE  F3 DESK' : '';
+    const [, finance, desk] = APP_KEYS;
+    return this.appOpen('finance') ? `  ${finance.key} ${finance.label}  ${desk.key} ${desk.label}` : '';
   }
 
   private setApp(app: DosApp): void {
     if (this.app === app) return;
+    if (app !== 'help') this.helpFrom = app;
     this.app = app;
     this.mailScroll = 0;
     this.actionSel = 0;
@@ -275,7 +318,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         ? 'INBOX. ENTER OPEN, ESC BACK.'
         : app === 'finance'
           ? 'ACCOUNTS & LEDGER.'
-          : 'READY.';
+          : app === 'help'
+            ? ''
+            : 'READY.';
+  }
+
+  /** F1 opens help over whatever is on screen and closes it again. */
+  private toggleHelp(): void {
+    if (this.app === 'help') {
+      this.closeHelp();
+      return;
+    }
+    this.helpFrom = this.app;
+    this.app = 'help';
+  }
+
+  private closeHelp(): void {
+    this.app = this.helpFrom;
+    this.message = '';
   }
 
   private onMailKey(e: KeyboardEvent): void {
@@ -456,6 +516,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       case 'finance':
         this.drawFinance(t, s);
         break;
+      case 'help':
+        this.drawHelp(t);
+        break;
       default:
         this.drawDesk(t, s);
         break;
@@ -463,6 +526,66 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     this.drawStatusBar(t, s);
 
     this.host.nativeElement.innerHTML = t.toHTML();
+  }
+
+  /**
+   * The help screen: the topic for whatever app you opened it from, then the app
+   * list. Only unlocked apps are listed — help is the one screen where advertising a
+   * locked tab would be worse than elsewhere, because it is the screen a player
+   * reads precisely to find out why something is missing.
+   */
+  private drawHelp(t: Term): void {
+    const W = TradingDosComponent.W;
+    // The topic is the app you opened help *from*, not help about help. A help screen
+    // that explains itself is a dead end: the player pressed F1 because they were
+    // trying to use the desk, so the desk is what has to be explained.
+    const topic = HELP_TOPICS[this.helpFrom];
+    t.box(0, 1, W, 21, { fg: C.grey }, ` ${topic.title} — HELP `);
+    t.strFit(3, 2, topic.blurb, W - 6, { fg: C.cyan });
+
+    // Only the apps that are actually open get named, and only the keys that will
+    // actually work. Both judgements come from the engine, never from a copy kept
+    // here -- a help screen is the last place a stale claim should live.
+    const open = APP_KEYS.filter((a) => this.appOpen(a.id)).map((a) => a.id);
+    const sw = switchRows(open);
+    const flags: HelpFlags = {
+      canDeferBill: this.engine.engine.canDeferBill(),
+      deskReachable: this.appOpen('desk'),
+    };
+
+    // Blank lines between sections were the waste: the yellow headings already
+    // separate, and paying a row per section cost the desk its switching keys. The
+    // bottom bound is 20, not 21 -- box(0, 1, W, 21) puts its border *on* row 21, so
+    // laying out to 21 drew content over the frame.
+    const BOTTOM = 20;
+    const sections = [
+      ...helpSections(topic, flags).map((x) => [x.heading, x.rows] as const),
+      [sw.heading, sw.rows] as const,
+    ];
+    let y = 4;
+    let dropped = false;
+    for (const [heading, rows] of sections) {
+      if (y + 1 + rows.length > BOTTOM) {
+        dropped = true;
+        continue;
+      }
+      t.str(3, y, heading, { fg: C.yellow });
+      y += 1;
+      for (const [keys, what] of rows) {
+        t.strFit(5, y, keys, 14, { fg: C.white });
+        t.strFit(20, y, what, W - 23, { fg: C.grey });
+        y += 1;
+      }
+    }
+
+    // Never fail quietly. Truncation used to just stop drawing, which meant a topic
+    // that grew by one row silently lost the switching keys -- the exact keys a help
+    // screen exists to surface. Better to be visibly wrong than invisibly incomplete.
+    if (dropped) {
+      t.strFit(3, 20, 'HELP IS TOO LONG FOR THIS SCREEN.', W - 6, { fg: C.red });
+    }
+
+    t.strFit(0, 23, `ESC BACK  ${HELP_KEY} CLOSE${this.appNavHint()}`, W, { fg: C.dgrey });
   }
 
   private drawDesk(t: Term, s: GameState): void {
@@ -487,19 +610,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.bar(0, C.grey, C.black);
     t.str(0, 0, ' JARED SIM 2.1 ', { fg: C.black, bg: C.grey });
 
-    let x = 16;
-    // Mail is F1, and the order mirrors the modern view's tabs (email, finance, trade)
-    // so the two presentations agree on what comes first.
-    for (const [key, id, label] of [
-      ['F1', 'mail', unread > 0 ? `MAIL (${unread})` : 'MAIL'],
-      ['F2', 'finance', 'FINANCE'],
-      ['F3', 'desk', 'DESK'],
-    ] as [string, DosApp, string][]) {
+    let x = 14;
+    // HELP comes first and is never hidden: unlike the apps it is always reachable,
+    // so it is the one menu entry that cannot violate the locked-tab rule — and it is
+    // what tells a player why the tabs next to it are missing.
+    const helpText = ` ${HELP_KEY} HELP `;
+    t.str(x, 0, helpText, this.app === 'help' ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
+    t.hit(x, 0, helpText.length, 1, 'app-help');
+    this.mouse.on('app-help', () => this.toggleHelp());
+    x += helpText.length + 1;
+    // Order mirrors the modern view's tabs (email, finance, trade) so the two
+    // presentations agree on what comes first.
+    for (const { key, id, label } of APP_KEYS) {
       // Locked tabs are INVISIBLE, not greyed — a dimmed tab promises a click that does
       // nothing, and the menu bar is also the mouse hit-region source, so an invisible
       // tab is the only way to remove both the affordance and the click target at once.
       if (!this.appOpen(id)) continue;
-      const text = ` ${key} ${label} `;
+      const text = ` ${key} ${label === 'MAIL' && unread > 0 ? `MAIL (${unread})` : label} `;
       const on = this.app === id;
       t.str(x, 0, text, on ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
       // The menu bar is a menu, so it should behave like one under a pointer.
@@ -1060,6 +1187,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private drawStatusBar(t: Term, s: GameState): void {
     const W = TradingDosComponent.W;
+
+    // Help draws its own footer and must not inherit the app underneath it: the desk
+    // bar advertises B BUY / S SELL / ESC EXIT, none of which are live on this screen,
+    // and a footer that names dead keys is the same lie as a dead button.
+    if (this.app === 'help') {
+      t.strRight(0, 22, ` ${topicTitle(this.helpFrom)} `, W, { fg: C.white, bg: C.blue });
+      t.str(1, 22, ' HELP ', { fg: C.white, bg: C.blue });
+      t.bar(24, C.black, C.white);
+      t.strFit(0, 24, `> `, W, { fg: C.white });
+      return;
+    }
+
     t.bar(22, C.blue, C.white);
 
     if (this.app === 'mail') {
@@ -1105,7 +1244,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(
         0,
         23,
-        `${this.engine.engine.canDeferBill() ? 'D DEFER BILL  ' : ''}F1 MAIL  F3 DESK   (TRANSFERS NOT IN TERMINAL VIEW YET)`,
+        `${this.engine.engine.canDeferBill() ? 'D DEFER BILL  ' : ''}${this.appNavHint()}   (TRANSFERS NOT IN TERMINAL VIEW YET)`,
         W,
         { fg: C.dgrey },
       );

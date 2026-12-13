@@ -69,27 +69,30 @@ check('title bar present', g[0].includes('JARED SIM'));
 // Finance and the desk are hidden rather than greyed: the menu bar doubles as the mouse
 // hit-region source, so an undrawn tab removes the affordance and the click target at once.
 check('starts on the mail client', g[1].includes('INBOX'), g[1]);
-check('menu bar marks MAIL active first', /F1 MAIL/.test(g[0]), g[0]);
+check('help is the leftmost menu item', /^\s*JARED SIM 2\.1 F1 HELP/.test(g[0]), g[0]);
+check('menu bar marks MAIL active', /F2 MAIL/.test(g[0]), g[0]);
 check('finance tab is hidden before the seed', !g[0].includes('FINANCE'), g[0]);
 check('desk tab is hidden before the seed', !g[0].includes('DESK'), g[0]);
+// Two, not one: help is deliberately ungated, so it keeps a region while both
+// locked apps are absent. That is the point of F1 -- it answers "why no FINANCE".
 check(
   'locked tabs register no click region either',
-  (await hitCount('app-')) === 1,
+  (await hitCount('app-')) === 2,
   `regions=${await hitCount('app-')}`,
 );
-await p.keyboard.press('F2');
+await p.keyboard.press('F3');
 await p.waitForTimeout(400);
-check('a blocked F2 says why instead of going silent', /NOT YET/.test((await grid())[24]), (await grid())[24]);
-check('blocked F2 did not switch app', (await grid())[1].includes('INBOX'), (await grid())[1]);
+check('a blocked F3 says why instead of going silent', /NOT YET/.test((await grid())[24]), (await grid())[24]);
+check('blocked F3 did not switch app', (await grid())[1].includes('INBOX'), (await grid())[1]);
 
 // ---- the arc is sequenced, not dumped: Larry first, Ray on reading him ----
-await p.keyboard.press('F1');
+await p.keyboard.press('F2');
 await p.waitForTimeout(400);
-check('F1 opens the mail client', (await grid())[1].includes('INBOX'), (await grid())[1]);
-check('menu bar marks MAIL active', (await grid())[0].includes('F1 MAIL'));
+check('F2 opens the mail client', (await grid())[1].includes('INBOX'), (await grid())[1]);
+check('menu bar marks MAIL active', (await grid())[0].includes('F2 MAIL'));
 check(
   'unread count on the MAIL menu item',
-  /F1 MAIL \(\d+\)/.test((await grid())[0]),
+  /F2 MAIL \(\d+\)/.test((await grid())[0]),
   (await grid())[0],
 );
 const firstSubject = await p.evaluate(() => window['__engine'].state.emails[0].subject);
@@ -186,10 +189,10 @@ await p.waitForTimeout(400);
 check('Escape returns to the inbox', (await grid())[1].includes('INBOX'));
 
 // ---- the desk: reachable only now that the seed has been claimed ----
-await p.keyboard.press('F3');
+await p.keyboard.press('F4');
 await p.waitForTimeout(500);
 g = await grid();
-check('F3 opens the desk', g[1].includes('MARKET'), g[1]);
+check('F4 opens the desk', g[1].includes('MARKET'), g[1]);
 check(
   'three panel headers',
   g[1].includes('MARKET') && g[1].includes('CHART') && g[1].includes('POSITIONS'),
@@ -241,11 +244,11 @@ check(
 
 
 // ---- finance ----
-await p.keyboard.press('F2');
+await p.keyboard.press('F3');
 await p.waitForTimeout(500);
 const fin = await grid();
 check(
-  'F2 opens finance',
+  'F3 opens finance',
   fin.some((r) => r.includes('ACCOUNTS')),
   fin[1],
 );
@@ -563,7 +566,8 @@ check(
 // term.hit() and stamped onto the emitted spans, so this asserts the plumbing end to
 // end: a click on a span reaches the engine.
 
-check('all three menu bar tabs are clickable now', (await hitCount('app-')) === 3);
+// Four regions for three apps: help is always drawn, so it is always clickable.
+check('every open menu bar tab is clickable', (await hitCount('app-')) === 4, `regions=${await hitCount('app-')}`);
 check(
   'regions show the pointer cursor',
   await p.evaluate(() => {
@@ -588,7 +592,7 @@ await p.evaluate(() => {
     'clicking a menu bar tab switches app',
     (await p.evaluate(() => document.querySelector('app-trading-dos').innerText)).includes('INBOX'),
   );
-  await p.keyboard.press('F3');
+  await p.keyboard.press('F4');
   await p.waitForTimeout(400);
 }
 
