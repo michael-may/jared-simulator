@@ -37,6 +37,14 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 ## Verification workflow
 
 - All commands run from `prototype/`.
+- **Run only targeted tests while iterating; hold the smoke suites for wrap-up.** The full
+  `smoke-*.mjs` set costs minutes of wall clock per pass, and a slow verify loop is not just
+  slow — it hides bugs, because the next thing to look at arrives after the wait. During an
+  active request: write a throwaway probe in `/tmp/` that checks the one behavior just
+  changed, or run the relevant `test-rules.ts` section. Run the whole suite set **once**, when
+  the request is landing, before the commit. Never "just to be safe" mid-iteration.
+- Targeted > end-to-end, always: a headless engine probe or a single Playwright assertion
+  beats a suite.
 - Build check: `npx ng build` (bundle budgets in `prototype/angular.json` are raised for Three.js).
 - Engine tests headlessly: `npx esbuild test.ts --bundle --platform=node --outfile=test.mjs && node test.mjs` (shim `localStorage` on `globalThis` for SaveSystem).
 - Browser playtests: from `prototype/`: `npx ng serve --port 4321` + Playwright scripts with `executablePath: /Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell`.
