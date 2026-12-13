@@ -76,7 +76,8 @@ const setup = await ev(() => {
     seed: d({ type: 'claimSeed' }),
     funds: d({ type: 'debugAddFunds', account: 'business', amount: 10000 }),
     cashOut: d({ type: 'cashOut', amount: 10200, to: 'savings' }),
-    slot: d({ type: 'buySlot' }),
+    // No buySlot: the desk's first slot comes with the back-rent ladder, so it is
+    // already there by the time this runs.
     listed: d({ type: 'listAsset', symbol: 'MEME' }),
   };
 });

@@ -43,14 +43,18 @@
           </button>
         }
       }
-      @if (slots().nextCost !== null) {
-        <button class="slot locked" (click)="buySlot()">
-          <span class="plus">+</span>
-          <span class="slot-hint">Buy slot — ${{ slots().nextCost }}</span>
-        </button>
-      }
-      @if (slots().owned.length === 0 && slots().nextCost === null) {
-        <p class="side-note">No slots. The desk is empty.</p>
+      @if (slots().next !== null) {
+        <!-- A readout, not a button: slots unlock on savings, so there is nothing to
+             click and a button that refuses would be a lie. Kept visible because hiding
+             locked slots hides the ladder (T14). -->
+        <div class="slot locked">
+          <span class="slot-hint"
+            >Slot {{ slots().owned.length + 1 }} unlocks at {{ slots().next!.threshold | money }} saved</span
+          >
+          @if (slots().next!.missing > 0) {
+            <span class="slot-hint dim">{{ slots().next!.missing | money }} to go</span>
+          }
+        </div>
       }
     } @else {
       @for (sym of watchedSymbols(); track sym) {

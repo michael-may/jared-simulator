@@ -242,7 +242,12 @@ export type Command =
   /** claim the rich uncle's seed money (onboarding; the `claimSeed` link-action) */
   | { type: 'claimSeed' }
   | { type: 'returnToTrading' }
-  /** buy the next investable slot — cost from progression.json `slotCosts` */
+  /**
+   * Retired: slots are earned by banking (progression.json `slotThresholds`) and are
+   * granted by the engine, so there is nothing to buy. The case is kept as a loud refusal
+   * rather than deleted, so a client still wired to it hears why instead of falling
+   * through to the unknown-command default.
+   */
   | { type: 'buySlot' }
   /** assign a catalog asset to an empty slot. Permanent: there is no unlist */
   | { type: 'listAsset'; symbol: string }

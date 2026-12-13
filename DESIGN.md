@@ -424,6 +424,7 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
 - **UI home:** the Finance tab renders the pending table + settled history (newest first, in-game timestamps); the Email tab renders the engine inbox with an unread badge. The old static component-local inbox is gone — flavor messages are seeded into the engine inbox at newGame instead.
 - **The inbox is the entry point, in both trading views.** Email is the **first tab** and the view the player lands on; the DOS terminal opens on `F1 MAIL` rather than the desk. The reason is the onboarding arc itself: the game opens with an unread letter from Uncle Ray whose link action is the seed grant, so a player who lands on an empty trade ticket or an empty desk has to go hunting for the only thing that moves the game forward. Landing them in the inbox means the first thing they see is the thing they must do. (This also makes the two presentations agree on ordering — email, finance, trade.)
 - **Event-system hook (future):** calendar event defs may carry their own `notify: { from, subject, delivery }` so content authors decide loudness; the `email()` helper is the single write path.
+- **Open — a transfer reads as a loss on one side only.** Banking money shows a single ledger row, `Cash out brokerage → savings  −$2,000.00`, because `amount` is signed per account and the money did leave brokerage. But the ledger has no savings column, so a player who has just cleared $2,000 of back rent sees a $2,000 minus with nothing on the other side of it, on the screen that is supposed to be reporting their progress. Candidates: ledger transfers as a matched pair, drop them from the ledger entirely (savings is the ladder, not a spending account), or give the finance panel a savings-side line. Not decided — the report that found the pending-bill sign bug (§ Decisions Log) is what surfaced it.
 
 ### 4.4 Progression & Attention Competition
 
@@ -733,37 +734,55 @@ as-is versus being re-cut for a phone. A design decision, not yet made.
   - **The starting asset is a pacing statement, not just flavor:** starting on the most volatile instrument (MEME) with $1,000 means enormous early variance. Alternative: start boring and make MEME the unlock — temptation as progression.
   - **Slots-with-choice is settled** (not individual asset unlocks): the catalog is the universe, slots are the constraint, the player picks what fills each. This makes `state.assets` the listed _subset_ and `investables.json` the universe — the split persistence already wants.
   - **Selection is permanent** (for now). No delisting, no swapping, no re-picking a slot; a position can go flat but the listing stays. Permanence is what makes pre-purchase performance information worth having.
-  - **Implemented in the prototype (T12, 2026-08)** — see [tickets/T12-investable-slots.md](tickets/T12-investable-slots.md). Shape that landed: `slots: (symbol|null)[]` where array length is slots owned; `buySlot` charges from a `progression.json` cost list; `listAsset` fills the first empty slot and there is **no unlist**; `isListed` gates buying. Slots are deliberately **not derived from positions**, because permanence means a flat position still occupies its listing.
+  - **Implemented in the prototype (T12, 2026-08; ladder reworked T14)** — see [tickets/T12-investable-slots.md](tickets/T12-investable-slots.md). Shape that landed: `slots: (symbol|null)[]` where array length is slots owned; `listAsset` fills the first empty slot and there is **no unlist**; `isListed` gates buying. Slots are deliberately **not derived from positions**, because permanence means a flat position still occupies its listing. (T12 shipped with `buySlot` charging from a cost list; that is retired below.)
   - **Slots are no longer purchased — they unlock at savings thresholds (settled 2026-08).**
     The brokerage cost list is retired: a slot becomes free, and what gates it is how much the
     player has **banked**, not what they can spare. This follows directly from savings being
     one-way and never spent (§4.7) — a threshold ladder costs the player nothing, so there is
     no "spend now or unlock later" decision to design, and no money leaving an account that
     still has to pay bills.
-    - `nextSlotCost()` / the `progression.json` `slotCosts` list become **thresholds**, not
-      prices. The old curve `[100, 400, 900, 1800, 3200, 5500]` is a reasonable _starting_
-      shape but the numbers are playtest tuning, and see the collision below.
-    - The buy button becomes a **readout**: "slot 3 unlocks at $1,800 banked ($1,240 to go)".
-      A locked slot must stay visible — hiding it would hide the ladder (§4.8 investment UI).
+    - **Landed shape (2026-08):** `progression.json` holds `slotThresholds: [-2000, 0]` where
+      `slotCosts` was. The engine reads it in one place (`nextSlotThreshold()`) and hands every
+      client a `nextSlot` readout of `{ threshold, have, missing }`, so "how far to go" is one
+      number computed once instead of three clients doing the arithmetic their own way.
+      `syncSlotLadder()` runs wherever savings can move (new game, cash-out, load) and grants
+      every rung already met, so a rung is never late and an older save tops itself up on load.
+    - **Only two rungs exist, on purpose.** The old curve was six invented prices; two settled
+      numbers beat six guessed ones, and the file says so rather than inviting someone to
+      extrapolate. Rung 1 is **−$2,000**, which is the balance every new run starts on, so the
+      desk opens with its slot already paid for — no purchase, no charge, no button. Rung 2 is
+      **$0**, clearing the back rent.
+    - **The buy button became a readout**: `SLOT 2 AT $0.00` with `$2,000.00 TO GO` under it.
+      A locked slot stays visible — hiding it would hide the ladder (§4.8 investment UI). It is
+      a readout in **both** views, and the hover that promised a click is gone.
+    - `buySlot` is **retired, not deleted**: the command still exists and refuses with
+      "Desk slots unlock on their own as your savings grow." A stale keybinding or an old save
+      should get a loud no, not a silent nothing (a debug tool that does nothing is worse than
+      one that says no).
     - **This is the first ladder in the game driven by savings**, which makes it the template
-      for the rest (§4.7). Everything else gets decided during playtesting.
+      for the rest (§4.7). The room locks it was specced alongside are **not built yet**
+      ([tickets/T14-savings-ladder-locked-rooms.md](tickets/T14-savings-ladder-locked-rooms.md)).
   - **The clock gate moved with it.** Claiming the seed unlocks the desk, but time starts only when the player **lists their first asset** (`deskLive`, not `deskOpen`). Onboarding is unbounded by nature and the first listing is the actual commitment — gating on "claimed the money" would start the market clock while the player is still reading the picker.
   - **The watchlist is no longer a permanent fixture.** It started as an always-on sidebar showing the whole catalog, which made "what should I look at" somebody else's decision. It is now a **player-curated tab** beside the desk, starting empty, and both tabs open the same **market browser**: a terminal-style modal to browse the catalog, read each asset's flavor text and volatility, and either **list it on the desk** (permanent) or **watch it** (reversible). Watching is deliberately not the same as listing — an unwatched asset can still be listed, and a watched one can be traded only once listed.
   - **Money does not currently constrain the choice, and that is worth stating plainly.** After the first slot the player has ~$900 against a catalog spanning $0.95–$128.50, so **every asset is affordable** and the price gate never binds (§4.4 ladder). The real constraint is **slot count**: one slot means one asset. Tightening the choice therefore means either more/cheaper slots or a wider price range — the latter is the unsettled economic-ladder decision, not something to slip into a UI pass.
   - **Unlisted assets aren't fully simulated but show real performance — one price model at two resolutions.** Unlisted catalog assets advance on a coarse cadence (daily / session-close) and keep **daily bars only**; putting one in a slot starts tick-by-tick simulation with fine bars. This falls out along the retention line already drawn in `docs/persistence.md` §5 (what's on the desk gets fine bars, what isn't gets daily). **No fabricated indication:** an indication generated differently from the simulation would teach the player a lie they then buy into — the same trap as §5 of that doc.
   - **A price gate can't do the gating work today.** "Can't fill a slot until you can afford one share" never binds: assets span $0.95 (MEME) – $128.50 (MOD) against $1,000 seed money, so everything is affordable on day one. Scarcity has to come from slot count, which _raises_ the stakes of the money-sink-vs-progression question rather than letting price absorb it. (It would only bite if the catalog's price range widened by an order of magnitude.)
-  - **⚠ The seed grant sits at the bottom of this ladder.** Uncle Ray's $1,000 lands in the
-    **brokerage**, which can be cashed out straight to savings. So claiming the seed and
-    cashing out puts $1,000 in savings on the first minute of play — which is **at or above
-    the first three slot thresholds** in the old cost curve. Any threshold at or below $1,000
-    is free the moment the onboarding email is read, and the ladder starts broken. Resolve
-    before tuning numbers: either the thresholds start above the grant, or the seed is not
-    cashable, or the first unlock is _meant_ to be the seed (which is a fine onboarding beat,
-    but then the ladder's real start is the second rung).
-  - **Unresolved forks (why this is still captured, not specced):**
-    - **Price gate — eligibility threshold or forced position?** Filling a slot could merely _require_ affordability (then the player chooses their own entry), or could **include buying one share at market** (broker opens the position). The latter is a forced trade: no chosen entry price, and it competes directly with trading capital. Leaning threshold-only, to keep the listing decision separate from the trade decision.
-    - **Money sink vs progression unlock** — buying a slot competes directly with trading capital, so a cheap or free first slot may be needed to avoid a strictly-bad purchase. And since the price gate doesn't bind (§4.4 ladder progression / real slot fee / no gate at all, scarcity purely from slot count).
-    - **Possible reframing that dissolves the above:** no slot fee at all — the cost is the capital committed by holding shares. A listing you never trade then costs nothing, which removes the strictly-bad-purchase failure mode.
+  - **The seed grant sits at the bottom of this ladder, and the settled numbers survive it.**
+    Uncle Ray's $1,000 lands in the **brokerage**, which can be cashed out straight to savings,
+    so on the first minute of play a player can bank $1,000 they never traded for. Against
+    `[-2000, 0]` that buys **nothing**: the debt is $2,000, so the seed moves savings to
+    −$1,000 and rung 2 is still half a seed away. This is the collision the old six-price curve
+    could not survive (three of its rungs were at or below $1,000), which is the strongest
+    argument for the short ladder beyond taste. **Residual, not a problem yet:** the seed hands
+    over half the first real rung for free, which reads either as a bailout that visibly moves
+    the ladder or as a rung the player did not earn. Decide while playtesting, not now.
+  - **The old forks are closed, and how they closed matters.** Three questions were open when
+    slots were captured: whether filling a slot should force a market buy, whether a slot fee
+    competes with trading capital, and whether the fee could be dropped entirely. The fee is
+    **dropped**, which retires the other two rather than answering them — there is no purchase
+    to compete with capital and no forced trade attached to a listing. Kept here because the
+    third option was the one chosen, and a future pass that re-adds a slot price would be
+    re-opening a decision that was made, not making a new one.
   - **Hidden cost:** if slots outgrow a 5-asset catalog, the catalog must grow substantially — **content authoring**, and probably the real budget item. Now a hard requirement rather than a risk: with 5 assets and 5 slots there is no choice to make at all.
 - **Sleep / wakefulness (direction captured — design pass still required):** the second health lever — how long the player stays awake continuously. Fits the two-jobs-forever fantasy (trading hours + warehouse shift + bills tick 24/7). Settled direction:
   - **Cot in the computer room** (§4.2) — sleeping at the desk is the on-theme sleep action; exact mechanics (does time skip? partial recovery?) TBD.
@@ -964,6 +983,7 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | **The lost broke-kick route during the back rent is an accepted gap, to be judged by playtest rather than by rule** | Open by choice (§4.5) — the kick condition is intact; only the bill that guaranteed reaching it is disarmed. Designing a replacement now would be guessing |
 | — | **Mail arrival is announced by a PC-speaker chime** (three ascending square-wave notes out of the office PC's internal speaker); no envelope, no music, one voice; **silent mail stays silent** — the bill already toasts, so beeping twice for one event is refused by gating on the mail's own delivery mode | Confirmed (§4.8b) — no mute exists yet, flagged open |
 | — | **Sound is presentation, never engine.** The engine reports the arrival and the app layer synthesizes it; the chime is the first entry in the device palette delirium will later mimic (§4.8), so it is written as a reusable palette entry rather than a one-off | Confirmed (§4.8b) |
+| — | **Desk slots unlock at savings thresholds, not at a price: `[-2000, 0]`, two rungs only.** Rung 1 is the balance a new run starts on, so the desk opens with its slot already paid for; rung 2 is clearing the back rent. The buy button becomes a readout in both views, and `buySlot` is kept as a loud refusal rather than deleted | Confirmed (§4.8) — room locks specced in T14, not built |
 
 ## 7. Next Steps
 

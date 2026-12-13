@@ -11,39 +11,47 @@ Savings becomes the spine of progression. It is one-way and never spent out of, 
 is monotonic and equal to lifetime banked (§4.7) — one number is both "what you have" and
 "what you've earned". Two consequences are being built here:
 
-1. **Desk slots stop being purchased.** They unlock at savings thresholds.
-2. **Storage, Photography and Cleaning / Mod start locked**, and open as savings climbs.
+1. **Desk slots stop being purchased.** They unlock at savings thresholds. — **BUILT.**
+2. **Storage, Photography and Cleaning / Mod start locked**, and open as savings climbs. — not started.
 
 ## How to build it
 
 - **Derive locks; don't store them.** `unlocked(room) => state.accounts.savings >= threshold`.
   No new progression state, no migration when a threshold moves, and a save can't drift out of
   sync with the ladder.
-- **Retire the slot price, keep the shape.** `nextSlotCost()` and the `progression.json`
-  `slotCosts` list become thresholds. `buySlot`'s brokerage debit goes away. The old curve
-  `[100, 400, 900, 1800, 3200, 5500]` is a starting shape only.
-- **A locked slot stays visible** as a readout — "slot 3 unlocks at $1,800 banked ($1,240 to
-  go)". Hiding locked slots hides the ladder.
+- ~~**Retire the slot price, keep the shape.**~~ **Done:** `slotCosts` became
+  `slotThresholds: [-2000, 0]` — two rungs, not six. `nextSlotCost()` is gone; the engine
+  exposes `nextSlot` (`{ threshold, have, missing }`) so clients don't each do the arithmetic,
+  and `syncSlotLadder()` runs wherever savings can move. `buySlot` is kept as a refusal.
+- ~~**A locked slot stays visible** as a readout.~~ **Done** in both views: `SLOT 2 AT $0.00`
+  / `$2,000.00 TO GO` in the terminal, the same two lines in the modern slot strip. Hiding
+  locked slots would hide the ladder.
 - **A locked door doesn't open and says why.** The interact prompt shows the threshold instead
   of `OPEN`/`CLOSE`, so the ladder is legible from the door rather than from a menu.
 - **The door leaf stays renderer-local.** The gate is derived from engine state; only the leaf
   is cosmetic. Doors move behind the engine solely if something has to _path around_ a closed
   one — nothing does yet.
 
-## ⚠ Resolve before tuning numbers
+## ⚠ The seed grant — resolved for these two rungs, still open in principle
 
 **The seed grant sits at the bottom of the ladder.** Uncle Ray's $1,000 lands in the
-**brokerage**, which cashes out straight to savings — so claiming the seed puts $1,000 in
-savings within the first minute of play. That is **at or above the first three rungs** of the
-old cost curve. Any threshold ≤ $1,000 is free the moment the onboarding email is read.
+**brokerage**, which cashes out straight to savings. Against the old six-price curve that broke
+the ladder outright: three rungs were at or below $1,000, so they were free the moment the
+onboarding email was read.
 
-Pick one: thresholds start above the grant · the seed isn't cashable · or the first unlock is
-_meant_ to be the seed (a fine onboarding beat, but then the ladder's real start is rung two).
+Against `[-2000, 0]` it **doesn't**: the back rent is $2,000, so banking the seed takes savings
+to −$1,000 and rung 2 is still half a seed away. The short ladder resolved this by being short.
+
+**Still open:** the seed hands over half the first real rung without a trade behind it, which
+reads either as a bailout that visibly moves the ladder or as a rung the player didn't earn.
+Judge it while playtesting. If the rung list grows, this collision comes back — the file should
+say so, which it now does.
 
 ## What we still don't know
 
-Threshold numbers, and the remaining ladders. Per §4.7 the plan is to discover the rest during
-playtesting rather than design it up front.
+The **remaining** threshold numbers and the remaining ladders. Per §4.7 the plan is to discover
+them during playtesting rather than design them up front. The two slot rungs are settled; the
+room locks have **no numbers yet**, which is why they are not built.
 
 Note that **two of the three locks gate money per gun, not room access**: the photo station
 feeds `photo` quality and the cleaning bench removes rust, and both feed sale price (§4.2
@@ -57,14 +65,17 @@ intent, not a dependency.
 
 ## Done when
 
-- [ ] A slot cannot be bought with money; it appears when `savings >= threshold`.
-- [ ] Locked slots are visible with their threshold and the amount remaining.
+- [x] A slot cannot be bought with money; it appears when `savings >= threshold`. (test-rules
+      §8: rung 1 is the starting balance, banking to exactly the rung is enough, a spent ladder
+      mints nothing, and an old save tops up on load.)
+- [x] Locked slots are visible with their threshold and the amount remaining. (both views;
+      `smoke-t12` reads the rendered text, `smoke-t13` reads the terminal grid.)
 - [ ] Storage, Photography and Cleaning / Mod are impassable at game start; the other four
       rooms are open.
 - [ ] Standing at a locked door shows the threshold, and the door refuses to open.
 - [ ] Reaching a threshold opens the room and the door, and the change is visible without
       opening a menu.
-- [ ] The seed-grant collision above is resolved **and the resolution is written into
-      DESIGN.md**, not just coded around.
+- [x] The seed-grant collision above is resolved for the settled rungs **and written into
+      DESIGN.md §4.8**, not just coded around. Reopens if the rung list grows.
 - [ ] `smoke-doors.mjs` still passes, plus targeted tests for the new lock readouts. Per
       ARCHITECTURE.md §4.4: read the state, don't walk it.

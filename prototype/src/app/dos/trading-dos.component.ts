@@ -40,6 +40,20 @@ type DosApp = 'desk' | 'mail' | 'finance';
  *    therefore resets the visible history. Prototype-acceptable; if both views ever
  *    need to be live, the series belongs in a shared service or the engine.
  */
+/**
+ * Money, sign OUTSIDE the dollar: `$-2,000.00` reads as a typo, `-$2,000.00` reads as
+ * money owed. Savings starts negative (the back rent), so this is not an edge case.
+ *
+ * At module scope rather than inside a draw method because two panels render money and
+ * a second copy would be free to drift from the first (ARCHITECTURE.md §4.4).
+ */
+function money(n: number): string {
+  return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 @Component({
   selector: 'app-trading-dos',
   standalone: true,
@@ -52,6 +66,7 @@ type DosApp = 'desk' | 'mail' | 'finance';
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
+
 export class TradingDosComponent implements AfterViewInit, OnDestroy {
   /** 80×25 is IBM PC mode 3 — the classic "full colour text" resolution. */
   private static readonly W = 80;
@@ -210,9 +225,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         break;
       case 'l':
         this.listSelected();
-        break;
-      case 'n':
-        this.buySlot();
         break;
       case ',':
         this.qty = Math.max(1, this.qty - 1);
@@ -414,9 +426,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     );
   }
 
-  private buySlot(): void {
-    this.note(this.engine.dispatch({ type: 'buySlot' }), 'DESK SLOT PURCHASED.');
-  }
 
   private priceOf(symbol: string): number {
     return this.state.assets.find((a) => a.symbol === symbol)?.price ?? 0;
@@ -537,8 +546,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private drawLeftPanel(t: Term, s: GameState): void {
     const X = 1; // first inner column of the left panel
     const W = 20; // inner width (divider sits at x=21)
-    const PRICE_W = 14; // price right edge (leaves a gap after the L/W tag column)
+    const PRICE_W = 13; // price right edge
     const CHG_W = 20; // change right edge
+    // The two fields are 6 columns wide at the extremes and the panel is 20 wide, so the
+    // gutters are arithmetic, not luck: sym 1-5, tag 6, gap 7, price 8-13, gap 14, chg
+    // 15-20. At PRICE_W=14 the price ran straight into the change ("42.00-12.7%") with no
+    // column between them, which reads as one number.
 
     // ---- MARKET ----
     t.str(X, 2, 'SYM', { fg: C.dgrey });
@@ -558,7 +571,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       let tag = '';
       if (listed) tag += 'L';
       if (watched) tag += 'W';
-      if (tag) t.str(X + 6, y, tag, on ? st : { fg: C.lgreen });
+      if (tag) t.str(X + 5, y, tag, on ? st : { fg: C.lgreen });
       t.strRight(X, y, a.price.toFixed(2), PRICE_W, st);
       t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
       y++;
@@ -570,22 +583,33 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.strRight(X, y, `${this.listedSymbols(s).length} LISTED`, W, { fg: C.dgrey });
     y++;
     if (s.slots.length === 0) {
-      t.strFit(X, y, 'NO SLOTS. PRESS N.', W, { fg: C.lred });
+      // Cannot happen on a live ladder — slot 1's rung is the balance a new run starts
+      // on, so the desk always has one. Kept because content could empty the rung list,
+      // and it says something true without advertising a key that no longer exists.
+      t.strFit(X, y, 'NO SLOTS — BANK MORE', W, { fg: C.dgrey });
       y++;
     }
     for (let i = 0; i < s.slots.length && y <= 20; i++) {
       const sym = s.slots[i];
       const on = this.focus === 'desk' && i === this.sel.desk;
       const st = on ? { fg: C.black, bg: C.lcyan } : { fg: sym ? C.white : C.dgrey };
-      t.str(X, y, `${i + 1} ${sym ?? '-- EMPTY --'}`, st);
+      // "-- EMPTY" not "-- EMPTY --": the right-aligned hint lands at column 13, and a
+      // 13-character label met it flush.
+      t.str(X, y, `${i + 1} ${sym ?? '-- EMPTY'}`, st);
       if (!sym) t.strRight(X, y, 'PRESS L', W, on ? st : { fg: C.dgrey });
       y++;
     }
-    const next = this.engine.engine.nextSlotCost();
-    if (next !== null && y <= 20) {
-      const afford = s.accounts.brokerage >= next;
-      t.strFit(X, y, `+ BUY SLOT $${next}`, W, { fg: afford ? C.lgreen : C.dgrey });
+    // The next rung, as a readout rather than a button. Slots are earned by banking, so
+    // there is nothing to click: the row answers "what am I working toward?" and stays
+    // visible, because hiding locked slots hides the ladder (T14).
+    const rung = this.engine.engine.nextSlot;
+    if (rung !== null && y <= 20) {
+      t.strFit(X, y, `SLOT ${s.slots.length + 1} AT ${money(rung.threshold)}`, W, { fg: C.grey });
       y++;
+      if (rung.missing > 0 && y <= 20) {
+        t.strFit(X + 2, y, `${money(rung.missing)} TO GO`, W - 2, { fg: C.dgrey });
+        y++;
+      }
     }
 
     // ---- WATCH ----
@@ -937,10 +961,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const W = TradingDosComponent.W;
     t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE — ACCOUNTS & LEDGER ');
 
-    // Sign goes OUTSIDE the dollar: `$-2,000.00` reads as a typo, `-$2,000.00` reads as
-    // money owed. Savings starts negative (back rent), so this is not an edge case here.
-    const money = (n: number): string =>
-      `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const rows: [string, string, number][] = [
       ['BROKERAGE', money(s.accounts.brokerage), s.accounts.brokerage],
       ['SAVINGS', money(s.accounts.savings), s.accounts.savings],
@@ -1107,7 +1127,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(
         0,
         23,
-        'UP/DN MOVE  TAB PANEL  B BUY  S SELL  W WATCH  L LIST  N SLOT  ,/. QTY  ESC EXIT',
+        'UP/DN MOVE  TAB PANEL  B BUY  S SELL  W WATCH  L LIST  ,/. QTY  ESC EXIT',
         W,
         { fg: C.dgrey },
       );

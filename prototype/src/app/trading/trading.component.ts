@@ -154,12 +154,13 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  /** the slot strip: owned slots, then the buyable next slot when there is one */
+  /** the slot strip: owned slots, then the next savings rung when there is one */
   readonly slots = computed(() => {
     const st = this.s();
     const owned = st.slots.map((sym, i) => ({ index: i, symbol: sym }));
-    const cost = this.engine.engine.nextSlotCost();
-    return { owned, nextCost: cost };
+    // `st` came through this.s(), so touching version() is what makes a banked dollar
+    // redraw this rung; nextSlot itself reads the same state object.
+    return { owned, next: this.engine.engine.nextSlot };
   });
 
   /** catalog assets that could be listed: not already on the desk */
@@ -180,10 +181,6 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   slotLabel(index: number): string {
     return `Slot ${index + 1}`;
-  }
-
-  buySlot(): void {
-    this.engine.dispatch({ type: 'buySlot' });
   }
 
   private startDwell(): void {

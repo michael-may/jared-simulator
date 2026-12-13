@@ -1,5 +1,5 @@
 {
-  "_comment": "Progression costs. ⚠ PLACEHOLDER VALUES — see tickets/T12-investable-slots.md. Slots cost money (DESIGN.md Decisions Log: confirmed), but the cost CURVE is undesigned. Shape intent: slot 1 is cheap enough to buy straight from the seed, slot 2 is a real stretch, and slot 3+ needs trading profits — so the player realistically works with one or two assets early. Numbers are tuning, not a designed progression.",
-  "_note_on_prices": "This curve constrains the player through SLOT COUNT, not asset prices. The catalog spans $0.95–$128.50, so $900 of leftover seed makes every asset affordable and the price gate never binds (DESIGN.md §4.8). Widening the price range is the economic-ladder decision, still unsettled.",
-  "slotCosts": [100, 400, 900, 1800, 3200, 5500]
+  "_comment": "Progression thresholds. Slots are NOT bought — they unlock when accounts.savings reaches the rung for that slot number (DESIGN.md §4.7/§4.8). ⚠ PARTIAL LADDER, ON PURPOSE: only the first two rungs are settled, so the desk caps at two slots until more are agreed. Do not extrapolate a curve here — invented rungs would read as designed numbers. Slot 1 sits at -$2,000, the balance a new run starts on, so the first slot is simply there when the desk opens; slot 2 is clearing the back rent.",
+  "_note_on_the_ladder": "The old curve was prices: [100, 400, 900, 1800, 3200, 5500] against brokerage. That gate never bound anyway — the catalog spans $0.95-$128.50, so leftover seed made every asset affordable (DESIGN.md §4.8). Money is not the constraint; slot count is. Readings are against savings, which is monotonic because nothing moves money back out of it.",
+  "slotThresholds": [-2000, 0]
 }

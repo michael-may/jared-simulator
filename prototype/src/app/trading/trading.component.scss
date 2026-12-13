@@ -812,10 +812,9 @@
     }
   }
 
-  // dashed = owned but empty, or not yet bought. Visible on purpose: the player
-  // should see what they're working toward (DESIGN.md Decisions Log).
-  &.empty,
-  &.locked {
+  // dashed = owned but empty, or not yet earned. Visible on purpose: the player should
+  // see what they're working toward (DESIGN.md Decisions Log).
+  &.empty {
     background: transparent;
     border: 1px dashed #3a4a5a;
 
@@ -826,8 +825,26 @@
       }
     }
   }
-  &.locked .slot-hint {
-    color: #6a7a8a;
+
+  // The locked row is a readout, not a control: no hover that promises a click, no "+"
+  // glyph that advertises an action which no longer exists. Stacked and left-aligned so
+  // "what" and "how far" read as two lines instead of wrapping mid-sentence in a narrow
+  // sidebar.
+  &.locked {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    background: transparent;
+    border: 1px dashed #3a4a5a;
+    cursor: default;
+
+    .slot-hint {
+      color: #6a7a8a;
+    }
+    .slot-hint.dim {
+      color: #4a5a6a;
+    }
   }
 }
 

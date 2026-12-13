@@ -89,6 +89,17 @@ GameState {
 - UI and renderer never mutate state; they issue **commands** (`BuyAsset`, `SellAsset`, `TransferFunds`, `CashOut`, `CleanItem`, `PhotographGun`, `ShipDelivery`, `CollectHolster`, `SwitchJob`…)
 - Commands are validated in the engine (e.g., transfers require positive balances; sells require logged items or incur penalties) and either applied or rejected with a reason the UI can display
 - This keeps rules in one place and makes the engine testable headlessly
+- **A retired command stays a refusal, not a deletion.** `buySlot` still exists after slots
+  stopped being purchased: it answers "Desk slots unlock on their own as your savings grow."
+  Deleting it would turn a stale keybinding or an old save into a silent nothing, and a control
+  that quietly does nothing is worse than one that says no. The UI has to agree — the buy button
+  is gone from both views, and the key legend no longer advertises `N`.
+- **Anything derived from a threshold ladder is granted at every site the input can move, and
+  the grant is stored.** Slots come from `progression.json` `slotThresholds` via
+  `nextSlotThreshold()`, and `syncSlotLadder()` runs on new game, cash-out and load — never on a
+  timer, so a rung is never late and an older save tops itself up on load. One engine getter
+  (`nextSlot` → `{ threshold, have, missing }`) serves every client, because three clients doing
+  "how far to go" their own way is three ways to be wrong.
 
 ### 3.5 SaveSystem
 

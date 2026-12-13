@@ -415,30 +415,58 @@ export class GameEngine {
     return this.state.slots.includes(symbol);
   }
 
-  /** Cost of the next slot, or null when the desk is at capacity. */
-  nextSlotCost(): number | null {
-    const costs: number[] = (progressionJson as { slotCosts?: number[] }).slotCosts ?? [];
-    return costs[this.state.slots.length] ?? null;
+  /**
+   * Savings required for the next desk slot, or null at the top of the ladder.
+   *
+   * Slots are not bought (§4.8): the old brokerage price is gone and the rung is read
+   * against `accounts.savings`, which is monotonic because nothing can move money back
+   * out of it. Slot 1's rung is −$2,000 — the balance a new run *starts* at — so the
+   * first slot is simply there when the desk opens, and rung 2 is clearing the back rent.
+   */
+  nextSlotThreshold(): number | null {
+    const thresholds = (progressionJson as { slotThresholds?: number[] }).slotThresholds ?? [];
+    return thresholds[this.state.slots.length] ?? null;
   }
 
   /**
-   * Buy the next investable slot. Shared by the `buySlot` command and the `slots`
-   * unlock so both paths charge the same price and hit the same cap.
+   * The next rung as the player sees it: what it needs, what they have, and what is
+   * missing. Null at the top of the ladder. A named accessor rather than
+   * `nextSlotThreshold()` plus arithmetic in the view, because three clients draw this
+   * and the "to go" figure has to mean the same thing in all of them.
    */
-  private buySlotInternal(): { ok: true } | { ok: false; error: string } {
-    const cost = this.nextSlotCost();
-    if (cost === null) return { ok: false, error: 'No more slots available' };
+  get nextSlot(): { threshold: number; have: number; missing: number } | null {
+    const threshold = this.nextSlotThreshold();
+    if (threshold === null) return null;
+    const have = this.state.accounts.savings;
+    return { threshold, have, missing: Math.max(0, threshold - have) };
+  }
+
+  /**
+   * Grant slots the savings ladder has already earned. Called wherever savings can move
+   * (newGame, cashOut, load) rather than on a timer, so a rung is never late.
+   *
+   * The grant is stored, not re-derived: a rung once met keeps its slot even if the
+   * threshold is later raised in content. Savings cannot fall in normal play, so this
+   * is belt-and-braces — but a save loaded from an older build gets topped up here for
+   * free, which is the useful half.
+   */
+  private syncSlotLadder(): void {
     const s = this.state;
-    if (s.accounts.brokerage < cost) {
-      return {
-        ok: false,
-        error: `Need $${cost.toLocaleString()} for the next slot (you have $${s.accounts.brokerage.toFixed(2)})`,
-      };
+    // Loop, not if: a save or a large cash-out can clear several rungs at once.
+    while (true) {
+      const threshold = this.nextSlotThreshold();
+      if (threshold === null || s.accounts.savings < threshold) return;
+      s.slots.push(null);
     }
-    s.accounts.brokerage -= cost;
-    this.tx('expense', -cost, `Desk slot ${s.slots.length + 1}`, this.state.elapsedMs, 'settled', 'brokerage');
-    s.slots.push(null);
-    return { ok: true };
+  }
+
+  /**
+   * Hand out a slot regardless of the ladder. Only the rule system reaches this (the
+   * `slots` unlock), so content can gift a slot without pretending the player earned
+   * a rung they did not.
+   */
+  private grantSlot(): void {
+    this.state.slots.push(null);
   }
 
   // ---- email link-actions ----
@@ -608,9 +636,10 @@ export class GameEngine {
   private unlock(what: string): void {
     switch (what) {
       case 'slots':
-        // Slots are normally bought one at a time (buySlot). This case lets a rule
-        // hand out a free slot without new plumbing.
-        this.buySlotInternal();
+        // Content gifting a slot directly, bypassing the savings ladder. Earned slots
+        // come from syncSlotLadder(); this exists so a rule can hand one out without
+        // new plumbing.
+        this.grantSlot();
         return;
       case 'desk':
         if (this.state.deskOpen) return;
@@ -642,6 +671,10 @@ export class GameEngine {
         this.seedInbox();
         this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT?.id)?.nextFireMs);
         this.syncBillGate();
+        // Rung 1 of the slot ladder is at −$2,000, which is exactly the balance a new
+        // run starts on — so the first desk slot exists from the outset rather than
+        // being something to unlock later.
+        this.syncSlotLadder();
         // NOTE: persisted by dispatch() *after* rules fire, not here — see dispatch().
         return { ok: true };
       }
@@ -679,6 +712,9 @@ export class GameEngine {
         if (BILL_EVENT && !this.state.transactions.some(t => t.kind === 'bill' && t.status === 'pending')) {
           this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs);
         }
+        // Top up any rungs this save never saw — a slot bought with the old money price
+        // is kept, and one the ladder would have granted is simply added.
+        this.syncSlotLadder();
         return { ok: true };
       }
       case 'buy': {
@@ -803,6 +839,7 @@ export class GameEngine {
           this.toast('Back rent cleared — the landlord will start collecting in earnest now.');
         }
         this.syncBillGate();
+        this.syncSlotLadder();
         this.checkKick();
         return { ok: true };
       }
@@ -1027,12 +1064,11 @@ export class GameEngine {
         return { ok: true };
       }
       case 'buySlot': {
-        const r = this.buySlotInternal();
-        // Toast both ways: these are buttons in the desk strip, and a click that
-        // silently does nothing reads as a broken UI rather than a refusal.
-        if (r.ok) this.toast(`Bought desk slot ${s.slots.length} — pick an asset for it`);
-        else this.toast(r.error);
-        return r;
+        // Slots are earned by banking, not bought, so there is nothing to buy — and a
+        // command that says "bought" while charging nothing is worse than no command.
+        // Refuse loudly rather than delete the case silently, so any client still wired
+        // to it hears why.
+        return fail('Desk slots unlock on their own as your savings grow.');
       }
       case 'listAsset': {
         const asset = s.assets.find(a => a.symbol === cmd.symbol);

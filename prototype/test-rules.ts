@@ -118,7 +118,9 @@ console.log('\n== 2. cascade guard (the bug class that cost a debugging session)
 
 // ---------------------------------------------------------------------------
 console.log('\n== 3. onboarding arc, end to end ==');
-const SLOT_COST_1 = (progressionJson as { slotCosts: number[] }).slotCosts[0];
+// The first rung, read from content rather than hardcoded — if the ladder moves, this
+// test should move with it and fail loudly if it does.
+const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotThresholds[0];
 {
   const engine = new GameEngine();
   const s = () => engine.state;
@@ -172,27 +174,32 @@ const SLOT_COST_1 = (progressionJson as { slotCosts: number[] }).slotCosts[0];
   check('second claim is refused', !again.ok, again.message);
   check('no double grant', s().accounts.brokerage === SEED_GRANT, `brokerage=${s().accounts.brokerage}`);
 
-  // --- slots: the desk is empty, so the clock must STILL not run ---
-  // Claiming unlocks the desk, but time only starts when the player commits to an asset.
+  // --- slots: earned on savings, never bought ---
+  // Rung 1 is -$2,000 and a new run starts exactly there, so the desk opens with its
+  // slot already paid for. Nothing is charged and the buy command only refuses.
+  check('the desk opens with a slot', s().slots.length === 1 && s().slots[0] === null,
+    `slots=${JSON.stringify(s().slots)}`);
+  check('no slot is charged for', !s().transactions.some(t => t.kind === 'expense'),
+    s().transactions.map(t => t.label).join(', '));
+  check('buying a slot is refused', !engine.dispatch({ type: 'buySlot' }).ok);
+  check('nothing changed when it was refused', s().slots.length === 1);
+
+  // Claiming unlocks the desk, but time only starts when the player commits to an asset:
+  // a free slot on the desk is not a live one.
   const tClaimed = s().elapsedMs;
   (engine as unknown as { tick(dt: number): void }).tick(60_000);
   check('clock still frozen with an empty desk', s().elapsedMs === tClaimed, `${tClaimed} -> ${s().elapsedMs}`);
-
-  const noSlots = engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
-  check('cannot list without a slot', !noSlots.ok, noSlots.message);
-  check('unlisted asset cannot be bought', !engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 }).ok);
-
-  const buySlot = engine.dispatch({ type: 'buySlot' });
-  check('first slot buys', buySlot.ok, buySlot.message);
-  check('slot cost is charged to brokerage', s().accounts.brokerage === SEED_GRANT - SLOT_COST_1,
-    `brokerage=${s().accounts.brokerage}`);
-  check('slot purchase writes a ledger row', s().transactions.some(t => t.kind === 'expense' && t.amount < 0));
-  check('desk now has one empty slot', s().slots.length === 1 && s().slots[0] === null);
+  check('unlisted asset cannot be bought', !engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 }).ok);
 
   const list = engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
   check('listing an asset succeeds', list.ok, list.message);
   check('asset occupies the slot', s().slots[0] === 'JRC');
   check('listed asset can now be bought', engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 }).ok);
+
+  // With the ladder's only rung spent, the desk is full — and "no empty slots" is still
+  // a real refusal, now reachable without a debug command.
+  const full = engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
+  check('a full desk refuses another listing', !full.ok, full.message);
 
   // now — and only now — does the clock run
   const t0 = s().elapsedMs;
@@ -373,7 +380,6 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   const landlord = s().emails.find(e => e.tag === 'landlord-back-rent')!;
   engine.dispatch({ type: 'readEmail', id: landlord.id });
   check('seed claimed for the setup', engine.dispatch({ type: 'claimSeed' }).ok);
-  engine.dispatch({ type: 'buySlot' });
   engine.dispatch({ type: 'listAsset', symbol: 'MEME' });
   check('desk is live so tick() runs', engine.deskLive === true);
   // Clear the debt or the schedule stays disarmed and the bill never fires.
@@ -412,6 +418,67 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
     `${grown} -> ${next.amount}`);
   check('the deferred figure matches billAmount', next.amount === -s().billAmount,
     `row=${next.amount} billAmount=${s().billAmount}`);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) ==');
+{
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' }); // a command, not a method
+  const s = () => engine.state;
+
+  // Rung 1 is -$2,000 and a new run starts exactly on it, so the first slot is already
+  // paid for the moment the desk opens. Nothing was purchased and nothing was charged.
+  check('rung 1 is the back rent', SLOT_1_THRESHOLD === -STARTING_DEBT,
+    `rung=${SLOT_1_THRESHOLD} debt=${STARTING_DEBT}`);
+  check('the desk opens with slot 1', s().slots.length === 1, JSON.stringify(s().slots));
+  check('no slot purchase was charged', !s().transactions.some(t => t.kind === 'expense'),
+    s().transactions.map(t => `${t.kind}:${t.label}`).join(', '));
+
+  // The next rung is visible with a figure attached, not a button: this is the readout.
+  const rung = engine.nextSlot;
+  check('the next rung is visible', rung !== null && rung.threshold === 0, JSON.stringify(rung));
+  check('the readout counts down what is missing', rung !== null && rung.missing === STARTING_DEBT,
+    `missing=${rung?.missing}`);
+
+  // Banking moves the readout but does NOT grant early — the rung is a gate, not a hint.
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 500 });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 500 });
+  check('half-banked does not open slot 2', s().slots.length === 1, JSON.stringify(s().slots));
+  check('the readout still counts down', engine.nextSlot?.missing === 1500,
+    `missing=${engine.nextSlot?.missing}`);
+
+  // Bank the rest. Exactly on the threshold is enough (>=, not >).
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 1500 });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 1500 });
+  check('clearing the debt opens slot 2', s().slots.length === 2, JSON.stringify(s().slots));
+  check('savings sits exactly on the rung', s().accounts.savings === 0, `savings=${s().accounts.savings}`);
+  check('the ladder is spent when the last rung is reached', engine.nextSlot === null,
+    JSON.stringify(engine.nextSlot));
+
+  // Banking more must not keep minting slots off a null rung.
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 10_000 });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 10_000 });
+  check('a spent ladder grants nothing further', s().slots.length === 2, JSON.stringify(s().slots));
+
+  // The command is retired, not deleted: it still refuses, loudly and without effect.
+  const buy = engine.dispatch({ type: 'buySlot' });
+  check('buySlot is refused', !buy.ok, buy.message ?? '');
+  check('a refused slot purchase changes nothing', s().slots.length === 2);
+
+  // An older save predates the ladder. Loading it must top up rather than leave the
+  // player one slot short of what their savings have already earned (a rename without a
+  // migration is a bug class this repo has already paid for once).
+  const old = new GameEngine();
+  old.dispatch({ type: 'newGame' });
+  const saved = JSON.parse(JSON.stringify(old.state)) as typeof old.state;
+  saved.slots = ['JRC'];
+  saved.accounts.savings = 0;
+  old.save.save(2, saved);
+  const fresh = new GameEngine();
+  fresh.dispatch({ type: 'loadSlot', slot: 2 });
+  check('an old save is topped up on load', fresh.state.slots.length === 2,
+    JSON.stringify(fresh.state.slots));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

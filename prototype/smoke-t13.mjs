@@ -221,13 +221,22 @@ check(
   'market lists the catalog',
   g.some((r) => r.includes('JRC')) && g.some((r) => r.includes('MEME')),
 );
+// Slots are earned on savings now, so the desk is never slot-less onboarding and never
+// offers one for sale. What it does show is the rung the player is working toward.
 check(
-  'no slots yet is stated',
-  g.some((r) => r.includes('NO SLOTS')),
+  'the desk opens with a slot',
+  (await p.evaluate(() => window['__engine'].state.slots.length)) === 1,
+  JSON.stringify(await p.evaluate(() => window['__engine'].state.slots)),
 );
 check(
-  'unpriced buy slot offered',
-  g.some((r) => r.includes('BUY SLOT')),
+  'the next rung is a readout, not a price',
+  g.some((r) => /SLOT 2 AT \$/.test(r)) && !g.some((r) => r.includes('BUY SLOT')),
+  g.find((r) => r.includes('SLOT')) ?? g[9],
+);
+check(
+  'the readout says how far to go',
+  g.some((r) => /TO GO/.test(r)),
+  g.find((r) => r.includes('TO GO')),
 );
 
 
@@ -252,7 +261,10 @@ check(
 );
 check(
   'ledger rows shown',
-  fin.some((r) => r.includes('Seed money') || r.includes('Desk slot')),
+  // 'Desk slot' used to be an expected row: slots are earned on savings now, so the
+  // grant is the only row onboarding writes.
+  fin.some((r) => r.includes('Seed money')),
+  fin.join(' / '),
 );
 check('transfers flagged as not implemented', fin[23].includes('TRANSFERS NOT'), fin[23]);
 
@@ -261,13 +273,22 @@ await p.waitForTimeout(400);
 check('Escape in finance returns to the desk', (await grid())[1].includes('MARKET'));
 
 // ---- keyboard drives real commands (no new write path) ----
-await p.keyboard.press('n'); // buy a slot
+// N bought a slot once; slots are earned on savings now, so the key is gone and the
+// next rung is a readout. Both halves are checked: the key does nothing, the ladder
+// says where it is.
+const slotsBeforeN = await p.evaluate(() => window['__engine'].state.slots.length);
+await p.keyboard.press('n');
 await p.waitForTimeout(400);
 g = await grid();
 check(
-  'N bought a desk slot',
-  g.some((r) => /1 -- EMPTY --/.test(r)),
-  g.find((r) => r.includes('EMPTY')),
+  'N no longer buys a slot',
+  (await p.evaluate(() => window['__engine'].state.slots.length)) === slotsBeforeN,
+  `${slotsBeforeN} -> ${await p.evaluate(() => window['__engine'].state.slots.length)}`,
+);
+check(
+  'the desk shows the next savings rung',
+  g.some((r) => /SLOT \d+ AT \$/.test(r)),
+  g.find((r) => r.includes('SLOT')),
 );
 
 await p.keyboard.press('ArrowDown'); // JRC -> MOD ... start from JRC, go down once
