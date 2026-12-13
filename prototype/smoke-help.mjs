@@ -124,7 +124,11 @@ check('the finance footer agrees with help', !(await text()).includes('D DEFER B
 
 await page.evaluate(() => {
   window.__engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 3000 });
-  window.__engine.dispatch({ type: 'cashOut', amount: 3000 });
+  // `from` is required. This call used to omit it, which read as an unknown account,
+  // failed the funds guard (amount > undefined is false), and credited savings without
+  // debiting anything — so the back rent "cleared" because $3,000 was invented. The
+  // suite passed for the wrong reason until cashOut started refusing.
+  window.__engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 3000 });
 });
 await sleep(700);
 check('clearing the back rent makes the bill deferrable', (await bill()).defer === true);

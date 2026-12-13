@@ -24,6 +24,7 @@ import {
   CommandResult,
   GameState,
   Gun,
+  Phase,
   GunModel,
   Holster,
   Package,
@@ -103,6 +104,23 @@ const DELIVERY_ZONE = { x0: -15, x1: -7, z0: 0, z1: 10 };
 const MARKET_TICK_MS = 2_000;
 const AUTOSAVE_MS = 30_000;
 const UI_NOTIFY_MS = 250;
+
+/**
+ * Phases a save file is allowed to describe — somewhere with somewhere to resume to.
+ * 'menu' and 'gameover' are excluded deliberately: writing them produces a file that
+ * loads back onto the same dead-end screen, which reads as the Load button not working.
+ */
+const RUNNING_PHASES: ReadonlySet<Phase> = new Set<Phase>(['trading', 'warehouse']);
+
+/**
+ * Is this a real account name? The accounts record is typed as a closed set, but at
+ * runtime an unknown name reads as `undefined` — and arithmetic against undefined does
+ * not throw, it mints or destroys money. `amount > undefined` is false, so the funds
+ * guard waves a bad command straight through and savings gets credited for free.
+ */
+function isAccount(accts: Record<string, number>, name: string): boolean {
+  return typeof accts[name] === 'number';
+}
 
 function freshState(slot: number): GameState {
   return {
@@ -360,10 +378,29 @@ export class GameEngine {
       // rules may listen for any command; they react *after* the command's own
       // effect has applied, so a rule never sees half-applied state
       this.rules.raise({ trigger: 'command', command: cmd.type });
-      // A fresh run persists here rather than inside newGame, because rules can add
-      // state (the uncle's letter) and the onboarding clock gate stops autosave from
-      // ever running until the desk opens. Saving before the rules fire would lose it.
-      if (cmd.type === 'newGame') this.save.save(this.state.slot, this.state);
+      // Every accepted command persists. It used to be only `newGame`, on the theory
+      // that the 30 s autosave covered the rest — but the autosave lives inside tick(),
+      // and tick() returns at the onboarding gate until the desk is live. The whole
+      // intro arc therefore ran in a window where nothing was ever written: reload and
+      // you got the newGame snapshot back, with the letters unread and the desk empty.
+      //
+      // Saving per command rather than on a subset of "important" command types, because
+      // a subset is a list that goes stale the next time a command is added, and the one
+      // it forgets is the one that matters. The payload is ~4 KB and commands are
+      // human-rate, so there is no cost worth trading for that drift.
+      //
+      // This is placed after rules.raise() on purpose: rules add state (Uncle Ray's
+      // letter) and saving before they fire would lose it.
+      //
+      // The running-game test is a property of the *state*, not a list of commands to
+      // skip. A save file describes somewhere to resume to; `toMenu` sets phase to
+      // 'menu' and 'gameover' is a dead end, so persisting those writes a file that
+      // loads back onto the screen it came from — Load appears to do nothing. Guarding
+      // on the phase instead of the command name means the next phase-changing command
+      // is covered for free. `toMenu` still flushes its own save before it mutates the
+      // phase, which is why leaving to the menu does not lose the last 30 s.
+      if (this.state.slot > 0 && RUNNING_PHASES.has(this.state.phase))
+        this.save.save(this.state.slot, this.state);
     }
     this.notify();
     return result;
@@ -816,6 +853,12 @@ export class GameEngine {
       }
       case 'transfer': {
         if (cmd.from === cmd.to) return fail('Same account');
+        // Both ends, not just the source: a bad `to` would debit a real account and
+        // credit a junk key, so the money would leave the game entirely.
+        if (!isAccount(s.accounts as unknown as Record<string, number>, cmd.from) ||
+            !isAccount(s.accounts as unknown as Record<string, number>, cmd.to)) {
+          return fail('Unknown account');
+        }
         if (cmd.amount <= 0) return fail('Amount must be positive');
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
@@ -826,6 +869,11 @@ export class GameEngine {
       }
       case 'cashOut': {
         if (cmd.amount <= 0) return fail('Amount must be positive');
+        // Refuse an unknown account rather than defaulting it — see isAccount(). This
+        // is the only write path to savings, i.e. to the progression currency.
+        if (!isAccount(s.accounts as unknown as Record<string, number>, cmd.from)) {
+          return fail(`Unknown account "${cmd.from}"`);
+        }
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
         // captured before the credit: this is the crossing test, not the balance

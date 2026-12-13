@@ -86,7 +86,11 @@ const setup = await ev(() => {
   return {
     seed: d({ type: 'claimSeed' }),
     funds: d({ type: 'debugAddFunds', account: 'business', amount: 10000 }),
-    cashOut: d({ type: 'cashOut', amount: 10200, to: 'savings' }),
+    // `from`, not `to` — cashOut credits savings and takes the debit from `from`. The
+    // old `to: 'savings'` left `from` undefined, so nothing was debited and 10,200 was
+    // minted; it also asked for more than the accounts held, which only "worked" for
+    // the same reason. 10,000 out of the business account clears the $2,000 debt.
+    cashOut: d({ type: 'cashOut', from: 'business', amount: 10000 }),
     // No buySlot: the desk's first slot comes with the back-rent ladder, so it is
     // already there by the time this runs.
     listed: d({ type: 'listAsset', symbol: 'MEME' }),
