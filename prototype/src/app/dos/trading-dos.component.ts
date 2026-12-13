@@ -660,55 +660,70 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.px(57, 1, '┬', st);
     t.px(21, 21, '┴', st);
     t.px(57, 21, '┴', st);
-    t.str(2, 1, ' MARKET ', { fg: C.yellow, bg: C.black });
+    t.str(2, 1, ' DESK / MARKET ', { fg: C.yellow, bg: C.black });
     t.str(23, 1, ' CHART ', { fg: C.yellow, bg: C.black });
     t.str(59, 1, ' POSITIONS ', { fg: C.yellow, bg: C.black });
   }
 
   /**
-   * Left panel holds three lists: MARKET (the whole catalog), DESK (slots), WATCH.
+   * Left panel holds two lists: DESK (the assets you have slotted — what you trade
+   * from) and MARKET (the whole catalog — what you browse and slot).
+   *
+   * WATCH used to be a third list here and was dropped as redundant: it repeated
+   * symbols the market already showed, and the market row carries a `W` tag for the
+   * same fact. The ledger moved to finance, which is where a running account belongs.
+   *
    * Columns are absolute — every right-aligned field is `strRight(LEFT_X, y, text, w)`
-   * so all three lists share one alignment. (An earlier version passed `x + w - 1` as
-   * the origin *and* `w` as the width, which pushed prices off the right edge.)
+   * so both lists share one alignment. (An earlier version passed `x + w - 1` as the
+   * origin *and* `w` as the width, which pushed prices off the right edge.)
    */
   private drawLeftPanel(t: Term, s: GameState): void {
     const X = 1; // first inner column of the left panel
     const W = 20; // inner width (divider sits at x=21)
     const PRICE_W = 13; // price right edge
     const CHG_W = 20; // change right edge
-    // The two fields are 6 columns wide at the extremes and the panel is 20 wide, so the
-    // gutters are arithmetic, not luck: sym 1-5, tag 6, gap 7, price 8-13, gap 14, chg
-    // 15-20. At PRICE_W=14 the price ran straight into the change ("42.00-12.7%") with no
-    // column between them, which reads as one number.
+    // Marker or slot number at offset 0, symbol from offset 2, tag at offset 6, price
+    // right-aligned to 13, change right-aligned to 20. Both lists share the geometry,
+    // so a symbol reads at the same column in DESK as in MARKET.
+    //
+    // The tag at offset 6 is reachable by a four-digit price ("1234.56"). The price is
+    // drawn after it, so the worst case at extreme prices is the tag being covered —
+    // the number survives, and the number is the one that must not lose.
 
-    // ---- MARKET ----
+    const header = (y: number, label: string, note: string): void => {
+      t.str(X, y, label, { fg: C.yellow });
+      t.strRight(X, y, note, W, { fg: C.dgrey });
+    };
+    /** One asset row. Shared by both lists so their columns cannot drift apart. */
+    const assetRow = (
+      y: number,
+      left: string,
+      sym: string,
+      on: boolean,
+      listed: boolean,
+      watched: boolean,
+    ): void => {
+      const st = on ? { fg: C.black, bg: C.lcyan } : { fg: listed ? C.white : C.grey };
+      t.str(X, y, left, st);
+      // One character, because two do not fit. The `L` this used to carry was a third
+      // way of saying "listed" (the `▸` marker, the `*` marker, and this) once the DESK
+      // list started showing slotted assets on its own. A wider tag also lost: the
+      // price is right-aligned into column 8, so a two-char tag had its second glyph
+      // painted over by the number.
+      const tag = watched ? 'W' : '';
+      if (tag) t.str(X + 6, y, tag, on ? st : { fg: C.lgreen });
+      t.strRight(X, y, this.priceOf(sym).toFixed(2), PRICE_W, st);
+      const chg = this.changePct(sym);
+      t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
+    };
+
     t.str(X, 2, 'SYM', { fg: C.dgrey });
     t.strRight(X, 2, 'PRICE', PRICE_W, { fg: C.dgrey });
     t.strRight(X, 2, 'CHG%', CHG_W, { fg: C.dgrey });
 
+    // ---- DESK: slotted assets only ----
     let y = 3;
-    s.assets.forEach((a, i) => {
-      const on = this.focus === 'market' && i === this.sel.market;
-      const listed = this.engine.engine.isListed(a.symbol);
-      const watched = s.watchlist.includes(a.symbol);
-      const st = on ? { fg: C.black, bg: C.lcyan } : { fg: listed ? C.white : C.grey };
-      const mark = on ? '▸' : listed ? '*' : ' ';
-      const chg = this.changePct(a.symbol);
-
-      t.str(X, y, `${mark}${a.symbol.padEnd(4)}`, st);
-      let tag = '';
-      if (listed) tag += 'L';
-      if (watched) tag += 'W';
-      if (tag) t.str(X + 5, y, tag, on ? st : { fg: C.lgreen });
-      t.strRight(X, y, a.price.toFixed(2), PRICE_W, st);
-      t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
-      y++;
-    });
-
-    // ---- DESK ----
-    y++;
-    t.str(X, y, 'DESK', { fg: C.yellow });
-    t.strRight(X, y, `${this.listedSymbols(s).length} LISTED`, W, { fg: C.dgrey });
+    header(y, 'DESK', `${this.listedSymbols(s).length} LISTED`);
     y++;
     if (s.slots.length === 0) {
       // Cannot happen on a live ladder — slot 1's rung is the balance a new run starts
@@ -720,11 +735,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     for (let i = 0; i < s.slots.length && y <= 20; i++) {
       const sym = s.slots[i];
       const on = this.focus === 'desk' && i === this.sel.desk;
-      const st = on ? { fg: C.black, bg: C.lcyan } : { fg: sym ? C.white : C.dgrey };
-      // "-- EMPTY" not "-- EMPTY --": the right-aligned hint lands at column 13, and a
-      // 13-character label met it flush.
-      t.str(X, y, `${i + 1} ${sym ?? '-- EMPTY'}`, st);
-      if (!sym) t.strRight(X, y, 'PRESS L', W, on ? st : { fg: C.dgrey });
+      if (!sym) {
+        // No price columns on this row, so the label may run wide without meeting them.
+        const st = on ? { fg: C.black, bg: C.lcyan } : { fg: C.dgrey };
+        t.str(X, y, `${i + 1} -- EMPTY`, st);
+        t.strRight(X, y, 'PRESS L', W, on ? st : { fg: C.dgrey });
+        y++;
+        continue;
+      }
+      assetRow(y, `${i + 1} ${sym}`, sym, on, true, s.watchlist.includes(sym));
       y++;
     }
     // The next rung, as a readout rather than a button. Slots are earned by banking, so
@@ -740,22 +759,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       }
     }
 
-    // ---- WATCH ----
-    if (y <= 20) {
+    // ---- MARKET: the whole catalog, which is what you slot assets from ----
+    y++;
+    header(y, 'MARKET', `${s.assets.length}`);
+    y++;
+    s.assets.forEach((a, i) => {
+      if (y > 20) return;
+      const on = this.focus === 'market' && i === this.sel.market;
+      const listed = this.engine.engine.isListed(a.symbol);
+      const mark = on ? '▸' : listed ? '*' : ' ';
+      assetRow(y, `${mark} ${a.symbol}`, a.symbol, on, listed, s.watchlist.includes(a.symbol));
       y++;
-      t.str(X, y, 'WATCH', { fg: C.yellow });
-      t.strRight(X, y, `${s.watchlist.length}`, W, { fg: C.dgrey });
-      y++;
-      if (s.watchlist.length === 0) {
-        t.strFit(X, y, 'NOTHING WATCHED', W, { fg: C.dgrey });
-      } else {
-        for (const sym of s.watchlist) {
-          if (y > 20) break;
-          t.strFit(X, y, sym, W, { fg: C.grey });
-          y++;
-        }
-      }
-    }
+    });
   }
 
   /** Samples in the visible chart window — keeps CHG% tied to what the picture shows. */
@@ -881,23 +896,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       y++;
     }
 
-    // ---- LEDGER ----
-    y = Math.max(y + 1, 6);
-    t.hline(X, y, W, '─', { fg: C.dgrey });
-    t.str(X, y + 1, 'LEDGER', { fg: C.yellow });
-    let ly = y + 2;
-    for (const tx of s.transactions.filter(isPnl).slice(-6).reverse()) {
-      if (ly > 20) break;
-      // Only a '+' is prepended: `toFixed` already prints the minus, so adding one
-      // here rendered every outflow as "--250". Zero gets no sign and no colour —
-      // a waived bill is a $0 row, and "+0" claims income that never arrived.
-      const sign = tx.amount > 0 ? '+' : '';
-      t.strFit(X, ly, `${sign}${tx.amount.toFixed(0)}`, 6, {
-        fg: tx.amount > 0 ? C.lgreen : tx.amount < 0 ? C.lred : C.grey,
-      });
-      t.strFit(X + 6, ly, tx.label, W - 6, { fg: C.grey });
-      ly++;
-    }
   }
 
   // ---- mail client (F1) ----

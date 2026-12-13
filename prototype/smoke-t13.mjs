@@ -336,10 +336,26 @@ check('W added to watchlist', watched.length === 1, JSON.stringify(watched));
 g = await grid();
 // Rows carry the panel border, so match inside the left panel rather than on trim().
 const leftCol = (row) => row.slice(1, 21);
+// The WATCH panel is gone -- it repeated symbols the market already listed, so the
+// row's `W` tag is now the only visible feedback for the key.
+//
+// Read the tag by COLUMN, not by substring. The first cut of this assertion asked
+// whether any left-panel line contained both the symbol and a "W", and it passed with
+// the tag suppressed -- because the status line "> JRC ADDED TO WATCHLIST." contains
+// both. A toast is not a panel. Panel rows start with the border char, the symbol sits
+// at column 3, and the tag field is columns 7-9.
+const panelRow = (row) => row.startsWith('│');
+const symAt = (row) => row.slice(3, 7).trim();
+const tagAt = (row) => row.slice(7, 10);
 check(
-  'watch panel lists it',
-  g.some((r) => leftCol(r).trim() === watched[0]),
-  JSON.stringify(g[13]),
+  'the symbol is still listed in a panel row (positive control)',
+  g.some((r) => panelRow(r) && symAt(r) === watched[0]),
+  g.find((r) => panelRow(r) && symAt(r) === watched[0]),
+);
+check(
+  'its row carries the W tag in the tag column',
+  g.some((r) => panelRow(r) && symAt(r) === watched[0] && tagAt(r).includes('W')),
+  g.find((r) => panelRow(r) && symAt(r) === watched[0]),
 );
 
 // ---- the chart must actually move ----
