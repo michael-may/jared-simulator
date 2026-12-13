@@ -881,27 +881,31 @@ act of the game is banking that away. This replaces the "here's $1,000, go" open
 where the seed money is a **bailout** rather than free money — which is both a better character
 beat and the structural fix for the seed/unlock collision in §4.7.
 
-**The sequence (settled: staggered by reading, not dumped at boot):**
+**The sequence (settled: staggered on the wall clock, not dumped at boot):**
 
-1. **Boot into the inbox with exactly one letter** — the landlord's: you're $2,000 behind, two
-   months, and **the whole space, the locked rooms, stays closed until the back rent is made up.**
-   This is the letter that explains the ladder the player is about to climb, in the landlord's voice
-   rather than a tutorial's.
-2. **Reading that letter is the hinge.** It raises `emailOpened`, which is what delivers Uncle
-   Ray's seed letter. Sequencing on _read_ rather than on a timer keeps the player's attention on
-   one message at a time and needs no new plumbing — `emailOpened` already exists as a trigger.
-3. **The terminal has exactly one app until the seed is offered.** Mail is always reachable — it
-   _is_ the onboarding — but the finance and desk tabs are **hidden, not greyed**, until Ray's
-   letter is in the inbox. A dimmed tab still promises a click that does nothing, and because the
+1. **Boot into an empty inbox.** Two seconds later the landlord's letter lands: you're $2,000
+   behind, two months, and **the whole space, the locked rooms, stays closed until the back rent is
+   made up.** This is the letter that explains the ladder the player is about to climb, in the
+   landlord's voice rather than a tutorial's.
+2. **Closing that letter is the hinge.** It raises `emailClosed`, which queues Uncle Ray's seed
+   letter **2 seconds** later. Sequencing on the player's own action rather than on a timer keeps
+   attention on one message at a time; sequencing on _close_ rather than on _read_ is because
+   reading and dismissing are different acts, and the reply belongs to the second one.
+   **The delays run on wall-clock time, never game time** — `tick()` returns at the closed-desk
+   gate for the whole intro, so a game-time delay here would never fire. This is the same trap
+   that used to break the autosave during onboarding.
+3. **The terminal has exactly one app until the seed is claimed.** Mail is always reachable — it
+   _is_ the onboarding, and it is where the claim lives — but the finance and desk tabs are
+   **hidden, not greyed**. A dimmed tab still promises a click that does nothing, and because the
    menu bar doubles as the mouse hit-region source, hiding the tab removes the affordance and the
-   click target in one move. A stray `F2` still answers (`NOT YET. Read your mail first.`) rather
-   than looking like a dead keyboard.
-4. **Claim the seed:** $1,000 to brokerage. Claiming is refused until the letter exists, so the
-   offer cannot be skipped.
-5. **The trading and finance tabs are revealed** in the terminal (`unlock('desk')`, which already
-   raises a `flagSet` trigger so rules can react without knowing the unlock vocabulary).
-6. **Bank toward zero.** No bills run. This is the low-stakes tutorial phase.
-7. **Savings crosses zero** — the beat, and the moment the rent schedule arms (§4.5). The economy
+   click target in one move. A stray `F3` still answers (`NOT YET. Claim the seed money in your
+mail.`) rather than looking like a dead keyboard.
+4. **Claim the seed:** $1,000 to brokerage, and **the trading and finance tabs are revealed in the
+   same beat** (`claimSeed` sets `seedClaimed`, which raises `flagSet` so rules can react without
+   knowing the unlock vocabulary). Gating on the claim rather than on the offer is deliberate —
+   see below — so the offer arriving and the terminal opening are no longer the same event.
+5. **Bank toward zero.** No bills run. This is the low-stakes tutorial phase.
+6. **Savings crosses zero** — the beat, and the moment the rent schedule arms (§4.5). The economy
    starts running here, and the room unlocks begin reading against the same number.
 
 **Opening mail is content, and the flavour mail is deferred.** The engine no longer seeds an inbox:
@@ -910,10 +914,16 @@ MemeCorp PR and Mom are cut from the opening — shipping them alongside the onb
 compete with the one message the player has to read. They come back later, as noise in a world
 that is already running.
 
-**Why the tabs gate on the offer and not on the claim:** the offer is the earliest moment the
-game has said anything worth acting on, and gating on it is safe because there is nothing to do
-with the extra reach — before the claim, brokerage is $0 and equity excludes savings, so the margin
-cap refuses every purchase. The only action unlocked early is listing a symbol, which costs nothing.
+**Why the tabs gate on the claim and not on the offer:** an offer is a letter you can read and
+then leave. Gating on `seedDelivered` (the letter arriving) put an empty desk and a finance panel
+in reach of a player who had said no to nothing and bought nothing — reach without consequence, so
+the gate was only ever decorative. Gating on `seedClaimed` makes the terminal appear exactly when
+the game hands you something to act on. This reverses an earlier decision that gated on the offer
+on the grounds that the extra reach was harmless; it was harmless, and that was the problem — a
+gate that unlocks nothing actionable is not a gate.
+
+Mail is never gated. It is the one app that must be reachable at all times, because it is where
+the claim itself lives.
 
 **Why step 5 is the load-bearing one:** it makes the debt act as a tutorial for _all_ the systems
 before any of them can hurt you, and it gives the game its **first real win condition**, which
@@ -923,8 +933,9 @@ until now it did not have. Crossing zero should be acknowledged out loud by the 
 playtest pass; the threshold numbers (T14/T15 playtesting); whether the first room unlock is
 specifically "back rent cleared" or just the first savings threshold.
 
-**Settled:** the letters arrive **in sequence, keyed on reading** (not both at boot); the terminal
-shows **one app** until the seed is offered; the opening inbox is **content, not engine code**.
+**Settled:** the letters arrive **in sequence on the wall clock**, keyed on reading and closing
+(not both at boot); the terminal shows **one app** until the seed is **claimed**; the opening inbox
+is **content, not engine code**.
 
 ## 5. Non-Goals (for now)
 
@@ -1046,8 +1057,9 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | **The debt lives in savings specifically, not in business or brokerage.** Those two are read by the broke-kick, the bill split and the unpayable-bill check, and all three misbehave on a negative (the kick never clears; a $250 bill measured moving $2,250 out of business; instant game over). Savings is read in four places and none care about sign | Confirmed (§4.7) — reproduced in the engine, not reasoned about |
 | — | **Rent is gated on the back rent, not on a timer** — the schedule is disarmed while savings is negative and arms when it crosses zero. Supersedes "no bills during the first in-game day". A held bill also cannot be deferred (the old path charged the 3% fee for a deferral that never happened) | Confirmed (§4.5) — the landlord's grace is mechanical, not just narrative |
 | — | **Holsters are a gag, not income.** The $500 business payout is removed; their payoff is delirium relief (§4.8), which is designed but unbuilt, so they currently pay nothing and say so. This drops the "restore budget when out of money" safety valve — accepted deliberately; a replacement is an open question | Confirmed (§1.1) — delirium deferred until the happy path is resolved |
-| — | **The opening letters arrive in sequence, keyed on reading.** The landlord's back-rent letter is the only mail at boot; reading it (`emailOpened`) delivers Uncle Ray's seed letter. No timers, no new plumbing | Confirmed (§4.9) — `emailOpened` already existed as a trigger, so the sequence cost zero engine code |
-| — | **The terminal shows one app until the seed is offered.** Mail is always reachable because it _is_ the onboarding; finance and desk are **hidden, not greyed**, until Ray's letter lands | Confirmed (§4.9) — a dimmed tab still promises a click, and the menu bar is the mouse hit-region source, so hiding removes both |
+| — | **The opening letters arrive in sequence on the wall clock.** The inbox is empty at boot; the landlord's letter lands 2 s later, and **closing** it (`emailClosed`) queues Uncle Ray's seed letter 2 s after that | Confirmed (§4.9) — a delay on _game_ time would never fire, because `tick()` returns at the closed-desk gate for the whole intro |
+| — | **The terminal shows one app until the seed is CLAIMED** (reverses "until the seed is offered"). Mail is always reachable because it _is_ the onboarding and because the claim lives there; finance and desk are **hidden, not greyed** | Confirmed (§4.9) — an offer is a letter you can read and leave, so gating on it unlocked reach with nothing to act on. A gate that unlocks nothing is not a gate |
+| — | **Closing a message is an event, not just hiding it.** New `closeEmail` command and `emailClosed` trigger; both clients must dispatch it | Confirmed (§4.9) — a client with no close gesture can never deliver the next letter, so the intro soft-locks |
 | — | **The opening inbox is content, not engine code.** `seedInbox()` is a documented no-op; every opening letter lives in `rules.json`. Flavour mail (Broker Bob, MemeCorp, Mom) is cut from the opening | Confirmed (§4.9) — flavour mail competes with the one message the player has to read |
 | — | **The lost broke-kick route during the back rent is an accepted gap, to be judged by playtest rather than by rule** | Open by choice (§4.5) — the kick condition is intact; only the bill that guaranteed reaching it is disarmed. Designing a replacement now would be guessing |
 | — | **Mail arrival is announced by a PC-speaker chime** (three ascending square-wave notes out of the office PC's internal speaker); no envelope, no music, one voice; **silent mail stays silent** — the bill already toasts, so beeping twice for one event is refused by gating on the mail's own delivery mode | Confirmed (§4.8b) |

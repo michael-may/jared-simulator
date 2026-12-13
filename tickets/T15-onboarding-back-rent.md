@@ -24,13 +24,18 @@ Already landed in this ticket's first pass:
 - **The landlord letter, as `rules.json` content** (`onboarding-landlord-letter`, tag
   `landlord-back-rent`), carrying the arrears, the grace, and that the locked rooms stay closed.
   `seedInbox()` is now a documented no-op — the engine no longer seeds any mail at all.
-- **The sequence is keyed on reading.** `onboarding-uncle-letter` fires on
-  `emailOpened{tag: landlord-back-rent}` instead of `newGame`, so Ray's letter arrives when the
-  player reads Larry's. Zero new plumbing: `emailOpened` was already a trigger.
-- **The terminal shows one app until the seed is offered.** New `seedDelivered` engine accessor;
-  `appOpen()` gates F2/F3 and the menu bar, and **locked tabs are hidden rather than greyed** so
-  the mouse hit-region disappears with the affordance. A blocked `F2` says `NOT YET. Read your
-mail first.` Footer hints that advertise F2/F3 drop them while the apps are shut.
+- **The sequence is staggered on the wall clock, keyed on reading and closing.** The inbox starts
+  empty; `onboarding-landlord-letter` carries `afterMs: 2000`, and `onboarding-uncle-letter` fires
+  on `emailClosed{tag: landlord-back-rent}` with its own `afterMs: 2000`. New `pendingMail` queue,
+  `closeEmail` command, `emailClosed` trigger and a wall-clock `pumpMail(dt)` that runs **above**
+  `tick()`'s phase gates — a game-time delay could never fire during the intro. `loadSlot`
+  flushes the queue so a reload mid-intro can't soft-lock the chain.
+- **The terminal shows one app until the seed is CLAIMED** (superseding the earlier "until the
+  seed is offered"). New `seedClaimed` engine accessor; `appOpen()` gates F2/F3 and the menu bar,
+  and **locked tabs are hidden rather than greyed** so the mouse hit-region disappears with the
+  affordance. The modern client hides the same panes for the same reason. A blocked `F3` says
+  `NOT YET. Claim the seed money in your mail.` Footer hints that advertise F2/F3 drop them while
+  the apps are shut.
 - **Tests:** `test-rules` §6 covers the back-rent gate headlessly for the first time (it previously
   had no coverage of it at all — only ad-hoc probes). `smoke-ledger`, `smoke-t10` and `smoke-t13`
   all had to be re-walked through the new sequence, and the gate assertions were A/B-proven.

@@ -88,6 +88,7 @@ applies in order.
 | `calendar`    | the scheduler says so              | Sugar: a top-level `schedule` block desugars into this. See §6.                        |
 | `command`     | a specific command is issued       | `{ "trigger": "command", "command": "payBill" }`. Fires **after** the command applies. |
 | `emailOpened` | an email is marked read            | Selects by `tag` or numeric `id`. See §5.                                              |
+| `emailClosed` | the reader dismisses an email      | Same selectors. Fires on **every** close, so pair it with `once: true`. See §5.        |
 | `flagSet`     | a flag transitions to true         | `{ "trigger": "flagSet", "flag": "kickedToWarehouse" }`. This is how sequences work.   |
 | `raise`       | engine code or an effect raises it | Internal — not authored in the catalog. See §4.                                        |
 
@@ -147,16 +148,29 @@ Conditions are **read-only** and never mutate state. A failing condition drops t
 
 Confirmed as a **placeholder**: this list exists to prove the shape, and will grow.
 
-| Effect       | What it does                                                                         |
-| ------------ | ------------------------------------------------------------------------------------ |
-| `email`      | posts an inbox message; optional `delivery: 'normal' \| 'silent'` (DESIGN.md §4.3.3) |
-| `tx`         | appends a finance-ledger row (and moves the balance it claims to settle)             |
-| `setFlag`    | sets a progression flag (fires `flagSet` triggers)                                   |
-| `unlock`     | progression unlock (warehouse, phone tiers, upgrades…)                               |
-| `toast`      | transient UI message                                                                 |
-| `priceShock` | market/category/asset price modifier — the news system's payload                     |
-| `schedule`   | registers a follow-up fire on the calendar (chains into the future)                  |
-| `raise`      | raises a trigger now (§4)                                                            |
+| Effect       | What it does                                                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `email`      | posts an inbox message; optional `delivery: 'normal' \| 'silent'` (DESIGN.md §4.3.3) and optional `afterMs` to delay it |
+| `tx`         | appends a finance-ledger row (and moves the balance it claims to settle)                                                |
+| `setFlag`    | sets a progression flag (fires `flagSet` triggers)                                                                      |
+| `unlock`     | progression unlock (warehouse, phone tiers, upgrades…)                                                                  |
+| `toast`      | transient UI message                                                                                                    |
+| `priceShock` | market/category/asset price modifier — the news system's payload                                                        |
+| `schedule`   | registers a follow-up fire on the calendar (chains into the future)                                                     |
+| `raise`      | raises a trigger now (§4)                                                                                               |
+
+**`afterMs` is wall-clock time, and that is not an obvious call.** A delay in a simulation invites
+you to count it in simulation time, and here that would be a silent no-op: `tick()` returns at the
+closed-desk gate for the entire intro, so a game-time countdown would never reach zero and the
+second letter would never arrive. Delayed mail therefore lives in a `pendingMail` queue drained by
+a countdown that runs **above** the phase gates. Two consequences worth keeping:
+
+- **The queue has to survive a reload.** It is part of the save, and on load everything queued is
+  delivered immediately — a player who reloads mid-intro gets the letter rather than a chain that
+  can never fire.
+- **Clients with no game loop still have to be able to advance it.** The pump is a public engine
+  method for exactly this reason; a headless test suite that never calls `tick()` would otherwise
+  hang on a delay it cannot wait out.
 
 ### Composite behaviors
 
@@ -312,10 +326,13 @@ Onboarding is the first real content built on this system, and it is the reason 
 plumbing _before_ the onboarding rather than hardcoding a tutorial. Shape (settled in DESIGN.md):
 
 ```
-new game → uncle email in inbox (trading desk not yet open)
-         → player opens it            [emailOpened:tag=uncle-seed]
+new game → empty inbox
+         → +2 s wall clock            [email effect afterMs]
+         → landlord letter arrives
+         → player closes it           [emailClosed:tag=landlord-back-rent]
+         → +2 s wall clock → uncle email in inbox (desk not yet open)
          → clicks [[action:claimSeed|Claim the seed money]]
-         → grant $N to brokerage + setFlag deskOpen   [link-action]
+         → grant $N to brokerage + setFlag seedClaimed   [link-action]
          → desk unlocks; clock still paused
          → player buys first investable slot (§4.8)
          → clock starts               [first-slot gate]
@@ -366,7 +383,7 @@ gate is "can you afford it," and the seed grant is what makes that affordable. A
 3. v1 effects; port `bill` onto it as a composite. **No behavior change** — this is a refactor
    with a headless test proving the bill ladder still works.
 4. **Account targeting** (§6.1): ledger fields, `grant` kind, signed `tx` payload.
-5. Trigger sources: `command`, `flagSet`, `emailOpened` (+ `EmailItem.tag`).
+5. Trigger sources: `command`, `flagSet`, `emailOpened`, `emailClosed` (+ `EmailItem.tag`).
 6. Email link-action token parsing + desk rendering.
 7. **Onboarding arc as content** (§10) — the acceptance test for everything above.
 8. Only then: the news catalog.
