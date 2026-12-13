@@ -56,6 +56,9 @@ src/render/       Three.js warehouse renderer (owns the WebGL canvas)
 - Engine emits **domain events** (`TradeUpdated`, `PositionPnLChanged`, `GunRusted`, `RodentSpawned`, `ItemContaminated`, `DeliveryDue`, `HealthChanged`, `BalanceHitZero`, `GoalAchieved`…)
 - Delivered to subscribers as an immutable event stream; Angular adapts it to RxJS `Observable`s
 - Cross-subsystem reactions (e.g., trading balance ≤ 0 → kick to warehouse; disorder → rodent population growth) are expressed as **event handlers in the engine core**, not in UI components — the UI only ever _displays_ consequences
+- **The engine's event surface is presentation-free — it never makes a sound.** Mail arrival emits `{ type: 'email', from, delivery }`; `src/app/pc-speaker.ts` (an Angular `PcSpeaker`, injected into `EngineService`) is what turns that into a beep. Two traps that come with putting audio in the app layer:
+  - **An `AudioContext` only starts after a user gesture**, and mail arrives from the clock with no click near it. A context created during a gesture runs; one created later sits `suspended` and the chime is silently dropped. `PcSpeaker` therefore installs a one-time `pointerdown`/`keydown` unlock listener rather than relying on the click that happened to start the game.
+  - **A chime on `silent` mail is two announcements for one event** — the bill email already toasts. The gate is the mail's own `delivery` field, emitted with the event so presentation decides; the engine does not pre-filter, because "which mail is news" is a presentation question that could change (a future sound may want the bill).
 
 ### 3.3 GameState
 
@@ -389,6 +392,13 @@ while the code was broken:
 - **Don't re-derive an ordering the fixture already fixed.** `doorState()` returns
   `[along, across]` in the leaf's own terms; re-indexing it by `axis` in the test made five
   of six checks nonsense.
+- **A negative assertion is worthless until the positive case fires.** `smoke-speaker.mjs`
+  checks that `silent` mail makes no beep, and the first version passed with the gate deleted:
+  the bill was held at `nextFireMs = Infinity` (the player was still in debt) and `debugBillNow`
+  had refused anyway because `deskLive` needs a listed asset, not just an open desk. Nothing
+  fired, so "no beeps" was true of an empty room. Any assertion of the form _this must NOT
+  happen_ has to print the dispatch result and prove the event would otherwise have occurred —
+  here the suite asserts the bill email really landed before asserting it was quiet.
 
 Every new assertion here gets an A/B: break the renderer, watch it fail, restore. A
 green suite that cannot fail proves nothing.

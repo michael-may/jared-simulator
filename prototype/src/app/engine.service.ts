@@ -1,5 +1,6 @@
 import { Injectable, OnDestroy, signal } from '@angular/core';
 import { GameEngine } from '../engine/GameEngine';
+import { PcSpeaker } from './pc-speaker';
 import { Command, CommandResult, GameState } from '../engine/types';
 
 /**
@@ -23,10 +24,17 @@ export class EngineService implements OnDestroy {
       this.version.update((v) => v + 1);
     } else if (e.type === 'toast') {
       this.showToast(e.message);
+    } else if (e.type === 'email' && e.delivery === 'normal') {
+      // `silent` mail is the bill, and the bill already gets a toast — beeping on
+      // top of that would be two announcements for one event. Same gate as the
+      // toast itself, so the two never disagree about which mail is news.
+      this.speaker.chime();
     }
   });
 
-  constructor() {
+  constructor(
+    private readonly speaker: PcSpeaker,
+  ) {
     this.engine.clock.onPauseChange = (p) => this.paused.set(p);
     // pause on focus loss (design decision — no catch-up simulation)
     window.addEventListener('blur', this.onBlur);

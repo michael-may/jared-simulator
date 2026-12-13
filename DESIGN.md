@@ -670,6 +670,38 @@ terminal metaphor bends, and it bends toward legibility rather than purity.
   corners at any window shape. Nothing here is grid-locked; the _look_ is a grid, the layout
   is not.
 
+**The machine speaks, and it only speaks in beeps.** Arriving mail makes a sound: a
+three-note square-wave burst out of the office PC's internal speaker. Mail is the game's
+only channel that brings news from outside the two jobs — rent, the uncle's offer — and on a
+silent text terminal an arrival is invisible unless the player happens to be looking at the
+inbox. A short chirp gives it a moment without a modal and without stealing the screen.
+
+The sound is the PC-speaker's own, which constrains it hard: **one square-wave voice, gated
+on and off, no envelope, no reverb, no music.** The polished alternatives were rejected
+deliberately. A soft sine chime reads as a modern phone notification — and the smartphone is
+the game's big payoff above, so the sound that says _you've got mail on a phone_ is the
+smartphone's, not the tower's; spending it early would make the upgrade smaller. A descending
+two-tone says _error_, and these letters are a way forward, not a scolding.
+
+**Silent mail stays silent.** The rent email is delivered without an announcement because the
+bill already gets a toast; beeping on top of that is two announcements for one event. The gate
+is the mail's own delivery mode, so the chime and the toast can never disagree about which
+mail is news.
+
+**The engine makes no sound.** It reports that mail arrived and the presentation layer reacts,
+which keeps the headless-testable core invariant. Consequence for testing: a headless run can
+prove a voice was _scheduled_ and cannot prove it was audible — `prototype/smoke-speaker.mjs`
+says so in its header rather than implying an ear test passed.
+
+**This is the first entry in the device sound palette (§4.8), not a one-off.** Delirium
+hallucinations copy the player's current device, and the office computer is the first device
+Jared owns — so this chime is eventually the sound the game turns against the player. It is
+written as a reusable palette entry (`src/app/pc-speaker.ts`) for that reason.
+
+**Open: there is no mute.** No sound toggle exists anywhere in the game, so this chime is
+unconditional. Whether a system beep needs an off switch — and whether that belongs in the
+debug options or in real settings — is not decided. Flagged rather than guessed.
+
 **Debug stays reachable in the terminal.** Tuning tools are the reason several of these
 screens exist, so they may not live only in chrome the view hides. Opened by doubling
 `` ` ``, the shape the warehouse renderer already uses for its perf overlay, and suppressed
@@ -930,6 +962,8 @@ shows **one app** until the seed is offered; the opening inbox is **content, not
 | — | **The terminal shows one app until the seed is offered.** Mail is always reachable because it _is_ the onboarding; finance and desk are **hidden, not greyed**, until Ray's letter lands | Confirmed (§4.9) — a dimmed tab still promises a click, and the menu bar is the mouse hit-region source, so hiding removes both |
 | — | **The opening inbox is content, not engine code.** `seedInbox()` is a documented no-op; every opening letter lives in `rules.json`. Flavour mail (Broker Bob, MemeCorp, Mom) is cut from the opening | Confirmed (§4.9) — flavour mail competes with the one message the player has to read |
 | — | **The lost broke-kick route during the back rent is an accepted gap, to be judged by playtest rather than by rule** | Open by choice (§4.5) — the kick condition is intact; only the bill that guaranteed reaching it is disarmed. Designing a replacement now would be guessing |
+| — | **Mail arrival is announced by a PC-speaker chime** (three ascending square-wave notes out of the office PC's internal speaker); no envelope, no music, one voice; **silent mail stays silent** — the bill already toasts, so beeping twice for one event is refused by gating on the mail's own delivery mode | Confirmed (§4.8b) — no mute exists yet, flagged open |
+| — | **Sound is presentation, never engine.** The engine reports the arrival and the app layer synthesizes it; the chime is the first entry in the device palette delirium will later mimic (§4.8), so it is written as a reusable palette entry rather than a one-off | Confirmed (§4.8b) |
 
 ## 7. Next Steps
 

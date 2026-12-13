@@ -1,0 +1,108 @@
+// PC-speaker smoke: mail arrival makes a noise, silent mail does not.
+// Run from prototype/: npx ng serve --port 4321, then: node smoke-speaker.mjs
+//
+// What this can and cannot prove. A headless browser has no speakers, so this
+// spies on `createOscillator`/`start` and counts what the app *scheduled*. That
+// verifies the wiring — engine event -> app layer -> Web Audio — and that the
+// gate on `delivery` is real. It does NOT prove the chime is audible or pleasant;
+// that is an ear test, and the frequencies are in src/app/pc-speaker.ts.
+import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
+
+const EXE =
+  '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const browser = await chromium.launch({ executablePath: EXE, args: ['--use-gl=swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+const errs = [];
+page.on('console', (m) => {
+  const t = m.text();
+  if (m.type() === 'error' && !/PCFSoftShadowMap|GPU stall|cot glb/.test(t)) errs.push(t);
+});
+
+const report = { steps: [] };
+const step = (name, pass, detail = '') => {
+  report.steps.push({ name, pass, detail });
+  console.log(`${pass ? 'PASS' : 'FAIL'} — ${name}${detail ? ` (${detail})` : ''}`);
+};
+const ev = (fn, arg) => page.evaluate(fn, arg);
+
+// Must be installed before app code runs, or the first chime is already gone.
+await page.addInitScript(() => {
+  window.__osc = [];
+  const orig = window.AudioContext?.prototype?.createOscillator;
+  if (!orig) {
+    window.__noAudio = true;
+    return;
+  }
+  window.AudioContext.prototype.createOscillator = function (...a) {
+    const o = orig.apply(this, a);
+    const start = o.start.bind(o);
+    o.start = (t) => {
+      window.__osc.push(o.frequency.value);
+      return start(t);
+    };
+    return o;
+  };
+});
+
+await page.goto('http://localhost:4321/');
+await sleep(2500);
+step('Web Audio is available', !(await ev(() => window.__noAudio ?? false)));
+
+// The menu keypress doubles as the gesture that wakes the AudioContext; a chime
+// fired with no gesture anywhere would be dropped by the browser.
+await page.keyboard.press('n');
+await sleep(600);
+
+let beeps = await ev(() => window.__osc);
+step('new game beeps (landlord letter arrives)', beeps.length === 3, `${beeps.length} notes`);
+step('beeps are square-wave beeper notes', beeps.join(',') === '1318,1760,2637', beeps.join(','));
+
+// Reading a letter delivers the next one — the second hinge in the arc.
+await ev(() => window.__engine.dispatch({ type: 'readEmail', id: 1 }));
+await sleep(600);
+beeps = await ev(() => window.__osc);
+step('reading mail beeps again for the reply', beeps.length === 6, `${beeps.length} notes`);
+
+// The bill email is `silent` delivery. It is also held at Infinity while the
+// player is in debt, and `debugBillNow` refuses until the desk is live — so the
+// debt has to be cleared through the real path and an asset listed first, or
+// nothing fires and this section passes for the wrong reason. A first attempt at
+// this suite did exactly that and "proved" the gate for free.
+const setup = await ev(() => {
+  const d = (c) => window.__engine.dispatch(c);
+  return {
+    seed: d({ type: 'claimSeed' }),
+    funds: d({ type: 'debugAddFunds', account: 'business', amount: 10000 }),
+    cashOut: d({ type: 'cashOut', amount: 10200, to: 'savings' }),
+    slot: d({ type: 'buySlot' }),
+    listed: d({ type: 'listAsset', symbol: 'MEME' }),
+  };
+});
+step('onboarding setup succeeded', Object.values(setup).every((r) => r.ok), JSON.stringify(setup));
+
+const armed = await ev(() => {
+  const e = window.__engine.engine;
+  return {
+    deskLive: e.deskLive,
+    billArmed: Number.isFinite(
+      window.__engine.state.scheduled.find((x) => x.id === 'monthly-bill')?.nextFireMs ?? NaN,
+    ),
+  };
+});
+step('desk is live and the bill is armed', armed.deskLive && armed.billArmed, JSON.stringify(armed));
+
+const before = (await ev(() => window.__osc)).length;
+const bill = await ev(() => window.__engine.dispatch({ type: 'debugBillNow' }));
+await sleep(900);
+const after = (await ev(() => window.__osc)).length;
+step('the bill email actually fired', bill.ok && (await ev(() => window.__engine.state.emails.length)) === 3);
+step('silent mail makes no sound', before === after, `${before} -> ${after}`);
+
+step('no console errors', errs.length === 0, errs.join(' | '));
+
+const failed = report.steps.filter((s) => !s.pass);
+console.log(`\n${report.steps.length - failed.length}/${report.steps.length} passed`);
+await browser.close();
+process.exit(failed.length ? 1 : 0);

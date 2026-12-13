@@ -290,4 +290,11 @@ export interface CommandResult {
 
 export type EngineEvent =
   | { type: 'state' }
-  | { type: 'toast'; message: string };
+  | { type: 'toast'; message: string }
+  /**
+   * Mail landed in the inbox. Carries the delivery mode so presentation can tell
+   * the two kinds apart: the bill email is `silent` on purpose and must stay
+   * unannounced, so anything that reacts to arrivals (the toast, the PC-speaker
+   * chime) has to gate on this rather than beep for every mail in the world.
+   */
+  | { type: 'email'; from: string; delivery: DeliveryMode };

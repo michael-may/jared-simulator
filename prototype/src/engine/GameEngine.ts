@@ -1422,6 +1422,11 @@ export class GameEngine {
     const s = this.state;
     const id = s.emails.reduce((m, e) => Math.max(m, e.id), 0) + 1;
     s.emails.push({ id, from, subject, body, atMs: s.elapsedMs, read: false, tag });
+    // The engine never makes a sound — it reports that mail arrived and the
+    // presentation layer decides what to do with that. `silent` mail announces
+    // nothing at all: the bill's own toast carries that moment, so the chime has
+    // to gate on the same field rather than beep for every letter in the world.
+    this.bus.emit({ type: 'email', from, delivery });
     if (delivery === 'normal') this.toast(`${from}: ${subject}`);
   }
 
