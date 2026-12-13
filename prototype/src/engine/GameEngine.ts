@@ -996,10 +996,13 @@ export class GameEngine {
         const penalty = BILL_EVENT.delayPenalty ?? 0;
         s.billAmount = Math.round(s.billAmount * (1 + penalty) * 100) / 100;
         this.scheduler.defer(s, BILL_EVENT.id, BILL_EVENT.schedule.everyMs ?? 0);
-        // the pending row follows the deferral: grown amount, pushed due date
+        // the pending row follows the deferral: grown amount, pushed due date.
+        // Negative for the same reason renewPendingBill stores it negative — this line
+        // used to write the bare positive figure, so deferring a bill flipped it from
+        // "money out" back to "+$270.38" income on the ledger.
         const owed = this.pendingBillTx();
         if (owed) {
-          owed.amount = s.billAmount;
+          owed.amount = -s.billAmount;
           owed.atMs = s.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs ?? owed.atMs;
         }
         this.toast(`Deferred the bill to $${s.billAmount.toFixed(2)} (+${Math.round(penalty * 100)}% fee).`);
@@ -1490,7 +1493,11 @@ export class GameEngine {
     if (!def) return;
     const s = this.state;
     const due = dueMs ?? s.elapsedMs + (def.schedule.everyMs ?? def.schedule.afterMs ?? 0);
-    this.tx('bill', s.billAmount, 'Rent & utilities', due, 'pending');
+    // Negative, because `Transaction.amount` is signed money-in-positive and this row is
+    // money leaving. It used to be stored positive while pending and negated only at
+    // payment, so the finance ledger read the rent as "+$250.00" income until the moment
+    // it was paid, then flipped — the same debt drawn two opposite ways in one screen.
+    this.tx('bill', -s.billAmount, 'Rent & utilities', due, 'pending');
   }
 
   /**

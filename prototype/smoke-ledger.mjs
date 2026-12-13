@@ -45,11 +45,14 @@ const out = await page.evaluate(async () => {
   // "grace" is mechanical: no due date, no escalation, nothing to defer.
   const pend = () => S.transactions.filter(t => t.kind === 'bill' && t.status === 'pending');
   check('one pending bill at start', pend().length === 1, `got ${pend().length}`);
-  check('pending bill amount $250', pend()[0]?.amount === 250, `got ${pend()[0]?.amount}`);
+  // Money out, per Transaction.amount's contract. This used to assert `=== 250`,
+  // which encoded the bug: the pending rent row was stored positive and read as
+  // "+$250.00" income on the finance screen until it was paid.
+  check('pending bill is $250 owed', pend()[0]?.amount === -250, `got ${pend()[0]?.amount}`);
   check('bill is on hold while in debt', eng.engine.billOnHold === true);
   check('debt outstanding is reported', eng.engine.debtOutstanding === 2000, `${eng.engine.debtOutstanding}`);
   check('deferring a held bill is refused', !eng.dispatch({ type: 'deferBill' }).ok);
-  check('a held bill does not escalate', pend()[0]?.amount === 250, `amount ${pend()[0]?.amount}`);
+  check('a held bill does not escalate', pend()[0]?.amount === -250, `amount ${pend()[0]?.amount}`);
 
   // Clear the back rent the way a player would — bank it — which is also the only path
   // that re-arms the schedule (debugAddFunds pokes the account and skips syncBillGate).
@@ -57,7 +60,7 @@ const out = await page.evaluate(async () => {
   eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 2000 });
   check('banking clears the debt', S.accounts.savings === 0, `savings=${S.accounts.savings}`);
   check('the bill schedule is armed once current', eng.engine.billOnHold === false);
-  check('arming did not invent a charge', pend()[0]?.amount === 250, `amount ${pend()[0]?.amount}`);
+  check('arming did not invent a charge', pend()[0]?.amount === -250, `amount ${pend()[0]?.amount}`);
   check('pending bill due in future', (pend()[0]?.atMs ?? 0) > S.elapsedMs);
 
   // 3. pay the bill (debugBillNow) — settle + renew + landlord email
@@ -65,7 +68,7 @@ const out = await page.evaluate(async () => {
   eng.dispatch({ type: 'debugBillNow' });
   const settled = S.transactions.filter(t => t.kind === 'bill' && t.status === 'settled');
   check('bill settled after pay', settled.length === 1 && settled[0].amount === -250, JSON.stringify(settled[0] ?? null));
-  check('bill renewed as pending', pend().length === 1 && Math.abs(pend()[0].amount - 262.5) < 0.01, `amount ${pend()[0]?.amount}`);
+  check('bill renewed as pending', pend().length === 1 && Math.abs(pend()[0].amount + 262.5) < 0.01, `amount ${pend()[0]?.amount}`);
   check('billsPaid = 1', S.billsPaid === 1);
   check('landlord email on fire', S.emails.length === emailsBefore + 1 && S.emails.at(-1).from === 'Landlord Larry', S.emails.at(-1)?.from);
 

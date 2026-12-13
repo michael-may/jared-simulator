@@ -736,9 +736,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     let ly = y + 2;
     for (const tx of s.transactions.slice(-6).reverse()) {
       if (ly > 20) break;
-      const sign = tx.amount >= 0 ? '+' : '';
+      // Only a '+' is prepended: `toFixed` already prints the minus, so adding one
+      // here rendered every outflow as "--250". Zero gets no sign and no colour —
+      // a waived bill is a $0 row, and "+0" claims income that never arrived.
+      const sign = tx.amount > 0 ? '+' : '';
       t.strFit(X, ly, `${sign}${tx.amount.toFixed(0)}`, 6, {
-        fg: tx.amount >= 0 ? C.lgreen : C.lred,
+        fg: tx.amount > 0 ? C.lgreen : tx.amount < 0 ? C.lred : C.grey,
       });
       t.strFit(X + 6, ly, tx.label, W - 6, { fg: C.grey });
       ly++;
@@ -1005,12 +1008,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     for (let i = 0; i < room && i < all.length; i++) {
       const tx = all[i];
       const y = top + i;
-      const amt = `${tx.amount >= 0 ? '+' : '-'}${money(Math.abs(tx.amount))}`;
+      // Sign follows the ledger's contract: positive is money in, negative is money
+    // out. Zero (a waived bill) carries no sign, so it cannot read as a deposit.
+    const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
       t.strFit(2, y, this.txTime(tx.atMs), 18, { fg: C.dgrey });
       t.strFit(20, y, `${tx.label}${tx.pending ? ' (PENDING)' : ''}`, 38, {
         fg: tx.pending ? C.dgrey : C.grey,
       });
-      t.strRight(0, y, `${amt} `, W, { fg: tx.amount >= 0 ? C.green : C.red });
+      t.strRight(0, y, `${amt} `, W, {
+        fg: tx.amount > 0 ? C.green : tx.amount < 0 ? C.red : C.grey,
+      });
     }
   }
 

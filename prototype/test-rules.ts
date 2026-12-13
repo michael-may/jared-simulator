@@ -347,5 +347,72 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
     `${dueBefore} -> ${entry()?.nextFireMs}`);
 }
 
+// ---------------------------------------------------------------------------
+console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==');
+// Transaction.amount is documented as signed: positive in, negative out. The pending
+// rent row used to be stored POSITIVE and negated only at payment, so the finance
+// ledger read "Rent & utilities +$250.00" in green — the same debt drawn as income
+// until the instant it was paid. Reported by a player, reproduced on screen.
+{
+  const engine = new GameEngine();
+  const s = () => engine.state;
+  const billRow = () => s().transactions.find(t => t.kind === 'bill')!;
+  const entry = () => s().scheduled.find(e => e.id === 'monthly-bill')!;
+  const tick = (dt: number) => (engine as unknown as { tick(dt: number): void }).tick(dt);
+
+  engine.dispatch({ type: 'newGame', slot: 1 });
+  const owed = billRow();
+  check('a pending bill exists', owed !== undefined);
+  check('a pending bill is money out', owed.amount < 0, `amount=${owed.amount}`);
+  check('the pending amount matches the bill', owed.amount === -s().billAmount,
+    `row=${owed.amount} billAmount=${s().billAmount}`);
+
+  // Fire it for real: force the due time and let tick() run. tick() is gated on
+  // deskLive, so the desk has to be opened the honest way first or nothing fires and
+  // the "no sign flip" check below passes on a row that never changed at all.
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent')!;
+  engine.dispatch({ type: 'readEmail', id: landlord.id });
+  check('seed claimed for the setup', engine.dispatch({ type: 'claimSeed' }).ok);
+  engine.dispatch({ type: 'buySlot' });
+  engine.dispatch({ type: 'listAsset', symbol: 'MEME' });
+  check('desk is live so tick() runs', engine.deskLive === true);
+  // Clear the debt or the schedule stays disarmed and the bill never fires.
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: STARTING_DEBT });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: STARTING_DEBT });
+  check('the rent is live', engine.billOnHold === false);
+
+  // Capture the sign BEFORE firing: the row is one object mutated in place, so
+  // re-reading it afterwards cannot show whether payment flipped anything. (An
+  // earlier version of this check compared the settled row to zero, which just
+  // repeated the line above it and proved nothing.)
+  const signBefore = Math.sign(owed.amount);
+  entry().nextFireMs = s().elapsedMs;
+  tick(1000);
+  const settled = billRow();
+  check('the bill settles', settled.status === 'settled', settled.status);
+  check('a settled bill stays money out', settled.amount < 0, `amount=${settled.amount}`);
+  check('payment does not flip the sign', Math.sign(settled.amount) === signBefore,
+    `${signBefore} -> ${Math.sign(settled.amount)}`);
+  check('the settled row records what was paid', settled.amount === -250, `amount=${settled.amount}`);
+  check('the rent left the account', s().accounts.brokerage < STARTING_DEBT - 250 + 0.01,
+    `brokerage=${s().accounts.brokerage}`);
+  // The next bill is renewed on the same contract, so the bug cannot come back a
+  // cycle later.
+  const next = s().transactions.filter(t => t.kind === 'bill').at(-1)!;
+  check('the renewed bill is also money out', next.amount < 0, `amount=${next.amount}`);
+  check('the renewed bill is pending', next.status === 'pending', next.status);
+
+  // Deferring rewrites that same row with the grown figure, and it used to write the
+  // bare positive number — a second path back to "+$270.38" income.
+  const grown = s().billAmount;
+  const defer2 = engine.dispatch({ type: 'deferBill' });
+  check('deferring works', defer2.ok, defer2.message ?? '');
+  check('the deferred row stays money out', next.amount < 0, `amount=${next.amount}`);
+  check('the deferred row grows in magnitude', Math.abs(next.amount) > Math.abs(-grown),
+    `${grown} -> ${next.amount}`);
+  check('the deferred figure matches billAmount', next.amount === -s().billAmount,
+    `row=${next.amount} billAmount=${s().billAmount}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

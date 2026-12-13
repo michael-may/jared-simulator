@@ -302,8 +302,10 @@
             <div class="tx-row">
               <span class="tx-when">{{ txTime(t.atMs) }}</span>
               <span class="tx-label">{{ t.label }}</span>
-              <span class="tx-amt" [class.up]="t.amount >= 0" [class.down]="t.amount < 0"
-                >{{ t.amount >= 0 ? '+' : '−' }}${{
+              <!-- Zero carries no sign and no colour: a waived bill is a $0.00 row, and
+                   "+$0" claims income that never arrived. -->
+              <span class="tx-amt" [class.up]="t.amount > 0" [class.down]="t.amount < 0"
+                >{{ t.amount > 0 ? '+' : t.amount < 0 ? '−' : '' }}${{
                   (t.amount < 0 ? -t.amount : t.amount) | number: '1.2-2'
                 }}</span
               >
