@@ -1217,10 +1217,30 @@ export class GameEngine {
           this.toast(`${cmd.symbol} is already on your desk`);
           return fail(`${cmd.symbol} is already listed`);
         }
-        const empty = s.slots.indexOf(null);
+        // A named slot is honoured, not treated as a hint. Out of range or already filled
+        // is a refusal naming the row, because silently choosing another row is how a
+        // picker ends up filling the wrong one.
+        let empty: number;
+        if (cmd.slot === undefined) {
+          empty = s.slots.indexOf(null);
+        } else {
+          if (cmd.slot < 0 || cmd.slot >= s.slots.length) {
+            return fail(`No slot ${cmd.slot + 1} on your desk`);
+          }
+          if (s.slots[cmd.slot] !== null) return fail(`Slot ${cmd.slot + 1} is already taken`);
+          empty = cmd.slot;
+        }
         if (empty === -1) {
-          this.toast('No empty slots — buy another slot first');
-          return fail('No empty slots — buy another slot first');
+          // Slots are earned by banking, never bought (T14) — so the refusal names the
+          // rung the player is working toward instead of sending them to a control that
+          // refuses. Same rule as the transfers copy fixed in T13.
+          const rung = this.nextSlot;
+          const why =
+            rung === null
+              ? 'No empty slots — bank more to earn another'
+              : `No empty slots — slot ${s.slots.length + 1} unlocks at $${rung.threshold.toLocaleString()}`;
+          this.toast(why);
+          return fail(why);
         }
         // Permanent by design (DESIGN.md §4.8): a listing is a decision, not a filter.
         s.slots[empty] = cmd.symbol;

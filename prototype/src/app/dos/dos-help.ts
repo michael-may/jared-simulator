@@ -150,13 +150,13 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
   },
   desk: {
     title: 'DESK',
-    blurb: 'The market, your chart, and the slots you are trading.',
+    blurb: 'The assets you have listed, your chart, and the slot ladder.',
     sections: [
       {
         heading: 'MOVING AROUND',
         rows: [
-          ['TAB', 'Switch between the market list and your desk'],
           ['UP / DOWN', 'Move the selection'],
+          ['ENTER', 'Open the picker on the selected slot'],
           ['ESC', 'Leave the terminal'],
         ],
       },
@@ -169,7 +169,6 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
           ['B', 'Buy the selected quantity'],
           ['S', 'Sell the selected quantity'],
           ['W', 'Add or remove from the watchlist'],
-          ['L', 'List the selected asset in an empty slot'],
           [', / .', 'Quantity: one fewer / one more'],
           ['[ / ]', 'Quantity: halve / double and add one'],
         ],

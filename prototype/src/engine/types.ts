@@ -289,7 +289,13 @@ export type Command =
    */
   | { type: 'buySlot' }
   /** assign a catalog asset to an empty slot. Permanent: there is no unlist */
-  | { type: 'listAsset'; symbol: string }
+  /**
+   * `slot` is the desk row to fill. Optional so an older client (the modern view) can keep
+   * letting the engine choose, but when it is given the engine honours it rather than
+   * falling back: a picker that fills a different row than the one the player opened is
+   * worse than a refusal, and the client must not guess an index the engine owns.
+   */
+  | { type: 'listAsset'; symbol: string; slot?: number }
   | { type: 'watchAsset'; symbol: string }
   | { type: 'unwatchAsset'; symbol: string }
   | { type: 'goToWarehouse' }

@@ -126,8 +126,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private xferSel = 0;
   private xferAmount = 100;
 
-  private focus: 'market' | 'desk' = 'market';
-  private readonly sel = { market: 0, desk: 0 };
+  private readonly sel = { desk: 0 };
+  /**
+   * The asset picker: `null` when it is shut, otherwise the desk row being filled and the
+   * picker's own cursor. It replaced the MARKET list in the left panel (T18) — you slot
+   * from the desk, so browsing happens from the slot you are filling rather than from a
+   * catalog parked under it.
+   */
+  private picker: { slot: number; sel: number } | null = null;
   private qty = 10;
   private message = 'READY.';
 
@@ -302,6 +308,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
+    // The picker owns every key while it is up, including Escape — a modal that lets
+    // Escape fall through to "leave the terminal" throws the player out of a half-chosen
+    // listing. Only the keys it prints act; anything else answers.
+    if (this.picker) {
+      this.onPickerKey(e);
+      return;
+    }
+
     // Desk app: Escape leaves the DOS view. Inside mail it means "back" instead —
     // see onMailKey — so the nesting is message -> inbox -> desk -> exit.
     if (k === 'Escape') {
@@ -310,17 +324,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    if (k === 'Tab') {
-      this.focus = this.focus === 'market' ? 'desk' : 'market';
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      const dir = k === 'ArrowDown' ? 1 : -1;
+      const list = this.deskRows();
+      if (list.length) {
+        this.sel.desk = (this.sel.desk + dir + list.length) % list.length;
+      }
       e.preventDefault();
       return;
     }
-    if (k === 'ArrowDown' || k === 'ArrowUp') {
-      const dir = k === 'ArrowDown' ? 1 : -1;
-      const list = this.focus === 'market' ? this.state.assets : this.deskRows();
-      if (list.length) {
-        this.sel[this.focus] = (this.sel[this.focus] + dir + list.length) % list.length;
-      }
+    if (k === 'Enter') {
+      this.openPicker();
       e.preventDefault();
       return;
     }
@@ -333,9 +347,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         break;
       case 'w':
         this.toggleWatch();
-        break;
-      case 'l':
-        this.listSelected();
         break;
       case ',':
         this.qty = Math.max(1, this.qty - 1);
@@ -542,13 +553,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     return this.state.slots;
   }
 
-  private selectedSymbol(s: GameState): string | null {
-    if (this.focus === 'desk') {
-      const sym = this.state.slots[this.sel.desk];
-      return sym ?? null;
-    }
-    const a = s.assets[this.sel.market];
-    return a ? a.symbol : null;
+  /**
+   * The symbol the chart, the order line and B/S/W all act on: whatever is in the desk
+   * row the cursor is on. With the MARKET list gone (T18) there is no unlisted symbol on
+   * this screen — you browse in the picker, and what you trade is what you listed.
+   */
+  private selectedSymbol(_s: GameState): string | null {
+    return this.state.slots[this.sel.desk] ?? null;
   }
 
   // ---- actions (always through dispatch — commands are the only write path) ----
@@ -591,20 +602,60 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     );
   }
 
-  private listSelected(): void {
-    const sym = this.selectedSymbol(this.state);
-    if (!sym) {
-      this.message = 'NO SYMBOL SELECTED.';
+  /**
+   * OPEN on the desk row: the picker for that row, or a true answer if the row is taken.
+   * The catalog is browsed here rather than in a list under the desk, because the row you
+   * opened is the row that gets filled — a client guessing which empty slot the engine
+   * will use is how the wrong row gets filled.
+   */
+  private openPicker(): void {
+    const slot = this.sel.desk;
+    const taken = this.state.slots[slot];
+    if (taken !== undefined && taken !== null) {
+      this.message = `SLOT ${slot + 1} IS ${taken} — LISTINGS ARE PERMANENT.`;
       return;
     }
-    if (this.engine.engine.isListed(sym)) {
-      this.message = `${sym} IS ALREADY LISTED.`;
+    this.picker = { slot, sel: 0 };
+    this.message = 'CHOOSE WHAT TO LIST. ENTER LIST, ESC CANCEL.';
+  }
+
+  private onPickerKey(e: KeyboardEvent): void {
+    const p = this.picker!;
+    const k = e.key;
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      const dir = k === 'ArrowDown' ? 1 : -1;
+      const n = this.state.assets.length;
+      if (n) p.sel = (p.sel + dir + n) % n;
+      e.preventDefault();
       return;
     }
-    this.note(
-      this.engine.dispatch({ type: 'listAsset', symbol: sym }),
-      `${sym} LISTED. LISTINGS ARE PERMANENT.`,
-    );
+    if (k === 'Escape' || k === 'Backspace') {
+      this.picker = null;
+      this.message = 'SLOT LEFT EMPTY.';
+      e.preventDefault();
+      return;
+    }
+    if (k === 'Enter') {
+      const a = this.state.assets[p.sel];
+      if (!a) {
+        this.message = 'NOTHING TO LIST.';
+        e.preventDefault();
+        return;
+      }
+      // The slot travels with the command: the engine owns the slot list, so the client
+      // names the row it opened instead of trusting an indexOf().
+      this.note(
+        this.engine.dispatch({ type: 'listAsset', symbol: a.symbol, slot: p.slot }),
+        `${a.symbol} LISTED IN SLOT ${p.slot + 1}. LISTINGS ARE PERMANENT.`,
+      );
+      this.picker = null;
+      this.sel.desk = p.slot;
+      e.preventDefault();
+      return;
+    }
+    // A blocked keypress under a modal still answers (the main-menu rule).
+    this.message = 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL.';
+    e.preventDefault();
   }
 
   private priceOf(symbol: string): number {
@@ -641,6 +692,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         break;
       default:
         this.drawDesk(t, s);
+        // Over the desk, not instead of it: the ladder rows and the slot being filled stay
+        // visible behind the picker, which is the thing the picker is about.
+        if (this.picker) this.drawPicker(t, s);
         break;
     }
     this.drawStatusBar(t, s);
@@ -848,14 +902,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.px(57, 1, '┬', st);
     t.px(21, 21, '┴', st);
     t.px(57, 21, '┴', st);
-    t.str(2, 1, ' DESK / MARKET ', { fg: C.yellow, bg: C.black });
+    t.str(2, 1, ' DESK ', { fg: C.yellow, bg: C.black });
     t.str(23, 1, ' CHART ', { fg: C.yellow, bg: C.black });
     t.str(59, 1, ' POSITIONS ', { fg: C.yellow, bg: C.black });
   }
 
   /**
-   * Left panel holds two lists: DESK (the assets you have slotted — what you trade
-   * from) and MARKET (the whole catalog — what you browse and slot).
+   * Left panel holds one list: DESK — the assets you have slotted, which is everything you
+   * can trade from. The MARKET list that used to sit under it moved into the picker (T18):
+   * a catalog parked below the desk was a second way to reach `listAsset` that did not say
+   * which slot it would fill, and the picker says.
    *
    * WATCH used to be a third list here and was dropped as redundant: it repeated
    * symbols the market already showed, and the market row carries a `W` tag for the
@@ -922,12 +978,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
     for (let i = 0; i < s.slots.length && y <= 20; i++) {
       const sym = s.slots[i];
-      const on = this.focus === 'desk' && i === this.sel.desk;
+      const on = i === this.sel.desk;
       if (!sym) {
-        // No price columns on this row, so the label may run wide without meeting them.
+        // One string, not a label plus a right-aligned hint: `1 -- EMPTY` is ten columns
+        // and `PRESS ENTER` right-aligned into twenty starts at column ten, so the pair
+        // overwrote each other's last glyph (`1 -- EMPTPRESS ENTER`). The empty row has
+        // no price columns to align against anyway.
         const st = on ? { fg: C.black, bg: C.lcyan } : { fg: C.dgrey };
-        t.str(X, y, `${i + 1} -- EMPTY`, st);
-        t.strRight(X, y, 'PRESS L', W, on ? st : { fg: C.dgrey });
+        t.strFit(X, y, `${i + 1} PRESS ENTER`, W, st);
         y++;
         continue;
       }
@@ -947,18 +1005,69 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       }
     }
 
-    // ---- MARKET: the whole catalog, which is what you slot assets from ----
-    y++;
-    header(y, 'MARKET', `${s.assets.length}`);
-    y++;
-    s.assets.forEach((a, i) => {
-      if (y > 20) return;
-      const on = this.focus === 'market' && i === this.sel.market;
-      const listed = this.engine.engine.isListed(a.symbol);
-      const mark = on ? '▸' : listed ? '*' : ' ';
-      assetRow(y, `${mark} ${a.symbol}`, a.symbol, on, listed, s.watchlist.includes(a.symbol));
-      y++;
+  }
+
+  /**
+   * The catalog, as a modal over the desk. Grey card, inverse of the terminal — same
+   * reading as the onboarding note: this is *over* the screen, and the desk stays legible
+   * around it so the player can see which slot they are filling.
+   *
+   * Rows are hit regions registered after the card's, so a click lists that asset instead
+   * of landing on the card. A row for something already on the desk is drawn with its `*`
+   * and left to the engine's refusal rather than quietly disabled — a disabled row is a
+   * control the player cannot see the reason behind.
+   */
+  private drawPicker(t: Term, s: GameState): void {
+    const p = this.picker!;
+    const W = TradingDosComponent.W;
+    const cardW = 52;
+    const X = Math.floor((W - cardW) / 2);
+    const PRICE_W = 38; // right edge of the price column, inside the card
+    const CHG_W = 49;
+    const n = Math.max(1, s.assets.length);
+    // top border + column header + rows + gap + prompt + bottom border
+    const cardH = 5 + n;
+    const Y = Math.max(2, Math.floor((TradingDosComponent.H - cardH) / 2) - 2);
+    t.fill(X, Y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
+    t.box(X, Y, cardW, cardH, { fg: C.black, bg: C.white }, ` LIST INTO SLOT ${p.slot + 1} `);
+    t.hit(X, Y, cardW, cardH, 'picker-card');
+    this.mouse.on('picker-card', () => {
+      this.message = 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL.';
     });
+
+    t.str(X + 2, Y + 1, 'SYM', { fg: C.black });
+    t.strRight(X, Y + 1, 'PRICE', PRICE_W, { fg: C.black });
+    t.strRight(X, Y + 1, 'CHG%', CHG_W, { fg: C.black });
+
+    s.assets.forEach((a, i) => {
+      const y = Y + 2 + i;
+      const on = i === p.sel;
+      const listed = this.engine.engine.isListed(a.symbol);
+      const st = on ? { fg: C.white, bg: C.blue } : { fg: C.black };
+      t.str(X + 2, y, `${on ? '▸' : ' '} ${listed ? '*' : ' '}${a.symbol}`, st);
+      t.strRight(X, y, this.priceOf(a.symbol).toFixed(2), PRICE_W, st);
+      const chg = this.changePct(a.symbol);
+      t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
+      t.hit(X + 2, y, cardW - 4, 1, `picker-row-${i}`);
+      this.mouse.on(`picker-row-${i}`, () => {
+        this.picker = { slot: p.slot, sel: i };
+        const res = this.engine.dispatch({
+          type: 'listAsset',
+          symbol: a.symbol,
+          slot: p.slot,
+        });
+        this.note(
+          res,
+          `${a.symbol} LISTED IN SLOT ${p.slot + 1}. LISTINGS ARE PERMANENT.`,
+        );
+        if (res?.ok) {
+          this.picker = null;
+          this.sel.desk = p.slot;
+        }
+      });
+    });
+
+    t.str(X + 2, Y + cardH - 2, 'ENTER LIST   ESC CANCEL', { fg: C.black });
   }
 
   /** Samples in the visible chart window — keeps CHG% tied to what the picture shows. */
@@ -1010,7 +1119,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       fg: up ? C.lgreen : C.lred,
     });
     if (!listed) {
-      t.strFit(X, 4, 'NOT LISTED — PRESS L', 24, { fg: C.lred });
+      // Defensive only: the chart reads the symbol out of a desk slot and listings are
+      // permanent, so this needs a save from before listings were permanent to fire. It
+      // used to say PRESS L, which stopped doing anything in T18 — a hint to a key that
+      // refuses is the same lie as the key being dead.
+      t.strFit(X, 4, 'NOT ON YOUR DESK', 24, { fg: C.lred });
     }
 
     // Chart box: y 5..15 inclusive, inner 9 rows × 31 cols.
@@ -1522,10 +1635,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     } else {
       const sym = this.selectedSymbol(s) ?? '---';
       const cost = this.priceOf(sym) * this.qty;
-      t.str(1, 22, ` ${this.focus === 'desk' ? 'DESK ' : 'MKT  '} ORDER `, {
-        fg: C.white,
-        bg: C.blue,
-      });
+      t.str(1, 22, ' DESK  ORDER ', { fg: C.white, bg: C.blue });
       t.str(17, 22, `BUY ${this.qty} ${sym}  $${cost.toFixed(2)}`, {
         fg: C.yellow,
         bg: C.blue,
@@ -1537,10 +1647,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         W,
         { fg: C.white, bg: C.blue },
       );
+      // The picker's keys replace the desk's while it is up: a footer that names L LIST
+      // after L stopped doing anything is the same lie as a dead button.
       t.strFit(
         0,
         23,
-        'UP/DN MOVE  TAB PANEL  B BUY  S SELL  W WATCH  L LIST  ,/. QTY  ESC EXIT',
+        this.picker
+          ? 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL'
+          : 'UP/DN MOVE  ENTER LIST  B BUY  S SELL  W WATCH  ,/. QTY  ESC EXIT',
         W,
         { fg: C.dgrey },
       );
