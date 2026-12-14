@@ -224,7 +224,20 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
   The engine already owns savings, so no new progression state is needed and a save can't
   drift out of sync with the ladder.
 - **A locked door does not open, and says why.** The prompt shows the threshold rather than
-  `OPEN`/`CLOSE`, so the player learns the ladder from the door instead of a menu.
+  `OPEN`/`CLOSE`, so the player learns the ladder from the door instead of a menu. The name on
+  the sign is the room it leads _to_, not the room you are standing in — the door is the only
+  place the ladder is legible, so it has to read as a destination.
+- **An unlocked doorway starts open; a locked one starts shut.** A door you are allowed
+  through is not a door you have to open, and swinging one in the player's face on the first
+  frame reads as an obstacle. Closing a doorway is then the player's business and the ladder
+  never re-opens it — the reconciliation only ever shuts doors, so a save can't be surprised
+  by a door moving on its own.
+- **The thresholds are provisional numbers, labelled as such** (`roomThresholds` in
+  `progression.json`): Storage 500, Photography 1500, Cleaning / Mod 3000 against a run that
+  starts at −$2,000. **Invented for the build, not derived from a curve and not playtested.**
+  They exist so the ladder is testable end to end; the real values are a design pass away.
+  The keys must match the room names the renderer builds, because a typo silently unlocks a
+  room rather than failing loudly.
 - **The leaf stays renderer-local.** Locking a room does _not_ move door state into the engine
   after all: the **gate** is derived from engine state, the **leaf** is still cosmetic. This
   refines the caveat recorded at the top of `WarehouseRenderer.ts` ("if a door ever gates
@@ -1075,6 +1088,9 @@ is **content, not engine code**.
 | — | **A save file describes somewhere to resume to.** Writes are guarded on the state's phase, never on a command name, so a `menu`/`gameover` state can't be saved into a file that loads back onto the same dead-end screen | Confirmed (ARCH §3.5) |
 | — | **FINANCE is the money hub: transfers live on the account screen, not on a separate one.** The terminal had been printing `TRANSFERS NOT IN TERMINAL VIEW YET` on the screen you go to in order to move money. Two routes shown at a time with a highlighted selection rather than a list of six — the ledger is the point of that screen and a route list would cost it half its history. Savings is a destination only, reached from the UI via cash-out, matching the engine. The source balance sits on the highlighted row so insufficient funds is visible before ENTER, not after | Confirmed (§4.3.3, T13) |
 | — | **The terminal's inbox cycles with TAB / SHIFT+TAB, wrapping both ways.** Arrow keys clamp, and stay the clamping keys — they match every other list in the terminal. One key pair, one meaning, everywhere it is pressed | Confirmed (§4.8, T13) |
+| — | **Unlocked doorways start open, locked ones start shut, and the ladder only ever shuts doors.** A doorway you are allowed through is not one you have to open; a door swinging in your face on the first frame reads as an obstacle. Because the gate is derived on read, banking past a rung opens the room by itself, with no menu and no key | Confirmed (§4.8, T14) — `smoke-t14.mjs` |
+| — | **The warehouse entry point is derived from the trading desk.** You spawn at the computer you came from, 0.6 m from its interact point, so leaving and returning are the same door instead of a teleport into a corner. Move the desk and the entry moves with it | Confirmed (§4.2, T14) |
+| — | **A doorway is gated by either side, which is only safe because the locked rooms are dead ends.** Storage / Photography / Cleaning-Mod each hang off one corridor; if a locked room ever becomes a passage, this case has to be decided rather than assumed | Flagged in code (`WarehouseRenderer.ts`) |
 | — | **An unknown account is refused, not defaulted.** Arithmetic against a missing account key mints money on savings — the one account that is the progression ladder — and two smoke suites had been passing for the wrong reason on it | Confirmed (ARCH §3.5) |
 
 ## 7. Next Steps

@@ -70,12 +70,31 @@ intent, not a dependency.
       mints nothing, and an old save tops up on load.)
 - [x] Locked slots are visible with their threshold and the amount remaining. (both views;
       `smoke-t12` reads the rendered text, `smoke-t13` reads the terminal grid.)
-- [ ] Storage, Photography and Cleaning / Mod are impassable at game start; the other four
-      rooms are open.
-- [ ] Standing at a locked door shows the threshold, and the door refuses to open.
-- [ ] Reaching a threshold opens the room and the door, and the change is visible without
-      opening a menu.
+- [x] Storage, Photography and Cleaning / Mod are impassable at game start; the other four
+      rooms are open. (`smoke-t14.mjs` reads each doorway's open flag **and** its collider —
+      shut but walkable would be a lock in name only, and the suite has a wall as a positive
+      control so the collider assertion can't pass on a scene with no colliders.)
+- [x] Standing at a locked door shows the threshold, and the door refuses to open — and the
+      refusal _answers_. The prompt reads `[F] LOCKED — $2,500.00 TO GO STORAGE`, and pressing
+      the key raises a toast naming the room and the figure rather than doing nothing. An
+      unlocked doorway is asserted alongside it, or "it never says OPEN" would be satisfied by
+      a HUD that says nothing at all.
+- [x] Reaching a threshold opens the room and the door, and the change is visible without
+      opening a menu. The reconciler runs in the render loop, not on a state event
+      (ARCHITECTURE §4.3): savings moves continuously, and the thing that sees it change is
+      the thing that recomputes. The prompt's identity includes the leaf's state too, or it
+      keeps offering `CLOSE` after you close it.
 - [x] The seed-grant collision above is resolved for the settled rungs **and written into
       DESIGN.md §4.8**, not just coded around. Reopens if the rung list grows.
-- [ ] `smoke-doors.mjs` still passes, plus targeted tests for the new lock readouts. Per
-      ARCHITECTURE.md §4.4: read the state, don't walk it.
+- [x] `smoke-doors.mjs` still passes, plus targeted tests for the new lock readouts. Per
+      ARCHITECTURE.md §4.4: read the state, don't walk it. `smoke-doors` had to change with
+      the design, not be relaxed: it now pushes savings past the top rung before measuring,
+      because a locked door refuses the toggle and half the building was unmeasurable, and it
+      measures geometry on **shut** leaves — an open leaf's world AABB is a slab swung into
+      the room, so "spans its wall" read false on a door that was merely open. The lock
+      semantics live in `smoke-t14.mjs`, which is where they belong.
+
+  **Still open on this ticket:** the thresholds are invented (see DESIGN §4.8) and the ladder
+  has never been played. What a player _does_ with $500 of savings — Storage first, or saving
+  for Photography because it taxes everything they sell — is the question the numbers are
+  standing in for.

@@ -1,5 +1,11 @@
 {
   "_comment": "Progression thresholds. Slots are NOT bought — they unlock when accounts.savings reaches the rung for that slot number (DESIGN.md §4.7/§4.8). ⚠ PARTIAL LADDER, ON PURPOSE: only the first two rungs are settled, so the desk caps at two slots until more are agreed. Do not extrapolate a curve here — invented rungs would read as designed numbers. Slot 1 sits at -$2,000, the balance a new run starts on, so the first slot is simply there when the desk opens; slot 2 is clearing the back rent.",
   "_note_on_the_ladder": "The old curve was prices: [100, 400, 900, 1800, 3200, 5500] against brokerage. That gate never bound anyway — the catalog spans $0.95-$128.50, so leftover seed made every asset affordable (DESIGN.md §4.8). Money is not the constraint; slot count is. Readings are against savings, which is monotonic because nothing moves money back out of it.",
-  "slotThresholds": [-2000, 0]
+  "slotThresholds": [-2000, 0],
+  "_comment_roomThresholds": "⚠ PROVISIONAL NUMBERS — INVENTED, NOT PLAYTESTED. DESIGN.md §4.2 settles WHICH rooms start locked (Storage, Photography, Cleaning / Mod) but says the thresholds are TBD, and T14 says they should be discovered in playtest rather than designed up front. These three exist so the lock mechanism can be played and argued with; replace them with real numbers after a playtest, they are not a curve. Keys must match the room names in ROOMS (src/render/WarehouseRenderer.ts) — that is the only name source, and a typo here silently unlocks a room.",
+  "roomThresholds": {
+    "Storage": 500,
+    "Photo Room": 1500,
+    "Cleaning / Mod": 3000
+  }
 }

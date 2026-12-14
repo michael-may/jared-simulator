@@ -23,6 +23,7 @@ import {
   Command,
   CommandResult,
   GameState,
+  RoomLock,
   Gun,
   PendingMail,
   Phase,
@@ -487,6 +488,38 @@ export class GameEngine {
     if (threshold === null) return null;
     const have = this.state.accounts.savings;
     return { threshold, have, missing: Math.max(0, threshold - have) };
+  }
+
+  /**
+   * Room thresholds from progression.json, keyed by the room names `ROOMS` in the renderer
+   * uses. The renderer owns the names, so the content file has to match them — a room name
+   * that doesn't match silently means an open room, because an unlisted room has no rung.
+   */
+  private static roomThresholds(): Record<string, number> {
+    return (progressionJson as { roomThresholds?: Record<string, number> }).roomThresholds ?? {};
+  }
+
+  /**
+   * The rung a room opens at, or null when the player has reached it — and null for a room
+   * the ladder doesn't govern at all, which is how Office / Work Room / Dock / Outgoing stay
+   * open without being listed anywhere (DESIGN.md §4.2).
+   *
+   * Derived on read, NOT stored the way slot grants are. A slot is a thing the player owns
+   * once earned, so it is granted and remembered; a room is a place, and a place that is open
+   * because savings crossed a line should stay open if the number in content moves. Deriving
+   * also means a save can't carry a stale lock.
+   */
+  roomLock(room: string): RoomLock | null {
+    const threshold = GameEngine.roomThresholds()[room];
+    if (threshold === undefined) return null;
+    const have = this.state.accounts.savings;
+    if (have >= threshold) return null;
+    return { threshold, have, missing: threshold - have };
+  }
+
+  /** Every room on the ladder that is still shut. For a client that draws several at once. */
+  lockedRooms(): string[] {
+    return Object.keys(GameEngine.roomThresholds()).filter((r) => this.roomLock(r) !== null);
   }
 
   /**

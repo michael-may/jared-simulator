@@ -91,6 +91,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.nearby.set(t);
       this.drawDosHud();
     };
+    // The ladder lives in the engine, so the renderer asks it rather than reading the
+    // thresholds itself — one copy of "savings >= threshold", the same reason the engine
+    // exposes `nextSlot` instead of making every client do the arithmetic.
+    this.renderer.roomLockProvider = (room) => this.engine.engine.roomLock(room);
     this.room.set(this.renderer.room);
     this.renderer.start();
     window.addEventListener('keydown', this.onKey);
@@ -161,6 +165,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    * Values come from the same signals the DOM HUD reads, so there is one source of truth
    * and two renderers, not two sources of truth.
    */
+  /**
+   * What a doorway's prompt says. A locked one names the rung instead of promising OPEN:
+   * the ladder has to be legible from the door (T14), and this prompt is the only place the
+   * refusal can be explained before it happens rather than after a dead keypress.
+   */
+  private doorVerb(id: string, money: (v: number) => string): string {
+    const lock = this.renderer.doorLock(id);
+    if (lock) return `LOCKED — $${money(lock.missing)} TO GO`;
+    return this.renderer.doorOpen(id) ? 'CLOSE' : 'OPEN';
+  }
+
   private drawDosHud(): void {
     if (!this.dos) return;
     const st = this.engine.state;
@@ -273,11 +288,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                           : target.kind === 'cot'
                             ? 'SLEEP AT'
                             : target.kind === 'door'
-                              ? // The label is the destination; the verb is the action, and
-                                // which action depends on the leaf the renderer owns.
-                                this.renderer.doorOpen(target.id)
-                                ? 'CLOSE'
-                                : 'OPEN'
+                              ? this.doorVerb(target.id, money)
                               : 'COLLECT';
       const line = ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
       const p = new Term(line.length, 1);
@@ -361,11 +372,23 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // sleep stub (T07) — mechanics TBD, this is a feel probe
         this.run(() => this.engine.dispatch({ type: 'sleepAtCot' }));
         break;
-      case 'door':
+      case 'door': {
         // Doors are renderer-local: no rule reads them, so this is not an engine command.
         // If door state ever gates something, it moves behind dispatch().
+        const lock = this.renderer.doorLock(target.id);
+        if (lock) {
+          // A blocked keypress still answers. The prompt already shows the rung; the toast
+          // is what makes pressing it feel like the door heard you.
+          const room = target.label.toUpperCase();
+          this.engine.engine.bus.emit({
+            type: 'toast',
+            message: `${room} IS LOCKED — $${lock.missing.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MORE IN SAVINGS.`,
+          });
+          break;
+        }
         this.renderer.toggleDoor();
         break;
+      }
       default:
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));
     }

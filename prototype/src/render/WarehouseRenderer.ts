@@ -6,7 +6,7 @@ import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { GameState, Gun, GunModel, Holster, Package, TrashItem } from '../engine/types';
+import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
 
 export interface NearbyTarget {
   kind:
@@ -64,6 +64,9 @@ interface DoorLeaf {
   open: boolean;
   /** 0 = shut, 1 = fully open; eased each frame so the swing is visible */
   t: number;
+  /** Whether the ladder currently holds this doorway shut. Starts true so an un-synced
+   *  frame can never hand the player a room that should be locked. */
+  locked: boolean;
   /** collision while shut; added to and removed from `wallBoxes` */
   box: WallBox;
   inBoxes: boolean;
@@ -174,7 +177,12 @@ const MAP_BOUNDS = (() => {
   return { x0: x0 + pad, x1: x1 - pad, z0: z0 + pad, z1: z1 - pad };
 })();
 
-const SPAWN: [number, number] = [6, 5];
+// Where a warehouse visit begins: in the office, standing at the trading computer you just
+// walked away from (T02's anchor). Derived from the desk rather than hardcoded, so moving
+// the desk moves the entry point instead of leaving the player spawning in a wall.
+// z is the interact point plus 0.6 — the desk and its tower are colliders that hold the
+// player at z >= -10.35, and this clears them with the CRT straight ahead at yaw 0.
+const SPAWN: [number, number] = [DESK_INTERACT[0], DESK_INTERACT[1] + 0.6];
 
 /** Subtle radial chromatic aberration — reads as a lens, not a glitch effect. */
 const CAShader = {
@@ -507,6 +515,7 @@ export class WarehouseRenderer {
   private physWorld: RAPIER.World | null = null;
   private physReady = false;
   private lastState: GameState | null = null;
+  private locksApplied = false;
   private bodies = new Map<string, RAPIER.RigidBody>();
   private playerBody: RAPIER.RigidBody | null = null;
 
@@ -523,6 +532,17 @@ export class WarehouseRenderer {
    * across the room, because `pickupGun` validates the id but not the distance.
    */
   onNearbyChange: ((target: NearbyTarget | null) => void) | null = null;
+
+  /**
+   * The savings ladder, asked per room name: the rung a room is still below, or null when
+   * the player has reached it or the ladder doesn't govern that room.
+   *
+   * Supplied by the component from the engine rather than read here. The renderer must not
+   * import progression.json: the ladder is the engine's, and a second copy of the
+   * "savings >= threshold" arithmetic is exactly how the warehouse and the desk end up
+   * disagreeing about what is open (the same reason `nextSlot` exists on the engine).
+   */
+  roomLockProvider: ((room: string) => RoomLock | null) | null = null;
   private nearbyKey = '';
   onLockChange: ((locked: boolean) => void) | null = null;
 
@@ -610,6 +630,7 @@ export class WarehouseRenderer {
       this.stepPhysics(dt);
       this.checkRoom();
       this.checkNearby();
+      this.applyRoomLocks(false);
       this.renderer.info.reset();
       this.composer.render();
       if (this.perfEl) this.perfTick(t);
@@ -691,8 +712,12 @@ export class WarehouseRenderer {
           // Chosen on the first open, from whichever side the player is standing on: the
           // leaf swings away from whoever opens it, never into them.
           dir: 1,
-          open: false, // start shut: you open what you walk up to
+          // Unlocked doorways are opened by applyRoomLocks() on the first sync, snapped
+          // rather than swung, so the building reads as entered rather than as doors
+          // opening by themselves. Locked ones stay shut until the ladder opens them.
+          open: false,
           t: 0,
+          locked: true,
           box,
           inBoxes: false,
           names,
@@ -793,10 +818,76 @@ export class WarehouseRenderer {
     }
   }
 
-  /** Toggle the nearest door, if any. Returns the room it leads to, else null. */
+  /**
+   * The rung holding a doorway shut, or null when the player can walk through.
+   *
+   * A doorway is gated by EITHER side: you cannot walk into a locked room, whichever room
+   * you are standing in. With today's map that is unambiguous — the three locked rooms
+   * (Storage, Photo Room, Cleaning / Mod) are all dead ends, none of them a passage to
+   * another room. If a locked room ever becomes a corridor, "either side" would lock the
+   * far side too, and that case needs deciding rather than assuming.
+   *
+   * When both sides are somehow gated it reports the NEATER rung, because that is the one
+   * the player is working towards; naming the further one would read as a bigger wall.
+   */
+  private lockOf(d: DoorLeaf): RoomLock | null {
+    if (!this.roomLockProvider) return null;
+    let worst: RoomLock | null = null;
+    for (const name of d.names) {
+      const lock = this.roomLockProvider(name);
+      if (lock && (!worst || lock.missing < worst.missing)) worst = lock;
+    }
+    return worst;
+  }
+
+  /** The ladder's grip on a doorway by id, for the HUD prompt and the refusal message. */
+  doorLock(id: string): RoomLock | null {
+    const d = this.doors.find((x) => x.id === id);
+    return d ? this.lockOf(d) : null;
+  }
+
+  /**
+   * Reconcile every leaf against the ladder. Called from the render loop, not from a state
+   * event: savings moves on commands, and a lock that only updates when something else
+   * happens is a lock that updates late — the nearness bug in a different coat.
+   *
+   * `snap` is for the first pass, when the doors are being built: unlocked rooms appear
+   * already open instead of swinging open in front of the player.
+   */
+  private applyRoomLocks(snap: boolean): void {
+    if (!this.roomLockProvider) return;
+    for (const d of this.doors) {
+      const lock = this.lockOf(d);
+      if (lock) {
+        // Shut, and a collider again, whatever the player was mid-way through.
+        if (d.open || !d.locked || !d.inBoxes) {
+          d.open = false;
+          d.t = 0;
+          d.hinge.rotation.y = d.base;
+          this.setDoorBox(d, true);
+        }
+        d.locked = true;
+        continue;
+      }
+      if (!d.locked) continue;
+      // The ladder just opened it. Unlocked doorways stay where the player left them after
+      // that — closing one is their business, not something the ladder re-opens.
+      d.locked = false;
+      d.open = true;
+      if (snap) {
+        d.t = 1;
+        d.hinge.rotation.y = d.base + d.dir * DOOR_SWING;
+        this.setDoorBox(d, false);
+      }
+    }
+  }
+
+  /** Toggle the nearest door, if any. Returns the room it leads to, or null when there is
+   *  no doorway in reach or the ladder holds it shut. A locked door does not move. */
   toggleDoor(): string | null {
     const hit = this.doorTarget();
     if (!hit) return null;
+    if (this.lockOf(hit.door)) return null;
     hit.door.open = !hit.door.open;
     if (hit.door.open) hit.door.dir = this.swingAwayFrom(hit.door);
     return hit.label;
@@ -972,6 +1063,12 @@ export class WarehouseRenderer {
   sync(state: GameState): void {
     // remembered so the async physics init can re-sync itself (see initPhysics)
     this.lastState = state;
+    // First pass opens the unlocked doorways without animating them; later passes just
+    // watch for the ladder moving (see applyRoomLocks).
+    if (!this.locksApplied) {
+      this.locksApplied = true;
+      this.applyRoomLocks(true);
+    }
     for (const gun of state.guns) {
       let group = this.gunMeshes.get(gun.id);
       if (!group) {
@@ -2065,7 +2162,12 @@ export class WarehouseRenderer {
   private checkNearby(): void {
     if (!this.lastState) return;
     const t = this.nearby(this.lastState);
-    const key = t ? `${t.kind}:${t.id}` : '';
+    // A doorway's own state is part of its identity as far as the prompt goes: the verb
+    // flips between OPEN and CLOSE when the leaf moves, and the leaf moving is not a
+    // nearby change. Without this the prompt keeps offering the action you just took —
+    // close a door and it still says CLOSE until you walk away and back.
+    const leaf = t?.kind === 'door' ? (this.doorOpen(t.id) ? 'open' : 'shut') : '';
+    const key = t ? `${t.kind}:${t.id}${leaf ? ':' + leaf : ''}` : '';
     if (key === this.nearbyKey) return;
     this.nearbyKey = key;
     this.onNearbyChange?.(t);

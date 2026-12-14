@@ -159,6 +159,15 @@ export interface DebugOptions {
   pauseOnBlur: boolean;
 }
 
+/** A rung of the savings ladder a client is standing below: what the room costs to open,
+ *  what the player has, and what is missing. Rooms are the same ladder as desk slots and
+ *  are derived from savings the same way — never stored (ARCHITECTURE.md §4.3). */
+export interface RoomLock {
+  threshold: number;
+  have: number;
+  missing: number;
+}
+
 export interface GameState {
   version: number;
   elapsedMs: number;
