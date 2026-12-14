@@ -128,6 +128,24 @@ check('help lists ENTER', /ENTER/.test(finTxt));
 await page.keyboard.press('Escape');
 await sleep(350);
 
+// DESK help has to follow the picker (T18): ENTER now opens the catalog on the slot you
+// are filling, and the `L LIST` row it used to print is a key that no longer exists.
+// Both halves -- the promise added and the dead one removed -- because an omission from
+// help is the same drift as a false promise.
+await page.keyboard.press('F4');
+await sleep(400);
+await page.keyboard.press('F1');
+await sleep(400);
+const deskTxt = await text();
+check('desk help lists ENTER', /ENTER/.test(deskTxt), deskTxt.slice(0, 200));
+check(
+  'desk help no longer advertises L LIST',
+  !/L\s+LIST/.test(deskTxt),
+  deskTxt.match(/.{0,40}L\s+LIST.{0,20}/)?.[0],
+);
+await page.keyboard.press('Escape');
+await sleep(350);
+
 // 3. The keys help advertises must work *from inside help*. A legend that names a
 //    dead key is the exact failure mode this whole screen exists to avoid.
 await page.keyboard.press('F3');

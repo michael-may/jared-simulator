@@ -178,6 +178,40 @@ await p.keyboard.press('Escape').catch(() => {});
 await p.locator('.browser-x').click();
 await p.waitForTimeout(200);
 ck('browser closes', (await p.locator('.browser').count()) === 0);
+
+// ---- a named slot is honoured, refused, or answered -- never reinterpreted (T18) ----
+// The DOS picker sends `slot` because the picker knows which row it opened. An engine that
+// ignored the name and took the first empty row would pass every other test here and still
+// fill the wrong desk row, so the two refusals below are the assertions that pin it.
+const named = async (cmd) => p.evaluate((c) => window['__engine'].dispatch(c), cmd);
+await p.evaluate(() => {
+  window['__engine'].dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 3000 });
+  window['__engine'].dispatch({ type: 'cashOut', from: 'brokerage', amount: 3000 });
+});
+await p.waitForTimeout(300);
+ck(
+  'banking the rung earned a second slot',
+  (await p.evaluate(() => window['__engine'].state.slots)).length === 2,
+);
+ck(
+  'a taken slot refuses',
+  (await named({ type: 'listAsset', symbol: 'AMMO', slot: 0 })).ok === false,
+);
+ck(
+  'and the refusal did not spill into the empty slot',
+  !(await p.evaluate(() => window['__engine'].state.slots)).includes('AMMO'),
+  JSON.stringify(await p.evaluate(() => window['__engine'].state.slots)),
+);
+ck(
+  'a slot number that does not exist refuses',
+  (await named({ type: 'listAsset', symbol: 'AMMO', slot: 9 })).ok === false,
+);
+ck(
+  'naming the empty slot lists into it',
+  (await named({ type: 'listAsset', symbol: 'AMMO', slot: 1 })).ok === true &&
+    (await p.evaluate(() => window['__engine'].state.slots))[1] === 'AMMO',
+  JSON.stringify(await p.evaluate(() => window['__engine'].state.slots)),
+);
 ck('no console warnings/errors', warns.length === 0, warns.join(' | '));
 await p.screenshot({ path: '/tmp/browser.png' });
 await b.close();

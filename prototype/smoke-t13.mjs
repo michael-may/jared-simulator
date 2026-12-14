@@ -257,12 +257,16 @@ check('the arrows clamp instead of wrapping', (await which()) === '1/2', String(
 await p.keyboard.press('F4');
 await p.waitForTimeout(500);
 g = await grid();
-check('F4 opens the desk', g[1].includes('MARKET'), g[1]);
+check('F4 opens the desk', /─ DESK ─/.test(g[1]), g[1]);
 check(
   'three panel headers',
-  g[1].includes('MARKET') && g[1].includes('CHART') && g[1].includes('POSITIONS'),
+  /─ DESK ─/.test(g[1]) && g[1].includes('CHART') && g[1].includes('POSITIONS'),
 );
-check('key legend present', g[23].includes('TAB PANEL'));
+// The catalog is no longer a panel under the desk (T18): it is a picker opened from the
+// slot you want to fill. Asserting its absence here is what keeps a second, slot-blind
+// path to `listAsset` from creeping back.
+check('the catalog is not parked under the desk', !g[1].includes('MARKET'), g[1]);
+check('key legend present', g[23].includes('ENTER LIST'), g[23]);
 check('status line present', g[24].startsWith('>'));
 
 // ---- palette + layout constraints actually applied ----
@@ -285,9 +289,13 @@ check('modern top bar hidden in DOS mode', (await p.locator('.topbar').count()) 
 
 // ---- content reflects engine state ----
 g = await grid();
+// The catalog used to be a panel here. It is in the picker now (T18), so what the desk
+// shows is what you own -- and on a fresh run that is one empty row, not five tickers.
+// `JRC` is the negative control: it is in the catalog and must not be on this screen.
 check(
-  'market lists the catalog',
-  g.some((r) => r.includes('JRC')) && g.some((r) => r.includes('MEME')),
+  'the desk shows your slots, not the catalog',
+  g.some((r) => r.includes('1 PRESS ENTER')) && !g.some((r) => r.includes('JRC')),
+  g.find((r) => r.includes('1 PRESS ENTER')) ?? g[4],
 );
 // Slots are earned on savings now, so the desk is never slot-less onboarding and never
 // offers one for sale. What it does show is the rung the player is working toward.
@@ -365,7 +373,7 @@ check(
 
 await p.keyboard.press('Escape');
 await p.waitForTimeout(400);
-check('Escape in finance returns to the desk', (await grid())[1].includes('MARKET'));
+check('Escape in finance returns to the desk', /─ DESK ─/.test((await grid())[1]));
 
 // ---- keyboard drives real commands (no new write path) ----
 // N bought a slot once; slots are earned on savings now, so the key is gone and the
@@ -386,18 +394,92 @@ check(
   g.find((r) => r.includes('SLOT')),
 );
 
-await p.keyboard.press('ArrowDown'); // JRC -> MOD ... start from JRC, go down once
-await p.waitForTimeout(300);
-await p.keyboard.press('l'); // list whatever is selected
-await p.waitForTimeout(400);
-const listed = await p.evaluate(() => window['__engine'].state.slots.filter(Boolean));
-check('L listed the selected symbol', listed.length === 1, JSON.stringify(listed));
+// ---- the picker: the slot travels with the listing (T18) ----
+// The desk has one slot on a fresh run and it is empty, so ENTER opens straight onto it.
+// The picker is the only way left to choose an asset, so this block also proves the old
+// one is gone. That proof is at the END of the block, on a LISTED row: `l` pressed against
+// an empty row is silent whether or not anything is bound, so it pins nothing.
+const slotsBefore = await p.evaluate(() => window['__engine'].state.slots.length);
 
-// select a listed symbol again and trade it
-await p.keyboard.press('Tab'); // -> desk panel
+g = await grid();
+// The whole label, not just its tail: a right-aligned hint painted over the last glyph
+// (`1 -- EMPTPRESS ENTER`) still contains "PRESS ENTER".
+check('the empty slot says how to fill it', g.some((r) => r.includes('1 PRESS ENTER')));
+await p.keyboard.press('Enter');
+await p.waitForTimeout(400);
+g = await grid();
+check('ENTER opens the picker', g.some((r) => r.includes(' LIST INTO SLOT 1 ')), g[8]);
+check('the picker names its own keys', g[23].includes('ESC CANCEL'), g[23]);
+// Positive control for "the desk is not the catalog": the symbols the desk refused to
+// show are the ones the picker lists.
+check(
+  'the picker lists the catalog',
+  g.some((r) => r.includes('JRC')) && g.some((r) => r.includes('MEME')),
+  g.slice(9, 16),
+);
+// Arrow down past the first catalog row, so the listing proves the picker's cursor was
+// read rather than a default.
+const firstSym = await p.evaluate(() => window['__engine'].state.assets[0].symbol);
+await p.keyboard.press('ArrowDown');
+await p.waitForTimeout(300);
+await p.keyboard.press('Enter');
+await p.waitForTimeout(400);
+const listed = await p.evaluate(() => window['__engine'].state.slots);
+check(
+  'ENTER listed the picker cursor into slot 1',
+  listed[0] !== null && listed[0] !== firstSym && listed.length === slotsBefore,
+  JSON.stringify(listed),
+);
+g = await grid();
+check('the picker shut behind the listing', !g.some((r) => r.includes(' LIST INTO SLOT ')));
+check(
+  'the listed asset became the desk selection',
+  g.some((r) => r.startsWith('│') && r.slice(3, 7).trim() === listed[0]),
+  g[5],
+);
+
+// `l` against a LISTED row. Bound, it would answer with the engine's "already listed"
+// refusal; unbound, the desk's default branch says nothing at all -- so the status line is
+// the observable, not the slot list (which cannot change either way).
+const msgBeforeL = (await grid())[24];
+await p.keyboard.press('l');
+await p.waitForTimeout(300);
+check('L is no longer bound', (await grid())[24] === msgBeforeL, `${msgBeforeL} -> ${(await grid())[24]}`);
+
+// A taken row refuses, in the picker's own words -- and Escape cancels without leaving
+// the terminal, which is the other half of "a modal answers only its own keys".
+await p.keyboard.press('Enter');
+await p.waitForTimeout(400);
+g = await grid();
+check(
+  'ENTER on a listed slot refuses',
+  g[24].includes('LISTINGS ARE PERMANENT') && !g.some((r) => r.includes(' LIST INTO SLOT ')),
+  g[24],
+);
+// Cancelling needs an EMPTY row to cancel out of, and a fresh run has none once slot 1
+// is filled -- bank the next rung so there is a second slot to open the picker on.
+await p.evaluate(() => {
+  window['__engine'].dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 3000 });
+  window['__engine'].dispatch({ type: 'cashOut', from: 'brokerage', amount: 3000 });
+});
+await p.waitForTimeout(400);
+check(
+  'banking the rung earned a second slot',
+  (await p.evaluate(() => window['__engine'].state.slots.length)) === slotsBefore + 1,
+);
+await p.keyboard.press('ArrowDown'); // -> the empty slot
+await p.waitForTimeout(200);
+await p.keyboard.press('Enter');
 await p.waitForTimeout(300);
 g = await grid();
-check('desk panel focus shown in order bar', g[22].includes('DESK'), g[22]);
+check('the picker names the slot it is filling', g.some((r) => r.includes(' LIST INTO SLOT 2 ')), g[8]);
+await p.keyboard.press('Escape');
+await p.waitForTimeout(300);
+g = await grid();
+check('ESC cancels the picker, not the terminal', g[24].includes('SLOT LEFT EMPTY'), g[24]);
+check('still on the desk after cancelling', /─ DESK ─/.test(g[1]), g[1]);
+await p.keyboard.press('ArrowUp'); // back onto the listed row -- B/S/W act on the cursor
+await p.waitForTimeout(200);
 
 await p.keyboard.press('.'); // qty up
 await p.keyboard.press('b'); // buy
@@ -419,8 +501,7 @@ check(
   g.some((r) => /[+-]\$?\d+\.\d\d/.test(r)),
 );
 
-// watch toggle
-await p.keyboard.press('Tab'); // -> market
+// watch toggle — the desk row is the selection the `W` tag reports on
 await p.keyboard.press('w');
 await p.waitForTimeout(400);
 const watched = await p.evaluate(() => window['__engine'].state.watchlist);
