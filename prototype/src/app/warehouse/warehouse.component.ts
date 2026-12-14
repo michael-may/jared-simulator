@@ -83,6 +83,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.room.set(room);
       this.drawDosHud();
     };
+    // The renderer owns the player's position, so it is the renderer that knows when the
+    // thing in front of you stops being in front of you. Refreshing `nearby` here — rather
+    // than recomputing it inside onKey — keeps one answer for the prompt and for the key
+    // that acts on it; computing it two ways is how they drift apart.
+    this.renderer.onNearbyChange = (t) => {
+      this.nearby.set(t);
+      this.drawDosHud();
+    };
     this.room.set(this.renderer.room);
     this.renderer.start();
     window.addEventListener('keydown', this.onKey);

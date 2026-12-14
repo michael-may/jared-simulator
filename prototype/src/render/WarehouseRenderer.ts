@@ -513,6 +513,17 @@ export class WarehouseRenderer {
   private currentRoom = '';
   /** Fires when the player crosses into a different room. */
   onRoomChange: ((room: string) => void) | null = null;
+  /**
+   * Fires when the thing you can interact with changes — picked up, dropped, or simply
+   * stepped away from. Needed because `nearby()` is a function of the PLAYER'S POSITION,
+   * and the player moves in the render loop while engine state events (the only other
+   * thing that refreshes a client's copy) do not fire when you walk. Without this a
+   * client caches the last target and keeps acting on it after you have walked away:
+   * a "PICK UP" prompt that outlives the gun, and an E press that collects it from
+   * across the room, because `pickupGun` validates the id but not the distance.
+   */
+  onNearbyChange: ((target: NearbyTarget | null) => void) | null = null;
+  private nearbyKey = '';
   onLockChange: ((locked: boolean) => void) | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {}
@@ -598,6 +609,7 @@ export class WarehouseRenderer {
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
       this.checkRoom();
+      this.checkNearby();
       this.renderer.info.reset();
       this.composer.render();
       if (this.perfEl) this.perfTick(t);
@@ -2043,6 +2055,20 @@ export class WarehouseRenderer {
       this.currentRoom = room;
       this.onRoomChange?.(room);
     }
+  }
+
+  /**
+   * Same shape as checkRoom(): fire only when the answer changes, so the loop is not
+   * poking a client signal sixty times a second. Compared by kind+id rather than by
+   * identity because nearby() builds a fresh object on every call.
+   */
+  private checkNearby(): void {
+    if (!this.lastState) return;
+    const t = this.nearby(this.lastState);
+    const key = t ? `${t.kind}:${t.id}` : '';
+    if (key === this.nearbyKey) return;
+    this.nearbyKey = key;
+    this.onNearbyChange?.(t);
   }
 
   // ---- input ----

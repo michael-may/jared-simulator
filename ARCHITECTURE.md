@@ -426,6 +426,17 @@ would change that. It doesn't — the **gate** is derived from engine state whil
 stays cosmetic. Doors only move behind the engine if something has to **path around** a closed
 one, which nothing does yet.
 
+**A nearness the player causes must be recomputed from position, not from a state event.**
+The HUD's "what is in reach?" was a component signal refreshed in `onState()` — the handler the
+engine calls when something changes. But walking changes nothing the engine is told about, so
+the signal was whatever was in reach when it _last_ happened to fire. Picking a gun up and
+dropping it fired one; walking away fired none; the stale value survived, and E then "put down"
+a gun from across the room — the game kept a memory of holding something it no longer had.
+Fixed by having the renderer publish nearness from its own loop (`onNearbyChange`, fired only
+when the target's identity changes), so the on-screen prompt and the key handler read one answer
+that tracks the camera. The general rule: **a derived value with a continuously-changing input
+belongs to the thing that sees that input change**, not to the event bus.
+
 ### 4.4 Test tiering — targeted before end-to-end
 
 The warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader: a
