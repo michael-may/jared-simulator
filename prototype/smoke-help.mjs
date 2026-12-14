@@ -77,10 +77,32 @@ check('help says ESC leaves the terminal while the desk is locked',
   (await helpLine('F2', /ESC/))?.includes('Leave the terminal'));
 
 // 2. Unlock everything, then open help from each app.
-await page.evaluate(() =>
-  window.__engine.dispatch({ type: 'readEmail', id: window.__engine.state.emails[0].id })
-);
-await sleep(400);
+// The inbox is empty at newGame — letters arrive by rule on the wall clock — so pump
+// before reaching for emails[0].
+// Section 2 needs FINANCE and DESK to be OPEN, and both are gated on the seed being
+// delivered — so this walks the whole onboarding, not just the first letter. Reading
+// the landlord letter is not enough: the uncle's offer is a rule that waits for the
+// letter to be closed and 2 s of clock, and the apps stay shut until it is claimed.
+await page.evaluate(() => window.__engine.engine.pumpMail(2500));
+await sleep(300);
+await page.evaluate(() => {
+  const w = window['__engine'];
+  const larry = w.state.emails.find((e) => e.tag === 'landlord-back-rent');
+  if (!larry) return;
+  w.dispatch({ type: 'readEmail', id: larry.id });
+  w.dispatch({ type: 'closeEmail', id: larry.id });
+});
+await sleep(300);
+await page.evaluate(() => window.__engine.engine.pumpMail(2500));
+await sleep(300);
+await page.evaluate(() => {
+  const w = window['__engine'];
+  const ray = w.state.emails.find((e) => e.tag === 'uncle-seed');
+  if (!ray) return;
+  w.dispatch({ type: 'readEmail', id: ray.id });
+  w.dispatch({ type: 'claimSeed' });
+});
+await sleep(500);
 
 for (const [key, name] of [['F2', 'MAIL'], ['F3', 'FINANCE'], ['F4', 'DESK']]) {
   await page.keyboard.press(key);
@@ -92,6 +114,19 @@ for (const [key, name] of [['F2', 'MAIL'], ['F3', 'FINANCE'], ['F4', 'DESK']]) {
   check(`help for ${name} names itself`, txt.includes(`${name} — HELP`));
   check(`help for ${name} lists switching keys`, /SWITCHING APPLICATIONS/.test(txt));
 }
+
+// The transfer controls live on FINANCE and help used to omit them. An omission is the
+// same drift as a promise: the player has no way to learn `,` and `.` exist.
+await page.keyboard.press('F3');
+await sleep(400);
+await page.keyboard.press('F1');
+await sleep(400);
+const finTxt = await text();
+check('help lists route selection', /UP \/ DN/.test(finTxt));
+check('help lists the amount keys', /, \/ \./.test(finTxt));
+check('help lists ENTER', /ENTER/.test(finTxt));
+await page.keyboard.press('Escape');
+await sleep(350);
 
 // 3. The keys help advertises must work *from inside help*. A legend that names a
 //    dead key is the exact failure mode this whole screen exists to avoid.

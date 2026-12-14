@@ -47,6 +47,8 @@ export interface HelpFlags {
   canDeferBill: boolean;
   /** ESC in the inbox returns to the desk only if a desk exists to return to. */
   deskReachable: boolean;
+  /** FINANCE's UP/DN, `,`/`.` and ENTER only mean something with a route to move along. */
+  xferRoutes: boolean;
 }
 
 /**
@@ -134,6 +136,12 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
       {
         heading: 'KEYS',
         rows: [
+          [
+            'UP / DN',
+            (f) => (f.xferRoutes ? 'Choose where the money moves' : null),
+          ],
+          [', / .', (f) => (f.xferRoutes ? 'Step the amount by $100' : null)],
+          ['ENTER', (f) => (f.xferRoutes ? 'Move the money' : null)],
           ['D', (f) => (f.canDeferBill ? 'Defer the pending bill (a fee is added)' : null)],
           ['ESC', 'Back to the desk'],
         ],

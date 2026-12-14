@@ -732,6 +732,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const flags: HelpFlags = {
       canDeferBill: this.engine.engine.canDeferBill(),
       deskReachable: this.appOpen('desk'),
+      // Same list the screen draws, so help cannot promise a route the view has not got.
+      xferRoutes: this.xferRoutes().length > 0,
     };
 
     // Blank lines between sections were the waste: the yellow headings already
