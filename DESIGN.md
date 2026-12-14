@@ -376,6 +376,7 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
     - **B:** raise INGAME_SPEED (day ≈ 6–8 min) — blunt; re-tunes bill cadence, rust intervals, delivery rhythm.
     - **C:** pacing guarantee — first bill earlier (~4 in-game h) and/or warehouse reveal at first "can't trade" moment instead of bill failure; changes the scripted onboarding reveal.
 - Warehouse event catalog (rat plagues, shipment deadlines, boss demands…) — TBD, same framework
+  - **Does the engine check reach, or trust its caller? (parked, T16.)** `pickupGun` validates the gun id and whether a gun is already in hand, then takes distance on trust: the warehouse renderer only offers a gun that is within `INTERACT_RANGE`, so the _player_ cannot reach across the building — but a hand-dispatched command, a save, or a future client can. Checking reach inside the command means gun and player positions become engine surface (in state, or passed in per call), which changes the engine API rather than the UI, so it is a decision, not a fix. Until it is made, treat "commands are called by the renderer that can see the world" as a load-bearing assumption and write it down here rather than leaving it implicit.
 
 #### 4.3.1 Calendar & trading/business hours (implemented in prototype)
 

@@ -24,17 +24,55 @@ await ev(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'newGame', slot: 0 });
   w.dispatch({ type: 'debugUnlockWarehouse' });
+  // tick() is gated on deskLive: time does not start until the player commits to a first
+  // time does not start until the player commits to a first asset (the onboarding rule).
+  // This suite predates that gate and was silently measuring a frozen clock — settlement
+  // never fired and fouling never moved. So it walks the onboarding the way a player does
+  // (both letters, claim the seed) and then lists and buys, which is what makes a desk
+  // live. Buying before the seed is refused for lack of funds, not for lack of a slot.
+  const e = w.engine;
+  e.pumpMail(3000);
+  const landlord = w.state.emails.find((m) => m.tag === 'landlord-back-rent');
+  if (landlord) {
+    w.dispatch({ type: 'readEmail', id: landlord.id });
+    w.dispatch({ type: 'closeEmail', id: landlord.id });
+  }
+  e.pumpMail(3000);
+  const uncle = w.state.emails.find((m) => m.tag === 'uncle-seed');
+  if (uncle) w.dispatch({ type: 'readEmail', id: uncle.id });
+  w.dispatch({ type: 'claimSeed' });
+  w.dispatch({ type: 'listAsset', symbol: 'MEME' });
+  w.dispatch({ type: 'buy', symbol: 'MEME', qty: 1 });
 });
+// The suite is worthless if the clock is frozen, so prove the precondition rather than
+// assuming it: a frozen clock made three steps below fail for a reason nobody read.
+await sleep(1200);
+const live = await ev(() => ({ deskLive: window.__engine.engine.deskLive, e: window.__engine.state.elapsedMs }));
+step('the desk is live and the clock runs', live.deskLive && live.e > 0, JSON.stringify(live));
 await sleep(600);
 await ev(() => {
   window['__warehouse'].locked = true;
 });
 
-// 1. pickup = carry, not sale. First gun sits at (-2, 1) in the work room.
+// 1. pickup = carry, not sale.
+// The run starts with SEALED crates and no loose guns — a gun materialises where a crate is
+// opened (openPackage) — so this fixture opens one before looking for a target. It used to
+// teleport to (-2, 1.6) expecting a gun at (-2, 1), a world that stopped existing when the
+// crate-only start landed; the step then failed for a fixture reason, not a product one, and
+// sat in the "known red" pile until it stopped being a signal (T16).
+const crate = await ev(() => {
+  const p = window['__engine'].state.packages.find((p) => !p.opened);
+  return { id: p.id, x: p.x, z: p.z };
+});
+await ev((c) => {
+  window['__warehouse'].debugPose(c.x, c.z + 1.2, 0);
+  window['__engine'].dispatch({ type: 'pickupPackage', id: c.id });
+  window['__engine'].dispatch({ type: 'openPackage', id: c.id, x: c.x, z: c.z });
+}, crate);
+await sleep(400);
 await ev(() => {
-  const r = window['__warehouse'];
-  r.pos.x = -2;
-  r.pos.z = 1.6;
+  const g = window['__engine'].state.guns.find((g) => !g.packed);
+  window.__warehouse.debugPose(g.x, g.z, 0);
 });
 await sleep(300);
 let target = await ev(() => window['__warehouse'].nearby(window['__engine'].state));
@@ -68,14 +106,23 @@ const hud = await page.locator('.carrying').textContent();
 step('carrying HUD visible', /Carrying:/.test(hud ?? ''), (hud ?? '').slice(0, 60));
 
 // 2. bench: clean lowers fouling, capped at baseline 0.25
+// Poses come off the renderer's own interact points, not hardcoded coordinates: the
+// bench moved in the room rework and this suite had been red for it (T16).
 await ev(() => {
   const r = window['__warehouse'];
-  r.pos.x = -3.2;
-  r.pos.z = 7.9;
+  r.pos.x = r.benchAt[0];
+  r.pos.z = r.benchAt[1] + 0.8;
 });
 await sleep(300);
 target = await ev(() => window['__warehouse'].nearby(window['__engine'].state));
 step('bench nearby while carrying', target?.kind === 'bench', JSON.stringify(target));
+// Spawn fouling is `Math.random() * 0.3`, so a fresh gun can start *below* the cleaning
+// baseline (CLEAN_CAP_BASELINE) and cleaning would then legitimately refuse. The step is
+// about the floor, so it needs a gun that starts dirty — the suite used to get one by
+// accident, from a spawn table where every gun was rusty.
+await ev(() => {
+  window['__engine'].state.guns.find((g) => g.id === window.__t03gun).rust = 0.9;
+});
 await ev(() => {
   for (let i = 0; i < 20; i++)
     window['__engine'].dispatch({ type: 'cleanGun', id: window.__t03gun });
@@ -87,8 +134,8 @@ await page.screenshot({ path: '/tmp/t03-bench.png' });
 // 3. photo station: photographGun records quality
 await ev(() => {
   const r = window['__warehouse'];
-  r.pos.x = -1;
-  r.pos.z = -9.8;
+  r.pos.x = r.photoAt[0];
+  r.pos.z = r.photoAt[1] + 0.8;
 });
 await sleep(300);
 target = await ev(() => window['__warehouse'].nearby(window['__engine'].state));
@@ -108,8 +155,9 @@ step('photo quality recorded', Math.abs(photo - 0.9) < 1e-9, `photo=${photo}`);
 // 4. stage in the outgoing zone -> gun moves to the staging grid
 await ev(() => {
   const r = window['__warehouse'];
-  r.pos.x = 2;
-  r.pos.z = 9.5;
+  const oz = r.outgoingZone;
+  r.pos.x = (oz.x0 + oz.x1) / 2;
+  r.pos.z = (oz.z0 + oz.z1) / 2;
 });
 await sleep(300);
 target = await ev(() => window['__warehouse'].nearby(window['__engine'].state));

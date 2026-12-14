@@ -948,6 +948,16 @@ export class WarehouseRenderer {
    *  A walk-based collision test costs ~9 s of swiftshader wall clock and only proves the
    *  player arrived somewhere; this proves the collider is there, immediately, and can be
    *  sampled across the whole doorway instead of at one point. */
+  /**
+   * Debug surface for smoke suites: the interact points they should pose to rather than
+   * hardcode. `smoke-t03` had been red for a while because it teleported to (-3.2, 7.9)
+   * for the bench — a coordinate that was true before the room rework. A suite that reads
+   * the map cannot go stale when the map moves (T16).
+   */
+  readonly benchAt = BENCH_INTERACT;
+  readonly photoAt = PHOTO_INTERACT;
+  readonly outgoingZone = OUTGOING_ZONE;
+
   blockedAt(x: number, z: number): boolean {
     return this.collides(x, z);
   }

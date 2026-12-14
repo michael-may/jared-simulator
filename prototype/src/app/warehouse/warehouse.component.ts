@@ -266,6 +266,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----
     const target = this.nearby();
     if (target && this.locked()) {
+      // E acts on what you are HOLDING, not on what you are looking at (T16). Standing
+      // next to a gun with another one in hand, the old chain read `PICK UP <the gun in
+      // reach>` while E dropped the gun you were carrying — two different objects, one
+      // screen, and the prompt is a promise about the next keypress. So while anything is
+      // in hand, an E-target's prompt names the drop instead.
+      const held = this.carrying() ?? this.carryingPkg();
+      const eTarget = target.kind === 'gun' || target.kind === 'package';
       const verb =
         target.kind === 'gun'
           ? 'PICK UP'
@@ -290,7 +297,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                             : target.kind === 'door'
                               ? this.doorVerb(target.id, money)
                               : 'COLLECT';
-      const line = ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
+      const line =
+        held && eTarget
+          ? ` [E] DROP ${(this.carrying()?.name ?? 'the crate').toUpperCase()} `
+          : ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
       const p = new Term(line.length, 1);
       p.str(0, 0, line, { fg: C.black, bg: C.yellow });
       this.paint(this.hudPrompt, p);
