@@ -61,10 +61,56 @@ const setPos = (x, z, yaw) =>
     [x, z, yaw],
   );
 
-// 1. spawn room
+// 1. spawn: at the trading desk, not in a room by name. DESIGN.md settled "you spawn at
+// the computer you came from" — the desk moved into the office in the layout rework, and
+// this step was asserting a room name the design no longer promises.
 let s = await state();
-step('spawn in Main Work Room', s.room === 'Main Work Room', JSON.stringify(s));
+const atDesk = await page.evaluate(() => {
+  const r = window['__warehouse'];
+  return {
+    near: r.nearby(window.__engine.engine.state)?.kind ?? null,
+    deskRoom: r.roomAt(r.deskAt[0], r.deskAt[1]),
+  };
+});
+step(
+  'spawn is at the trading desk',
+  atDesk.near === 'computer' && s.room === atDesk.deskRoom,
+  JSON.stringify({ ...s, ...atDesk }),
+);
 await page.screenshot({ path: '/tmp/t01-1-spawn.png' });
+
+// The ladder gates the Photo Room ($1,500) and Storage ($2,500) behind savings. The walks
+// below are about the MAP; the ladder is smoke-doors' and smoke-t14's business. A run
+// starts at −$2,000, so without this the walks are refused at a locked door and read as
+// "the door is blocked".
+await page.evaluate(() => {
+  window.__engine.state.accounts.savings = 5000;
+});
+await sleep(600);
+
+/** The door in the doorway the player stands in, and whether it is open. */
+const doorHere = () =>
+  page.evaluate(() => {
+    const r = window['__warehouse'];
+    const t = r.doorTarget();
+    if (!t) return null;
+    return {
+      id: t.door.id,
+      label: t.label,
+      open: r.doorOpen(t.door.id),
+      locked: !!r.doorLock(t.door.id),
+    };
+  });
+/** Put the door here in the state the walk needs. Asking before toggling matters: blindly
+ *  toggling SHUT the office door, which the layout leaves open, and the walk then failed on
+ *  a door this suite had closed itself. */
+const setDoor = async (open) => {
+  const d = await doorHere();
+  if (!d || d.locked || d.open === open) return d;
+  await page.evaluate(() => window['__warehouse'].toggleDoor());
+  await sleep(900); // let the swing finish before walking through the gap
+  return { ...d, open };
+};
 
 // 1b. Doors are covered by smoke-doors.mjs, which asserts leaf orientation, both sign
 // faces, swing direction and the colliders in about the time this suite spends booting.
@@ -72,28 +118,24 @@ await page.screenshot({ path: '/tmp/t01-1-spawn.png' });
 // the setup the walks below need: the door in front of you has to be open.
 /** Open the leaf in the doorway you're standing in, through the real code path (pose,
  *  toggle) rather than by poking door state. Returns the destination it names. */
-const openDoorHere = () => page.evaluate(() => window['__warehouse'].toggleDoor());
-
 // 1c. One end-to-end proof that a door works on foot, which a collider query cannot give:
 // the player really walks from the work room into the office through the opened gap.
 await setPos(10, 0.2, 0);
-await openDoorHere();
-await sleep(900); // let the swing finish before walking through the gap
+await setDoor(true);
 await setPos(10, 1, 0);
 await hold('KeyW', 9000);
 s = await state();
 step('walk through an open door', s.room === 'Office', JSON.stringify(s));
 // shut it again so the rest of the suite measures the map, not a half-open world
 await setPos(10, 0.2, 0);
-await openDoorHere();
-await sleep(900);
+await setDoor(false);
 
 // 2. The sale floor is a room now, hung off the work room's south wall behind a door
 // at x=12. Facing +Z is yaw PI: forward is (-sin yaw, -cos yaw).
 await setPos(12, 10.4, Math.PI); // in range of the annex door, on the work-room side
-const annexTo = await openDoorHere();
-step('annex door names the sale floor', annexTo === 'Outgoing (sale floor)', String(annexTo));
-await sleep(900);
+const annexTo = await doorHere();
+step('annex door names the sale floor', annexTo?.label === 'Outgoing (sale floor)', String(annexTo?.label));
+await setDoor(true);
 await setPos(12, 8, Math.PI);
 await hold('KeyW', 7000);
 s = await state();
@@ -106,8 +148,7 @@ await page.screenshot({ path: '/tmp/t01-2-outgoing.png' });
 // Shut the annex door again, then pose for the next step: leaving it open, or leaving the
 // player facing the way it came in, would make the wall test below walk into a doorway.
 await setPos(12, 13.6, 0);
-await openDoorHere();
-await sleep(900);
+await setDoor(false);
 
 // 3. keep pushing south: the annex outer wall must block (face 18.9, radius 0.4)
 await setPos(12, 15.5, Math.PI); // deep in the sale floor, facing +Z
@@ -186,8 +227,7 @@ step('solid wall blocks (no doorway at x=5)', s.z > -1.8, `z=${s.z.toFixed(2)}`)
 // the player never reaches the doorway. Read a failure here as "not enough time",
 // not "the door is blocked".
 await setPos(-1, 0.2, 0); // in range of the photo-room door
-await openDoorHere();
-await sleep(900);
+await setDoor(true);
 await setPos(-1, 2, 0);
 await hold('KeyW', 7000);
 s = await state();
@@ -197,15 +237,13 @@ await page.screenshot({ path: '/tmp/t01-3-photo.png' });
 // 6. holsters are in Storage, which is reached only through the Loading Dock: the old
 // door at x=10 on z=-2 is now the office's, so go through the dock-side door at x=-11.
 await setPos(-11, 0, 0); // south of the storage door (wall z=-2), and in range of it
-await openDoorHere();
-await sleep(900);
+await setDoor(true);
 await hold('KeyW', 1500);
 s = await state();
 step('storage door -> Storage room', s.room === 'Storage', JSON.stringify(s));
 
-// 7. office and storage traded places. Checked by position, not by walking: the doorway
-// walk in step 5 is broken at baseline (the player stalls at z=-1), so a walk-based claim
-// here would fail for a reason that has nothing to do with the map.
+// 7. office and storage traded places. Checked by position, not by walking: a walk here
+// would re-test step 6 rather than the footprint swap.
 await setPos(10, -6, 0);
 s = await state();
 step('office now occupies the old storage footprint', s.room === 'Office', JSON.stringify(s));

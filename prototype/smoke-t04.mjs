@@ -21,12 +21,49 @@ await ev(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'newGame', slot: 0 });
   w.dispatch({ type: 'debugUnlockWarehouse' });
+  // Same onboarding walk smoke-t03 does: tick() is gated on deskLive, and a frozen clock
+  // makes every fouling assertion below pass for the wrong reason (or fail with delta 0).
+  const e = w.engine;
+  e.pumpMail(3000);
+  const landlord = w.state.emails.find((m) => m.tag === 'landlord-back-rent');
+  if (landlord) {
+    w.dispatch({ type: 'readEmail', id: landlord.id });
+    w.dispatch({ type: 'closeEmail', id: landlord.id });
+  }
+  e.pumpMail(3000);
+  const uncle = w.state.emails.find((m) => m.tag === 'uncle-seed');
+  if (uncle) w.dispatch({ type: 'readEmail', id: uncle.id });
+  w.dispatch({ type: 'claimSeed' });
+  w.dispatch({ type: 'listAsset', symbol: 'MEME' });
+  w.dispatch({ type: 'buy', symbol: 'MEME', qty: 1 });
 });
 await sleep(800);
 await ev(() => {
   window['__warehouse'].locked = true;
   window['__engine'].dispatch({ type: 'setTimeScale', value: 10 });
 });
+const live = await ev(() => ({
+  deskLive: window.__engine.engine.deskLive,
+  e: window.__engine.state.elapsedMs,
+}));
+step('the desk is live and the clock runs', live.deskLive && live.e > 0, JSON.stringify(live));
+
+// A sealed crate does not foul — fouling is paused while a gun is packed. The run starts
+// with every gun sealed, so the fixtures below would measure seven frozen objects. Open
+// the crates first; openPackage unpauses the guns already in state, so the indices hold.
+await ev(() => {
+  for (const p of [...window['__engine'].state.packages]) {
+    window['__engine'].dispatch({ type: 'openPackage', id: p.id });
+  }
+});
+const loose = await ev(() => {
+  const g = window['__engine'].state.guns;
+  return { guns: g.length, loose: g.filter((x) => !x.packed).length };
+});
+// This one is not decoration: with the crates sealed, 'carried gun fouling frozen' passes
+// with delta=0 for seven frozen objects — a green line measuring nothing. (Verified:
+// removing the loop above turns this red and leaves the frozen assertion green.)
+step('the guns under test are loose, not sealed', loose.guns > 1 && loose.loose === loose.guns, JSON.stringify(loose));
 
 // snapshot fouling: gun-0 (to be carried), gun-1 (sitting), staged later
 await ev(() => {

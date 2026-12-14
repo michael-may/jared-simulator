@@ -42,12 +42,23 @@ const doorState = async () =>
     };
   });
 
+// Poses are midpoints BETWEEN the tier radii, measured from the doorway itself
+// (`doorPropAt`) — the tiers are measured from there, not from the interact point 1.2 m
+// west of it. Posing off doorAt put "tier 2" at 5.7 m, i.e. tier 1, and the drone step
+// read a correctly-silent drone. The front door also moved from the south wall to the east
+// wall in the layout rework; every hardcoded coordinate this suite had predates that.
+const poseTier = (i) =>
+  ev(([tier]) => {
+    const r = window['__warehouse'];
+    const [t1, t2, t3] = r.doorTiers;
+    // tier 0 = far, 1 = between t1 and t2, 2 = between t2 and t3, 3 = inside t3
+    const d = tier === 0 ? t1 + 12 : tier === 1 ? (t1 + t2) / 2 : tier === 2 ? (t2 + t3) / 2 : t3 / 2;
+    r.pos.x = r.doorPropAt[0] - d;
+    r.pos.z = r.doorPropAt[1];
+  }, [i]);
+
 // 1. far from the door: calm baseline
-await ev(() => {
-  const r = window['__warehouse'];
-  r.pos.x = -11;
-  r.pos.z = -7;
-});
+await poseTier(0);
 await sleep(400);
 let far = await doorState();
 step(
@@ -57,11 +68,7 @@ step(
 );
 
 // 2. tier 1 (<10m): flicker — hemi intensity varies over a couple of samples
-await ev(() => {
-  const r = window['__warehouse'];
-  r.pos.x = 12;
-  r.pos.z = 3;
-});
+await poseTier(1);
 let tiers = [];
 for (let i = 0; i < 8; i++) {
   tiers.push((await doorState()).hemi);
@@ -73,11 +80,7 @@ step('tier 1: light flicker', tier1Flickers, `samples=${tiers.map((t) => t.toFix
 // 3. tier 2 (<5.5m): red shift + drone ramping up
 // (real players get the AudioContext from the pointer-lock click; here we call it directly)
 await ev(() => window['__warehouse'].ensureAudio());
-await ev(() => {
-  const r = window['__warehouse'];
-  r.pos.x = 12;
-  r.pos.z = 7;
-});
+await poseTier(2);
 await sleep(1500); // drone ramps with setTargetAtTime tau=0.4
 let mid = await doorState();
 step(
@@ -88,11 +91,7 @@ step(
 await page.screenshot({ path: '/tmp/t06-tier2.png' });
 
 // 4. tier 3 (<3m): door becomes the interact target
-await ev(() => {
-  const r = window['__warehouse'];
-  r.pos.x = 12;
-  r.pos.z = 10.4;
-});
+await poseTier(3);
 await sleep(400);
 let close = await doorState();
 step('tier 3: door interact target', close.near?.kind === 'outside', JSON.stringify(close.near));

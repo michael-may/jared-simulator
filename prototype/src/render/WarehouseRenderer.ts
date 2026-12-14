@@ -904,7 +904,15 @@ export class WarehouseRenderer {
   }
 
   /** Nearest doorway within reach, plus the room you would walk into. */
-  private doorTarget(): { door: DoorLeaf; label: string } | null {
+  /**
+   * The door in the doorway the player is standing in, plus the room it leads to.
+   *
+   * Public because a suite needs to ask "is the door here open?" before it walks through.
+   * A toggle-only API makes a suite SHUT an already-open door and then walk into it —
+   * smoke-t01 did exactly that against a doorway the layout rework leaves open, and read
+   * the result as three broken walks.
+   */
+  doorTarget(): { door: DoorLeaf; label: string } | null {
     let best: { door: DoorLeaf; d2: number } | null = null;
     for (const d of this.doors) {
       const px = d.axis === 'z' ? this.pos.x : this.pos.z;
@@ -957,6 +965,19 @@ export class WarehouseRenderer {
   readonly benchAt = BENCH_INTERACT;
   readonly photoAt = PHOTO_INTERACT;
   readonly outgoingZone = OUTGOING_ZONE;
+  // Same rule as the three above: a suite that needs "stand at the cot/desk" should read the
+  // point from here rather than type coordinates that go stale when the map moves.
+  readonly cotAt = COT_INTERACT;
+  readonly deskAt = DESK_INTERACT;
+  readonly doorAt = DOOR_INTERACT;
+  /**
+   * The doorway itself — 1.2 m east of `doorAt`. The nearness tiers are measured from HERE,
+   * not from the interact point, so a suite posing "4.5 m from the door" using doorAt is
+   * actually standing 5.7 m out and reading tier 1.
+   */
+  readonly doorPropAt = DOOR_POS;
+  /** Nearness tiers to the front door, in metres (T06 escalation). */
+  readonly doorTiers: readonly [number, number, number] = [DOOR_TIER_1, DOOR_TIER_2, DOOR_TIER_3];
 
   blockedAt(x: number, z: number): boolean {
     return this.collides(x, z);

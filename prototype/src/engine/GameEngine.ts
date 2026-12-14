@@ -336,6 +336,12 @@ export class GameEngine {
   readonly clock = new GameClock();
   readonly bus = new EventBus();
   readonly save = new SaveSystem();
+  /**
+   * Exposed so a suite can assert "the crate landed in the delivery zone" against the
+   * zone the spawner actually uses. Typed coordinates go stale the moment the map moves;
+   * a derived fixture cannot.
+   */
+  readonly deliveryZone = DELIVERY_ZONE;
 
   private marketAcc = 0;
   private saveAcc = 0;

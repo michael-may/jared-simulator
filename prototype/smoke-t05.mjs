@@ -23,11 +23,31 @@ await ev(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'newGame', slot: 0 });
   w.dispatch({ type: 'debugUnlockWarehouse' });
+  // tick() is gated on deskLive, and the day-2 delivery below is dispatched from tick().
+  // Without a live desk the suite measures a frozen clock and the delivery never comes.
+  const e = w.engine;
+  e.pumpMail(3000);
+  const landlord = w.state.emails.find((m) => m.tag === 'landlord-back-rent');
+  if (landlord) {
+    w.dispatch({ type: 'readEmail', id: landlord.id });
+    w.dispatch({ type: 'closeEmail', id: landlord.id });
+  }
+  e.pumpMail(3000);
+  const uncle = w.state.emails.find((m) => m.tag === 'uncle-seed');
+  if (uncle) w.dispatch({ type: 'readEmail', id: uncle.id });
+  w.dispatch({ type: 'claimSeed' });
+  w.dispatch({ type: 'listAsset', symbol: 'MEME' });
+  w.dispatch({ type: 'buy', symbol: 'MEME', qty: 1 });
 });
 await sleep(800);
 await ev(() => {
   window['__warehouse'].locked = true;
 });
+const live = await ev(() => ({
+  deskLive: window.__engine.engine.deskLive,
+  e: window.__engine.state.elapsedMs,
+}));
+step('the desk is live and the clock runs', live.deskLive && live.e > 0, JSON.stringify(live));
 
 // 1. day-1 shipment already at the dock
 let start = await ev(() => {
@@ -36,14 +56,24 @@ let start = await ev(() => {
   const guns = s.guns.filter((g) => g.packed);
   return {
     pkgs: s.packages.length,
-    count: p?.count,
+    guns: s.guns.length,
     packed: guns.length,
-    inDock: p && p.x >= -17 && p.x <= -5 && p.z >= -2 && p.z <= 12,
+    inDock:
+      p &&
+      p.x >= window['__engine'].engine.deliveryZone.x0 &&
+      p.x <= window['__engine'].engine.deliveryZone.x1 &&
+      p.z >= window['__engine'].engine.deliveryZone.z0 &&
+      p.z <= window['__engine'].engine.deliveryZone.z1,
   };
 });
+// Three day-1 crates, not one: DESIGN.md's Decisions Log settled "initial inventory is
+// sealed delivery crates (×3 day-1) at the loading dock". The zone is read from the engine
+// rather than typed, so moving the dock does not turn this red for a reason nobody read.
 step(
-  'day-1 crate at the loading dock',
-  start.pkgs === 1 && start.packed === start.count && start.inDock,
+  // 'a run starts with zero loose guns' (DESIGN.md) is the contract, so the check is
+  // every gun sealed — not one crate's count against a global packed total.
+  'day-1 shipment at the loading dock',
+  start.pkgs === 3 && start.packed === start.guns && start.inDock,
   JSON.stringify(start),
 );
 
@@ -164,7 +194,7 @@ let nextDay = await ev(() => {
 });
 step(
   'next business day delivers a new crate',
-  nextDay.pkgs === 2 && !nextDay.opened && !nextDay.carried,
+  nextDay.pkgs === 4 && !nextDay.opened && !nextDay.carried,
   JSON.stringify(nextDay),
 );
 

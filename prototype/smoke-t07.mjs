@@ -43,11 +43,13 @@ let cot = await ev(() => {
 });
 step('scene populated (cot glb or props)', cot.meshes > 10, JSON.stringify(cot));
 
-// 2. cot nearby -> cot target
+// 2. cot nearby -> cot target. The pose is read from the renderer: (-14.3, -7) predates the
+// layout rework, and at that spot a holster is what's actually in reach — the step was
+// failing on a gun-rack it never meant to test.
 await ev(() => {
   const r = window['__warehouse'];
-  r.pos.x = -14.3;
-  r.pos.z = -7;
+  r.pos.x = r.cotAt[0];
+  r.pos.z = r.cotAt[1];
 });
 await sleep(300);
 let target = await ev(() => window['__warehouse'].nearby(window['__engine'].state));

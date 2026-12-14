@@ -14,8 +14,10 @@ const step = (name, pass, detail = '') => {
   console.log(`${pass ? 'PASS' : 'FAIL'} — ${name}${detail ? ` (${detail})` : ''}`);
 };
 
-await page.goto('http://localhost:4321');
-await sleep(1500);
+// The MODERN view, not the default: DOS is the baseline presentation now, and the topbar
+// (which carries the Leave desk button this suite checks) does not exist there.
+await page.goto('http://localhost:4321/?modern=1');
+await sleep(2500);
 await page.evaluate(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'newGame', slot: 0 });
@@ -26,8 +28,10 @@ await sleep(800);
 // 1. desk is an interactable when close
 await page.evaluate(() => {
   const r = window['__warehouse'];
-  r.pos.x = -11;
-  r.pos.z = -9.8;
+  // Read the interact point from the renderer rather than typing it: the desk moved in the
+  // warehouse layout rework, and this suite was measuring a spot with nothing at it.
+  r.pos.x = r.deskAt[0];
+  r.pos.z = r.deskAt[1];
 });
 await sleep(300);
 let target = await page.evaluate(() => window['__warehouse'].nearby(window['__engine'].state));
@@ -58,8 +62,9 @@ await page.screenshot({ path: '/tmp/t02-back-in-warehouse.png' });
 // 5. desk visible from office (screenshot for eyeballs)
 await page.evaluate(() => {
   const r = window['__warehouse'];
-  r.pos.x = -11;
-  r.pos.z = -6;
+  // Stand back from the desk and look at it (same derived point, pulled south).
+  r.pos.x = r.deskAt[0];
+  r.pos.z = r.deskAt[1] + 4.6;
   r.yaw = Math.PI; // face north toward the desk
   r.locked = true;
 });
