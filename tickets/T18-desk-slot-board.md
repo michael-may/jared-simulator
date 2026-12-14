@@ -72,15 +72,43 @@ knows via `nextSlot`.
 
 ## Done when
 
-- [ ] The header reads `DESK`; no MARKET section renders.
-- [ ] `Enter` on an empty slot opens a picker over the catalog; `Enter` on a row lists that symbol
+- [x] The header reads `DESK`; no MARKET section renders.
+- [x] `Enter` on an empty slot opens a picker over the catalog; `Enter` on a row lists that symbol
       into that slot; `Esc` leaves the slot untouched.
 - [ ] A listed asset holds at least one share, and the position is visible in the desk readout
       without opening another screen. (Assert the share count from state _and_ the rendered row —
-      the rendered half is the one the player sees.)
-- [ ] A player with an empty desk and no funds is told something true about slots, not told to buy
-      one.
-- [ ] The ladder rows still render while slots are locked.
-- [ ] `smoke-t13` (or a new desk suite) covers the picker: opening it, listing into the selected
-      slot, cancelling, and the locked-slot readout surviving. Negative assertion with its positive
-      control, per the standing rule.
+      the rendered half is the one the player sees.) **Blocked on the affordability fork below.**
+- [x] A player with an empty desk and no funds is told something true about slots, not told to buy
+      one. (`No empty slots — slot N unlocks at $X`, or `bank more to earn another` when the ladder
+      is exhausted.)
+- [x] The ladder rows still render while slots are locked.
+- [x] `smoke-t13` covers the picker: opening it, listing into the selected slot, cancelling, the
+      taken-row refusal, and the locked-slot readout surviving; `smoke-t12` covers the engine half
+      (a named slot is honoured, a taken slot refuses without spilling, a slot number that does not
+      exist refuses). Negative assertions with positive controls.
+
+## Landed, and what it cost
+
+- **The picker is a modal, and it takes the slot.** `listAsset` gained `slot?: number`. The modern
+  view omits it and lets the engine choose; the DOS picker always sends it. A named slot that is out
+  of range or taken is a **refusal naming the row** — the first cut of the assertion set had no
+  way to tell "honoured" from "first empty", because on a two-slot desk those coincide; the
+  taken-slot check is what pins it (A/B: making the engine ignore `cmd.slot` fails exactly three
+  `smoke-t12` checks).
+- **`L` is gone, and proving it gone took two attempts.** `L is no longer bound` first asserted the
+  slot count after pressing `l` on an _empty_ row — which passes whether or not anything is bound,
+  because there is no symbol to list. Re-aimed onto a **listed** row, where the observable is the
+  status line: bound, it answers with the engine's `already listed`; unbound, the desk's default
+  branch says nothing. (A/B: re-binding `l` fails that one check.)
+- **Two copy fixes fell out of the work.** The empty-slot row read `1 -- EMPTY` plus a right-aligned
+  `PRESS ENTER`, and the pair overwrote each other's last glyph — `1 -- EMPTPRESS ENTER`, ten columns
+  of label into a twenty-column row. It is one string now. And the picker's refusal for a taken row
+  is the picker's own words, not a silent no-op.
+
+## Still open here
+
+- **Item 4 (a listing holds at least one share)** and the **affordability fork** above — both need a
+  decision before they can be built. The picker does not change either answer.
+- **Catalog ordering** for when the catalog outgrows the slot count.
+- **The desk onboarding note** — deferred separately; `introFor` is keyed by app, so the note would
+  be a fourth app-scoped string rather than part of this screen.

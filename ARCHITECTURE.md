@@ -497,8 +497,23 @@ deskAt/doorAt/doorPropAt/doorTiers`, `GameEngine.deliveryZone`) so a moved map c
   lines its headline assertion ("carried gun fouling frozen", `delta=0`) was true of seven
   frozen objects and would have kept passing with the rule deleted.
 
+- **A pose is a claim about _ranking_, not just position.** `smoke-t14` walked a locked doorway
+  and went red on roughly a third of runs with `[E] PICK UP CRATE` at a door: `nearby()` ranks a
+  loose package **above** a doorway, crates spawn at random inside the delivery zone, and the
+  Storage doorway sits on that zone's edge (2.0 m from it against a 2.5 m reach). Opening the
+  crates does not help — the guns and trash they leave rank above the door too, and moving
+  `pkg.x/z` does nothing at all, because an unopened crate is a physics body and `nearby()` reads
+  `physPos`, not state. The durable shape: **the suite picks its pose by distance, reading both
+  the zone (`GameEngine.deliveryZone`) and the reach (`WarehouseRenderer.interactRange`) off the
+  product**, then asserts what the pose resolved to. A coin-flip fixture is worse than a wrong
+  one, because it trains you to re-run instead of read.
+
 Every new assertion here gets an A/B: break the renderer, watch it fail, restore. A
-green suite that cannot fail proves nothing.
+green suite that cannot fail proves nothing. Two ways an A/B has caught an assertion that
+proved nothing on the spot: an assertion written against an **empty** row could not see a
+newly bound key (there was no symbol to list — it had to move onto a listed row, where the
+observable is the status line), and "the named slot was honoured" was indistinguishable from
+"the first empty slot" on a two-slot desk until a **taken** slot was asserted too.
 
 ### 4.5 Angular ↔ Engine bridge
 
