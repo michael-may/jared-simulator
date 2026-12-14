@@ -482,6 +482,21 @@ while the code was broken:
   happen_ has to print the dispatch result and prove the event would otherwise have occurred —
   here the suite asserts the bill email really landed before asserting it was quiet.
 
+- **A fixture is a claim about the world, so derive it or assert it.** Six suites went red at
+  once after the layout rework and read like six product bugs; all six were fixtures. The
+  claims they had quietly made: a loose gun exists at run start (crates are sealed until
+  opened), the clock is running (`deskLive`), the desk is at a typed coordinate (it moved),
+  the door in front of you is shut (`toggleDoor()` shut the open office door and the walk then
+  failed on it), the nearness tiers are measured from the interact point (they are measured
+  from the doorway 1.2 m past it, so "tier 2" stood in tier 1), the modern topbar is on screen
+  (DOS is the default), and day 1 brings one crate (DESIGN.md settled three). Two fixes, both
+  durable: **suites read geometry off the product** (`WarehouseRenderer.benchAt/photoAt/cotAt/
+deskAt/doorAt/doorPropAt/doorTiers`, `GameEngine.deliveryZone`) so a moved map cannot stale
+  them, and **a suite asserts the preconditions its conclusions rest on** — `smoke-t04` now
+  prints "the guns under test are loose" and "the desk is live", because without those two
+  lines its headline assertion ("carried gun fouling frozen", `delta=0`) was true of seven
+  frozen objects and would have kept passing with the rule deleted.
+
 Every new assertion here gets an A/B: break the renderer, watch it fail, restore. A
 green suite that cannot fail proves nothing.
 
