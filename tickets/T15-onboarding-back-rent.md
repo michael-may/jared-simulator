@@ -77,14 +77,18 @@ from your uncle` and `$1,000 in trading money` — a note about a sender the pla
       `The back rent you owe / Where it lives / What it unlocks` and shown over FINANCE, the
       screen the money is actually managed from, instead of DESK. The engine never names the note
       (`introFor`); the component decides which screen carries it.
-- [ ] **A letter delivered by a rule must not be losable.** Found while re-walking the suites:
-      `smoke-save` asserted that rule-delivered mail reaches the save file "by the same command
-      that delivered it", and it is false. The uncle's offer arrives during `pumpMail`, which is
-      not a command, so it reaches the file on the next command or the 30 s autosave — a player
-      who closes the tab inside that window loses the letter that gates the seed grant, and with
-      it the whole arc. The assertion is left failing on purpose in `smoke-save.mjs` with a
-      comment pointing here. **Done when:** a reload within seconds of a letter arriving still
-      has the letter, and `smoke-save`'s check passes as written.
+- [x] **A letter delivered by a rule must not be losable.** `email()` now writes, through the same
+      `persist()` guard `dispatch()` uses (extracted so the two cannot drift; the guard is the
+      state's phase, not a caller list). Mail is a handful of letters a run, so there is no rate to
+      protect. ARCHITECTURE.md §3.5 records the general form: _anything that changes what the player
+      would resume into reaches the file without waiting for the next command_ — commands were the
+      first case, not the only one.
+      _Evidence:_ `smoke-save.mjs` **25/25**, including `a delivered letter reaches the file
+    immediately` and the end-to-end `the rule-delivered letter is still there` after a real reload.
+      **Two assertions changed meaning rather than being relaxed:** `a fresh file has the empty inbox`
+      now reads the file _before_ pumping, and `and pumping does not rewrite it` was the opposite of
+      the fix — it encoded the bug — so it is replaced by `a delivered letter reaches the file
+    immediately`. The on-purpose-failing check this ticket left behind passes as written.
 
 - [x] **FINANCE is now the money hub.** It had been printing `TRANSFERS NOT IN TERMINAL VIEW YET`
       on the screen you go to in order to move money; transfers are in-view now (two routes +

@@ -115,6 +115,13 @@ GameState {
   list that goes stale the next command is added and forgets the one that matters. `dispatch()`
   now saves after any command that returns `ok`, placed _after_ `rules.raise()` because rules add
   state (Uncle Ray's letter). The payload is ~4 KB and commands are human-rate.
+- **Settled: mail delivery persists too, not just commands.** The per-command save covered everything
+  the _player_ did, but letters arrive from rules on the wall clock (`pumpMail`), which is not a
+  command. The uncle's offer carries the seed grant, so closing the tab between a letter arriving and
+  the next command lost the letter — and the arc it gated. `email()` now writes, through the same
+  `persist()` guard as `dispatch()`; mail is a handful of letters a run, so there is no rate to
+  protect. The general form: **anything that changes what the player would resume into reaches the
+  file without waiting for the next command** — commands were the first case, not the only one.
 - **A save file describes somewhere to resume to, so the write is guarded on the state's phase.**
   `RUNNING_PHASES` (`trading`, `warehouse`) — not a list of commands to skip. Persisting a
   `menu`/`gameover` state writes a file that loads back onto the same dead-end screen, which

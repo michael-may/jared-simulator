@@ -375,6 +375,19 @@ export class GameEngine {
 
   // ---- command dispatch: the only write path ----
 
+  /**
+   * Write the running game to its slot.
+   *
+   *  A save file describes somewhere to resume to, so anything that changes what the
+   *  player would resume into belongs on disk without waiting for the next command.
+   *  Gated on the *state* rather than on a list of callers: `menu` and `gameover` write
+   *  a file that loads back onto the screen it came from, so Load appears to do nothing.
+   */
+  private persist(): void {
+    const s = this.state;
+    if (s.slot > 0 && RUNNING_PHASES.has(s.phase)) this.save.save(s.slot, s);
+  }
+
   dispatch(cmd: Command): CommandResult {
     const result = this.apply(cmd);
     if (result.ok) {
@@ -402,8 +415,7 @@ export class GameEngine {
       // on the phase instead of the command name means the next phase-changing command
       // is covered for free. `toMenu` still flushes its own save before it mutates the
       // phase, which is why leaving to the menu does not lose the last 30 s.
-      if (this.state.slot > 0 && RUNNING_PHASES.has(this.state.phase))
-        this.save.save(this.state.slot, this.state);
+      this.persist();
     }
     this.notify();
     return result;
@@ -1638,6 +1650,12 @@ export class GameEngine {
     // to gate on the same field rather than beep for every letter in the world.
     this.bus.emit({ type: 'email', from, delivery });
     if (delivery === 'normal') this.toast(`${from}: ${subject}`);
+    // Mail is content the player has to be able to come back to, and a letter can gate
+    // something: the uncle's offer carries the seed grant, so a player who closed the tab
+    // before the next command or the 30 s autosave lost the letter *and* the arc with it
+    // (T15). Delivering mail is rare — a handful of letters a run — so it writes, rather
+    // than waiting to be borrowed against the autosave.
+    this.persist();
   }
 
   /** append a ledger row; engine fields stay authoritative, this is the record */

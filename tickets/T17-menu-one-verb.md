@@ -78,6 +78,11 @@ is designed. **Flagged, not built.**
       Each phase reloads the page, because starting a run leaves the menu and the note row is not
       observable after that — the save list is the evidence instead.
 
+**One suite had to be re-walked, not relaxed:** `smoke-speaker.mjs` started its run by pressing `n`,
+so with the key gone it booted no game and failed seven steps later (no chime, no onboarding, `deskLive`
+false) — it now presses `Enter`. `smoke-t13`'s `n` press stays: it asserts the key does _nothing_ in the
+terminal, which is still true.
+
 **A/B:** restoring `n`→newGame / `Enter`→load-only, and making `Delete` erase without asking, fails
 the one-verb and erase assertions (`ENTER on an empty slot created a save (0 filled)` and friends);
 restoring both gives 33/33 again.

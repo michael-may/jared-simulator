@@ -62,8 +62,10 @@ await sleep(2500);
 step('Web Audio is available', !(await ev(() => window.__noAudio ?? false)));
 
 // The menu keypress doubles as the gesture that wakes the AudioContext; a chime
-// fired with no gesture anywhere would be dropped by the browser.
-await page.keyboard.press('n');
+// fired with no gesture anywhere would be dropped by the browser. ENTER, not N: the
+// menu collapsed its two start keys into one verb (T17), and a suite that presses a
+// dead key here fails seven steps later for a reason nobody reads.
+await page.keyboard.press('Enter');
 await sleep(600);
 
 // The intro letters are wall-clock delayed (2 s), so the chime is not instant: the inbox

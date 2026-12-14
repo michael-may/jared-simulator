@@ -175,10 +175,11 @@ remains open (§8) — it's a nice-to-have, not load-bearing.
 4. **`assets[]` is written into the save** but is static catalog config plus one dynamic field. Only
    `price` belongs in the snapshot; name/category/volatility are duplicated into every save for
    nothing.
-5. **Nothing is written on unload, so tick-driven drift since the last command is still lost.** The
-   per-command save (ARCHITECTURE.md §3.5) covers everything the _player_ did; prices moving, rust
-   accruing or a bill firing between commands are only covered by the 30 s autosave. Close the tab
-   5 s after a bill paid and the bill is un-paid again on reload.
+5. **Nothing is written on unload, so tick-driven drift since the last write is still lost.** The
+   per-command save (ARCHITECTURE.md §3.5) covers everything the _player_ did, and rule-delivered
+   mail now writes on delivery; prices moving, rust accruing or a bill firing between commands are
+   still only covered by the 30 s autosave. Close the tab 5 s after a bill paid and the bill is
+   un-paid again on reload.
 
    The obvious fix — save on `pagehide` — is not free, because the menu deletes slots _outside_ the
    command path (`save.remove()`). A game still in memory keeps its slot number, so any command

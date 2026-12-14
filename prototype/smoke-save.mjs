@@ -32,16 +32,22 @@ const out = await page.evaluate(async () => {
   check('no file before any game', file(9) === null);
 
   eng.dispatch({ type: 'newGame', slot: 1 });
-  // Letters are CONTENT now, delivered by rules on the wall clock (T15) — the inbox
-  // is empty at newGame. Pump the clock or this suite reads `emails[0]` off nothing.
-  eng.engine.pumpMail(2500);
   // 1. Positive control: the one save that always worked.
   check('newGame writes a file', file(1) !== null);
-  // The file is written at newGame and the inbox is empty there — letters arrive by
-  // rule once the clock runs. So "the letter is in the file unread" is no longer the
-  // shape of this check; what must persist is the *change* to intro progress.
+  // Letters are CONTENT now, delivered by rules on the wall clock (T15) — the inbox is
+  // empty at newGame, so this is read BEFORE pumping.
   check('a fresh file has the empty inbox', file(1).emails.length === 0, JSON.stringify(file(1).emails));
-  check('and pumping does not rewrite it', file(1).emails.length === 0);
+  eng.engine.pumpMail(2500);
+  // This check used to assert the opposite — that pumping does NOT rewrite the file. It
+  // encoded the bug: mail arrived in memory and reached disk on the next command or the
+  // 30 s autosave, so a player who closed the tab inside that window lost the letter that
+  // gates the seed grant, and the whole arc with it (T15). Delivering mail now writes.
+  const delivered = file(1).emails;
+  check(
+    'a delivered letter reaches the file immediately',
+    delivered.length === 1 && delivered[0].tag === 'landlord-back-rent',
+    JSON.stringify(delivered.map((m) => m.tag)),
+  );
 
   // 2. The reported bug. Reading a letter is pure intro progress, and it is exactly the
   //    kind of change the frozen clock never flushed.
