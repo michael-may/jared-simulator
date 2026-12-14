@@ -71,6 +71,16 @@ Already landed in this ticket's first pass:
 - [x] `smoke-t12` 32/32 — it carried the same "uncle letter at `newGame`" assumption and was
       re-walked through the hinge like the others
 
+- [x] **The intro note names the player's situation, not the game's script.** It said `The letter
+    from your uncle` and `$1,000 in trading money` — a note about a sender the player may not
+      have opened yet, and a figure that will have changed if they traded on it. Rewritten to
+      `The back rent you owe / Where it lives / What it unlocks` and shown over FINANCE, the
+      screen the money is actually managed from, instead of DESK. The engine never names the note
+      (`introFor`); the component decides which screen carries it.
+- [x] **FINANCE is now the money hub.** It had been printing `TRANSFERS NOT IN TERMINAL VIEW YET`
+      on the screen you go to in order to move money; transfers are in-view now (two routes +
+      selection, an amount stepper, savings as a destination only). Covered by `smoke-t13`.
+
 ## Notes
 
 - **Two different negatives — don't conflate them.** _Broke_ = business and brokerage empty → the

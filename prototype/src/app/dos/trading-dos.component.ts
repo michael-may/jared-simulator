@@ -10,7 +10,7 @@ import {
   output,
 } from '@angular/core';
 import { EngineService } from '../engine.service';
-import { EmailItem, GameState } from '../../engine/types';
+import { AccountId, AccountName, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
@@ -83,7 +83,6 @@ function money(n: number): string {
   encapsulation: ViewEncapsulation.None,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-
 export class TradingDosComponent implements AfterViewInit, OnDestroy {
   /** 80×25 is IBM PC mode 3 — the classic "full colour text" resolution. */
   private static readonly W = 80;
@@ -105,6 +104,28 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * in the inbox. Help is an overlay over a screen, not a destination you arrive at.
    */
   private helpFrom: DosAppId = 'mail';
+
+  /**
+   * Which app is currently carrying an onboarding note, null when none is. Distinct from
+   * help: help is a screen the player asks for and can leave, while a note is something
+   * the game pushes at you once, over a screen you were already taken to.
+   *
+   * Keyed by app so the desk's note is one more entry when it gets designed — the shape
+   * is here now because the finance note would otherwise have to be un-shaped later.
+   */
+  private introFor: DosApp | null = null;
+
+  /**
+   * Has the seed been claimed, as *this component* last saw it. `null` means "not yet
+   * sampled": the first frame adopts whatever the state says and acts on nothing, so a
+   * save loaded already-claimed does not replay the note at a player who has seen it.
+   */
+  private claimSeen: boolean | null = null;
+
+  /** Finance: which transfer route is selected, and the amount to send. */
+  private xferSel = 0;
+  private xferAmount = 100;
+
   private focus: 'market' | 'desk' = 'market';
   private readonly sel = { market: 0, desk: 0 };
   private qty = 10;
@@ -167,6 +188,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   private syncCloses(s: GameState): void {
+    this.syncClaim(s);
     for (const a of s.assets) {
       if (this.lastSeen.get(a.symbol) === a.price) continue;
       const bars = this.closes.get(a.symbol);
@@ -175,6 +197,26 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       if (bars.length > 240) bars.shift();
       this.lastSeen.set(a.symbol, a.price);
     }
+  }
+
+  /**
+   * The claim is the moment the terminal opens, so it is also the moment to stop making
+   * the player hunt for what to do next: take them to finance and say what they are
+   * looking at.
+   *
+   * Detected as a *transition* rather than by watching for the `claimSeed` command, so
+   * any future route to the same money lands the player here too.
+   */
+  private syncClaim(_s: GameState): void {
+    const claimed = this.engine.engine.seedClaimed;
+    if (this.claimSeen === null) {
+      this.claimSeen = claimed;
+      return;
+    }
+    if (!claimed || this.claimSeen) return;
+    this.claimSeen = true;
+    this.setApp('finance');
+    this.introFor = 'finance';
   }
 
   // ---- keyboard ----
@@ -193,6 +235,31 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       return;
     }
+    // An onboarding note is modal, but narrowly so. It is placed *after* the F1 check so
+    // help still opens over it — help is never gated, and a note is not a reason to
+    // break that. Everything else dismisses it, because a note that swallows keys looks
+    // like a frozen screen; ENTER is the one key that also acts, and only because the
+    // card says so in as many words.
+    if (this.introFor) {
+      const note = this.introFor;
+      if (k === 'Enter') {
+        this.introFor = null;
+        if (note === 'finance') this.setApp('desk');
+        e.preventDefault();
+        return;
+      }
+      if (k === 'Escape') {
+        this.introFor = null;
+        this.message = 'STAYING ON FINANCE.';
+        e.preventDefault();
+        return;
+      }
+      // Any other key retires the note and then *acts*, rather than being eaten: a note
+      // that swallows F4 would leave the player pressing the key the card just told them
+      // to press and getting nothing back.
+      this.introFor = null;
+    }
+
     const fn: Record<string, DosAppId> = Object.fromEntries(
       APP_KEYS.map((a) => [a.key, a.id]),
     ) as Record<string, DosAppId>;
@@ -310,12 +377,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private appNavHint(): string {
     const [, finance, desk] = APP_KEYS;
-    return this.appOpen('finance') ? `  ${finance.key} ${finance.label}  ${desk.key} ${desk.label}` : '';
+    return this.appOpen('finance')
+      ? `  ${finance.key} ${finance.label}  ${desk.key} ${desk.label}`
+      : '';
   }
 
   private setApp(app: DosApp): void {
     if (this.app === app) return;
     if (app !== 'help') this.helpFrom = app;
+    // A note is a one-time thing on the screen it was pushed over. Leaving that screen
+    // retires it, so coming back does not get told the same news twice.
+    this.introFor = null;
     this.app = app;
     this.mailScroll = 0;
     this.actionSel = 0;
@@ -354,6 +426,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         case 'ArrowUp':
           this.mailSel = Math.max(this.mailSel - 1, 0);
           break;
+        // TAB cycles, where the arrows stop at the ends. Same direction as DOWN, which is
+        // the next-most-recent letter: the list is newest-first (`inbox()` reverses it),
+        // so index 0 is the newest and stepping forward walks back through time.
+        // Shift+TAB runs it backwards, back up toward the newest.
+        case 'Tab': {
+          const n = mail.length;
+          if (n === 0) break;
+          this.mailSel = e.shiftKey ? (this.mailSel - 1 + n) % n : (this.mailSel + 1) % n;
+          break;
+        }
         case 'Enter':
           this.openSelectedMail();
           break;
@@ -400,6 +482,39 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       return;
     }
+    const routes = this.xferRoutes();
+    // Keep the selection inside the route list as it changes: locking or unlocking the
+    // warehouse adds or removes rows, and a stale index would otherwise select nothing.
+    if (this.xferSel >= routes.length) this.xferSel = 0;
+
+    switch (e.key) {
+      case 'ArrowUp':
+        this.xferSel = (this.xferSel - 1 + routes.length) % routes.length;
+        e.preventDefault();
+        return;
+      case 'ArrowDown':
+        this.xferSel = (this.xferSel + 1) % routes.length;
+        e.preventDefault();
+        return;
+      case 'Enter':
+        this.runTransfer();
+        e.preventDefault();
+        return;
+      // Same amount keys as the desk's quantity, so one pair of keys means one thing
+      // wherever it is pressed.
+      case ',':
+        // Floored at one step, not at $1: the control only ever produces multiples of
+        // 100, so a floor below that is reachable by no key and would make the smallest
+        // reachable transfer $1 after a step down from $200 — a 99-unit step.
+        this.xferAmount = Math.max(100, this.xferAmount - 100);
+        e.preventDefault();
+        return;
+      case '.':
+        this.xferAmount += 100;
+        e.preventDefault();
+        return;
+    }
+
     if (e.key.toLowerCase() === 'd') {
       if (!this.engine.engine.canDeferBill()) {
         this.message = 'BILL CANNOT BE DEFERRED.';
@@ -492,7 +607,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     );
   }
 
-
   private priceOf(symbol: string): number {
     return this.state.assets.find((a) => a.symbol === symbol)?.price ?? 0;
   }
@@ -520,6 +634,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         break;
       case 'finance':
         this.drawFinance(t, s);
+        if (this.introFor === 'finance') this.drawIntroNote(t);
         break;
       case 'help':
         this.drawHelp(t);
@@ -531,6 +646,67 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     this.drawStatusBar(t, s);
 
     this.host.nativeElement.innerHTML = t.toHTML();
+  }
+
+  /**
+   * An onboarding note: a solid grey card pushed over the screen, not a screen of its
+   * own. Deliberately *not* help — help is reference the player summons and leaves; this
+   * is the game talking once, and it disappears the moment the player does anything.
+   *
+   * The card is filled rather than outlined so it reads as being *over* the view: the
+   * finance panel stays visible around it, which is the point — the note is about this
+   * screen, not instead of it.
+   */
+  private drawIntroNote(t: Term): void {
+    const W = TradingDosComponent.W;
+    const cardW = 62;
+    // title row + 11 body lines + the prompt row + the bottom border
+    const cardH = 14;
+    const x = Math.floor((W - cardW) / 2);
+    const y = 5;
+    // Grey card, black text: inverse of the rest of the terminal, which is the cheapest
+    // way to say "this is on top of something" in a mode with no compositing.
+    t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
+    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' YOUR MONEY ');
+    // The card covers the finance panel's own hit regions, so it has to claim the click
+    // too — otherwise a pointer click lands on a control the player cannot see.
+    t.hit(x, y, cardW, cardH, 'intro-note');
+    this.mouse.on('intro-note', () => {
+      this.introFor = null;
+    });
+
+    const desk = APP_KEYS.find((a) => a.id === 'desk')!;
+    // Deliberately generic: no sender name, no dollar figure. Both go stale — the seed
+    // grant is a tuning number and the letter that carried it is content — and a note
+    // that has to be edited every time the intro is reworded is a note that won't be.
+    const body: readonly [string, Style][] = [
+      ['', {}],
+      ['BROKERAGE', { fg: C.black, bg: C.grey }],
+      ['  The money you trade with.', {}],
+      ['SAVINGS', { fg: C.black, bg: C.grey }],
+      ['  The back rent you owe. Bank it away and', {}],
+      ['  your next trading slot opens.', {}],
+      ['EQUITY', { fg: C.black, bg: C.grey }],
+      ['  What your positions are worth.', {}],
+      ['', {}],
+      ['Moving money between accounts happens here.', {}],
+      ['Putting it to work happens at the DESK.', {}],
+    ];
+    let by = y + 1;
+    for (const [line, st] of body) {
+      t.strFit(x + 2, by, line, cardW - 4, { fg: C.black, bg: C.grey, ...st });
+      by++;
+    }
+
+    // The prompt is the payload: it names the key that goes to the desk, read from the
+    // same table the menu bar and help use, so it cannot drift from the real binding.
+    t.strFit(
+      x + 2,
+      by,
+      `ENTER  GO TO THE ${desk.label} (${desk.key})      ESC  STAY HERE`,
+      cardW - 4,
+      { fg: C.black, bg: C.yellow },
+    );
   }
 
   /**
@@ -620,7 +796,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // so it is the one menu entry that cannot violate the locked-tab rule — and it is
     // what tells a player why the tabs next to it are missing.
     const helpText = ` ${HELP_KEY} HELP `;
-    t.str(x, 0, helpText, this.app === 'help' ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
+    t.str(
+      x,
+      0,
+      helpText,
+      this.app === 'help' ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black },
+    );
     t.hit(x, 0, helpText.length, 1, 'app-help');
     this.mouse.on('app-help', () => this.toggleHelp());
     x += helpText.length + 1;
@@ -900,7 +1081,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       });
       y++;
     }
-
   }
 
   // ---- mail client (F1) ----
@@ -1090,6 +1270,54 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   // ---- finance (F2) ----
 
+  /**
+   * The routes FINANCE offers. Derived rather than hardcoded: the business account only
+   * means anything once the warehouse is unlocked, and advertising a route into an
+   * account you cannot use is advertising a control that refuses.
+   *
+   * Savings appears only as a *destination*. It is the progression currency and it is
+   * one-way, so there is no route out of it — and the engine refuses one anyway.
+   */
+  /**
+   * `from` is `AccountId`, not `AccountName`, because savings is never a source. The narrow
+   * type is what makes `transfer` accept `r.from` without a cast in the branch that uses it.
+   */
+  private xferRoutes(): { label: string; from: AccountId; to: AccountName }[] {
+    const warehouse = this.state.warehouseUnlocked;
+    const routes: { label: string; from: AccountId; to: AccountName }[] = [];
+    if (warehouse) {
+      routes.push(
+        { label: 'BUSINESS → BROKERAGE', from: 'business', to: 'brokerage' },
+        { label: 'BROKERAGE → BUSINESS', from: 'brokerage', to: 'business' },
+      );
+    }
+    routes.push(
+      ...(warehouse
+        ? [{ label: 'BUSINESS → SAVINGS', from: 'business' as const, to: 'savings' as const }]
+        : []),
+      { label: 'BROKERAGE → SAVINGS', from: 'brokerage', to: 'savings' as const },
+    );
+    return routes;
+  }
+
+  /**
+   * Send the selected route. Savings goes through `cashOut`, never `transfer`:
+   * cashOut is the only writer to the ladder, so it also syncs slots and fires the
+   * back-rent beat. Routing savings through `transfer` would move the money and skip
+   * both — the engine refuses it now, so this is the only way through.
+   */
+  private runTransfer(): void {
+    const routes = this.xferRoutes();
+    const r = routes[this.xferSel % routes.length];
+    if (!r) return;
+    const amount = this.xferAmount;
+    const res =
+      r.to === 'savings'
+        ? this.engine.dispatch({ type: 'cashOut', from: r.from, amount })
+        : this.engine.dispatch({ type: 'transfer', from: r.from, to: r.to, amount });
+    this.message = res.ok ? `SENT $${amount.toFixed(2)}  ${r.label}` : (res.message ?? 'FAILED.');
+  }
+
   private txTime(atMs: number): string {
     const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
     return d.toLocaleString(undefined, {
@@ -1102,7 +1330,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private drawFinance(t: Term, s: GameState): void {
     const W = TradingDosComponent.W;
-    t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE — ACCOUNTS & LEDGER ');
+    t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE — ACCOUNTS & TRANSFERS ');
 
     const rows: [string, string, number][] = [
       ['BROKERAGE', money(s.accounts.brokerage), s.accounts.brokerage],
@@ -1125,20 +1353,47 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strRight(0, after, `${money(s.marginDebt)} `, 30, { fg: C.red });
     }
 
-    // Bill block sits under the accounts, on its own so the fail state stays visible.
-    const by = after + (s.marginDebt > 0 ? 2 : 1);
+    // Transfers sit directly under the accounts rather than on a second page: finance is
+    // the place you move money, so it should be on the screen you land on, not behind a
+    // mode switch. Two rows only — the ledger below is the other thing this screen is
+    // for, and six rows of route list would cost it half its history.
+    const ty = after + (s.marginDebt > 0 ? 2 : 1);
+    const routes = this.xferRoutes();
+    if (this.xferSel >= routes.length) this.xferSel = 0;
+    const route = routes[this.xferSel];
+    t.hline(1, ty, W - 2, '─', { fg: C.dgrey });
+    t.str(2, ty, ' TRANSFERS ', { fg: C.cyan });
+    // Inset by the frame, not flush to column 0/79: `strRight` paints the string's own
+    // padding, so a full-width run here erases the box's right border on that row.
+    t.strRight(
+      1,
+      ty,
+      `UP/DN ROUTE   ,/. AMOUNT   ENTER SEND   AMOUNT ${money(this.xferAmount)} `,
+      W - 2,
+      { fg: C.dgrey },
+    );
+    if (route) {
+      // The source balance rides along on the selected row, so "insufficient funds" is
+      // something the player can see coming instead of discovering on ENTER.
+      // accounts is keyed by AccountName; an AccountId is a subset of it, so widen to read.
+      const avail = this.state.accounts[route.from as AccountName];
+      t.str(2, ty + 1, `▸ ${route.label}`, { fg: C.yellow });
+      t.strRight(0, ty + 1, `AVAILABLE ${money(avail)} `, 44, {
+        fg: avail >= this.xferAmount ? C.white : C.red,
+      });
+    }
+
+    // Bill block sits under the transfers, on its own so the fail state stays visible.
+    const by = ty + 2;
     t.hline(1, by, W - 2, '─', { fg: C.dgrey });
     // While the back rent stands there IS no next bill, so printing a countdown would be
     // a lie (and billDueInMs() is Infinity, which renders as "InfinityD"). Say what the
     // grace period actually is instead, and name the number that ends it.
     if (this.engine.engine.billOnHold) {
       const owed = this.engine.engine.debtOutstanding;
-      t.str(
-        2,
-        by + 1,
-        `BACK RENT  ${money(owed)} OWED — bank it to start paying rent`,
-        { fg: C.red },
-      );
+      t.str(2, by + 1, `BACK RENT  ${money(owed)} OWED — bank it to start paying rent`, {
+        fg: C.red,
+      });
     } else {
       t.str(
         2,
@@ -1174,8 +1429,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       const tx = all[i];
       const y = top + i;
       // Sign follows the ledger's contract: positive is money in, negative is money
-    // out. Zero (a waived bill) carries no sign, so it cannot read as a deposit.
-    const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
+      // out. Zero (a waived bill) carries no sign, so it cannot read as a deposit.
+      const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
       t.strFit(2, y, this.txTime(tx.atMs), 18, { fg: C.dgrey });
       t.strFit(20, y, `${tx.label}${tx.pending ? ' (PENDING)' : ''}`, 38, {
         fg: tx.pending ? C.dgrey : C.grey,
@@ -1229,7 +1484,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           fg: C.white,
           bg: C.blue,
         });
-        t.strFit(0, 23, `UP/DN SELECT  ENTER OPEN  ESC BACK${this.appNavHint()}`, W, {
+        t.strFit(0, 23, `TAB CYCLE  UP/DN SELECT  ENTER OPEN  ESC BACK${this.appNavHint()}`, W, {
           fg: C.dgrey,
         });
       } else {
@@ -1259,7 +1514,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(
         0,
         23,
-        `${this.engine.engine.canDeferBill() ? 'D DEFER BILL  ' : ''}${this.appNavHint()}   (TRANSFERS NOT IN TERMINAL VIEW YET)`,
+        `${this.engine.engine.canDeferBill() ? 'D DEFER BILL  ' : ''}UP/DN ROUTE  ,/. AMOUNT  ENTER SEND  ${this.appNavHint()}`,
         W,
         { fg: C.dgrey },
       );

@@ -58,10 +58,7 @@ export interface HelpFlags {
  * the one thing this file exists to prevent — and the finance footer already gates
  * that key, so help was the only place lying about it.
  */
-export type HelpRow = readonly [
-  keys: string,
-  what: string | ((f: HelpFlags) => string | null),
-];
+export type HelpRow = readonly [keys: string, what: string | ((f: HelpFlags) => string | null)];
 
 export interface HelpSection {
   heading: string;
@@ -112,6 +109,7 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
         heading: 'INBOX',
         rows: [
           ['UP / DOWN', 'Select a letter'],
+          ['TAB / SHIFT+TAB', 'Cycle letters, wrapping at either end'],
           ['ENTER', 'Open the selected letter'],
           // Only mail is open until the seed is delivered, so ESC leaves the
           // terminal rather than returning to a desk that is not there yet.
@@ -136,10 +134,7 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
       {
         heading: 'KEYS',
         rows: [
-          [
-            'D',
-            (f) => (f.canDeferBill ? 'Defer the pending bill (a fee is added)' : null),
-          ],
+          ['D', (f) => (f.canDeferBill ? 'Defer the pending bill (a fee is added)' : null)],
           ['ESC', 'Back to the desk'],
         ],
       },
@@ -192,7 +187,9 @@ export function switchRows(open: readonly DosAppId[]): ResolvedSection {
   return {
     heading: 'SWITCHING APPLICATIONS',
     rows: [
-      ...APP_KEYS.filter((a) => open.includes(a.id)).map((a) => [a.key, a.label] as [string, string]),
+      ...APP_KEYS.filter((a) => open.includes(a.id)).map(
+        (a) => [a.key, a.label] as [string, string],
+      ),
       [HELP_KEY, 'This screen'],
     ],
   };

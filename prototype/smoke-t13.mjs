@@ -181,7 +181,31 @@ check(
   claimed,
 );
 
-// ...and now that it is spent, it greys out instead of staying live yellow.
+// Claiming takes the player out of the letter and onto the screen the money just landed
+// on, with the onboarding note over it. That navigation is the beat the note exists for,
+// so it gets asserted here rather than assumed — and it is why the letter checks below
+// have to go back to mail first.
+const afterClaim = await grid();
+check(
+  'the claim moves the player to FINANCE',
+  afterClaim[1].includes('FINANCE — ACCOUNTS'),
+  afterClaim[1],
+);
+check(
+  'the onboarding note is up over the finance screen',
+  afterClaim.some((r) => r.includes('YOUR MONEY')),
+  afterClaim[5],
+);
+
+// ...and now that it is spent, it greys out instead of staying live yellow. The letter
+// is still open in the model, so F2 has to return to the *reader*, not dump the player
+// in the inbox — otherwise these two checks would run against the wrong screen and pass
+// or fail for a reason that has nothing to do with the link.
+await p.keyboard.press('F2');
+await p.waitForTimeout(400);
+const backInMail = await grid();
+check('F2 returns to the letter that is still open', backInMail[22].includes('READING'), backInMail[22]);
+check('the note is retired once the player leaves finance', !backInMail.some((r) => r.includes('YOUR MONEY')));
 const spentStyle = await linkStyle();
 check(
   'spent link-action turns grey',
@@ -207,6 +231,27 @@ check(
 await p.keyboard.press('Escape');
 await p.waitForTimeout(400);
 check('Escape returns to the inbox', (await grid())[1].includes('INBOX'));
+
+// ---- TAB cycles the inbox; the arrows clamp at the ends ----
+// The selection is read off the status bar (`N/M  subject`), so these assert what the
+// player can see rather than an internal index.
+const which = async () => (await grid())[22].match(/(\d)\/(\d)/)?.[0];
+check('two letters to cycle between', (await which()) === '1/2', String(await which()));
+await p.keyboard.press('Tab');
+await p.waitForTimeout(300);
+check('TAB steps to the next letter', (await which()) === '2/2', String(await which()));
+await p.keyboard.press('Tab');
+await p.waitForTimeout(300);
+check('TAB wraps past the last letter', (await which()) === '1/2', String(await which()));
+await p.keyboard.press('Shift+Tab');
+await p.waitForTimeout(300);
+check('SHIFT+TAB wraps backwards', (await which()) === '2/2', String(await which()));
+// The arrows must NOT wrap — that is the only difference between them and TAB, so it is
+// the half of this that would silently disappear if the two were ever merged.
+await p.keyboard.press('ArrowUp');
+await p.keyboard.press('ArrowUp');
+await p.waitForTimeout(300);
+check('the arrows clamp instead of wrapping', (await which()) === '1/2', String(await which()));
 
 // ---- the desk: reachable only now that the seed has been claimed ----
 await p.keyboard.press('F4');
@@ -289,7 +334,34 @@ check(
   fin.some((r) => r.includes('Seed money')),
   fin.join(' / '),
 );
-check('transfers flagged as not implemented', fin[23].includes('TRANSFERS NOT'), fin[23]);
+// This assertion used to read `fin[23].includes('TRANSFERS NOT')` — finance used to say
+// out loud that transfers were not built. They are, so the claim is gone and what is
+// checked instead is that the screen advertises the controls it now has, and that the
+// amount readout responds to the key it advertises. Readout only: sending money here
+// would move the savings ladder under the slot assertions below.
+check('finance no longer claims transfers are missing', !/NOT IN TERMINAL VIEW/.test(fin[23]), fin[23]);
+check(
+  'finance advertises the transfer controls',
+  fin.some((r) => r.includes('TRANSFERS')) && /UP\/DN ROUTE/.test(fin[23]),
+  fin[23],
+);
+const readAmount = async () => {
+  const row = (await grid()).find((r) => r.includes('AMOUNT $'));
+  return row?.match(/AMOUNT \$([\d,\.]+)/)?.[1];
+};
+const amount0 = await readAmount();
+await p.keyboard.press('.');
+await p.waitForTimeout(300);
+const amount1 = await readAmount();
+check('the amount readout steps with the advertised key', amount0 !== amount1, `${amount0} -> ${amount1}`);
+await p.keyboard.press(',');
+await p.waitForTimeout(300);
+check('and steps back down', (await readAmount()) === amount0, amount0);
+check(
+  'savings is offered as a destination, never a source',
+  (await grid()).some((r) => r.includes('→ SAVINGS')) &&
+    !(await grid()).some((r) => /SAVINGS →/.test(r)),
+);
 
 await p.keyboard.press('Escape');
 await p.waitForTimeout(400);

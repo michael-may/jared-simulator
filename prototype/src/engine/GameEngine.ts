@@ -880,6 +880,20 @@ export class GameEngine {
       }
       case 'transfer': {
         if (cmd.from === cmd.to) return fail('Same account');
+        // Savings is the progression currency and it is one-way by design: `cashOut` is
+        // its only writer, because cashOut also syncs the slot ladder and fires the
+        // back-rent beat. A transfer into savings would bank money without paying for the
+        // rung it earned, and one out of savings would drain the ladder — both silently.
+        //
+        // The *types* already rule this out (`from`/`to` are `AccountId`), so a TS caller
+        // cannot write this call. The runtime check is for the others: saves are JSON,
+        // `isAccount()` accepts any key that exists in `state.accounts` and savings is one
+        // of them, so a hand-dispatched or hand-edited command would otherwise pass. The
+        // widened read is what lets TS accept the comparison it would otherwise call
+        // impossible.
+        if (([cmd.from, cmd.to] as AccountName[]).includes('savings')) {
+          return fail('Savings only moves through CASH OUT');
+        }
         // Both ends, not just the source: a bad `to` would debit a real account and
         // credit a junk key, so the money would leave the game entirely.
         if (!isAccount(s.accounts as unknown as Record<string, number>, cmd.from) ||
