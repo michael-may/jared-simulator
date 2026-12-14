@@ -94,6 +94,10 @@ intent, not a dependency.
       the room, so "spans its wall" read false on a door that was merely open. The lock
       semantics live in `smoke-t14.mjs`, which is where they belong.
 
+  The four things no harness can check were verified by hand: the spawn reads as the desk you
+  came from, an unlocked doorway stands open and toggles with `F` (prompt flipping to `OPEN`),
+  a locked doorway names its rung and answers the key, and the swing and signage read correctly.
+
   **Still open on this ticket:** the thresholds are invented (see DESIGN §4.8) and the ladder
   has never been played. What a player _does_ with $500 of savings — Storage first, or saving
   for Photography because it taxes everything they sell — is the question the numbers are
