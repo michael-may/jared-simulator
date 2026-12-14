@@ -81,6 +81,13 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
   private licSel = 0;
   /** status line, DOS-style: the machine answers rather than staying silent */
   private note = '';
+  /** Which slot is being asked about, or null when nothing is being asked.
+   *
+   *  T17: erasing is the only irreversible key on this screen, so it opens a confirm
+   *  instead of firing. It has to *hold the selection* — the note says the confirm
+   *  cancels leaving the selection alone, and that is only true if canceling changes
+   *  nothing. */
+  private confirmErase: number | null = null;
   private raf = 0;
   private mouse!: DosMouse;
 
@@ -125,15 +132,41 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
+    // The confirm owns every key while it is up. Not a guard inside each branch: an
+    // early return here is the whole of the rule, so no new key can accidentally reach
+    // the list underneath it without also having to pass through the modal.
+    if (this.confirmErase !== null) {
+      // Only the two answers the card prints may act. The first version of this also took
+      // ENTER and DELETE for "yes", which put an *unadvertised* yes on the one irreversible
+      // key on the screen — worse than the unconfirmed door it replaced, because the card
+      // says [Y]/[N] and a player who pressed ENTER was answering something else entirely.
+      if (k === 'y' || k === 'Y') this.eraseConfirmed();
+      else if (k === 'n' || k === 'N' || k === 'Escape') this.cancelErase();
+      // A blocked keypress still answers, or it reads as a dead keyboard.
+      else this.note = 'ANSWER Y OR N.';
+      e.preventDefault();
+      return;
+    }
+
     const n = this.slots.length;
     if (k === 'ArrowDown') this.sel = (this.sel + 1) % n;
     else if (k === 'ArrowUp') this.sel = (this.sel - 1 + n) % n;
     else if (k.toLowerCase() === 'l') this.showLicenses = true;
-    else if (k.toLowerCase() === 'n') this.newGame();
-    else if (k === 'Enter') this.load();
-    else if (k === 'Delete' || k.toLowerCase() === 'x') this.remove();
+    // ONE verb to start something, and it means whatever the slot is (T17). `Enter` on an
+    // empty slot creates, on a full one it loads. `N` is gone rather than left as a second
+    // key for the same thing: an unused binding that looks live is a lie in the legend.
+    else if (k === 'Enter') this.start();
+    // X and Delete are the same verb and go to the same place. Delete used to be a
+    // second, unconfirmed door to the one irreversible key on the screen.
+    else if (k === 'Delete' || k.toLowerCase() === 'x') this.askErase();
     else return;
     e.preventDefault();
+  }
+
+  /** The one verb: create what isn't there, load what is. */
+  private start(): void {
+    if (this.slots[this.sel]) this.load();
+    else this.newGame();
   }
 
   private newGame(): void {
@@ -144,7 +177,9 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
 
   private load(): void {
     if (!this.slots[this.sel]) {
-      this.note = `SLOT ${this.sel + 1} IS EMPTY — PRESS N.`;
+      // Unreachable through `start()`, which only loads a filled slot. Kept because
+      // `load()` is also the mouse row's action and should not create by accident.
+      this.note = `SLOT ${this.sel + 1} IS EMPTY.`;
       return;
     }
     const res = this.engine.dispatch({ type: 'loadSlot', slot: this.sel + 1 });
@@ -152,13 +187,25 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     this.refresh();
   }
 
-  private remove(): void {
+  private askErase(): void {
     if (!this.slots[this.sel]) {
       this.note = `SLOT ${this.sel + 1} IS ALREADY EMPTY.`;
       return;
     }
-    this.engine.engine.save.remove(this.sel + 1);
-    this.note = `SLOT ${this.sel + 1} ERASED.`;
+    this.confirmErase = this.sel;
+    this.note = '';
+  }
+
+  private cancelErase(): void {
+    this.confirmErase = null;
+    this.note = 'ERASE CANCELLED.';
+  }
+
+  private eraseConfirmed(): void {
+    const slot = this.confirmErase ?? this.sel;
+    this.confirmErase = null;
+    this.engine.engine.save.remove(slot + 1);
+    this.note = `SLOT ${slot + 1} ERASED.`;
     this.refresh();
   }
 
@@ -202,14 +249,14 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
           `  ${Math.round(meta.elapsedMs / 60000)} min played`
         : ` ${i + 1}  -- empty --`;
       t.strFit(5, y, label, 46, st);
-      const hint = meta ? '[ENTER] LOAD   [X] ERASE' : '[N] NEW GAME';
+      // The hint names what ENTER will do *to this row*, which is the whole point of
+      // collapsing the two verbs into one (T17).
+      const hint = meta ? '[ENTER] LOAD   [X] ERASE' : '[ENTER] NEW GAME';
       t.strRight(0, y, hint, W - 5, st);
     });
 
     t.hline(4, 15, W - 8, '─', { fg: C.dgrey });
-    t.str(4, 16, 'UP/DN SELECT   ENTER LOAD   N NEW GAME   X ERASE   ', {
-      fg: C.dgrey,
-    });
+    t.str(4, 16, 'UP/DN SELECT   ENTER START/LOAD   X ERASE   ', { fg: C.dgrey });
     // The key legend doubles as the mouse legend: click the word, get the action.
     t.str(47, 16, 'L LICENSES', { fg: C.cyan });
     t.hit(47, 16, 11, 1, 'licenses');
@@ -220,9 +267,49 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
 
     t.strRight(0, 21, 'v2.1  ', W, { fg: C.dgrey });
 
+    // The confirm covers the list it is asking about. It is drawn after everything else
+    // on the screen and registers its own hit region last, so it claims the keys and the
+    // clicks — the same rule the intro note follows.
+    if (this.confirmErase !== null) this.drawConfirm(t);
+
     if (this.showLicenses) this.drawLicenses(t);
 
     this.host.nativeElement.innerHTML = t.toHTML();
+  }
+
+  /** The erase confirm: grey card over the list it is asking about, black text.
+   *
+   *  Grey-on-black is the inverse of the rest of the terminal, which is the cheapest way
+   *  to say "on top of something" in a mode with no compositing. It covers the slot rows,
+   *  so it claims the click region too — otherwise a pointer would erase what it cannot see.
+   */
+  private drawConfirm(t: Term): void {
+    // A local, because the field is mutable and the compiler cannot carry a narrowing
+    // across the whole method body.
+    const which = this.confirmErase;
+    if (which === null) return;
+    const W = MenuDosComponent.W;
+    const cardW = 46;
+    const cardH = 7;
+    const x = Math.floor((W - cardW) / 2);
+    const y = 9;
+    t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
+    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' ERASE SAVE ');
+    t.hit(x, y, cardW, cardH, 'confirm-card');
+    this.mouse.on('confirm-card', () => this.cancelErase());
+
+    // The slot number and what it holds, so the question is answerable without first
+    // reading the row the card is covering.
+    const meta = this.slots[which];
+    const line1 = `ERASE SLOT ${which + 1}?`;
+    const line2 = meta
+      ? `$${meta.netWorth.toFixed(2)} · ${Math.round(meta.elapsedMs / 60000)} min played`
+      : '(empty)';
+    // strCenter, not strFit: a centred line is the question, and truncating the middle of
+    // it would be worse than it not fitting.
+    t.strCenter(x, y + 2, line1, cardW, { fg: C.black, bg: C.grey });
+    t.strCenter(x, y + 3, line2, cardW, { fg: C.dgrey, bg: C.grey });
+    t.strCenter(x, y + 5, '[Y] ERASE   [N] CANCEL', cardW, { fg: C.black, bg: C.white });
   }
 
   private drawLicenses(t: Term): void {

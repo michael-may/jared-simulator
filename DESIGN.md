@@ -1092,6 +1092,7 @@ is **content, not engine code**.
 | — | **The warehouse entry point is derived from the trading desk.** You spawn at the computer you came from, 0.6 m from its interact point, so leaving and returning are the same door instead of a teleport into a corner. Move the desk and the entry moves with it | Confirmed (§4.2, T14) |
 | — | **A doorway is gated by either side, which is only safe because the locked rooms are dead ends.** Storage / Photography / Cleaning-Mod each hang off one corridor; if a locked room ever becomes a passage, this case has to be decided rather than assumed | Flagged in code (`WarehouseRenderer.ts`) |
 | — | **An unknown account is refused, not defaulted.** Arithmetic against a missing account key mints money on savings — the one account that is the progression ladder — and two smoke suites had been passing for the wrong reason on it | Confirmed (ARCH §3.5) |
+| — | **One verb to start a run: ENTER means "whatever this slot is" — create if empty, load if filled — and the only irreversible key on the main menu answers a question first.** A modal prints `[Y] ERASE [N] CANCEL` and _only_ those keys act on it: the first cut also took ENTER and DELETE for "yes", which is an unadvertised yes on the one key that destroys a save. Cancel leaves the selection where it was | Confirmed (T17) — `smoke-menu.mjs` |
 
 ## 7. Next Steps
 

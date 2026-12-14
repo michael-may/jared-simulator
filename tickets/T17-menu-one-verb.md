@@ -46,11 +46,43 @@ is designed. **Flagged, not built.**
 
 ## Done when
 
-- [ ] No key binds `N` to anything on the menu, and no hint text mentions it.
-- [ ] `Enter` on an empty slot starts a run there; `Enter` on a filled slot loads it.
-- [ ] `X` on a filled slot opens a confirmation; cancel leaves the slot list untouched; confirm
-      erases. One keystroke no longer destroys a save.
-- [ ] Help and the footer key bar match the real keys (the contract from T13: help never promises a
-      key the screen refuses, and never omits one it accepts).
-- [ ] Covered by a suite that reads the rendered text — the menu currently has none, so this needs
-      one, and it should assert both the hint row and the confirm prompt appearing and cancelling.
+- [x] No key binds `N` to anything on the menu, and no hint text mentions it. The `n` branch is
+      gone rather than left as a second door; `grep -rn "NEW GAME\|\[N\]" src/` now returns only
+      the empty-row hint (`[ENTER] NEW GAME`) and the confirm's own `[N] CANCEL`, which is a
+      different key context.
+      _Evidence:_ `smoke-menu.mjs` — `the legend no longer lists N for new game`,
+      `the legend lists ENTER as the one start verb`, `an empty row says ENTER starts it`.
+- [x] `Enter` on an empty slot starts a run there; `Enter` on a filled slot loads it. The
+      `SLOT n IS EMPTY — PRESS N` note is gone; `load()` keeps an empty-slot refusal because the
+      mouse row action also calls it and should not create by accident.
+      _Evidence:_ `ENTER on an empty slot created a save`, `the run it made is slot 1`,
+      `starting a run leaves the menu`, `ENTER on a filled row loaded it`.
+- [x] `X` on a filled slot opens a confirmation; cancel leaves the slot list untouched; confirm
+      erases. `X` and `Delete` are the same verb and both ask; `Escape` also cancels, because a
+      confirm you can only answer yes to is a trap.
+      _Evidence:_ `X opens a confirm naming the slot`, `nothing is erased by asking`,
+      `N closes the card` + `cancelling is answered on screen` + `cancel leaves the saves alone`,
+      `Y erases for real` + `the row is empty again`, `Escape cancels`,
+      `Delete asks too, rather than erasing outright`.
+- [x] **A modal answers only the keys it prints.** The first cut of the confirm also took `Enter`
+      and `Delete` for "yes"; caught by the suite's own "ENTER does not act under the card" check,
+      which found a save being destroyed from under a card that said `[Y]/[N]`. ENTER under the card
+      now says `ANSWER Y OR N.` rather than going silent (a blocked keypress still answers).
+- [x] Help and the footer key bar match the real keys. **Ticket premise corrected:** `dos-help.ts`
+      does _not_ cover the main menu at all (`HELP_TOPICS` is keyed on the in-terminal screens), so
+      there was nothing there to drift — the only two places that listed the keys were the footer row
+      and the per-slot hint, and both now read `ENTER START/LOAD` / `[ENTER] LOAD [X] ERASE` /
+      `[ENTER] NEW GAME`.
+      _Evidence:_ `smoke-menu.mjs` reads all of that out of `app-menu-dos`'s rendered grid.
+- [x] Covered by a suite that reads the rendered text: **`prototype/smoke-menu.mjs`, 33/33.**
+      Each phase reloads the page, because starting a run leaves the menu and the note row is not
+      observable after that — the save list is the evidence instead.
+
+**A/B:** restoring `n`→newGame / `Enter`→load-only, and making `Delete` erase without asking, fails
+the one-verb and erase assertions (`ENTER on an empty slot created a save (0 filled)` and friends);
+restoring both gives 33/33 again.
+
+**Two notes for whoever picks this up.** (1) `ENTER` on a filled row is only _distinguishably_ a load
+via elapsed time — `state.slot` alone passes for the wrong reason, since the run was already that slot
+when the menu came up. (2) The slot label renders negative net worth as `$-2000.00 net`, so a regex of
+`\$[\d.]+` misses every starting slot; `\$-?[\d.]+` does not.
