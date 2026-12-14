@@ -15,14 +15,23 @@ const out = await page.evaluate(async () => {
   const results = [];
   const check = (name, cond, detail = '') => results.push({ name, pass: !!cond, detail });
   eng.dispatch({ type: 'newGame', slot: 0 });
+  // Letters are CONTENT now, delivered by rules on the wall clock (T15) — the inbox
+  // is empty at newGame. Pump the clock or this suite reads `emails[0]` off nothing.
+  eng.engine.pumpMail(2500);
   const S = eng.state;
 
   // 1. the arc is sequenced: Larry's letter is the only mail, and reading it is what
   // delivers Ray's offer. Claiming before the hinge must be refused, not silently ignored.
-  check('landlord letter is the only mail at newGame', S.emails.length === 1, `got ${S.emails.length}`);
+  check('the landlord letter is the only mail on day one', S.emails.length === 1, `got ${S.emails.length}`);
   check('landlord letter is first', S.emails[0]?.tag === 'landlord-back-rent', S.emails[0]?.from);
   check('claim refused before the offer exists', !eng.dispatch({ type: 'claimSeed' }).ok);
   eng.dispatch({ type: 'readEmail', id: S.emails[0].id });
+  // Closing is a separate event, and it is the one the next rule waits on.
+  eng.dispatch({ type: 'closeEmail', id: S.emails[0].id });
+  // The uncle's offer is a RULE that fires 2 s after the landlord letter is closed,
+  // so it needs a second pump. Without one every check below that depends on the
+  // seed fails, and the failures look like product bugs.
+  eng.engine.pumpMail(2500);
   const uncle = S.emails.find(e => e.tag === 'uncle-seed');
   check('reading the landlord letter delivers the uncle letter', uncle !== undefined);
   const claim = eng.dispatch({ type: 'claimSeed' });

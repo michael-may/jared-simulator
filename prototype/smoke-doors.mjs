@@ -22,6 +22,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * than by walking into it. Walking proves the player arrived; querying proves
  * the wall is there — and it can be sampled across the full doorway instead of
  * at whichever point the walk happened to stop.
+ *
+ * Savings is pushed past the top room rung before anything is measured. Since the
+ * savings ladder landed, a doorway below its threshold is locked AND shut, and a
+ * locked door refuses the toggle — so a run at default savings leaves half the
+ * building unmeasurable and every geometry check reading a swung-open slab. The
+ * ladder itself is asserted in smoke-t14; this suite only needs the geometry, so
+ * it removes the lock rather than working around it.
  */
 const browser = await chromium.launch({
   executablePath: EXE,
@@ -36,19 +43,53 @@ await page.evaluate(() => window.__engine.dispatch({ type: 'debugUnlockWarehouse
 await page.waitForTimeout(300);
 await page.evaluate(() => window.__engine.dispatch({ type: 'goToWarehouse' }));
 await page.waitForTimeout(6000);
+// Past every room rung, so no doorway is locked and every leaf answers the key.
+await page.evaluate(() => {
+  window.__engine.state.accounts.savings = 99999;
+});
+await page.waitForTimeout(2000);
 
 const DOORS = await page.evaluate(() => window.__warehouse.doorState());
 
 console.log('\n=== LEAVES ===');
 check('a door in every doorway', DOORS.length === 6, `${DOORS.length} leaves`);
-check('all start shut', DOORS.every((d) => !d.open && d.t === 0));
+check(
+  'an unlocked doorway starts OPEN — you do not open a door you are allowed through',
+  DOORS.every((d) => d.open && d.t === 1),
+  JSON.stringify(DOORS.filter((d) => !(d.open && d.t === 1)).map((d) => `${d.id} t=${d.t}`)),
+);
+
+// Every leaf is measured in the shut state: an open leaf's world AABB is a slab
+// swung into the room, so "spans its wall" reads false on a door that is merely
+// open. Close them all through the real key path first.
+const TOGGLE_ALL = async () => {
+  await page.evaluate(async () => {
+    for (const d of window.__warehouse.doorState()) {
+      // Stand 1.5 m off the wall on the low side: x/z straight from the door's own
+      // axis, not from a shared "along/across" pair — mixing those up left the
+      // player inside a wall for five of the six doors and the toggles no-oped.
+      window.__warehouse.pos.set(
+        d.axis === 'x' ? d.plane - 1.5 : d.at,
+        0,
+        d.axis === 'x' ? d.at : d.plane - 1.5,
+      );
+      await new Promise((r) => setTimeout(r, 250));
+      window.__warehouse.toggleDoor();
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  });
+};
+await TOGGLE_ALL();
+const SHUT = await page.evaluate(() => window.__warehouse.doorState());
+check('and the key closes every leaf', SHUT.every((d) => !d.open && d.t === 0),
+  JSON.stringify(SHUT.filter((d) => d.open).map((d) => d.id)));
 
 // A leaf cut along the wrong axis still opens and still collides, so every walk
 // test passes while the door stands through the wall. This is the only check
 // that catches it. doorState() already reports [along, across] in the leaf's
 // own terms, so both axes are the same pair of indices for every door — do not
 // re-derive them from `axis` here (that is how this suite first got it wrong).
-for (const d of DOORS) {
+for (const d of SHUT) {
   const along = d.max[0] - d.min[0];
   const across = d.max[1] - d.min[1];
   check(`${d.id} spans its wall`, along > 1.5 && across < 0.3, `along ${along.toFixed(2)} across ${across.toFixed(2)}`);
@@ -64,24 +105,8 @@ const blockShut = await page.evaluate(() =>
 check('a closed leaf blocks the middle of its doorway', blockShut.every((d) => d.centre),
   blockShut.filter((d) => !d.centre).map((d) => d.id).join(', ') || 'none');
 
-// Open each leaf through the real code path — pose next to it and interact —
-// rather than poking door state. Teleporting instead of walking is what keeps
-// this suite fast; toggleDoor() is still the same call E presses make.
-await page.evaluate(async () => {
-  for (const d of window.__warehouse.doorState()) {
-    // Stand 1.5 m off the wall on the low side: x/z straight from the door's own
-    // axis, not from a shared "along/across" pair — mixing those up left the
-    // player inside a wall for five of the six doors and the toggles no-oped.
-    window.__warehouse.pos.set(
-      d.axis === 'x' ? d.plane - 1.5 : d.at,
-      0,
-      d.axis === 'x' ? d.at : d.plane - 1.5,
-    );
-    await new Promise((r) => setTimeout(r, 250));
-    window.__warehouse.toggleDoor();
-    await new Promise((r) => setTimeout(r, 700));
-  }
-});
+// Open them again, through the same real key path.
+await TOGGLE_ALL();
 const passable = await page.evaluate(() =>
   window.__warehouse.doorState().map((d) => {
     // Sample across the opening and find the widest contiguous clear run. Not

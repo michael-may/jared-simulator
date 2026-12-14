@@ -749,7 +749,12 @@ check(
 );
 const hudText = await p.evaluate(() => document.querySelector('.dos-hud-grid').innerText);
 check('HUD shows the accounts', /BUSINESS/.test(hudText) && /BROKERAGE/.test(hudText));
-check('HUD shows the room', /WORK ROOM/.test(hudText.toUpperCase()));
+// Asserted against the renderer's own answer rather than a hardcoded room name: a
+// run starts in the Office now (the entry point is derived from the trading desk), and
+// a suite that pins a name passes or fails on wherever the spawn happens to be.
+const hudRoom = await p.evaluate(() => window.__warehouse.room);
+check('HUD shows the room you are in', hudText.toUpperCase().includes(hudRoom.toUpperCase()),
+  `renderer says "${hudRoom}", HUD says ${JSON.stringify(hudText.slice(0, 60))}`);
 check('HUD shows the key legend', /WASD MOVE/.test(hudText));
 check(
   'panels are opaque (text is readable over a lit room)',

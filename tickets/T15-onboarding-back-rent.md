@@ -72,11 +72,20 @@ Already landed in this ticket's first pass:
       re-walked through the hinge like the others
 
 - [x] **The intro note names the player's situation, not the game's script.** It said `The letter
-  from your uncle` and `$1,000 in trading money` — a note about a sender the player may not
+from your uncle` and `$1,000 in trading money` — a note about a sender the player may not
       have opened yet, and a figure that will have changed if they traded on it. Rewritten to
       `The back rent you owe / Where it lives / What it unlocks` and shown over FINANCE, the
       screen the money is actually managed from, instead of DESK. The engine never names the note
       (`introFor`); the component decides which screen carries it.
+- [ ] **A letter delivered by a rule must not be losable.** Found while re-walking the suites:
+      `smoke-save` asserted that rule-delivered mail reaches the save file "by the same command
+      that delivered it", and it is false. The uncle's offer arrives during `pumpMail`, which is
+      not a command, so it reaches the file on the next command or the 30 s autosave — a player
+      who closes the tab inside that window loses the letter that gates the seed grant, and with
+      it the whole arc. The assertion is left failing on purpose in `smoke-save.mjs` with a
+      comment pointing here. **Done when:** a reload within seconds of a letter arriving still
+      has the letter, and `smoke-save`'s check passes as written.
+
 - [x] **FINANCE is now the money hub.** It had been printing `TRANSFERS NOT IN TERMINAL VIEW YET`
       on the screen you go to in order to move money; transfers are in-view now (two routes +
       selection, an amount stepper, savings as a destination only). Covered by `smoke-t13`.

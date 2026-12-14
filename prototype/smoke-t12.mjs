@@ -17,15 +17,26 @@ const ck = (n, c, x = '') => R.push([c, n, x]);
 await p.evaluate(() => {
   const w = window['__engine'];
   w.dispatch({ type: 'newGame', slot: 1 });
+  // Letters are CONTENT now, delivered by rules on the wall clock (T15) — the inbox
+  // is empty at newGame. Pump the clock or this suite reads `emails[0]` off nothing.
+  w.engine.pumpMail(2500);
   // The arc is sequenced: reading the landlord's letter is what delivers Ray's offer, so
   // the claim has nothing to work with until that hinge is walked.
   const Larry = w.state.emails.find((e) => e.tag === 'landlord-back-rent');
   w.dispatch({ type: 'readEmail', id: Larry.id });
+  w.dispatch({ type: 'closeEmail', id: Larry.id });
+  // The uncle's offer is a rule that fires after the landlord letter is CLOSED, so it
+  // needs a second pump; without it `L` is undefined and the suite crashes here.
+  w.engine.pumpMail(2500);
   const L = w.state.emails.find((e) => e.tag === 'uncle-seed');
   w.dispatch({ type: 'readEmail', id: L.id });
   w.dispatch({ type: 'claimSeed' });
 });
 await p.waitForTimeout(500);
+// The preview renders only for a READ, OPEN letter, so the row has to be clicked before
+// anything inside it can be checked. Dispatching readEmail alone leaves the pane shut.
+await p.locator('.email').filter({ hasText: 'Uncle' }).click();
+await p.waitForTimeout(400);
 ck(
   'watchlist starts empty',
   (await p.evaluate(() => window['__engine'].state.watchlist)).length === 0,
