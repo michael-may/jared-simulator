@@ -108,6 +108,52 @@ const doors = () =>
 
 const prompt = () => page.evaluate(() => document.querySelector('.hud-prompt')?.innerText?.trim() ?? '');
 const toasts = () => page.evaluate(() => window.__toasts);
+/** What the HUD is actually offering here — the precondition every prompt check below needs. */
+const nearbyKind = () => page.evaluate(() => window.__warehouse.nearby(window.__engine.state)?.kind ?? null);
+/**
+ * Which locked doorway to walk, and where to stand for it.
+ *
+ * `nearby()` ranks a loose package ABOVE a doorway, and crates spawn at random inside the
+ * delivery zone. Standing at the Storage doorway (which sits on the zone's edge) reads
+ * "PICK UP CRATE (3 GUNS INSIDE)" on the runs where one lands within reach — a fixture
+ * coin-flip that looks exactly like a product bug. Opening the crates does not fix it: the
+ * guns and the trash they leave rank above the door too.
+ *
+ * So this picks the locked doorway that is furthest from the delivery zone, by reading both
+ * off the product rather than typing either. Cleaning / Mod wins on the current map; if the
+ * map or the zone moves, the suite follows it instead of going red.
+ */
+const chooseDoorway = async () => {
+  const zone = await page.evaluate(() => window.__engine.engine.deliveryZone);
+  const reach = await page.evaluate(() => window.__warehouse.interactRange);
+  const dist = (c) =>
+    Math.hypot(Math.max(zone.x0 - c[0], 0, c[0] - zone.x1), Math.max(zone.z0 - c[1], 0, c[1] - zone.z1));
+  const scored = locked.map((e) => ({ id: e.id, c: centreOf(e.id), d: dist(centreOf(e.id)) }));
+  scored.sort((a, b) => b.d - a.d);
+  const pick = scored[0];
+  check(
+    'the doorway under test is out of crate reach',
+    pick.d > reach,
+    `${pick.id} is ${pick.d.toFixed(1)}m from the delivery zone (reach ${reach})`,
+  );
+  // Stand 1.2 m off the leaf on the work-room side: `doorAt` is that offset, and the work
+  // room is the side the room the door leads to is not on.
+  const [cx, cz] = pick.c;
+  const poses = [
+    [cx, cz - 1.2],
+    [cx, cz + 1.2],
+    [cx - 1.2, cz],
+    [cx + 1.2, cz],
+  ];
+  for (const [x, z] of poses) {
+    await pose(x, z);
+    if ((await nearbyKind()) === 'door') return { id: pick.id, pose: [x, z] };
+  }
+  // Nothing around the leaf resolves to a door: fail here rather than walk a pose that is
+  // measuring something else.
+  check('a pose beside the locked leaf resolves to it', false, `${pick.id} @ ${poses.map((p) => p.join(','))}`);
+  return { id: pick.id, pose: poses[0] };
+};
 const pose = async (x, z) => {
   await page.evaluate(([x, z]) => window.__warehouse.debugPose(x, z, 0), [x, z]);
   await page.waitForTimeout(700);
@@ -150,18 +196,32 @@ check(
 );
 
 console.log('\n=== THE PROMPT ===');
-await pose(-11, -0.8); // Storage | Loading Dock — locked at the start of a run
+const walk = await chooseDoorway();
+const [wx, wz] = walk.pose;
+console.log(`  walking ${walk.id} at ${wx}, ${wz}`);
+check(
+  'the doorway pose resolves to the doorway, not a crate',
+  (await nearbyKind()) === 'door',
+  String(await nearbyKind()),
+);
 let t = await prompt();
 check('a locked doorway does not offer OPEN', !/\bOPEN\b/.test(t), t);
 check('it names the rung instead', /LOCKED/.test(t) && /TO GO/.test(t), t);
-check('with the real figure ($500 rung against -$2,000)', /\$2,500\.00/.test(t), t);
-check('and the room it leads to', /STORAGE/.test(t), t);
+check(
+  'with the real figure (the rung minus the debt you start on)',
+  new RegExp(`\\$${(3000 + 2000).toLocaleString('en-US')}\\.00`).test(t),
+  t,
+);
+check('and the room it leads to', /CLEANING/.test(t), t);
 
 await page.evaluate(() => (window.__toasts.length = 0));
 await page.keyboard.press('f');
 await page.waitForTimeout(600);
 check('pressing the key on a locked door answers', (await toasts()).length > 0, JSON.stringify(await toasts()));
-check('and the door stays shut', (await page.evaluate(() => window.__warehouse.doorOpen('door:z-2:-11'))) === false);
+check(
+  'and the door stays shut',
+  (await page.evaluate((id) => window.__warehouse.doorOpen(id), walk.id)) === false,
+);
 
 // Positive control for all of the above: an unlocked doorway must offer a real verb,
 // or "it never says OPEN" would be satisfied by a HUD that says nothing at all.
@@ -181,17 +241,31 @@ await page.waitForTimeout(600);
 check('and opens again', (await page.evaluate(() => window.__warehouse.doorOpen('door:z-2:10'))) === true);
 
 console.log('\n=== BANKING PAST A RUNG ===');
-await pose(-11, -0.8);
-check('Storage is still locked before', (await page.evaluate(() => window.__warehouse.doorLock('door:z-2:-11'))) !== null);
+await pose(wx, wz);
+check(
+  'and the pose is still the doorway',
+  (await nearbyKind()) === 'door',
+  String(await nearbyKind()),
+);
+check(
+  'the room is still locked before',
+  (await page.evaluate((id) => window.__warehouse.doorLock(id), walk.id)) !== null,
+);
+// $5,000 clears the Cleaning / Mod rung ($3,000) and the Storage one ($500) with it, so
+// the ladder half does not care which doorway was walked.
 await page.evaluate(() => {
   window.__engine.state.accounts.savings = 5000;
 });
 await page.waitForTimeout(1200);
-const after = await page.evaluate(() => ({
-  lock: window.__warehouse.doorLock('door:z-2:-11'),
-  open: window.__warehouse.doorOpen('door:z-2:-11'),
-  blocked: window.__warehouse.blockedAt(-11, -2),
-}));
+const [wcx, wcz] = centreOf(walk.id);
+const after = await page.evaluate(
+  ([id, x, z]) => ({
+    lock: window.__warehouse.doorLock(id),
+    open: window.__warehouse.doorOpen(id),
+    blocked: window.__warehouse.blockedAt(x, z),
+  }),
+  [walk.id, wcx, wcz],
+);
 check('the lock lifts on its own', after.lock === null);
 check('and the door opens itself', after.open === true, `open=${after.open}`);
 check('and the doorway becomes passable', after.blocked === false);

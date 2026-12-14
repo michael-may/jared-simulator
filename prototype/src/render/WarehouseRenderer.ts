@@ -978,6 +978,13 @@ export class WarehouseRenderer {
   readonly doorPropAt = DOOR_POS;
   /** Nearness tiers to the front door, in metres (T06 escalation). */
   readonly doorTiers: readonly [number, number, number] = [DOOR_TIER_1, DOOR_TIER_2, DOOR_TIER_3];
+  /**
+   * How close something has to be to be interactable. Exposed because a suite that poses
+   * beside an object needs to know the radius it is claiming to be inside — and because
+   * `smoke-t14` picks a doorway pose that no delivery crate can reach, which is a distance
+   * comparison against this number and the engine's delivery zone.
+   */
+  readonly interactRange = INTERACT_RANGE;
 
   blockedAt(x: number, z: number): boolean {
     return this.collides(x, z);
