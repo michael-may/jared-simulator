@@ -72,7 +72,7 @@ Already landed in this ticket's first pass:
       re-walked through the hinge like the others
 
 - [x] **The intro note names the player's situation, not the game's script.** It said `The letter
-    from your uncle` and `$1,000 in trading money` — a note about a sender the player may not
+  from your uncle` and `$1,000 in trading money` — a note about a sender the player may not
       have opened yet, and a figure that will have changed if they traded on it. Rewritten to
       `The back rent you owe / Where it lives / What it unlocks` and shown over FINANCE, the
       screen the money is actually managed from, instead of DESK. The engine never names the note

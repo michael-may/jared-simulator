@@ -27,12 +27,22 @@ no deliveries, no door, no physics.
 | T11 | [Persistence rework (SaveBackend, hot/cold split, candles)](T11-persistence.md)              | —          | todo (Part B blocked) |
 | T14 | [Savings ladder: slots unlock, three rooms start locked](T14-savings-ladder-locked-rooms.md) | T12, T13   | half built — slots ✅ |
 | T15 | [Onboarding: the back rent](T15-onboarding-back-rent.md)                                     | T10, T13   | 🔜 next — half built  |
+| T16 | [Warehouse pickup: the prompt must match the key](T16-warehouse-pickup-truth.md)             | —          | todo — half fixed     |
+| T17 | [Main menu: one verb per slot, erase asks first](T17-menu-one-verb.md)                       | —          | todo                  |
+| T18 | [The desk is a slot board](T18-desk-slot-board.md)                                           | T12, T14   | todo                  |
+| T19 | [Mail: empty inbox + the uncle beat](T19-mail-nits.md)                                       | T15        | todo                  |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a
 pickup sandbox. T06 is cheap and high-value for playtests (players find secret exits).
 Physics (T08) is a settled direction but the riskiest/heaviest — deliberately late so
 the loop is validated before dynamics land on top of it.
+
+Several early suites (`smoke-t02`…`t07`) are **red against stale fixtures, not against the
+product** — e.g. `smoke-t03` expects a loose gun at a spawn position that the crate-only start
+removed. A red suite in the known-red pile stops being a signal, so the pickup fixtures are being
+fixed in T16; the rest need the same triage (read the fixture against current `freshState` before
+believing the failure).
 
 T10 is engine-only and independent — it's the substrate for bills-as-content, news, and
 onboarding reveals (spec: [docs/event-system.md](../docs/event-system.md)). It doesn't compete for
