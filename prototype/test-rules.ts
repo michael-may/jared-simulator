@@ -129,8 +129,9 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   check('fresh run starts broke', s().accounts.brokerage === 0, `brokerage=${s().accounts.brokerage}`);
   check('desk starts closed', s().deskOpen === false);
   // The arc is sequenced, not dumped, and sequenced on the WALL clock: the player lands on
-  // an empty inbox, Larry's letter arrives 2 s later, and Ray's arrives 2 s after the
-  // landlord letter is CLOSED (emailClosed -> onboarding-uncle-letter).
+  // an empty inbox, Larry's letter arrives 2 s later, and Ray's arrives 1 s after the
+  // landlord letter is CLOSED (emailClosed -> onboarding-uncle-letter). The two delays
+  // differ on purpose: the first letter is a wait, the second is a beat (T19).
   //
   // It cannot be game time. `tick()` returns at the desk gate before the seed is claimed,
   // so a game-time delay here would never fire — the same trap that used to break the
@@ -168,17 +169,17 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   check('the next letter is not queued yet',
     s().pendingMail.every(e => e.tag !== 'uncle-seed'));
 
-  // Closing it is what queues Ray's letter, 2 s out.
+  // Closing it is what queues Ray's letter, 1 s out.
   const closed = engine.dispatch({ type: 'closeEmail', id: landlord!.id });
   check('close succeeds', closed.ok, closed.message);
   check('closing queues the uncle letter',
     s().pendingMail.some(e => e.tag === 'uncle-seed'), `pending=${s().pendingMail.length}`);
-  check('it is queued 2 s out',
-    s().pendingMail.find(e => e.tag === 'uncle-seed')?.remainingMs === 2000);
+  check('it is queued 1 s out',
+    s().pendingMail.find(e => e.tag === 'uncle-seed')?.remainingMs === 1000);
   check('it does not arrive before the delay', s().emails.every(e => e.tag !== 'uncle-seed'));
   engine.pumpMail(2000);
   const letter = s().emails.find(e => e.tag === 'uncle-seed');
-  check('the uncle letter arrives 2 s after the close', letter !== undefined);
+  check('the uncle letter arrives 1 s after the close', letter !== undefined);
   check('seed offer now exists', engine.seedDelivered === true);
   check('letter carries the claim link-action', letter?.body.includes('[[action:claimSeed|') === true);
   check('letter body quotes the real grant amount', letter?.body.includes(`$${SEED_GRANT.toLocaleString()}`) === true,

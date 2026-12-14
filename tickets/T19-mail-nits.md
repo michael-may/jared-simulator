@@ -42,12 +42,19 @@ time) — so changing it doesn't touch the scheduler.
 
 ## Done when
 
-- [ ] The empty inbox renders no market-open line, and a non-empty inbox is unaffected — assert
+- [x] The empty inbox renders no market-open line, and a non-empty inbox is unaffected — assert
       **both** states, since "the line is gone" is only meaningful if mail still renders.
-- [ ] The uncle letter arrives ~1 s after the landlord letter is closed, in a playthrough, not just
-      in a `pumpMail()` harness.
-- [ ] Suites that pump mail still pass. Note: they drive mail with explicit `pumpMail(2500)` calls,
-      so a 2000→1000 change should be invisible to them — **if one of them starts failing, that's
-      the suite encoding the old number, and it should be updated to the new beat, not relaxed.**
-- [ ] Nothing in `DESIGN.md` needs to change unless (1) turns into "point at what you _can_ do",
-      which is a copy decision worth a Decisions Log row.
+      (`smoke-t13`: `the empty inbox does not point at the market`, with
+      `the landlord letter arrives on the wall clock` as the positive control that mail does
+      still render. A/B'd: putting the line back fails the first and only the first.)
+- [x] The uncle letter arrives ~1 s after the landlord letter is closed, in a playthrough, not
+      just in a `pumpMail()` harness. (`smoke-t13` measures it on the real clock — no pump —
+      and brackets the boundary: not there at 850 ms, there by 1350 ms. A/B'd: putting
+      `afterMs` back to 2000 fails the second and only the second.)
+- [x] Suites that pump mail still pass, and exactly one encoded the old number:
+      `test-rules.ts` asserted `remainingMs === 2000` on the uncle letter. Updated to the new
+      beat rather than relaxed, per the ticket. `smoke-help`, `smoke-ledger`, `smoke-t12` and
+      `smoke-t10` are unaffected — their `pumpMail(2500)` clears either delay.
+- [x] Nothing in `DESIGN.md` changed: (1) landed as "say nothing", so there is no copy decision
+      to record. If the empty state later points at the desk or finance instead, that is the
+      version worth a Decisions Log row.

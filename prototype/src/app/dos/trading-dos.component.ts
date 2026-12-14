@@ -1109,7 +1109,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     if (mail.length === 0) {
       t.str(3, 4, 'No mail.', { fg: C.dgrey });
-      t.str(3, 5, 'Check back after the market opens.', { fg: C.dgrey });
       return;
     }
 

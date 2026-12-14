@@ -36,7 +36,7 @@
         "tag": "uncle-seed",
         "delivery": "normal",
         "body": "Jared —\n\nI've watched you drift through three jobs and a failed food-truck idea, so I'm not going to pretend this is investment advice. It's not. It's a seed: $1,000.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. The desk is yours; what you do with it isn't my problem.\n\nLove,\nRay",
-        "afterMs": 2000
+        "afterMs": 1000
       }
     ],
     "once": true

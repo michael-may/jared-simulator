@@ -846,6 +846,37 @@ check('DOS view returns via the button', (await p.locator('app-trading-dos').cou
 const after = await p.evaluate(() => window['__engine'].state.positions.length);
 check('switching views preserves positions', before === after, `${before} -> ${after}`);
 
+// ---- T19: the empty inbox says nothing, and the next letter is a second away ----
+// Last, because it starts a fresh run. Both halves read the rendered grid, and the
+// timing is measured on the real clock: no pumpMail, because the beat is wall-clock and
+// a pumped harness would pass at any delay.
+await p.evaluate(() => window['__engine'].dispatch({ type: 'newGame', slot: 0 }));
+await p.waitForTimeout(500);
+let fresh = (await grid()).join('\n');
+check('a fresh run opens on an empty inbox', /INBOX/.test(fresh) && /No mail\./.test(fresh));
+// The negative above only means something if mail does render when there is mail — the
+// arrival check below is that positive control.
+check('the empty inbox does not point at the market', !/market opens/i.test(fresh));
+
+await p.waitForTimeout(2400);
+fresh = (await grid()).join('\n');
+check('the landlord letter arrives on the wall clock', /1\/1/.test(fresh), (await grid())[22]);
+
+// Closing is the event the next rule waits on; the dispatch is the same call the reader
+// makes. What is under test is the delay, so the clock stays real.
+await p.evaluate(() => {
+  const w = window['__engine'];
+  const larry = w.state.emails.find((e) => e.tag === 'landlord-back-rent');
+  w.dispatch({ type: 'readEmail', id: larry.id });
+  w.dispatch({ type: 'closeEmail', id: larry.id });
+});
+await p.waitForTimeout(850);
+fresh = (await grid()).join('\n');
+check('the next letter has not arrived at 850 ms', !/Uncle Ray/.test(fresh));
+await p.waitForTimeout(500);
+fresh = (await grid()).join('\n');
+check('and has by 1350 ms — a beat, not a pause', /Uncle Ray/.test(fresh));
+
 check('no console warnings/errors', errs.length === 0, errs.join(' | '));
 
 console.log(`\n${pass}/${pass + fail} passing`);
