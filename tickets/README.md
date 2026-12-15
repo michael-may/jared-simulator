@@ -3,7 +3,9 @@
 > **Manage them in a browser:** `node tickets-web.mjs` from the repo root →
 > <http://127.0.0.1:7788>. It reads and writes these files directly — no database, because the
 > markdown in git _is_ the record — so a status change, a checkbox tick or a dated note all land
-> as an ordinary diff. Zero dependencies; binds localhost only.
+> as an ordinary diff. Zero dependencies; binds localhost only. The **open** filter shows
+> anything not done and not dropped (8 of 22 today); where you are and which filter is set live in
+> the URL hash (`#T10?f=open`), so a reload keeps you on the same ticket and a link can too.
 
 Goal: get the prototype far enough to generate real **playtest feedback** on the
 two-jobs loop (trading ⇄ warehouse). Specs live in `DESIGN.md` / `ARCHITECTURE.md`;

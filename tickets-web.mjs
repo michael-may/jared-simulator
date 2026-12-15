@@ -341,6 +341,7 @@ const PAGE = `<!doctype html>
   <input id="q" placeholder="search…" style="width:180px">
   <select id="f">
     <option value="">all statuses</option>
+    <option value="open" title="not done and not dropped">open</option>
     <option value="todo">todo</option>
     <option value="in progress">in progress</option>
     <option value="blocked">blocked</option>
@@ -379,6 +380,28 @@ function stClass(s) {
   return '';
 }
 
+// View state lives in the URL hash (#T10?f=open&q=gun) rather than localStorage, so it
+// survives a reload AND can be shared or bookmarked, and there is only one mechanism.
+// replaceState rather than assigning location.hash: stepping through thirty tickets with
+// j/k should not leave thirty entries in the back button.
+const lastPushed = { v: null };
+function readState() {
+  const h = location.hash.replace(/^#/, '');
+  const cut = h.indexOf('?');
+  const p = new URLSearchParams(cut < 0 ? '' : h.slice(cut + 1));
+  return { id: cut < 0 ? h : h.slice(0, cut), f: p.get('f') || '', q: p.get('q') || '' };
+}
+function writeState() {
+  const p = new URLSearchParams();
+  if ($('#f').value) p.set('f', $('#f').value);
+  if ($('#q').value) p.set('q', $('#q').value);
+  const qs = p.toString();
+  const next = (cur || '') + (qs ? '?' + qs : '');
+  if (next === lastPushed.v) return;
+  lastPushed.v = next;
+  history.replaceState(null, '', next ? '#' + next : location.pathname + location.search);
+}
+
 async function load(keep) {
   const r = await fetch('/api/tickets');
   ALL = await r.json();
@@ -386,11 +409,22 @@ async function load(keep) {
   if (keep && cur) showTicket(cur); else $('#detail').innerHTML = '<p class="hint">pick a ticket.</p>';
 }
 
+// What each filter value means, in one place. 'open' is a derived idea rather than a status
+// any ticket actually carries, so it needs saying: anything that is not finished and not
+// written off. Dropped counts as closed — it is a decision, not outstanding work.
+const MATCHES = {
+  open: (s) => !/done|✅|drop/i.test(s),
+  done: (s) => /done|✅/i.test(s),
+};
+
+let shown = [];   // the ids currently visible, for j/k — see below
 function render() {
   const q = $('#q').value.toLowerCase(), f = $('#f').value;
   const rows = ALL.filter((t) =>
     (!q || (t.id + ' ' + t.title + ' ' + t.status).toLowerCase().includes(q)) &&
-    (!f || (f === 'done' ? /done|✅/i : new RegExp(f, 'i')).test(t.status)));
+    (!f || (MATCHES[f] ? MATCHES[f](t.status) : new RegExp(f, 'i').test(t.status))));
+  shown = rows.map((t) => t.id);
+  writeState();
   $('#count').textContent = rows.length + ' / ' + ALL.length;
   $('#list').innerHTML = rows.map((t) => {
     const open = t.items.filter((i) => !i.done).length;
@@ -406,7 +440,13 @@ function render() {
 async function showTicket(id) {
   cur = id; render();
   const r = await fetch('/api/tickets/' + id);
-  if (!r.ok) return say((await r.json()).error, 'err');
+  // Drop the selection rather than leaving the URL claiming one ticket while the panel
+  // shows the previous one. A stale or hand-edited hash should end up coherent, not ambiguous.
+  if (!r.ok) {
+    cur = null; render();
+    $('#detail').innerHTML = '<p class="hint">pick a ticket.</p>';
+    return say((await r.json()).error, 'err');
+  }
   detail = await r.json();
   const opts = [...new Set([...STATUSES, detail.status].filter(Boolean))];
   $('#detail').innerHTML =
@@ -464,12 +504,34 @@ $('#q').oninput = render; $('#f').onchange = render;
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
   if (e.key === 'j' || e.key === 'k') {
-    const i = ALL.findIndex((t) => t.id === cur);
-    const n = ALL[Math.max(0, Math.min(ALL.length - 1, i + (e.key === 'j' ? 1 : -1)))];
-    if (n) showTicket(n.id);
+    // Over the FILTERED list. Stepping through ALL used to jump to tickets the filter
+    // had hidden, so j/k appeared to skip rows and landed on ones you could not see.
+    const i = shown.indexOf(cur);
+    // shown is a list of IDS, not of tickets — showTicket(n.id) here would pass undefined.
+    const n = shown[i < 0 ? 0 : Math.max(0, Math.min(shown.length - 1, i + (e.key === 'j' ? 1 : -1)))];
+    if (n) showTicket(n);
   }
 });
-load().then(() => say(ALL.length + ' tickets', 'hint'));
+
+// A hand-edited or bookmarked URL should work, so follow the hash as well as writing it.
+window.addEventListener('hashchange', () => {
+  const st = readState();
+  if ($('#f').value !== st.f) $('#f').value = st.f;
+  if ($('#q').value !== st.q) $('#q').value = st.q;
+  render();
+  if (st.id && st.id !== cur) showTicket(st.id);
+});
+
+const boot = readState();
+if (boot.f) $('#f').value = boot.f;
+if (boot.q) $('#q').value = boot.q;
+load().then(() => {
+  say(ALL.length + ' tickets', 'hint');
+  // Restore the selection. A hash naming a ticket that no longer exists is ignored rather
+  // than an error — the file may have been renamed or resolved since the link was made.
+  if (boot.id && ALL.some((t) => t.id === boot.id)) showTicket(boot.id);
+  else writeState();
+});
 
 // The files on disk are the truth and something else (an agent, an editor) can change them
 // while this page is open. Poll for that instead of letting a stale view sit there looking
