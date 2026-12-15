@@ -1,5 +1,10 @@
 # Ticket worklist — prototype → playtest
 
+> **Manage them in a browser:** `node tickets-web.mjs` from the repo root →
+> <http://127.0.0.1:7788>. It reads and writes these files directly — no database, because the
+> markdown in git _is_ the record — so a status change, a checkbox tick or a dated note all land
+> as an ordinary diff. Zero dependencies; binds localhost only.
+
 Goal: get the prototype far enough to generate real **playtest feedback** on the
 two-jobs loop (trading ⇄ warehouse). Specs live in `DESIGN.md` / `ARCHITECTURE.md`;
 tickets only say _what to build and how we'll know it's done_ — they don't re-decide design.
