@@ -53,6 +53,10 @@ Already landed in this ticket's first pass:
    playtest, not by inventing a replacement now.
 4. **Flavour mail** (Broker Bob, MemeCorp PR, Mom) was cut from the opening so it cannot compete
    with the letter the player has to read. Bring it back later as noise in a running world.
+5. **A desk onboarding note.** The terminal shows one app until the seed is CLAIMED, and the desk
+   is one of them — a first-time player arriving at `DESK` with an empty board has no note saying
+   what a slot is. Deferred deliberately: `introFor` is keyed by **app**, so this would be a
+   fourth app-scoped string rather than a new mechanism. Cheap when wanted.
 
 ## Done when
 
@@ -84,11 +88,11 @@ from your uncle` and `$1,000 in trading money` — a note about a sender the pla
       would resume into reaches the file without waiting for the next command_ — commands were the
       first case, not the only one.
       _Evidence:_ `smoke-save.mjs` **25/25**, including `a delivered letter reaches the file
-    immediately` and the end-to-end `the rule-delivered letter is still there` after a real reload.
+  immediately` and the end-to-end `the rule-delivered letter is still there` after a real reload.
       **Two assertions changed meaning rather than being relaxed:** `a fresh file has the empty inbox`
       now reads the file _before_ pumping, and `and pumping does not rewrite it` was the opposite of
       the fix — it encoded the bug — so it is replaced by `a delivered letter reaches the file
-    immediately`. The on-purpose-failing check this ticket left behind passes as written.
+  immediately`. The on-purpose-failing check this ticket left behind passes as written.
 
 - [x] **FINANCE is now the money hub.** It had been printing `TRANSFERS NOT IN TERMINAL VIEW YET`
       on the screen you go to in order to move money; transfers are in-view now (two routes +
