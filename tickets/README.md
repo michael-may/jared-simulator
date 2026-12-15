@@ -3,9 +3,17 @@
 > **Manage them in a browser:** `node tickets-web.mjs` from the repo root →
 > <http://127.0.0.1:7788>. It reads and writes these files directly — no database, because the
 > markdown in git _is_ the record — so a status change, a checkbox tick or a dated note all land
-> as an ordinary diff. Zero dependencies; binds localhost only. The **open** filter shows
-> anything not done and not dropped (8 of 22 today); where you are and which filter is set live in
-> the URL hash (`#T10?f=open`), so a reload keeps you on the same ticket and a link can too.
+> as an ordinary diff. Zero dependencies; binds localhost only. The **open** filter shows anything
+> neither done nor closed (**7** of 22 today: T10, T11, T12, T15, T18, T20, T21); where you are and
+> which filter is set live in the URL hash (`#T10?f=open`), so a reload keeps you on the same ticket
+> and a link can too.
+
+> **Statuses are `todo` · `in progress` · `blocked` · `closed` · `✅ done`.** `closed` and `✅ done`
+> are both _not outstanding_, which is why they share the **open** filter — but they are not the
+> same claim, and the tracker keeps them apart: **done means the work happened; closed means it
+> deliberately did not** (doesn't apply, or decided against). Every status line should _lead_ with
+> one of those words: the filter reads free text, so a status that opens with prose — T13 read
+> `built. This is now the baseline…` — counted as open work long after it was built.
 
 Goal: get the prototype far enough to generate real **playtest feedback** on the
 two-jobs loop (trading ⇄ warehouse). Specs live in `DESIGN.md` / `ARCHITECTURE.md`;

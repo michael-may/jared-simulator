@@ -4,6 +4,7 @@
 // guards against is view state that only lives in a JS variable, which would survive a
 // re-render and die on refresh. Also asserts the mechanism — that the URL carries it — since
 // 'it came back' and 'it was cached' are different claims.
+import fs from 'node:fs/promises';
 import { chromium } from '/Users/michaelmay/Projects/web-search-mcp/node_modules/playwright/index.mjs';
 const EXE = '/Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell';
 const fails = [];
@@ -24,17 +25,18 @@ chk('there is an "open" option', opts.includes('open'), opts.join('|'));
 // Count independently, from the statuses the API reports, so the assertion is not a copy of
 // the filter's own logic.
 const api = await page.evaluate(() => fetch('/api/tickets', { cache: 'no-store' }).then((r) => r.json()));
-const isOpen = (s) => !/done|✅|drop/i.test(s || '');
+const isOpen = (s) => !/done|✅|clos/i.test(s || '');
 const expectOpen = api.filter((t) => isOpen(t.status)).length;
 const expectDone = api.filter((t) => /done|✅/i.test(t.status)).length;
+const expectClosed = api.filter((t) => /clos/i.test(t.status)).length;
 console.log('expected open=' + expectOpen + ' done=' + expectDone + ' of ' + api.length);
 
 await page.selectOption('#f', 'open');
 await page.waitForTimeout(200);
 const openRows = await page.evaluate(() => [...document.querySelectorAll('#list .row')].map((r) => r.textContent));
 chk('open shows only unfinished work', openRows.length === expectOpen, openRows.length + ' rows');
-chk('no finished ticket in the open list',
-  !openRows.some((t) => /✅|done|dropped/i.test(t)));
+chk('no finished or written-off ticket in the open list',
+  !openRows.some((t) => /✅|done|closed/i.test(t)));
 chk('the count reads correctly',
   (await page.textContent('#count')).includes(expectOpen + ' / ' + api.length));
 // A positive control: the same query must find something, or "nothing matched" would pass.
@@ -46,13 +48,22 @@ const doneRows = await page.evaluate(() => document.querySelectorAll('#list .row
 chk('done is its own list', doneRows === expectDone, doneRows + ' rows');
 
 // A partition, asserted independently: every ticket is in exactly one of the three buckets.
-// (This first read as 'the halves must not cover everything', which was simply false — no
-// ticket is currently dropped — and would have failed on correct behaviour.)
-const dropped = api.filter((t) => /drop/i.test(t.status)).length;
-chk('open/done/dropped partition the backlog', expectOpen + expectDone + dropped === api.length,
-  expectOpen + '+' + expectDone + '+' + dropped + ' of ' + api.length);
-chk('dropped counts as closed, not open',
-  api.filter((t) => isOpen(t.status)).every((t) => !/drop/i.test(t.status)));
+// (This first read as 'the halves must not cover everything', which was simply false — and
+// would have failed on correct behaviour.)
+chk('open/done/closed partition the backlog', expectOpen + expectDone + expectClosed === api.length,
+  expectOpen + '+' + expectDone + '+' + expectClosed + ' of ' + api.length);
+chk('closed counts as closed, not open',
+  api.filter((t) => isOpen(t.status)).every((t) => !/clos/i.test(t.status)));
+// 'closed' and 'done' are NOT synonyms and must stay distinguishable: done means the work
+// happened, closed means it deliberately did not. If one regex swallowed the other, a written-off
+// ticket would start counting as delivered work.
+chk('closed is offered in the picker', (await page.$$eval('#f option', (o) => o.map((x) => x.value))).includes('closed'));
+chk('the detail view offers closed as a status to set',
+  (await page.evaluate(async () => {
+    await showTicket('T22');
+    return [...document.querySelectorAll('#st option')].map((o) => o.value);
+  })).includes('closed'));
+chk('no status means both done and closed', !/clos/.test('done') && !/done/.test('closed x'));
 
 // ---------------------------------------------------------------- persistence
 await page.selectOption('#f', '');
@@ -126,6 +137,48 @@ chk('a hand-edited bad hash also ends coherent',
   (await page.evaluate(() => cur)) === null &&
   (await page.textContent('#detail')).includes('pick a ticket'),
   String(await page.evaluate(() => cur)));
+
+// ---------------------------------------------------------------- closed, end to end
+// "The picker offers closed" is not the same claim as "setting closed moves the ticket". This
+// runs the real write path against a SCRATCH file so no ticket's history is touched.
+const SCRATCH = 'tickets/T98-scratch.md';
+try {
+  await fs.writeFile(SCRATCH, '# T98 — scratch\n\n**Status:** todo\n\n- [ ] a box\n', 'utf8');
+  await page.goto('http://127.0.0.1:7788/', { waitUntil: 'networkidle' });
+  await page.waitForTimeout(600);
+  const beforeOpen = await page.evaluate(async () =>
+    (await (await fetch('/api/tickets', { cache: 'no-store' })).json()).some((t) => t.id === 'T98'));
+  chk('the scratch ticket loads', beforeOpen);
+
+  await page.selectOption('#f', 'open');
+  await page.waitForTimeout(200);
+  chk('a todo ticket IS open', (await page.textContent('#list')).includes('T98'));
+
+  const r = await page.evaluate(async () => {
+    const res = await fetch('/api/status/T98', { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'closed' }) });
+    return res.status;
+  });
+  chk('the status write is accepted', r === 200, String(r));
+
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(600);
+  chk('a closed ticket LEAVES the open list', !(await page.textContent('#list')).includes('T98'));
+  await page.selectOption('#f', 'closed');
+  await page.waitForTimeout(200);
+  chk('and ARRIVES in the closed list', (await page.textContent('#list')).includes('T98'));
+  chk('and is not counted as done',
+    !(await page.evaluate(async () =>
+      (await (await fetch('/api/tickets', { cache: 'no-store' })).json())
+        .filter((t) => /done|✅/i.test(t.status)).some((t) => t.id === 'T98'))));
+  chk('the badge is styled closed, not as an error',
+    await page.evaluate(() => document.querySelector('#list .st')?.className.includes('closed')));
+} finally {
+  await fs.rm(SCRATCH, { force: true });
+}
+chk('the scratch file is gone', !(await fs.readFile('tickets/README.md', 'utf8').catch(() => ''))
+  .includes('T98-scratch'), 'cleanup ran');
 
 await browser.close();
 console.log('\n' + (fails.length ? 'FAILURES: ' + fails.join(' | ') : 'ALL PASS'));

@@ -1,15 +1,25 @@
 # T13 — DOS terminal view (the baseline presentation)
 
-**Status:** built. This is now the **baseline** presentation; the modern UI survives only as the future
-smartphone unlock (DESIGN.md §4.8b). The `DOS view` toggle is scaffolding for development and
-should eventually go away rather than ship.
+**Status:** ✅ done — built, and it _is_ the baseline: the terminal is what a player loads into.
+The modern UI survives only as the future smartphone unlock (DESIGN.md §4.8b).
+
+One tail, filed rather than buried: the `DOS view` toggle is development scaffolding and should be
+removed rather than shipped (T22 §2). One claim below was wrong about how you reach the modern view,
+and is marked in place rather than quietly fixed.
 
 ## What this is
 
 The trading UI redrawn as an 80x25 character grid. **It is the default** — a player who loads the
-game gets the terminal; the modern UI is reached with the `DOS view` button or `?modern=1`. `Esc`
-from the desk app exits back out; `?dos=1` and `?modern=1` both force a view so no test depends on
-what the default happens to be.
+game gets the terminal; the modern UI is reached with the ~~`DOS view` button~~ or `?modern=1`.
+`Esc` from the desk app exits back out; `?dos=1` and `?modern=1` both force a view so no test
+depends on what the default happens to be.
+
+> **Corrected 2026-12-14 — the `DOS view` button is the way _back_, not the way in.** It renders
+> inside `@if (!dosView() && …)` (`app.html:1`), i.e. only in the modern topbar, so a player sitting
+> on the terminal has no button to press. **`?modern=1` is the only route to the modern view.** The
+> button's own comment already said this; the prose above had it backwards. Same shape of stale
+> claim as T21's phantom `F1` in the warehouse HUD — a control described that only exists on the
+> other side of the thing it describes.
 
 Because it is the floor of the game rather than a variant, it carries **three applications**
 behind a menu bar — `F2 MAIL`, `F3 FINANCE`, `F4 DESK`, with `F1` reserved for help — not one

@@ -61,6 +61,10 @@ contradiction is fixed (double `` ` `` is the route in any view). Left open:
       was not. (Now fixed, so this is a "keep it that way" item.)
 - [ ] When the smartphone unlock is built, this toggle and `?modern=1` should become the grant,
       not a dev flag.
+- [ ] **Remove the `DOS view` toggle before shipping** (T13's tail, moved here so a ✅ status does
+      not bury it). It is dev scaffolding, and T13's prose once described it as the route _into_ the
+      modern view when it is in fact the route back out — a control that only exists in one view is
+      easy to keep and easy to misdescribe.
 
 ## 3. Dead content: the slot price curve — MOSTLY DONE (this ticket's biggest error)
 

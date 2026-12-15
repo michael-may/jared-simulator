@@ -21,7 +21,7 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.join(ROOT, "tickets");
 const PORT = Number(process.env.PORT ?? 7788);
 
-const STATUSES = ["todo", "in progress", "blocked", "dropped", "✅ done"];
+const STATUSES = ["todo", "in progress", "blocked", "closed", "✅ done"];
 
 /* ---------- parsing ---------- */
 
@@ -317,7 +317,9 @@ const PAGE = `<!doctype html>
   .row .t { color:var(--fg); }
   .row .m { color:var(--dim); font-size:12px; }
   .st { border:1px solid var(--line); padding:0 5px; font-size:12px; white-space:nowrap; }
-  .st.done { color:var(--dim); } .st.blocked,.st.dropped { color:var(--bad); }
+  /* closed reads like done, not like an error: writing a ticket off is a tidy outcome, and
+     colouring it red made 'dropped' look like something had gone wrong. */
+  .st.done,.st.closed { color:var(--dim); } .st.blocked { color:var(--bad); }
   .st.prog { color:var(--warn); }
   h2 { margin:0 0 4px; font-size:17px; }
   .meta { color:var(--dim); font-size:12px; margin-bottom:12px; }
@@ -341,11 +343,11 @@ const PAGE = `<!doctype html>
   <input id="q" placeholder="search…" style="width:180px">
   <select id="f">
     <option value="">all statuses</option>
-    <option value="open" title="not done and not dropped">open</option>
+    <option value="open" title="not done and not closed">open</option>
     <option value="todo">todo</option>
     <option value="in progress">in progress</option>
     <option value="blocked">blocked</option>
-    <option value="dropped">dropped</option>
+    <option value="closed" title="written off — does not apply, or decided against">closed</option>
     <option value="done">done</option>
   </select>
   <span class="hint" id="count"></span>
@@ -361,7 +363,7 @@ const PAGE = `<!doctype html>
 let ALL = [], cur = null, detail = null;
 // Mirror of the server's STATUSES; the detail view offers these PLUS whatever the
 // ticket already says, so an unusual status is never a dead end.
-const STATUSES = ['todo', 'in progress', 'blocked', 'dropped', '✅ done'];
+const STATUSES = ['todo', 'in progress', 'blocked', 'closed', '✅ done'];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -375,7 +377,7 @@ function stClass(s) {
   s = s.toLowerCase();
   if (s.includes('done') || s.includes('✅')) return 'done';
   if (s.includes('block')) return 'blocked';
-  if (s.includes('drop')) return 'dropped';
+  if (s.includes('close')) return 'closed';
   if (s.includes('progress') || s.includes('half')) return 'prog';
   return '';
 }
@@ -411,10 +413,12 @@ async function load(keep) {
 
 // What each filter value means, in one place. 'open' is a derived idea rather than a status
 // any ticket actually carries, so it needs saying: anything that is not finished and not
-// written off. Dropped counts as closed — it is a decision, not outstanding work.
+// written off. 'closed' counts as closed — it is a decision, not outstanding work — but it is
+// NOT the same as done: done means the work happened, closed means it deliberately did not.
 const MATCHES = {
-  open: (s) => !/done|✅|drop/i.test(s),
+  open: (s) => !/done|✅|clos/i.test(s),
   done: (s) => /done|✅/i.test(s),
+  closed: (s) => /clos/i.test(s),
 };
 
 let shown = [];   // the ids currently visible, for j/k — see below
