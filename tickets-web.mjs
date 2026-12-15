@@ -194,7 +194,12 @@ function appendNote(text, note) {
 
 /* ---------- http ---------- */
 
-const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+// no-store is not decoration: without it Chromium heuristically caches GET /api/tickets,
+// and the stale-detection poll then happily re-reads its own cached copy forever.
+const JSON_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+};
 
 async function api(req, res, url) {
   // Routes are /api/<verb>/<Txx> — match the id at the end, not on one shape.
@@ -416,7 +421,9 @@ async function showTicket(id) {
     (detail.items.map((i) =>
       '<label class="it' + (i.done ? ' done' : '') + '"><input type="checkbox"' +
       (i.done ? ' checked' : '') + ' onchange="toggle(' + i.line + ',this.checked)"><span>' +
-      esc(i.text) + '</span></label>').join('') || '<p class="hint">no checklist items.</p>') +
+      esc(i.text) + '</span></label>').join('') ||
+      '<p class="hint">no tick-boxes in this file — it tracks its work in prose.<br>' +
+      'Add "- [ ] do the thing" lines and they show up here.</p>') +
     '<h3>NOTES (' + detail.notes.length + ')</h3>' +
     '<ul class="notes">' + detail.notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>' +
     '<div class="bar"><textarea id="note" placeholder="a note for the agent — dated and appended to ## Notes"></textarea></div>' +
@@ -463,5 +470,23 @@ document.addEventListener('keydown', (e) => {
   }
 });
 load().then(() => say(ALL.length + ' tickets', 'hint'));
+
+// The files on disk are the truth and something else (an agent, an editor) can change them
+// while this page is open. Poll for that instead of letting a stale view sit there looking
+// authoritative — the 409 guard would eventually catch it, but only at the worst moment.
+let seen = {};
+setInterval(async () => {
+  let fresh;
+  try { fresh = await (await fetch('/api/tickets')).json(); } catch { return; }
+  const moved = fresh.filter((t) => seen[t.file] !== undefined && seen[t.file] !== t.mtime);
+  fresh.forEach((t) => { seen[t.file] = t.mtime; });
+  if (!moved.length) return;
+  ALL = fresh; render();
+  const names = moved.map((t) => t.id).join(', ');
+  const typing = ['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName);
+  if (typing) return say(names + ' changed on disk — finish typing, then reload', 'warn');
+  say(names + ' changed on disk — reloaded', 'ok');
+  if (cur && moved.some((t) => t.id === cur)) showTicket(cur);
+}, 8000);
 </script>
 `;
