@@ -54,7 +54,9 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - Engine tests headlessly: `npx esbuild test.ts --bundle --platform=node --outfile=test.mjs && node test.mjs` (shim `localStorage` on `globalThis` for SaveSystem).
 - Browser playtests: from `prototype/`: `npx ng serve --port 4321` + Playwright scripts with `executablePath: /Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell`.
 - **Pointer lock cannot be granted in headless chrome**, so anything gated on it renders empty: `.click-to-play` intercepts the click and even `{force:true}` leaves `locked: false`. `smoke-t14.mjs` stubs only the gate (`window.__warehouseHud.locked = () => true`) so the real prompt painter and key handler run — stub the gate, never the logic under test. What is left to a human: whether doors and the spawn view _look_ right, and how the swing feels.
-- Debug menu in the top bar (🛠): time-scale up to 20×, bill-due-now, unlock warehouse, add funds — use it for pacing tests.
+- Debug menu: **double `` ` ``** in any view. The top bar's 🛠 button only exists in the **modern** view
+  (`?modern=1`) — the baseline DOS view has no topbar at all, so the shortcut is the only route there
+  (see the gotcha above). Controls: time-scale up to 20×, bill-due-now, unlock warehouse, add funds.
 - 3D assets: build via `references/blender-asset-builders.py` (Blender 5.3.1 + mcp-for-blender, socket port 9876); verify every geometry change with `get_viewport_screenshot` (first attempt can time out — retry); screenshots catch floating/detached parts that code review misses.
 
 ## Environment

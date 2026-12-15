@@ -1,6 +1,6 @@
 # T12 — Investable slots: the desk constraint
 
-**Status:** in progress — mechanic + UI landed; cost curve and catalog growth outstanding
+**Status:** in progress — mechanic + UI landed; catalog growth outstanding (the cost curve was reversed by T14, not left open)
 **Spec:** DESIGN.md §4.8, Decisions Log (slots-with-choice, permanent selection, locked slots visible)
 **Depends on:** T10 (onboarding arc gates the clock this ticket extends)
 
@@ -18,10 +18,13 @@ the player owns a limited desk and must decide what earns a place on it.
   listed symbol or `null` when the slot is empty.
 - Slots are **not derived from positions**, because selection is permanent: a position can
   go flat but the listing stays. That is the whole reason they are separate state.
-- `buySlot` command + `nextSlotCost()`; costs read from `progression.json` `slotCosts`.
+- ~~`buySlot` command + `nextSlotCost()`; costs read from `progression.json` `slotCosts`.~~
+  **Reversed by T14:** slots unlock at savings thresholds, they are not bought. `buySlot`
+  survives only as a loud refusal, so a client still wired to it hears why.
 - `listAsset` command — assigns a catalog asset to the first empty slot. No `unlist`.
 - `isListed(symbol)` gates `buy`. Selling needs no gate (a position implies a listing).
-- New `TxKind: 'expense'`; the slot charge writes a ledger row against brokerage.
+- ~~New `TxKind: 'expense'`; the slot charge writes a ledger row against brokerage.~~ No
+  charge means no row; T14's grants write nothing.
 - `deskLive` replaces `deskOpen` as the clock/kick gate: **time starts when the player
   lists their first asset**, not when they claim money. Claiming unlocks the desk;
   committing to an asset starts the clock.
@@ -30,8 +33,8 @@ the player owns a limited desk and must decide what earns a place on it.
 
 **Content**
 
-- `progression.json` with `slotCosts`. **⚠ Placeholder numbers** — the cost curve is
-  undesigned. See "Not done".
+- ~~`progression.json` with `slotCosts`.~~ **Deleted** (`e0a6cf0`), replaced by
+  `slotThresholds: [-2000, 0]` — see T14.
 
 **UI**
 
@@ -86,10 +89,12 @@ question, not a bug.
 
 ## Not done
 
-- **The slot cost curve is invented.** `slotCosts: [100, 400, 900, 1800, 3200, 5500]`
-  exists so the mechanic is playable. "Slots cost money" is a confirmed decision; the
-  _shape_ of the curve is not designed. Current intent: slot 1 is buyable straight from
-  the seed, slot 2 is a real stretch, slot 3+ needs trading profits.
+- ~~**The slot cost curve is invented.**~~ **Settled the other way, and this ticket said the
+  opposite for weeks.** "Slots cost money" was never confirmed — T14 replaced it with savings
+  **thresholds** (`slotThresholds: [-2000, 0]`), because _money is not the constraint; slot
+  count is_. There is no cost curve to design. What replaced it is a different open question,
+  tracked in T22 §3 and DESIGN.md §4.8: what the picker tells the player about an asset when
+  it can't show risk or return.
 - **Money cannot be what limits asset choice at these prices.** With ~$900 left after slot
   one against a $0.95–$128.50 catalog, **all five assets are affordable**. "Afford one or
   two, and not the best" is only achievable through slot count today, or by widening the
