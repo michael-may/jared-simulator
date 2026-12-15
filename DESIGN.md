@@ -214,6 +214,18 @@ everything they sell until they earn their way in. Locks are **felt as lost inco
 reads better than lost floor area — but it also means the early game is deliberately thinner,
 and the first threshold has to be reachable from delivery crates alone.
 
+> **Amended 2026-12-14 (mechanism, not intent).** "Reachable from delivery crates alone" was written
+> before the thresholds became readings against **savings** (§4.7/T14), and it is no longer true as
+> a chain. Delivery crates pay the **business** account at the 18:00 auction; savings has exactly one
+> writer, `cashOut`; and `transfer` refuses any route touching savings. So the real chain is
+> _deliver → stage → auction → business → **CASH OUT** → savings → room unlock_, and a player who
+> clears five figures at auction without ever opening FINANCE unlocks nothing at all.
+> The design constraint survives intact — the first threshold must be earnable from crates, not from
+> holsters (which pay nothing, §4.8) — but the cash-out step is now part of it, and whether that
+> step is _obvious_ is a playtest question. Do not resolve an unreachable first room by reading
+> thresholds off `business`; that would put the ladder on an account the bill split and the
+> broke-kick both read.
+
 Deliveries are **not** affected: crates spawn in the Loading Dock, which stays open, and guns
 materialise where the crate is opened. Verified before speccing — the dock→storage flow is a
 comment about intent, not a dependency.

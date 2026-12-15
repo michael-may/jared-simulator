@@ -1,5 +1,8 @@
 # T19 — Mail: the empty inbox and the uncle beat
 
+**Status:** ✅ done (2026-12-13, `0bd46b3`). All four boxes ticked.
+_No `**Status:**` line existed until 2026-12-14, so the tracker rendered this as `?`._
+
 **Design:** DESIGN.md §4.3.3 (engine-owned email). **Ticket lineage:** both items are leftovers from
 T15 (the onboarding arc) — filed here so they're closable instead of living in a finished ticket's
 notes.

@@ -1,13 +1,32 @@
 # T09 — Playtest pass + feedback capture
 
 **Spec:** — (process ticket)
-**Status:** todo · **Depends on:** T01–T07 (T08 optional)
+**Status:** todo — **unblocked**: every dependency (T01–T08) is done and the whole suite is green
+(baseline sweep 2026-12-14, see `tickets/README.md`). The only thing filed ahead of it is
+[T21](T21-warehouse-help.md), because a playtest where players can't find the controls produces
+feedback about the controls.
+
+> **Checked against the tree (2026-12-14).** The dependency list is satisfied and every tool this
+> ticket names exists: the debug screen has `Time scale`, `🏭 Unlock warehouse`, `🧾 Bill due now`
+> and `+$1,000` to each account, and `telemetry.service.ts` tracks four views (`trade`, `positions`,
+> `finance`, `email`) with dwell time. Two things were stale:
+>
+> - **"debug menu (🛠)" is the wrong route.** The 🛠 button lives in the modern topbar, and the
+>   baseline view has no topbar at all. The debug screen is opened by pressing **`` ` ``** twice
+>   within about 450 ms, in either view (`app.ts` `@HostListener`, `e.code === 'Backquote'`).
+> - **The playtest script predates a lot of what is now in the build.** The back-rent opening (T15),
+>   the savings ladder and locked rooms (T14), the DOS terminal as the baseline view (T13) and the
+>   desk picker (T18) all changed what a first ten minutes _is_. Script question 4's "Outside Place"
+>   door and question 6's cot both still exist, but nothing here asks about the onboarding arc, the
+>   ladder, or whether the terminal reads as a computer. Those are the questions a playtest of this
+>   build should actually answer, and they are the user's to add — flagged, not written.
 
 ## What
 
 Run real playtests against the built prototype and capture findings back into the specs.
 
-- Serve: `npx ng serve --port 4321` from `prototype/`; debug menu (🛠) for pacing tests
+- Serve: `npx ng serve --port 4321` from `prototype/`. **The baseline view is the DOS terminal and
+  has no topbar** — load `?modern=1` for the modern UI. Debug screen: press **`` ` ``** twice
   (time-scale, unlock warehouse, bill-due-now, add funds).
 - Existing telemetry: `prototype/src/app/telemetry.service.ts` (tab opens/dwell) — read
   via debug menu. Add warehouse-side counters if cheap (guns cleaned/sold, door

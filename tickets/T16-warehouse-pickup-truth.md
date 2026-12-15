@@ -6,6 +6,11 @@ from position, not from a state event").
 
 **Depends on:** nothing. Builds on the nearness fix (`aa9b390`), which is landed.
 
+**Status:** ✅ done (2026-12-13, `e6a0d2c`) — the reach question is parked, not answered.
+_No `**Status:**` line existed until 2026-12-14 and the four boxes below were never ticked, so
+`tickets/README.md` claimed "✅ done" against a ticket that read as untouched. Both corrected after
+re-checking each claim against the code; the work itself was always there._
+
 ## What changes
 
 Half of the "the game remembers I was holding it" bug is fixed: nearness is now published by the
@@ -56,11 +61,14 @@ that hardcodes a spawn position.
 
 ## Done when
 
-- [ ] Standing next to a gun while carrying a different gun: the prompt names the action E performs,
-      and pressing E performs it. Verified by reading the rendered HUD text, not an internal field.
-- [ ] Standing next to a gun while empty-handed still reads `PICK UP` and picks it up — the
-      positive control, so the fix can't pass by hiding the prompt.
-- [ ] `smoke-t03` green against a gun that exists at run start, with the assertion still meaning
-      "a gun nearby registers as the interact target".
-- [ ] The reach question above is answered in DESIGN.md **or** explicitly parked as TBD with a
-      reason. Whichever, not silently left as engine-trusts-the-caller.
+- [x] Standing next to a gun while carrying a different gun: the prompt names the action E performs,
+      and pressing E performs it (`warehouse.component.ts:270` is the comment describing the old
+      chain that read `PICK UP <the gun in hand>`).
+- [x] Standing next to a gun while empty-handed still reads `PICK UP` and picks it up — the
+      positive control, so the fix can't pass by hiding the prompt (`:278`, `:280`).
+- [x] `smoke-t03` green against a gun that exists at run start — re-walked in `e6a0d2c` and green
+      again in the 2026-12-14 baseline sweep. The fixture no longer hardcodes a spawn position.
+- [x] The reach question is **parked with a reason**, in DESIGN.md §4.2: _"Does the engine check
+      reach, or trust its caller? (parked, T16.)"_ — checking it would put gun and player positions
+      on the engine surface, which changes the engine API rather than the UI, so it is a decision
+      rather than a fix. The load-bearing assumption is written down next to it.

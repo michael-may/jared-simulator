@@ -9,9 +9,15 @@ Goal: get the prototype far enough to generate real **playtest feedback** on the
 two-jobs loop (trading ⇄ warehouse). Specs live in `DESIGN.md` / `ARCHITECTURE.md`;
 tickets only say _what to build and how we'll know it's done_ — they don't re-decide design.
 
-Current state: trading vertical slice is solid (market, bills, scheduler, save).
-Warehouse = single 30×20 room, gun/holster pickup only. No pipeline, no map, no decay,
-no deliveries, no door, no physics.
+**Current state (2026-12-14).** The trading vertical slice is solid: market sim, bills, scheduler,
+persistence, and a rule system (`rules.json`) that the onboarding arc is now built out of. The
+warehouse is **not** the pickup sandbox this paragraph used to describe — it is a multi-room building
+with the sort→clean→photo→stage→settle pipeline, rust decay, daily deliveries, carryable crates and
+trash, three savings-gated rooms with doors derived from the walls, Rapier physics, a cot, and the
+"Outside Place" win route. That whole list is T01–T08, all done.
+
+The presentation baseline is the **DOS terminal** (T13); the modern UI survives only as the future
+smartphone unlock, reachable at `?modern=1`.
 
 ## Order & status
 
@@ -25,8 +31,8 @@ no deliveries, no door, no physics.
 | T06 | [Front door — "Outside Place" win route](T06-outside-place.md)                               | T01        | ✅ done                                            |
 | T07 | [Cot placement + sleep stub](T07-cot-sleep-stub.md)                                          | T01        | ✅ done                                            |
 | T08 | [Physics interactables (Rapier)](T08-physics.md)                                             | T01, T05   | ✅ done                                            |
-| T09 | [Playtest pass + feedback capture](T09-playtest.md)                                          | T01–T07    | todo                                               |
-| T10 | [Trigger system (rules: when/if/then)](T10-trigger-system.md)                                | —          | in progress — engine ✅, steps 5–8 open            |
+| T09 | [Playtest pass + feedback capture](T09-playtest.md)                                          | T01–T08    | todo — unblocked; script needs a refresh           |
+| T10 | [Trigger system (rules: when/if/then)](T10-trigger-system.md)                                | —          | in progress — steps 1,2,5,6,7 ✅; `bill` port open |
 | T12 | [Investable slots — the desk constraint](T12-investable-slots.md)                            | T10        | ✅ slots on savings (see T14)                      |
 | T13 | [DOS terminal view (the baseline)](T13-dos-terminal-view.md)                                 | —          | ✅ built — baseline view                           |
 | T11 | [Persistence rework (SaveBackend, hot/cold split, candles)](T11-persistence.md)              | —          | todo (Part B blocked on the axis spike)            |
@@ -34,10 +40,10 @@ no deliveries, no door, no physics.
 | T15 | [Onboarding: the back rent](T15-onboarding-back-rent.md)                                     | T10, T13   | in progress — arc built; 5 items open (see ticket) |
 | T16 | [Warehouse pickup: the prompt must match the key](T16-warehouse-pickup-truth.md)             | —          | ✅ done — reach question parked                    |
 | T17 | [Main menu: one verb per slot, erase asks first](T17-menu-one-verb.md)                       | —          | ✅ done                                            |
-| T18 | [The desk is a slot board](T18-desk-slot-board.md)                                           | T12, T14   | ✅ done — item 4 open (affordability fork)         |
+| T18 | [The desk is a slot board](T18-desk-slot-board.md)                                           | T12, T14   | in progress — picker ✅; item 4 open (fork)        |
 | T19 | [Mail: empty inbox + the uncle beat](T19-mail-nits.md)                                       | T15        | ✅ done                                            |
-| T20 | [A transfer's ledger row carries no account](T20-transfer-ledger-rows.md)                    | —          | todo                                               |
-| T21 | [Help does not cover the warehouse](T21-warehouse-help.md)                                   | T13        | todo                                               |
+| T20 | [A transfer's ledger row carries no account](T20-transfer-ledger-rows.md)                    | —          | todo — narrowed; `account` is not dead, `to` is    |
+| T21 | [Help does not cover the warehouse](T21-warehouse-help.md)                                   | T13        | todo — gap real, two claims corrected              |
 | T22 | [Prototype housekeeping (bundles, scaffolding, dead content)](T22-prototype-housekeeping.md) | —          | todo                                               |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
@@ -71,15 +77,57 @@ playtest observes a system rather than a hardcoded onboarding script.
   `drift`/`trend` field on `InvestableDef` + retuning volatility down ~10×, validated by
   simulating 180 sessions) — it needs a yes/no, not a design pass.
 
+## Baseline (2026-12-14)
+
+Every ticket was re-read against the code on 2026-12-14 so this list can be trusted as a starting
+point rather than a set of memories. **The suite is green** — `npx ng serve --port 4321`, then:
+
+| suite             | result    |     | suite           | result                                 |
+| ----------------- | --------- | --- | --------------- | -------------------------------------- |
+| `smoke-t01`…`t08` | all green |     | `smoke-help`    | 29/29                                  |
+| `smoke-t10`       | 22/22     |     | `smoke-ledger`  | ALL PASS                               |
+| `smoke-t12`       | 39/39     |     | `smoke-menu`    | 33/33                                  |
+| `smoke-t13`       | 134/134   |     | `smoke-pickup`  | 20/20                                  |
+| `smoke-t14`       | 28/28     |     | `smoke-save`    | 25/25                                  |
+| `smoke-doors`     | ALL PASS  |     | `smoke-speaker` | 14/14                                  |
+| `test-rules`      | 134/134   |     | `npx ng build`  | clean (2 budget warnings — T22 item 1) |
+
+**What the sweep changed.** Not the code — the paperwork. Six tickets were wrong about their own
+state, in both directions:
+
+- **T10** had all ten _Done when_ boxes unticked while the rule system was built, loaded and tested
+  (`test-rules` §§1–5). Its README row was wrong the other way ("steps 5–8 open") — 5, 6 and 7 are
+  the parts that landed, and step 3's `bill` port is the part that didn't.
+- **T16** was claimed "✅ done" in the README against a ticket with four unticked boxes; the work
+  was there, the ticks were not.
+- **T20**'s headline claim ("no code ever sets `account`/`to`") is false — two writers set `account`.
+  `to` genuinely has none. The defect is narrower than filed.
+- **T21**'s supporting claims were false: the warehouse HUD prints no `F1` (so there is no false
+  promise in pixels, only a gap) and `smoke-help` has no warehouse assertion at all.
+- **T09** told the reader to open the debug menu with 🛠, which lives in the modern topbar; the
+  baseline view has no topbar. It is double-`` ` ``.
+- **T15**, **T18**, **T14**, **T17** and **T19** had no `**Status:**` line and rendered as `?` in
+  the tracker.
+
+**T11 is the one ticket whose claims all survived** — worth knowing, because it is also the one
+nothing has touched.
+
+**One genuine finding came out of it**, which neither a ticket nor the spec had: `bill`,
+`priceShock` and `schedule` are in `KNOWN_EFFECTS` but `applyEffect` has no case for them, so
+content using them **passes load validation and then does nothing**. A validator wider than the
+dispatcher is the same drift as a help screen listing an unbound key. T10 records it, and the choice
+it forces (implement the composite, or drop the three names and keep the calendar catalog) is a
+decision rather than a fix.
+
 ## Waiting on a decision (no build work until answered)
 
 Filed here rather than in tickets because each one blocks its own ticket:
 
-| Question                                                                    | Blocks                     | Where it's written |
-| --------------------------------------------------------------------------- | -------------------------- | ------------------ |
-| Does listing an asset buy a share, and what if the player can't afford one? | T18 item 4                 | T18                |
-| Catalog ordering once the catalog outgrows the slot count                   | T12                        | DESIGN §4.8        |
-| The economic ladder (drift + volatility retune)                             | catalog growth, T11 Part B | DESIGN §4.4        |
-| T16's reach question                                                        | T16 close-out              | DESIGN §4.2        |
-| Is the back-rent crossing a beat, or is a toast enough?                     | T15                        | T15                |
-| How is the smartphone granted, and what does the ladder cost?               | the modern view's purpose  | DESIGN §4.3        |
+| Question                                                                    | Blocks                      | Where it's written |
+| --------------------------------------------------------------------------- | --------------------------- | ------------------ |
+| Does listing an asset buy a share, and what if the player can't afford one? | T18 item 4                  | T18                |
+| Catalog ordering once the catalog outgrows the slot count                   | T12                         | DESIGN §4.8        |
+| The economic ladder (drift + volatility retune)                             | catalog growth, T11 Part B  | DESIGN §4.4        |
+| T16's reach question — does the engine check distance, or trust its caller? | any client but the renderer | DESIGN §4.2        |
+| Is the back-rent crossing a beat, or is a toast enough?                     | T15                         | T15                |
+| How is the smartphone granted, and what does the ladder cost?               | the modern view's purpose   | DESIGN §4.3        |

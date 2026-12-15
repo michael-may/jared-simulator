@@ -1,5 +1,9 @@
 # T14 — Savings ladder: slots unlock, three rooms start locked
 
+**Status:** ✅ done (2026-12-13 — slots half `e0a6cf0`, rooms half `23d996a`; by-hand checks
+recorded in `5808c4b`). All seven boxes ticked.
+_No `**Status:**` line existed until 2026-12-14, so the tracker rendered this as `?`._
+
 **Design:** DESIGN.md §4.7 (savings is the ladder), §4.2 "Rooms start locked", §4.8 investable
 slots. **Architecture:** ARCHITECTURE.md §4.3 ("Room locks are derived, not stored").
 

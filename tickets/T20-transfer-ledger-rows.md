@@ -1,6 +1,27 @@
 # T20 — a transfer's ledger row carries no account
 
-**Status:** todo · **Depends on:** — · **Found:** walking T18's picker and re-reading `tx()`
+**Status:** todo — narrowed on re-check, see below · **Depends on:** — · **Found:** walking T18's
+picker and re-reading `tx()`
+
+> **Checked against the tree (2026-12-14): the headline claim was wrong.** This ticket said
+> `Transaction.account` / `.to` have "**no code ever set**… Grep for a writer: there is none."
+> There are **two writers of `account`**:
+>
+> - the rule `tx` effect (`GameEngine.ts:706`) passes `account`, defaulting to `brokerage`;
+> - the seed claim (`GameEngine.ts:1291`) passes `'brokerage'` explicitly.
+>
+> So the fields are not dead, and consequence 1 below is weaker than written — a grant _is_
+> attributable today. What is actually true, and still worth doing:
+>
+> - **`to` has no writer anywhere.** Zero call sites. That half of the defect stands exactly as filed.
+> - **The two transfer writers attribute nothing** (`:958`, `:974`) — the destination lives only in
+>   the label string, which is the real cost.
+> - Consequence 2 stands: `smoke-ledger` asserts the P&L _view_ filters transfers, not that the rows
+>   carry accounts, so a transfer that vanished entirely would still pass.
+>
+> The fix is smaller than the ticket implies (two call sites, no new fields) and the fork below is
+> still a fork. Left visible rather than deleted, because "the fields are dead" would have talked the
+> next reader out of using them.
 
 ## The defect
 
@@ -43,7 +64,9 @@ made once, in the Decisions Log, rather than implied by whichever call site was 
 
 ## Done looks like
 
-- [ ] Both writers pass `account` and `to`; the type's doc comment is true.
+- [ ] Both **transfer** writers pass `account` and `to`. (`account` already has two other writers —
+      the `tx` rule effect and the seed claim — so "the type's doc comment is true" is already half
+      satisfied; what's missing is the two-leg rows.)
 - [ ] A `smoke-ledger` assertion that reads the row **back out of state** and checks the
       accounts, with a negative control: a row from a different kind (a buy) has no `to`.
 - [ ] A save → load → compare round-trip so the fields survive.

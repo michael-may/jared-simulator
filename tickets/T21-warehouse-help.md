@@ -3,6 +3,26 @@
 **Status:** todo · **Depends on:** T13 (the help screen) · **Found:** `af9eb7f`, when help was
 made a real screen on F1
 
+> **Checked against the tree (2026-12-14): the gap is real, two supporting claims were not.**
+>
+> - **"The warehouse's key legend is in the DOS HUD (`E` interact, `F1` help…)" — false.** The legend
+>   is one string, `warehouse.component.ts:33`:
+>   ``WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   ` PERF``. There is no
+>   `F1` in it, and `E` is labelled **GRAB**, not interact.
+> - **"Today `F1` does nothing in the warehouse — the HUD prints `F1 HELP`, which is a false promise
+>   in pixels" — half false.** `F1` genuinely does nothing there, but the HUD never printed `F1
+HELP`, so **the false promise was never shipped**. `F1` is advertised only inside the terminal
+>   (`dos-help.ts:200`, and the help screen's own footer). That removes the "or stop printing it"
+>   half of the second checklist item: there is nothing to stop printing. What is left is the honest
+>   version of the same complaint — the warehouse is a view with eight controls, a free-look camera
+>   and a carry state, and it explains none of them.
+> - **"`smoke-help`'s 'warehouse HUD prints the help key' is the assertion that will notice" — false.**
+>   `smoke-help.mjs` contains no warehouse assertion at all. Nothing is currently watching this.
+>
+> The ticket's thesis is unaffected — an unexplained view is still drift, and the fix is still a
+> `warehouse` topic fed by `HelpFlags` — but the urgency argument changes: this is a missing screen,
+> not a lying one.
+
 ## The gap
 
 `dos-help.ts` has a topic per **terminal** screen: `menu`, `mail`, `finance`, `desk`, plus the
@@ -27,12 +47,14 @@ so the information exists and is one screen away from being wrong rather than mi
       (`canDeferBill`, `deskReachable`, `xferRoutes`) exists for, so the fix is a few more
       flags read from `nearby()`, not a new mechanism.
 - [ ] Decide whether `F1` inside the warehouse opens the terminal's help overlay or a distinct
-      warehouse help. **Today `F1` does nothing in the warehouse** — the HUD prints `F1 HELP`,
-      which is a false promise in pixels, the one we already refused to ship in prose. Either
-      wire it or stop printing it. (`smoke-help`'s "warehouse HUD prints the help key" is the
-      assertion that will notice.)
-- [ ] `smoke-help`: a positive control that the warehouse topic exists and lists the interact
-      key, plus a negative that it does not advertise a key the warehouse refuses.
+      warehouse help. **Today `F1` does nothing in the warehouse and says nothing** — it is not in
+      the key legend, so this is a gap rather than a false promise (see the correction at the top).
+      Wiring it is the cheap half; the question is whether a first-person view should open a
+      text-mode overlay at all, or whether the legend is enough once it is complete.
+- [ ] `smoke-help`: a positive control that the warehouse topic exists and lists the interact key,
+      plus a negative that it does not advertise a key the warehouse refuses. **Note: nothing in
+      `smoke-help` covers the warehouse today** — this is a new assertion, not a correction to an
+      existing one, so it needs an A/B (delete the topic and watch it fail).
 - [ ] `docs/` or DESIGN.md: the rule that **every view that prints a key legend has a help
       topic**, so the next view doesn't reintroduce this.
 

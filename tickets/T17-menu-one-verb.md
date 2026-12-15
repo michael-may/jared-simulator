@@ -1,5 +1,8 @@
 # T17 — Main menu: one verb per slot, and erase asks first
 
+**Status:** ✅ done (2026-12-13, `6130551`). All six boxes ticked.
+_No `**Status:**` line existed until 2026-12-14, so the tracker rendered this as `?`._
+
 **Design:** DESIGN.md §4.8 (the terminal is the baseline presentation). **Architecture:**
 ARCHITECTURE.md §4.5 (Angular ↔ engine bridge) — the menu dispatches `newGame` / `loadSlot` and
 `SaveSystem.remove()`.

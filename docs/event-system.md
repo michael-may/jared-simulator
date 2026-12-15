@@ -307,6 +307,19 @@ The engine registers `onOpen` as a **generated rule** (`<effectId>.onOpen`) with
 general registry — one mechanism, not a second system. This is what keeps notification
 sub-triggers from becoming "too much": they're a trigger source plus syntax.
 
+> **⚠ Not built — superseded by the plain trigger (2026-12-14).** `onOpen` does not exist in
+> `RuleEffectSpec`, and `applyEffect` has no case for it. What shipped is the generated rule it
+> described, written by hand in `rules.json`: a letter carries a `tag`, reading or closing it raises
+> `emailOpened`/`emailClosed`, and a separate rule selects on the tag with `once: true`. That is the
+> same mechanism one level out, and it composes with everything else a rule can do — an authored
+> `onOpen` block could only ever dispatch effects, while the trigger form can raise, schedule, set a
+> flag or gate on a condition. The generated-rule idea also needs an id namespace and a place to
+> store rules that were never authored, for a saving of one cross-reference.
+>
+> What survives of the argument above is the real point: notification sub-triggers are a **trigger
+> source plus syntax**, not a special case. `emailClosed{tag}` is what chains the onboarding letters
+> today (Larry → Uncle Ray, T15), which is the use case this section was written for.
+
 ---
 
 ## 9. Sequences
@@ -382,6 +395,14 @@ gate is "can you afford it," and the seed grant is what makes that affordable. A
 2. Dispatcher with the bounded-depth/fire-budget guard (§4).
 3. v1 effects; port `bill` onto it as a composite. **No behavior change** — this is a refactor
    with a headless test proving the bill ladder still works.
+   **⚠ Not done, and now a decision rather than a step (2026-12-14).** `bill` is listed in
+   `KNOWN_EFFECTS` but `applyEffect` has no case for it, so a rule saying `{ "effect": "bill" }`
+   passes validation and does nothing but `console.warn`. Bills still run entirely on the calendar
+   path (`SUPPORTED_EVENT_TYPES = {'bill'}`, `fireBill()`). Either implement the composite — which
+   means giving a rule schedule, escalation, the fail ladder, the kick waiver and the grace period —
+   or remove `bill`/`priceShock`/`schedule` from `KNOWN_EFFECTS` until they exist, and record that
+   the calendar catalog stays. `priceShock` and `schedule` are in the same state, and step 8 (news)
+   is blocked on `priceShock` meaning something.
 4. **Account targeting** (§6.1): ledger fields, `grant` kind, signed `tx` payload.
 5. Trigger sources: `command`, `flagSet`, `emailOpened`, `emailClosed` (+ `EmailItem.tag`).
 6. Email link-action token parsing + desk rendering.

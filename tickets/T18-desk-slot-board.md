@@ -1,5 +1,10 @@
 # T18 — The desk is a slot board
 
+**Status:** in progress — picker landed (2026-12-13, `07c62ce`); item 4 (a listing holds a share)
+is open behind the affordability fork, and catalog ordering is open. Five of six boxes ticked.
+_No `**Status:**` line existed until 2026-12-14, so the tracker rendered this as `?` — and the
+`tickets/README.md` row said "✅ done", which overstated it: item 4 is still unbuilt._
+
 **Design:** DESIGN.md §4.8 (investable slots — the desk constraint), §4.3.3 (the ledger), §7.2e
 (trading UI workspace redesign, gated on tab telemetry). **Architecture:** ARCHITECTURE.md §4.1.
 

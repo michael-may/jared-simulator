@@ -3,6 +3,21 @@
 **Spec:** [docs/persistence.md](../docs/persistence.md)
 **Status:** todo (Part B **blocked**) · **Depends on:** — for Part A; chart time-axis spike for Part B
 
+> **Checked against the tree (2026-12-14): this ticket is accurate** — the only one so far whose
+> claims all survived. `SaveBackend` appears nowhere in `src/`; `SaveSystem.save()` still swallows
+> quota failures in a bare `catch {}` (`SaveSystem.ts:43`); `meta()` still `JSON.parse`s and
+> migrates a full state per slot to draw a list (`:65`); `state.assets` is still in the snapshot
+> (`types.ts:177`); `SEED_BARS = 90` is still fabricating backstory (`trading.component.ts:23`).
+>
+> **One thing has got worse since this was written.** Part A item 4 complains that autosave is "a
+> full `JSON.stringify` of the whole state on the main thread every 30 game-sec". Since `90a192f`
+> that is no longer the only stringify: `dispatch()` calls `persist()` after **every accepted
+> command** (`GameEngine.ts:392`), so a player clicking through the desk stringifies the entire
+> state — catalog, ledger, inbox, guns, crates — once per click. The fix that made saves trustworthy
+> made this cost more frequent. It does not change Part A's plan (logs leaving the snapshot and IDB's
+> structured clone both remove the string entirely), but the number to beat is now per-command, not
+> per-30-seconds.
+
 ## Why split this ticket
 
 Part A is unglamorous and removes every current failure mode. Part B is the visible work but is
