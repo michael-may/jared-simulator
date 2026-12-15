@@ -1,6 +1,16 @@
 # T15 — Onboarding: the back rent
 
-**Status:** ready to build · **Depends on:** T10 (rules/email), T13 (DOS view) · **Spec:** DESIGN.md §4.9, §4.7, §4.5
+**Status:** in progress — the arc is built and walked; five items open ·
+**Depends on:** T10 (rules/email), T13 (DOS view) · **Spec:** DESIGN.md §4.9, §4.7, §4.5
+
+> **Checked against the tree (2026-12-14).** Everything in "already landed" verifies: `STARTING_DEBT`,
+> `syncBillGate()`, `billOnHold`/`debtOutstanding`, `MoneyPipe`, `pendingMail`/`closeEmail`/`emailClosed`,
+> `pumpMail`, `seedClaimed`, `introFor` all exist, `seedInbox()` is the documented no-op, and no
+> flavour mail (Broker Bob / MemeCorp PR / Mom) is anywhere in `assets/game/` — item 4 is genuinely
+> still open. What did _not_ survive: the status line still said `ready to build`, which is a month of
+> work out of date and contradicts `tickets/README.md` ("✅ arc built"). Both are corrected here.
+> The pass/fail counts in _Done when_ are snapshots, not current — annotated rather than rewritten.
+> Item 2 was wrong about _how_ the first room is reached, which matters; see below.
 
 ## The idea
 
@@ -45,8 +55,17 @@ Already landed in this ticket's first pass:
 1. **The crossing beat.** Savings reaching zero is the game's first real win condition and a toast
    is thin for it. Decide whether it deserves more (an email from Larry, a state change).
 2. **Threshold numbers** — shared with T14. The first room unlock must be reachable from
-   **Loading Dock deliveries alone**, because holsters are no longer income (they used to be the
+   **Loading Dock deliveries**, because holsters are no longer income (they used to be the
    cheap gun source and were themselves gated behind Storage).
+   _Corrected 2026-12-14 — this said "deliveries alone", which was true before T14 and is not now._
+   Room and slot thresholds read `accounts.savings`, and **nothing puts money into savings except
+   `cashOut`**: the 18:00 auction settles into `accounts.business` (`GameEngine.ts:1324`), and
+   `transfer` refuses any route touching savings. So the real chain is _deliver → stage → auction →
+   business account → **CASH OUT** → savings → room unlock_, and a player who clears five figures at
+   the auction and never opens FINANCE unlocks nothing at all. The cash-out step is discoverable
+   (FINANCE is the money hub and offers savings as a destination), but whether that is _obvious_ is a
+   playtest question, not a tuning one — if the first room feels unreachable, the suspect is the
+   hidden transfer, not the number 500. Do not "fix" this by reading thresholds off `business`.
 3. **The lost broke-kick route.** With rent held during the back rent, the unpayable-bill path that
    used to deliver the warehouse kick cannot fire, so the only route to the warehouse in the opening
    act is zeroing out on bad trades. **Deliberately left alone** (DESIGN.md §4.5) — judge it after a
@@ -70,9 +89,14 @@ Already landed in this ticket's first pass:
 - [x] No readout anywhere renders `$-` or `Infinity`
 - [x] `npx ng build` clean; `test-rules` 88/88, `smoke-ledger` ALL PASS, `smoke-t10` 17/17,
       `smoke-t13` 95/95, `smoke-doors` ALL PASS
+      _(These are the counts on the day this box was ticked, kept as written. The suites have all grown
+      since: `test-rules` **134**, `smoke-t13` **134**, `smoke-t12` **39**, `smoke-t10` **22**.
+      Recorded because a reader who runs them and sees 134 has no way to know that is an improvement
+      rather than a regression — T08's ticket had the same shape of stale number.)_
 - [ ] Crossing zero arms the schedule and the game says so — the arming is done and tested; the
-      **beat** is still just a toast
-- [x] `smoke-t12` 32/32 — it carried the same "uncle letter at `newGame`" assumption and was
+      **beat** is still just a toast (`GameEngine.ts:979`, inside `cashOut`, which is the only place
+      the crossing can happen today — so the toast is not under-implemented, it is under-_staged_)
+- [x] `smoke-t12` 32/32 _(39 today)_ — it carried the same "uncle letter at `newGame`" assumption and was
       re-walked through the hinge like the others
 
 - [x] **The intro note names the player's situation, not the game's script.** It said `The letter
@@ -88,11 +112,11 @@ from your uncle` and `$1,000 in trading money` — a note about a sender the pla
       would resume into reaches the file without waiting for the next command_ — commands were the
       first case, not the only one.
       _Evidence:_ `smoke-save.mjs` **25/25**, including `a delivered letter reaches the file
-  immediately` and the end-to-end `the rule-delivered letter is still there` after a real reload.
+immediately` and the end-to-end `the rule-delivered letter is still there` after a real reload.
       **Two assertions changed meaning rather than being relaxed:** `a fresh file has the empty inbox`
       now reads the file _before_ pumping, and `and pumping does not rewrite it` was the opposite of
       the fix — it encoded the bug — so it is replaced by `a delivered letter reaches the file
-  immediately`. The on-purpose-failing check this ticket left behind passes as written.
+immediately`. The on-purpose-failing check this ticket left behind passes as written.
 
 - [x] **FINANCE is now the money hub.** It had been printing `TRANSFERS NOT IN TERMINAL VIEW YET`
       on the screen you go to in order to move money; transfers are in-view now (two routes +
@@ -112,5 +136,13 @@ from your uncle` and `$1,000 in trading money` — a note about a sender the pla
 - **`window.__engine` is the `_EngineService` wrapper, not the `GameEngine`.** It exposes `state`
   and `dispatch` only; engine getters like `seedDelivered`, `billOnHold` and `equity()` live on
   `window.__engine.engine`. Two smoke assertions failed on exactly this and looked like engine bugs.
+- **The bill gate's `Infinity` is only safe because savings is monotonic.** `syncBillGate()` sets
+  `nextFireMs = Infinity` whenever savings is negative, and re-arms only when `occurrences === 0`
+  (so it never resurrects a stopped bill). Savings has exactly one writer — `cashOut`, always
+  positive — so nothing can put the player back into debt, and there is no state where the rent
+  schedule is _held_ rather than merely never-armed. The day a mechanic spends savings, that
+  silently becomes **rent stops forever** instead of rent resuming later. If that day comes the gate
+  needs a held-flag, not another `syncBillGate()` call. Written down because the invariant lives in a
+  different file from the code that depends on it.
 - **The DOS "desk" app is the trading desk**, not the warehouse desk — `drawDesk()` is the market
   chart and order entry. The warehouse is a separate view.
