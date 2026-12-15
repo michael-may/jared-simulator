@@ -2,7 +2,7 @@
 
 **Spec:** DESIGN.md §4.2 (interactables are physics objects — direction confirmed) +
 ARCHITECTURE.md §4.2 (Three.js + Rapier direction; engine-core boundary open)
-**Status:** done · **Depends on:** T01, T05 (boxes to push around)
+**Status:** ✅ done (2026-12-09) · **Depends on:** T01, T05 (boxes to push around)
 
 ## What
 
