@@ -458,9 +458,11 @@ async function showTicket(id) {
     '<div class="meta">' + md(detail.meta || '') + ' · ' + detail.file + '</div>' +
     '<h3>STATUS</h3>' +
     '<div class="bar"><select id="st">' + opts.map((s) =>
-      '<option' + (s === detail.status ? ' selected' : '') + '>' + esc(s) + '</option>').join('') +
-    '</select><input id="stx" placeholder="or type a status" value="' + esc(detail.status) +
-    '" style="width:260px"><button class="pri" onclick="saveStatus()">save status</button></div>' +
+      '<option value="' + esc(s) + '"' + (s === detail.status ? ' selected' : '') +
+      '>' + esc(s) + '</option>').join('') +
+    '</select><input id="stx" placeholder="type a status" value="' + esc(detail.status) +
+    '" style="width:260px"><button class="pri" onclick="saveStatus()">save</button>' +
+    '<span class="hint">the box is what gets written — the dropdown fills it</span></div>' +
     '<h3>CHECKLIST (' + detail.items.filter((i) => i.done).length + '/' + detail.items.length + ')</h3>' +
     (detail.items.map((i) =>
       '<label class="it' + (i.done ? ' done' : '') + '"><input type="checkbox"' +
@@ -477,6 +479,15 @@ async function showTicket(id) {
     '<textarea id="raw">' + esc(detail.raw) + '</textarea></div>' +
     '<div class="bar"><button class="pri" onclick="saveRaw()">save file</button>' +
     '<span class="hint">the file on disk is the truth — git is the history</span></div></details></h3>';
+
+  // ONE value, two editors — and the box is the value. The dropdown only fills it, and typing in
+  // the box moves the dropdown when what you typed is one of its options. They used to be
+  // independent, which made the dropdown a dead control (see saveStatus).
+  $('#st').onchange = () => { $('#stx').value = $('#st').value; };
+  $('#stx').oninput = () => {
+    const v = $('#stx').value.trim();
+    if ([...$('#st').options].some((o) => o.value === v)) $('#st').value = v;
+  };
 }
 
 async function post(url, body) {
@@ -488,8 +499,18 @@ async function post(url, body) {
 }
 
 async function saveStatus() {
-  const v = $('#stx').value.trim() || $('#st').value;
-  if (await post('/api/status/' + cur, { status: v })) { say('status saved', 'ok'); load(cur); }
+  const v = $('#stx').value.trim();
+  // Refuse rather than substitute. This read the box's value OR the dropdown's, but the box is
+  // PRE-FILLED with the current status, so the fallback could never fire and the dropdown was
+  // never read: picking 'closed' and saving wrote 'todo' back while the page reported success.
+  // An empty box now says so instead of quietly writing something else.
+  if (!v) return say('no status to save — type one, or pick one', 'warn');
+  if (await post('/api/status/' + cur, { status: v })) {
+    // Name the value written, rather than a bare "saved" — the bare form is what let a no-op
+    // write look like a change.
+    say('status set to "' + v + '"', 'ok');
+    load(cur);
+  }
 }
 async function toggle(line, done) {
   if (await post('/api/toggle/' + cur, { line, done })) { say(done ? 'checked off' : 'reopened', 'ok'); load(cur); }

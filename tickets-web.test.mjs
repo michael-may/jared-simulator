@@ -138,6 +138,68 @@ chk('a hand-edited bad hash also ends coherent',
   (await page.textContent('#detail')).includes('pick a ticket'),
   String(await page.evaluate(() => cur)));
 
+// ---------------------------------------------------------------- the status controls
+// A dropdown and a text box over ONE field. This section exists because the dropdown used to be
+// a dead control: saveStatus read `box || dropdown`, the box was pre-filled, so the fallback
+// could never fire — picking a status wrote the OLD value back and the page said "saved".
+// Asserting "the picker offers closed" would never have caught that. Assert the write.
+{
+  const T = 'T22';
+  const read = async () => (await fs.readFile('tickets/T22-prototype-housekeeping.md', 'utf8'))
+    .match(/^\*\*Status:\*\* (.*)$/m)[1];
+  await page.goto('http://127.0.0.1:7788/#' + T, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(700);
+  const was = await read();
+
+  // 1. Picking from the dropdown alone must change the FILE. Not the panel, not the message.
+  await page.selectOption('#st', 'closed');
+  await page.click('#detail .bar >> nth=0 >> button.pri');
+  await page.waitForTimeout(800);
+  // Not an equality check: setStatus deliberately keeps everything after the '·', which is where
+  // a ticket's **Depends on:** clause lives. Eating that would be a worse bug than the one being
+  // tested for, so it gets asserted rather than accommodated.
+  chk('picking a status in the dropdown WRITES IT', /^closed/.test(await read()),
+    'was "' + was.slice(0, 24) + '", now "' + (await read()).slice(0, 24) + '"');
+  chk('and does not eat the · tail (the Depends-on clause)', (await read()).includes('·'));
+  chk('and the message names the value, not a bare "saved"',
+    (await page.textContent('#msg')).includes('closed'), await page.textContent('#msg'));
+
+  // 2. The two controls must not be able to disagree after an edit.
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForTimeout(700);
+  await page.fill('#stx', 'todo');
+  await page.waitForTimeout(200);
+  chk('typing a known status moves the dropdown to match',
+    await page.inputValue('#st') === 'todo', await page.inputValue('#st'));
+  await page.selectOption('#st', 'in progress');
+  await page.waitForTimeout(200);
+  chk('and picking fills the box', await page.inputValue('#stx') === 'in progress',
+    await page.inputValue('#stx'));
+
+  // 3. An empty box must refuse, loudly, and write NOTHING — not fall back to the dropdown.
+  await page.fill('#stx', '');
+  await page.click('#detail .bar >> nth=0 >> button.pri');
+  await page.waitForTimeout(600);
+  chk('an empty status refuses with a message',
+    (await page.textContent('#msg')).toLowerCase().includes('no status'),
+    await page.textContent('#msg'));
+  chk('and writes nothing to the file', /^closed/.test(await read()), await read());
+
+  // 4. Free text still works — the box is the value, so typing must be honoured verbatim.
+  const odd = 'blocked (waiting on the user)';
+  await page.fill('#stx', odd);
+  await page.click('#detail .bar >> nth=0 >> button.pri');
+  await page.waitForTimeout(800);
+  chk('a typed status is written verbatim', (await read()).startsWith(odd), await read());
+  chk('and a value outside the dropdown is offered back as an option',
+    (await page.$$eval('#st option', (o) => o.map((x) => x.value))).includes(odd));
+
+  await fs.writeFile('tickets/T22-prototype-housekeeping.md',
+    (await fs.readFile('tickets/T22-prototype-housekeeping.md', 'utf8'))
+      .replace(/^\*\*Status:\*\* .*$/m, '**Status:** ' + was), 'utf8');
+  chk('the fixture is put back', (await read()) === was);
+}
+
 // ---------------------------------------------------------------- closed, end to end
 // "The picker offers closed" is not the same claim as "setting closed moves the ticket". This
 // runs the real write path against a SCRATCH file so no ticket's history is touched.
