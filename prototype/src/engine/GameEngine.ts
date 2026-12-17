@@ -91,6 +91,8 @@ const STAGE_DZ = 1.4;
 // calendar / trading hours (prototype: 1 real second = 1 game minute,
 // so a full game day ≈ 24 real minutes; the in-game calendar follows the
 // US federal schedule regardless of when the player actually sits down)
+// Sizing only — whether you may trade out of hours at all is the ladder's call
+// (`GameEngine.afterHours`, T26), and that gate runs in front of this one.
 export const AFTER_HOURS_MAX_NOTIONAL = 1_000; // per-order cap during after-hours
 // (INGAME_SPEED lives in Env.ts so the scheduler can share it without a cycle)
 // t=0 of the in-game calendar comes from the build env (JARED_START — see Env.ts)
@@ -99,11 +101,19 @@ export const AFTER_HOURS_MAX_NOTIONAL = 1_000; // per-order cap during after-hou
 export const MARGIN_LEVERAGE = 2; // max margin debt = 2x equity
 export const MARGIN_MAINT_RATIO = 0.25; // margin call below 25% equity / gross exposure
 export const MARGIN_LIQ_RATIO = 0.1; // forced liquidation below 10%
-export const MARGIN_RATE_PER_TICK = 0.0005; // interest accrued per market tick on debt
+// Interest accrued per market tick on margin debt. A market tick is now one in-game
+// minute (was 2 s real-ms = 2 game minutes), so this is halved from 0.0005 to keep the
+// same interest per unit of GAME time — re-cadencing the market must not silently double
+// the APR on margin debt.
+export const MARGIN_RATE_PER_TICK = 0.00025;
 const RUST_FULL_MS = 180_000; // 3 min of game time to full rust
 // delivery crates land somewhere inside the Loading Dock (T01 map: x -17..-5, z -2..12)
 const DELIVERY_ZONE = { x0: -15, x1: -7, z0: 0, z1: 10 };
-const MARKET_TICK_MS = 2_000;
+// The market re-rolls once per in-game minute, on the clock's minute boundary — the same
+// clock the top bar reads, so the market and the clock share one timer and cannot drift
+// apart. (Was MARKET_TICK_MS = 2_000 of REAL ms: a second, independent timer that only
+// coincidentally matched game time, and read as the market and the clock disagreeing.)
+const GAME_MINUTE_MS = 60_000;
 const AUTOSAVE_MS = 30_000;
 const UI_NOTIFY_MS = 250;
 
@@ -343,7 +353,11 @@ export class GameEngine {
    */
   readonly deliveryZone = DELIVERY_ZONE;
 
-  private marketAcc = 0;
+  private lastMarketMinute = -1;
+  /** last session observed on the minute grid — null until the first observation, so a
+   *  run that *starts* out of the regular session (a JARED_START override) adopts it
+   *  instead of firing the first-close note on frame one. */
+  private lastSession: Session | null = null;
   private saveAcc = 0;
   private uiAcc = 0;
 
@@ -538,6 +552,37 @@ export class GameEngine {
   /** Every room on the ladder that is still shut. For a client that draws several at once. */
   lockedRooms(): string[] {
     return Object.keys(GameEngine.roomThresholds()).filter((r) => this.roomLock(r) !== null);
+  }
+
+  /**
+   * The short-sell gate (DESIGN.md §4.1.1, tickets/T23-levels.md): opening or extending a
+   * short requires savings at or above the personal-account threshold — the same monotonic
+   * ladder as the slots and rooms, read the same way. Closing a short (or a long) is never
+   * gated: de-risking is always allowed, the after-hours rule from a different angle.
+   * Derived on read, like roomLock — the gate is a property of the ladder, not a state a
+   * save can carry, so moving the threshold in content can't leave a save locked out.
+   */
+  get shortSell(): { threshold: number; have: number; missing: number; unlocked: boolean } {
+    const threshold = (progressionJson as { shortSellThreshold?: number }).shortSellThreshold ?? 0;
+    const have = this.state.accounts.savings;
+    return { threshold, have, missing: Math.max(0, threshold - have), unlocked: have >= threshold };
+  }
+
+  /**
+   * May the player open NEW risk right now — the after-hours gate (T26).
+   *
+   * Same shape and same reasoning as `shortSell`: derived on read, never stored, so no save
+   * can carry a stale lock and moving the threshold in content cannot lock a player out of
+   * their own save. A separate key from `shortSellThreshold` on purpose — they ride the same
+   * ladder today but the numbers are free to diverge after playtest.
+   *
+   * This gates BUYS only. Selling to reduce risk is never gated in or out of hours, which is
+   * the rule the after-hours cap was built on and the same rule short de-risking follows.
+   */
+  get afterHours(): { threshold: number; have: number; missing: number; unlocked: boolean } {
+    const threshold = (progressionJson as { afterHoursThreshold?: number }).afterHoursThreshold ?? 0;
+    const have = this.state.accounts.savings;
+    return { threshold, have, missing: Math.max(0, threshold - have), unlocked: have >= threshold };
   }
 
   /**
@@ -842,8 +887,22 @@ export class GameEngine {
         const sess = this.session();
         if (sess === 'closed') return fail('Market is closed — trading resumes 9:30 AM on the next business day');
         const cost = asset.price * cmd.qty;
-        if (sess === 'after-hours' && cost > AFTER_HOURS_MAX_NOTIONAL) {
-          return fail(`After-hours orders are capped at $${AFTER_HOURS_MAX_NOTIONAL.toLocaleString()}`);
+        if (sess === 'after-hours') {
+          // The ladder gate sits IN FRONT of the cap, not instead of it: "may you trade out
+          // of hours at all" and "how much" are different questions, and folding them into
+          // one check would leave AFTER_HOURS_MAX_NOTIONAL dead for everyone who passed the
+          // gate. Lock first, then size the order (T26).
+          const gate = this.afterHours;
+          if (!gate.unlocked) {
+            return fail(
+              gate.threshold <= 0
+                ? 'Broker declines — after-hours trading unlocks once your savings are clear'
+                : `Broker declines — after-hours trading unlocks at $${gate.threshold.toLocaleString()} in savings`,
+            );
+          }
+          if (cost > AFTER_HOURS_MAX_NOTIONAL) {
+            return fail(`After-hours orders are capped at $${AFTER_HOURS_MAX_NOTIONAL.toLocaleString()}`);
+          }
         }
         // stocks/crypto are purchased ONLY from the brokerage account — cash first,
         // borrowed shortfall allowed up to the margin leverage cap
@@ -894,6 +953,16 @@ export class GameEngine {
         // selling more than held opens (or extends) a SHORT position at the current price.
         // Brokers reject shorts that would breach the maintenance threshold on open.
         if (cmd.qty > held) {
+          // Short selling is gated on the personal-account ladder (T23): the broker won't
+          // let a player trade in debt. Closing a short never reaches this branch.
+          const gate = this.shortSell;
+          if (!gate.unlocked) {
+            return fail(
+              gate.threshold <= 0
+                ? 'Broker declines — you are still in rent; short selling unlocks once your savings are clear'
+                : `Broker declines — short selling unlocks at $${gate.threshold.toLocaleString()} in savings`,
+            );
+          }
           const newQty = held - cmd.qty;
           let gross = Math.abs(newQty) * asset.price; // the new/extended short itself
           for (const p of s.positions) {
@@ -1469,12 +1538,27 @@ export class GameEngine {
     // calendar events (bills etc.) fire in every phase — the landlord doesn't care where you are
     this.scheduler.update(s);
 
-    // market ticks
-    this.marketAcc += dt;
-    if (this.marketAcc >= MARKET_TICK_MS) {
-      this.marketAcc -= MARKET_TICK_MS;
+    // market ticks — on the GAME clock, once per in-game minute, on the minute boundary.
+    // `elapsedMs * INGAME_SPEED` is game-ms since the epoch, and the epoch sits on a minute
+    // boundary (09:30:00), so `gameMinute` flips exactly when the top-bar clock's minute
+    // rolls over: the market moves in step with the displayed time, on the same timer.
+    const gameMinute = Math.floor((s.elapsedMs * INGAME_SPEED) / GAME_MINUTE_MS);
+    if (gameMinute !== this.lastMarketMinute) {
+      this.lastMarketMinute = gameMinute;
       // prices only move while the market is open; margin machinery still runs
-      if (this.session() !== 'closed') this.updatePrices();
+      const sess = this.session();
+      if (sess !== 'closed') this.updatePrices();
+      // Onboarding tracking: record the first END OF THE REGULAR SESSION, once,
+      // persisted. The desk's "clock in at the warehouse" note keys off this flag, and
+      // rules.json (onboarding-warehouse-open) unlocks the warehouse on it. It is the
+      // end of the *regular* session, not session()==='closed' (20:00): a new player
+      // does not know after-hours exists yet, so 16:00 is when "the trading day is
+      // done" actually reads. Set from the calendar itself because no trigger fires on
+      // session change; `setFlag` raises `flagSet` so rules hook it declaratively.
+      if (this.lastSession === 'regular' && sess !== 'regular' && !s.flags['firstRegularClose']) {
+        this.setFlag('firstRegularClose');
+      }
+      this.lastSession = sess;
       this.updateMargin(); // interest + margin-call / liquidation check ride on price moves
     }
 

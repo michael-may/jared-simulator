@@ -50,6 +50,9 @@ src/render/       Three.js warehouse renderer (owns the WebGL canvas)
 - All time-based mechanics (rust, rat spawns, delivery deadlines, market updates, cooldowns) register as **timers/schedules against the clock**, not raw `setTimeout` — so they can be serialized, paused, and simulated in tests
 - **Confirmed: the game only functions while active** — no offline/away progress. Closing the tab freezes the world; reopening resumes from the save.
 - **Confirmed: pause on focus loss** — when the window/tab loses focus, the clock pauses (no catch-up simulation on return). Rationale: protects the player from rust/rodent/market losses they can't act on. (Implementation note: pause the clock on `visibilitychange`/blur, resume on focus; a manual pause menu can reuse the same mechanism.)
+- **Two time bases, one display source.** `state.clock.elapsedMs` accumulates _real_ milliseconds; the world runs at `INGAME_SPEED` (`src/engine/Env.ts`, 60×), so in-game time is `elapsedMs × 60` and the two sit 60× apart. Anything that shows or reasons about world time — a clock readout, `session()`, the day counter, bills — goes through `engine.inGameNow()`, never by formatting raw `elapsedMs`. The DOS top bar once formatted `elapsedMs` directly and the clock crawled at 09:3x while the market opened, closed, and fired bills around it; the divergence was invisible until the desk went live (the first listing/buy is what starts the clock, §4.1.1), so it read as "the clock isn't running." The one legitimate raw-`elapsedMs` readout is a real-time stat like "minutes played."
+- **Subsystems that reason about world time ride the game clock, they don't keep their own real-ms accumulator.** The market used to tick on `MARKET_TICK_MS = 2000` of real time while the clock counted game time — two timers that only _coincidentally_ agreed because 2 real s ≈ 2 game minutes. They were free to drift, and they did: prices rolled on a schedule unrelated to the hour, session, or bills the player was watching. `tick()` now compares `Math.floor(elapsedMs × INGAME_SPEED / GAME_MINUTE_MS)` against the last minute it ticked, so the market fires on the same minute boundary the top bar rolls over and the two cannot separate. `saveAcc`/`uiAcc` stay real-ms on purpose — autosave and toast throttling are housekeeping about the browser, not about the world. `test-rules.ts` §10 pins this (spy `updatePrices`, whose only call site is the market tick).
+- **Re-cadencing a tick forces a review of everything that compounds _per tick_.** Market ticks went from every 2 real ms-minutes to every game minute — half as much game time each — so `MARGIN_RATE_PER_TICK` was halved (`0.0005` → `0.00025`) to hold the APR per unit of game time constant; changing it silently would have doubled margin interest. The other half is real and **not** compensated: prices now re-roll √2× more often per unit of game time, so short-horizon volatility is higher than before. Whether that is the right volatility is a tuning question, not a bug. A minute-_index_ comparison (not a loop) keeps a time-scale jump from cascading hundreds of price rolls — same "at most one" behavior the accumulator had.
 
 ### 3.2 EventBus
 
@@ -357,6 +360,18 @@ screens included.
   live**, so a spent link-action has nothing to click rather than a style that can drift out of
   sync with behaviour; and hover is left to CSS, because highlighting in code means two
   re-renders and the highlight lands on a span the next frame discards.
+- **Actions fire on pointerup, not on the click event.** The screens rewrite `innerHTML` every
+  animation frame, so a human-paced press (100–200 ms) spans a redraw: the span that received
+  mousedown is gone by mouseup, and the browser retargets the click or drops it entirely —
+  verified: with a 200 ms hold, no click event reached the host at all, while same-frame
+  synthetic clicks worked fine. `DosMouse` therefore captures the `data-hit` id on
+  pointerdown and, on pointerup, resolves the region under the cursor via
+  `document.elementFromPoint` (still the browser's hit test, no coordinate math) and fires
+  only when it matches the pressed region — release outside the region cancels. The click
+  listener stays, as a pure blocker: a press on a hit region must not produce a click that
+  travels on to the warehouse's click-to-play overlay, which requests pointer lock. A
+  fast-click-only test suite cannot see this bug class; the smoke suite now holds a press
+  through a redraw.
 - **A helper class must not have a lifecycle-named method.** `DosMouse` is disposed by the
   component that owns it but names the method `destroy()`: the Angular compiler infers a
   component from `ngOnDestroy` and fails the build with NG2007 when the class has no
@@ -427,6 +442,10 @@ Prototype gotchas that must survive into the proper build:
 open at savings thresholds (DESIGN.md §4.2). A lock is
 `state.accounts.savings >= threshold` — a pure function of state the engine already owns, so
 there is no second copy of progression to keep in sync and no migration when a threshold moves.
+The short-sell gate (`GameEngine.shortSell`, T23) and the after-hours gate (`GameEngine.afterHours`,
+T26) read the ladder the same way — a threshold in `progression.json`, derived on read — so they
+join the pattern rather than extending it. Two gates on one rung stay **two keys**, not a shared
+constant: they are the same ladder today, and the numbers are free to diverge after playtest.
 This also resolves a question the door work left open: the renderer's door state is
 renderer-local _because nothing reads it_, and a locked room looks like exactly the case that
 would change that. It doesn't — the **gate** is derived from engine state while the **leaf**

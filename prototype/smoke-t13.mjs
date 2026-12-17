@@ -487,6 +487,36 @@ await p.waitForTimeout(400);
 const positions = await p.evaluate(() => window['__engine'].state.positions);
 check('B opened a position', positions.length === 1, JSON.stringify(positions));
 
+// ---- the top-bar clock shows GAME time and runs at ~60x ----
+// Regression: the bar formatted raw `elapsedMs` as if it were game time, so it ran 60x too
+// slow and read as FROZEN the moment the desk went live (the desk is what starts the clock,
+// once a slot is listed and a position is open). It must track `engine.inGameNow()`. The
+// delta check is over a known window so a minute-boundary tick between the two reads can't
+// make it flaky; the sync check is the stronger one (a frozen bar drifts away from the game).
+const topClockMin = async () => {
+  const m = /DAY (\d+)\s+(\d{2}):(\d{2})/.exec((await grid())[0]);
+  return m ? +m[2] * 60 + +m[3] : null;
+};
+const gameClockMin = () =>
+  p.evaluate(() => {
+    const d = window['__engine'].engine.inGameNow();
+    return d.getHours() * 60 + d.getMinutes();
+  });
+const clkA = await topClockMin();
+const gnA = await gameClockMin();
+check(
+  'top bar shows the engine game clock, not real-ms',
+  clkA !== null && Math.abs(clkA - gnA) <= 1,
+  `bar ${clkA} vs game ${gnA}`,
+);
+await p.waitForTimeout(2000);
+const clkB = await topClockMin();
+check(
+  'top bar clock runs at ~60x (≈2 min in 2 s)',
+  clkA !== null && clkB !== null && clkB - clkA >= 1 && clkB - clkA <= 4,
+  `${clkA} -> ${clkB}`,
+);
+
 g = await grid();
 check(
   'position shown in right panel',
@@ -785,6 +815,31 @@ await p.evaluate(() => {
   await p.waitForTimeout(400);
 }
 
+// A human-paced press, not a same-frame synthetic one. The screens rewrite innerHTML
+// every frame, so a 100-200 ms press spans a redraw: the pressed span is gone by release
+// and the browser retargets or drops the click. Actions therefore fire on pointerup,
+// resolved through elementFromPoint against the pointerdown region. A fast-click-only
+// suite cannot see this bug — verified: the hold below failed before the fix.
+{
+  const box = await p.evaluate(() => {
+    const el = document.querySelector('[data-hit="app-finance"]');
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+  await p.mouse.move(box.x, box.y);
+  await p.mouse.down();
+  await p.waitForTimeout(200); // ~12 frames of redraw inside the press
+  await p.mouse.up();
+  await p.waitForTimeout(500);
+  check(
+    'a human-paced click (held through a redraw) still switches app',
+    (await grid())[1].includes('FINANCE'),
+    (await grid())[1],
+  );
+  await p.keyboard.press('F4');
+  await p.waitForTimeout(400);
+}
+
 // A spent link-action must not merely look spent — it has to stop being clickable.
 check(
   'spent link-action has no hit region',
@@ -927,6 +982,109 @@ check('DOS view returns via the button', (await p.locator('app-trading-dos').cou
 const after = await p.evaluate(() => window['__engine'].state.positions.length);
 check('switching views preserves positions', before === after, `${before} -> ${after}`);
 
+// ---- T24: the banner says the market is shut ----
+// Last of the stateful sections and before the fresh run below, because it moves the clock
+// by hours. Nothing here reads a hardcoded hour: the target session is *searched for*
+// through the engine's own `session()`, so a MarketCalendar change moves this test with it.
+// The colour is read off the emitted span classes, not the text — text alone would pass a
+// banner that shouts "MARKET CLOSED" in blue, which is the bug this guards.
+const banner = () =>
+  p.evaluate(() => {
+    const root = document.querySelector('app-trading-dos');
+    const row = root.innerHTML.split('\n')[22] ?? '';
+    return {
+      text: root.textContent.split('\n')[22] ?? '',
+      bgs: [...new Set(row.match(/\bb\d+\b/g) || [])],
+    };
+  });
+// Walk the clock in 30-game-minute steps until the engine reports the session we want.
+// Each step adds gameDelta/INGAME_SPEED to elapsedMs, which advances the clock without
+// feeding tick() a dt — so no bill, rust or settlement fires from the jump itself. The
+// schedule is still pushed out: elapsedMs outrunning nextFireMs is what fires everything.
+const findSession = async (want) => {
+  for (let i = 0; i < 96; i++) {
+    const s = await p.evaluate(() => {
+      const e = window['__engine'].engine;
+      for (const x of e.state.scheduled) x.nextFireMs += 1e13;
+      const now = e.inGameNow().getTime();
+      e.state.elapsedMs += (now + 30 * 60 * 1000 - now) / 60;
+      return e.session();
+    });
+    if (s === want) return true;
+  }
+  return false;
+};
+
+await p.keyboard.press('F4'); // the DOS view reopens on mail; the market lives on the desk
+await p.waitForTimeout(500);
+
+check('a closed hour is reachable (the search is not vacuous)', await findSession('closed'));
+await p.waitForTimeout(400);
+let bn = await banner();
+check('the desk banner goes red when the market is closed', bn.bgs.includes('b4'), JSON.stringify(bn.bgs));
+check('and says so in words', /MARKET CLOSED/.test(bn.text), bn.text);
+check('it stops quoting a buy the engine will refuse', !/BUY \d/.test(bn.text), bn.text);
+const deskFooter = (await grid())[23];
+check('the key hints drop the keys the engine refuses', !/B BUY/.test(deskFooter), deskFooter);
+
+// The colour means "you cannot trade" — so it belongs where trading happens. On the inbox
+// there is nothing on screen about the market, and red with no referent reads as an alarm.
+await p.keyboard.press('F2');
+await p.waitForTimeout(400);
+bn = await banner();
+check(
+  'the inbox stays blue at the same closed hour',
+  !bn.bgs.includes('b4') && bn.bgs.includes('b1'),
+  JSON.stringify(bn.bgs),
+);
+
+// After-hours (T26): the market is OPEN and the bar stays blue — what changed is permission.
+// Asserted against the gate's own state rather than a savings number, so moving
+// `afterHoursThreshold` in content moves the expectation with it instead of reddening this
+// suite. Both halves are checked because the two states differ in the footer as well.
+check('an after-hours window is reachable', await findSession('after-hours'));
+await p.keyboard.press('F4');
+await p.waitForTimeout(400);
+// Both states, not whichever the run happens to be in: by this point the suite has used the
+// debug panel, so savings is usually past the rung and an unconditional check would only
+// ever paint the unlocked half. Savings is moved for the duration and put back.
+const savingsNow = await p.evaluate(() => window['__engine'].state.accounts.savings);
+const rung = await p.evaluate(() => window['__engine'].engine.afterHours.threshold);
+const renderAfterHours = async () => {
+  await p.keyboard.press('F4');
+  await p.waitForTimeout(400);
+  return { banner: await banner(), footer: (await grid())[23] };
+};
+
+await p.evaluate((r) => { window['__engine'].state.accounts.savings = r - 1; }, rung);
+let ah = await renderAfterHours();
+check('after-hours keeps the blue bar — open market, not an emergency',
+  !ah.banner.bgs.includes('b4') && ah.banner.bgs.includes('b1'),
+  JSON.stringify(ah.banner.bgs));
+check('locked after-hours says buys unlock with savings', /UNLOCK/i.test(ah.banner.text), ah.banner.text);
+check('locked after-hours drops B BUY but keeps S SELL',
+  !/B BUY/.test(ah.footer) && /S SELL/.test(ah.footer),
+  ah.footer);
+
+await p.evaluate((v) => { window['__engine'].state.accounts.savings = v; }, savingsNow);
+ah = await renderAfterHours();
+check('unlocked after-hours names the cap instead', /CAPPED/.test(ah.banner.text), ah.banner.text);
+check('unlocked after-hours keeps the buy key', /B BUY/.test(ah.footer), ah.footer);
+
+check('and an open hour is reachable too', await findSession('regular'));
+await p.keyboard.press('F4');
+await p.waitForTimeout(400);
+bn = await banner();
+check('the desk banner is blue again when the market reopens', bn.bgs.includes('b1'), JSON.stringify(bn.bgs));
+check('the buy keys come back with it', /B BUY/.test((await grid())[23]), (await grid())[23]);
+
+// Leave the terminal where it was found — on mail. The section below starts a fresh run on
+// this same component (a view swap is not a reset), so it inherits whichever app is open;
+// parked on the desk it reads the desk grid and every inbox assertion silently measures
+// the wrong screen.
+await p.keyboard.press('F2');
+await p.waitForTimeout(300);
+
 // ---- T19: the empty inbox says nothing, and the next letter is a second away ----
 // Last, because it starts a fresh run. Both halves read the rendered grid, and the
 // timing is measured on the real clock: no pumpMail, because the beat is wall-clock and
@@ -957,6 +1115,25 @@ check('the next letter has not arrived at 850 ms', !/Uncle Ray/.test(fresh));
 await p.waitForTimeout(500);
 fresh = (await grid()).join('\n');
 check('and has by 1350 ms — a beat, not a pause', /Uncle Ray/.test(fresh));
+
+// ---- a locked desk is not a back destination ----
+// The fresh run above has no claimed seed, so the menu bar hides DESK. Escape on the
+// inbox used to setApp('desk') unconditionally — walking the player into an app the UI
+// says isn't there. With nowhere back to, Escape means what it means everywhere else:
+// leave the terminal. (The claimed-seed nesting is asserted earlier: message -> inbox
+// -> desk -> exit.)
+check(
+  'the menu bar still hides DESK before the claim',
+  !(await grid())[0].includes('DESK'),
+  (await grid())[0],
+);
+await p.keyboard.press('Escape');
+await p.waitForTimeout(600);
+check(
+  'Escape on a locked inbox leaves the DOS view',
+  (await p.locator('app-trading-dos').count()) === 0,
+  `dos=${await p.locator('app-trading-dos').count()}`,
+);
 
 check('no console warnings/errors', errs.length === 0, errs.join(' | '));
 

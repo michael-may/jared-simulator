@@ -3,7 +3,8 @@
  *
  * Pure functions over an in-game Date. Sessions follow NYSE-ish conventions:
  *   - regular:   9:30–16:00 (full trading)
- *   - after-hours: 4:00–9:30 and 16:00–20:00 (limited — see engine's order cap)
+ *   - after-hours: 4:00–9:30 and 16:00–20:00 (limited twice over — the ladder may block it
+ *     outright, `GameEngine.afterHours`; past that the order cap sizes it, buys only)
  *   - closed:    nights, weekends, federal holidays
  * Warehouse work is NEVER time-gated; the business calendar gates only logistics —
  * deliveries (in) and settlement (out) run on business days. warehouseOpen()

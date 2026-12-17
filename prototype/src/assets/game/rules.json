@@ -60,5 +60,25 @@
       }
     ],
     "once": true
+  },
+  {
+    "id": "onboarding-warehouse-open",
+    "when": [
+      {
+        "trigger": "flagSet",
+        "flag": "firstRegularClose"
+      }
+    ],
+    "then": [
+      {
+        "effect": "unlock",
+        "what": "warehouse"
+      },
+      {
+        "effect": "toast",
+        "message": "The warehouse doesn't keep market hours. There's work there whenever you are."
+      }
+    ],
+    "once": true
   }
 ]

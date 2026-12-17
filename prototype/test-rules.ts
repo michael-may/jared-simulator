@@ -8,6 +8,7 @@ import { GameEngine, SEED_GRANT, STARTING_DEBT } from './src/engine/GameEngine';
 import eventsJson from './src/assets/game/events.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
+import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
 
 // ---- minimal localStorage shim (SaveSystem touches it at module scope) ----
 const store = new Map<string, string>();
@@ -524,6 +525,310 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
   fresh.dispatch({ type: 'loadSlot', slot: 2 });
   check('an old save is topped up on load', fresh.state.slots.length === 2,
     JSON.stringify(fresh.state.slots));
+}
+
+console.log('\n== 9. the short-sell gate (personal-account ladder, T23) ==');
+{
+  const SHORT_GATE = (progressionJson as { shortSellThreshold?: number }).shortSellThreshold ?? 0;
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+
+  // A fresh run starts exactly on ladder rung 1: in debt, gate locked, countdown shown.
+  check('the gate is locked on a fresh run', engine.shortSell.unlocked === false,
+    JSON.stringify(engine.shortSell));
+  check('the gate counts down to the rung', engine.shortSell.missing === SHORT_GATE - s().accounts.savings,
+    JSON.stringify(engine.shortSell));
+
+  // Walk the real onboarding arc to get a position — commands only, no engine shortcuts.
+  engine.pumpMail(2000);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  engine.dispatch({ type: 'readEmail', id: landlord!.id });
+  engine.dispatch({ type: 'closeEmail', id: landlord!.id });
+  engine.pumpMail(1000);
+  const letter = s().emails.find(e => e.tag === 'uncle-seed');
+  engine.dispatch({ type: 'readEmail', id: letter!.id });
+  engine.dispatch({ type: 'claimSeed' });
+  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  check('bought one share to hold', engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 }).ok);
+
+  // De-risking is never gated: selling the whole long is allowed while in debt.
+  const deRisk = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 1 });
+  check('selling the whole long is allowed while in debt', deRisk.ok, deRisk.message ?? '');
+  check('the position is gone', !s().positions.some(p => p.symbol === 'JRC'));
+
+  // Opening a short in debt is refused — by the gate, not by the margin rule.
+  const short = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 2 });
+  check('opening a short while in debt is refused', !short.ok, short.message ?? '');
+  check('the refusal is the gate, not the margin rule',
+    (short.message ?? '').includes('short selling unlocks'), short.message ?? '');
+  check('nothing was opened', !s().positions.some(p => p.symbol === 'JRC'));
+
+  // Clear the rent (the rung) through the real money path, and the gate opens.
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 2000 });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 2000 });
+  check('savings sits on the rung', s().accounts.savings === SHORT_GATE, `savings=${s().accounts.savings}`);
+  check('the gate unlocks on the rung', engine.shortSell.unlocked === true,
+    JSON.stringify(engine.shortSell));
+
+  const opened = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 2 });
+  check('the same short is accepted once unlocked', opened.ok, opened.message ?? '');
+  const pos = s().positions.find(p => p.symbol === 'JRC');
+  check('the short is on the book', pos !== undefined && pos.qty === -2, JSON.stringify(pos));
+
+  // Closing a short is never gated either — de-risking works from both sides.
+  const close = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 2 });
+  check('buying to close a short works', close.ok, close.message ?? '');
+  check('the book is flat again', !s().positions.some(p => p.symbol === 'JRC' && p.qty !== 0),
+    JSON.stringify(s().positions));
+}
+
+console.log('\n== 10. the market runs on the game clock ==');
+{
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+
+  const priv = engine as unknown as { tick(dt: number): void; lastMarketMinute: number };
+  // `updatePrices` has exactly one call site — the market tick — so counting its calls
+  // counts market ticks and nothing else.
+  const realUpdate = (engine as unknown as { updatePrices: () => void }).updatePrices;
+  let ticks = 0;
+  (engine as unknown as { updatePrices: () => void }).updatePrices = () => { ticks++; };
+
+  const MIN = 60_000;
+  const gameMinuteOf = () => Math.floor((s().elapsedMs * INGAME_SPEED) / MIN);
+  // The top bar's clock and the market tick are both a function of game time, so the
+  // in-game wall clock's minutes-since-epoch is the other half of the comparison.
+  const clockMinuteOf = () => Math.floor((engine.inGameNow().getTime() - BASE_GAME_EPOCH_MS) / MIN);
+
+  ticks = 0;
+  priv.tick(100);
+  check('the market is frozen while the desk is not live', ticks === 0,
+    `${ticks} tick(s)`);
+
+  check('the game epoch already sits on a minute boundary',
+    BASE_GAME_EPOCH_MS % MIN === 0,
+    `${BASE_GAME_EPOCH_MS} % ${MIN}`);
+
+  // The market block sits behind the deskLive gate, so walk the real onboarding arc
+  // before measuring anything — commands only, no engine shortcuts.
+  engine.pumpMail(2000);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  engine.dispatch({ type: 'readEmail', id: landlord!.id });
+  engine.dispatch({ type: 'closeEmail', id: landlord!.id });
+  engine.pumpMail(1000);
+  const letter = s().emails.find(e => e.tag === 'uncle-seed');
+  engine.dispatch({ type: 'readEmail', id: letter!.id });
+  engine.dispatch({ type: 'claimSeed' });
+  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+
+  ticks = 0;
+  priv.tick(1000);
+  const afterFirst = ticks;
+  check('the first game minute ticks the market', afterFirst === 1,
+    `${afterFirst} tick(s)`);
+  check('market minute and displayed clock minute agree',
+    gameMinuteOf() === clockMinuteOf(),
+    `market=${gameMinuteOf()} clock=${clockMinuteOf()}`);
+
+  const before = ticks;
+  priv.tick(500);
+  priv.tick(400);
+  check('sub-minute time does not move the market', ticks === before,
+    `${ticks - before} tick(s) inside minute ${gameMinuteOf()}`);
+
+  priv.tick(100);
+  check('crossing into the next minute ticks exactly once',
+    ticks === before + 1,
+    `${ticks - before} tick(s)`);
+  check('the market is still on the clock minute after the crossing',
+    gameMinuteOf() === clockMinuteOf(),
+    `market=${gameMinuteOf()} clock=${clockMinuteOf()}`);
+
+  // The old real-ms accumulator also fired at most once for a jump; so does the
+  // minute-index comparison. A time-scale jump must not roll a thousand price updates.
+  const beforeJump = ticks;
+  priv.tick(6000);
+  check('a multi-minute jump ticks at most once, not once per minute',
+    ticks <= beforeJump + 1,
+    `${ticks - beforeJump} tick(s) for a 6-minute jump`);
+
+  const beforeRun = ticks;
+  for (let i = 0; i < 5; i++) priv.tick(1000);
+  check('five game minutes tick the market five times',
+    ticks === beforeRun + 5,
+    `${ticks - beforeRun} tick(s)`);
+  check('market and clock still agree after a run',
+    gameMinuteOf() === clockMinuteOf(),
+    `market=${gameMinuteOf()} clock=${clockMinuteOf()}`);
+
+  (engine as unknown as { updatePrices: () => void }).updatePrices = realUpdate;
+}
+
+console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
+{
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+
+  // Same arc as §10 — `buy` needs a listed asset, and the ladder reads savings, so the
+  // onboarding has to be real before any of these checks mean anything.
+  engine.pumpMail(2000);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  engine.dispatch({ type: 'readEmail', id: landlord!.id });
+  engine.dispatch({ type: 'closeEmail', id: landlord!.id });
+  engine.pumpMail(1000);
+  const letter = s().emails.find(e => e.tag === 'uncle-seed');
+  engine.dispatch({ type: 'readEmail', id: letter!.id });
+  engine.dispatch({ type: 'claimSeed' });
+  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+
+  // The hour is aimed at, never assumed: elapsedMs is derived from the target wall clock so
+  // the assertions follow MarketCalendar rather than hardcoding a time that could move.
+  // 2026-01-05 is DEFAULT_START's own Monday, so it is a business day by construction.
+  // LOCAL setters, not UTC: MarketCalendar reads getHours(), so the session follows the
+  // machine's timezone. A UTC target here lands in a different hour and every assertion
+  // below silently tests a different session than the one it names.
+  const at = (h: number, m: number) => {
+    const target = new Date(BASE_GAME_EPOCH_MS);
+    target.setHours(h, m, 0, 0);
+    s().elapsedMs = (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
+    // A jump this size would otherwise fire the whole missed bill schedule at once.
+    for (const e of s().scheduled) e.nextFireMs += 1e13;
+    return engine.session();
+  };
+  const savings = (n: number) => {
+    s().accounts.savings = n;
+  };
+
+  const AH_THRESHOLD = (progressionJson as { afterHoursThreshold?: number }).afterHoursThreshold ?? 0;
+  check('the after-hours rung is read from content, not hardcoded',
+    typeof (progressionJson as { afterHoursThreshold?: unknown }).afterHoursThreshold === 'number',
+    JSON.stringify(AH_THRESHOLD));
+
+  // --- regular session: the ladder must NOT bind here ---
+  check('noon on the start date is the regular session', at(12, 0) === 'regular');
+  savings(AH_THRESHOLD - 1);
+  const regBuy = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  check('in hours, a broke player may still buy', regBuy.ok,
+    regBuy.ok ? '' : String(regBuy.message));
+
+  // --- after-hours, locked ---
+  check('17:00 is after-hours', at(17, 0) === 'after-hours');
+  savings(AH_THRESHOLD - 1);
+  check('the gate reports locked below the rung', engine.afterHours.unlocked === false);
+  const lockedBuy = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  check('a locked player is refused out of hours', !lockedBuy.ok);
+  check('and the refusal names the ladder, not the clock',
+    /unlock/i.test(String(lockedBuy.message)),
+    JSON.stringify(lockedBuy.message));
+
+  // The fork with teeth: sells stay open. Blocking them would disable the panic-sell exactly
+  // when panic strikes, which is the rule the after-hours cap was built on.
+  const heldQty = s().positions.find(p => p.symbol === 'JRC')?.qty ?? 0;
+  check('the regular-session buy left a position to sell', heldQty > 0, `${heldQty}`);
+  const lockedSell = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 1 });
+  check('a locked player may still SELL out of hours (de-risking is never gated)',
+    lockedSell.ok,
+    lockedSell.ok ? '' : String(lockedSell.message));
+
+  // --- after-hours, unlocked ---
+  savings(AH_THRESHOLD);
+  check('the gate reports unlocked at the rung', engine.afterHours.unlocked === true);
+  const small = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  check('an unlocked player may buy out of hours', small.ok,
+    small.ok ? '' : String(small.message));
+
+  // Gate in FRONT of the cap, not instead of it: past the rung the $1,000 cap still binds,
+  // or AFTER_HOURS_MAX_NOTIONAL would be dead code for everyone who passed the gate.
+  const big = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1000 });
+  check('the cap still binds past the rung', !big.ok);
+  check('and says "capped", not "unlocks" — a different refusal',
+    /cap/i.test(String(big.message)) &&
+      !/unlock/i.test(String(big.message)),
+    JSON.stringify(big.message));
+
+  // Derived on read, so no save can carry a stale lock — the same promise `shortSell` makes.
+  savings(AH_THRESHOLD - 1);
+  const fellBack = engine.afterHours.unlocked === false;
+  savings(AH_THRESHOLD + 5000);
+  const lifted = engine.afterHours.unlocked === true;
+  check('the gate is derived on read, not stored', fellBack && lifted);
+  check('`have` tracks savings and `missing` never goes negative',
+    engine.afterHours.have === AH_THRESHOLD + 5000 && engine.afterHours.missing === 0,
+    JSON.stringify(engine.afterHours));
+
+  // --- closed ---
+  check('23:00 is closed', at(23, 0) === 'closed');
+  savings(AH_THRESHOLD + 5000);
+  const nightBuy = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  check('nobody buys while closed, rung or no rung', !nightBuy.ok);
+  check('the closed refusal is about the market, not the ladder',
+    /closed/i.test(String(nightBuy.message)) &&
+      !/unlock/i.test(String(nightBuy.message)),
+    JSON.stringify(nightBuy.message));
+}
+
+console.log('\n== 12. first-regular-close tracking (onboarding) ==');
+// The desk's "clock in at the warehouse" note keys off `flags.firstRegularClose`, so the
+// flag has to mean exactly one thing: the REGULAR session has ended at least once in
+// this run (16:00 on day one — not the 20:00 `closed`, because a new player does not
+// know after-hours exists yet). Tracked in the engine because no trigger fires on
+// session change; rules.json `onboarding-warehouse-open` hooks the flagSet to unlock the
+// warehouse, which is what makes the note's ENTER an honest trip.
+{
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+  const tick = (dt: number) => (engine as unknown as { tick(dt: number): void }).tick(dt);
+
+  // Same real onboarding arc as §11 — tick() is gated on deskLive, so a suite that
+  // never claims the seed and lists an asset measures a frozen clock (AGENTS.md gotcha).
+  engine.pumpMail(2000);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  engine.dispatch({ type: 'readEmail', id: landlord!.id });
+  engine.dispatch({ type: 'closeEmail', id: landlord!.id });
+  engine.pumpMail(1000);
+  const letter = s().emails.find(e => e.tag === 'uncle-seed');
+  engine.dispatch({ type: 'readEmail', id: letter!.id });
+  engine.dispatch({ type: 'claimSeed' });
+  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  check('desk is live so tick() runs', engine.deskLive === true);
+  check('the run starts in the regular session, no flag yet',
+    engine.session() === 'regular' && s().flags['firstRegularClose'] !== true,
+    `session=${engine.session()}`);
+  check('the warehouse is locked going in', s().warehouseUnlocked === false);
+
+  // Walk to 15:59 on the start date: 389 game-minutes from the 09:30 open. At
+  // INGAME_SPEED 60 one game minute is 1_000 elapsed ms (a real second is a game
+  // minute), so 389 game-minutes = 389_000 elapsed ms. The flag must NOT be set while
+  // the regular session is still running — a flag that fires early would push the note
+  // mid-session.
+  tick(389_000);
+  check('15:59 is still the regular session', engine.session() === 'regular', engine.session());
+  check('no first-regular-close flag while the market is open',
+    s().flags['firstRegularClose'] !== true);
+
+  // Two more minutes crosses 16:00 — the end of the REGULAR session (after-hours
+  // begins; the market is not `closed`, and the flag does not wait for that).
+  // tick() observes the session on the minute grid, so this is the crossing the same
+  // way a live run would see it (not an elapsedMs jump that could skip the boundary).
+  tick(2_000); // -> 16:01
+  check('16:01 is after-hours — the regular session has ended',
+    engine.session() === 'after-hours', engine.session());
+  check('the first regular-close sets the flag', s().flags['firstRegularClose'] === true);
+
+  // The rule that rides the flag: warehouse unlocked, and the note's ENTER (a plain
+  // goToWarehouse) is now an honest trip rather than a refusal at a locked door.
+  check('the close unlocked the warehouse', s().warehouseUnlocked === true);
+  check('and the warehouse accepts the player', engine.dispatch({ type: 'goToWarehouse' }).ok);
+
+  // It is a record, not an event: later time must not disturb it (tick() runs in every
+  // phase except menu/gameover/credits, so the warehouse trip above changes nothing).
+  tick(60_000);
+  check('the flag stays set through later time', s().flags['firstRegularClose'] === true);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

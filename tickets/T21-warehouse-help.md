@@ -1,6 +1,6 @@
 # T21 — help does not cover the warehouse
 
-**Status:** todo · **Depends on:** T13 (the help screen) · **Found:** `af9eb7f`, when help was
+**Status:** closed · **Depends on:** T13 (the help screen) · **Found:** `af9eb7f`, when help was
 made a real screen on F1
 
 > **Checked against the tree (2026-12-14): the gap is real, two supporting claims were not.**

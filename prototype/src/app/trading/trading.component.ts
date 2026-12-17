@@ -18,7 +18,12 @@ import { AccountId, EmailItem, GameState, Position, Transaction } from '../../en
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { isPnl } from '../ledger';
 
-/** one candle per 5s of wall-clock time (~2.5 market ticks) */
+/**
+ * One candle per 5s of wall-clock time. A market tick is now one *game* minute (~1s real,
+ * ARCHITECTURE.md §3.1), so that is ~5 ticks per candle — the old "+2.5" predated the move off
+ * the real-ms accumulator. Note the axis is wall clock while prices move on game time; see
+ * T25 for whether that split should survive.
+ */
 const BAR_SEC = 5;
 const SEED_BARS = 90;
 const MAX_BARS = 600;

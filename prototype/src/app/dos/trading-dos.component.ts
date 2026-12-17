@@ -15,6 +15,7 @@ import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
+import { AFTER_HOURS_MAX_NOTIONAL } from '../../engine/GameEngine';
 import { isPnl } from '../ledger';
 import {
   APP_KEYS,
@@ -122,6 +123,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private claimSeen: boolean | null = null;
 
+  /**
+   * Has the first-regular-close note been pushed, as *this component* last saw it —
+   * same adopt-first-frame contract as `claimSeen`, so a save loaded past the close
+   * does not replay the note.
+   */
+  private closeNoteSeen: boolean | null = null;
+
   /** Finance: which transfer route is selected, and the amount to send. */
   private xferSel = 0;
   private xferAmount = 100;
@@ -195,6 +203,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private syncCloses(s: GameState): void {
     this.syncClaim(s);
+    this.syncCloseNote(s);
     for (const a of s.assets) {
       if (this.lastSeen.get(a.symbol) === a.price) continue;
       const bars = this.closes.get(a.symbol);
@@ -225,6 +234,31 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     this.introFor = 'finance';
   }
 
+  /**
+   * The first-regular-close note: a soft suggestion of the second job that lands
+   * *before* the broke-kick ever would (design decision — the modal is an addition to
+   * the kick requirements, not a replacement). The warehouse is unlocked by the same
+   * flag (rules.json `onboarding-warehouse-open`), so ENTER is an honest trip rather
+   * than a suggestion to walk into a locked door.
+   *
+   * Known gap, accepted for the prototype: if the player is in the warehouse phase
+   * when 16:00 lands, this component is unmounted (app.html @switch on phase) and the
+   * note is missed — the unlock toast carries the news instead.
+   */
+  private syncCloseNote(_s: GameState): void {
+    const closed = this.engine.state.flags['firstRegularClose'] === true;
+    if (this.closeNoteSeen === null) {
+      this.closeNoteSeen = closed;
+      return;
+    }
+    if (!closed || this.closeNoteSeen) return;
+    this.closeNoteSeen = true;
+    // Pulled to the desk the way the finance note pulls to finance: the note is about
+    // leaving, and it should land where the leaving happens.
+    this.setApp('desk');
+    this.introFor = 'desk';
+  }
+
   // ---- keyboard ----
 
   /** Keyboard handling for every app. Keys remain the primary input even though the
@@ -251,12 +285,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       if (k === 'Enter') {
         this.introFor = null;
         if (note === 'finance') this.setApp('desk');
+        // The close note's payload is the warehouse trip itself. The unlock already
+        // happened with the flag (rules.json), so the dispatch cannot refuse on that
+        // account — `note()` still carries any refusal loudly rather than silently.
+        if (note === 'desk') {
+          this.note(this.engine.dispatch({ type: 'goToWarehouse' }), 'CLOCKING IN.');
+        }
         e.preventDefault();
         return;
       }
       if (k === 'Escape') {
         this.introFor = null;
-        this.message = 'STAYING ON FINANCE.';
+        this.message = note === 'desk' ? 'STAYING ON THE DESK.' : 'STAYING ON FINANCE.';
         e.preventDefault();
         return;
       }
@@ -451,8 +491,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           this.openSelectedMail();
           break;
         case 'Escape':
-          // no message open: leave the app rather than swallowing the key
-          this.setApp('desk');
+          // No message open: leave the app rather than swallowing the key. The back
+          // chain ends at the desk — but only if the desk exists. Before the seed is
+          // claimed the menu bar hides the DESK tab, and setApp('desk') would walk the
+          // player into an app the UI says isn't there (the same lie the F keys refuse
+          // with NOT YET). With nowhere back to, Escape means what it means everywhere
+          // else in the terminal: leave it.
+          if (this.appOpen('desk')) {
+            this.setApp('desk');
+          } else {
+            this.exitView.emit();
+          }
           break;
         default:
           return;
@@ -695,6 +744,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // Over the desk, not instead of it: the ladder rows and the slot being filled stay
         // visible behind the picker, which is the thing the picker is about.
         if (this.picker) this.drawPicker(t, s);
+        if (this.introFor === 'desk') this.drawCloseNote(t);
         break;
     }
     this.drawStatusBar(t, s);
@@ -758,6 +808,53 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       x + 2,
       by,
       `ENTER  GO TO THE ${desk.label} (${desk.key})      ESC  STAY HERE`,
+      cardW - 4,
+      { fg: C.black, bg: C.yellow },
+    );
+  }
+
+  /**
+   * The first-regular-close note — see syncCloseNote for the design. Same card chrome
+   * as the finance note (grey over the live screen), different payload: the game
+   * suggesting the second job at the moment the trading day ends, before any kick
+   * could force the issue.
+   */
+  private drawCloseNote(t: Term): void {
+    const W = TradingDosComponent.W;
+    const cardW = 62;
+    // title row + 7 body lines + the prompt row + the bottom border
+    const cardH = 11;
+    const x = Math.floor((W - cardW) / 2);
+    const y = 5;
+    t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
+    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' TRADING DAY DONE ');
+    // The card covers the desk's own hit regions, so it claims the click too (see
+    // drawIntroNote). A click retires the note — staying is the safe default; only
+    // ENTER clocks in, because a stray pointer click should not teleport anyone.
+    t.hit(x, y, cardW, cardH, 'intro-note');
+    this.mouse.on('intro-note', () => {
+      this.introFor = null;
+    });
+
+    const body: readonly [string, Style][] = [
+      ['', {}],
+      ['Regular trading is done. After-hours is for', {}],
+      ['people with more money than sleep.', {}],
+      ['', {}],
+      ["The warehouse doesn't keep market hours.", {}],
+      ["Crates don't care what the tape is doing.", {}],
+      ['There is work there whenever you are.', {}],
+    ];
+    let by = y + 1;
+    for (const [line, st] of body) {
+      t.strFit(x + 2, by, line, cardW - 4, { fg: C.black, bg: C.grey, ...st });
+      by++;
+    }
+
+    t.strFit(
+      x + 2,
+      by,
+      'ENTER  CLOCK IN — THE WAREHOUSE    ESC  STAY AT THE DESK',
       cardW - 4,
       { fg: C.black, bg: C.yellow },
     );
@@ -840,8 +937,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private drawMenuBar(t: Term, s: GameState): void {
     const W = TradingDosComponent.W;
-    const day = Math.floor(s.elapsedMs / 86_400_000) + 1;
-    const clock = this.clockString(s.elapsedMs);
+    // The top bar reads GAME time, not the real-ms `elapsedMs`. The engine runs the world
+    // at INGAME_SPEED (60x), so `elapsedMs` and the in-game clock sit 60x apart — a raw
+    // readout crawls at 09:3x while the market opens, closes and bills fire around it. That
+    // divergence is only visible once the clock starts (first listing/buy), which is exactly
+    // when it reads as "the clock isn't running." `inGameNow()` is the engine's single
+    // source of truth for "what time is it" — the same call the modern view's clock makes.
+    const now = this.engine.engine.inGameNow();
+    // DAY rolls at in-game MIDNIGHT (calendar day), not 09:30→09:30. The engine's own
+    // daily keys (settlement, delivery) are calendar dates via isoDate, so a display day
+    // that flipped at the trading-open hour would disagree with them for half a day.
+    // Round, not floor, so a 23/25-hour DST day between the two dates can't drift it.
+    const sod = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const day = Math.round((sod(now) - sod(new Date(BASE_GAME_EPOCH_MS))) / 86_400_000) + 1;
+    const clock = this.clockString(now);
     const unread = s.emails.filter((m) => !m.read).length;
 
     t.bar(0, C.grey, C.black);
@@ -880,13 +989,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.strRight(0, 0, ` DAY ${day}  ${clock}  x${s.timeScale} `, W, { fg: C.black, bg: C.grey });
   }
 
-  private clockString(elapsedMs: number): string {
-    // market hours 09:30–16:00 mapped onto elapsed time, mirroring the 60x in-game speed
-    const startMin = 9 * 60 + 30;
-    const mins = startMin + Math.floor(elapsedMs / 60_000);
-    const h = Math.floor(mins / 60) % 24;
-    const m = mins % 60;
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  private clockString(now: Date): string {
+    // In-game wall time straight from the engine's clock (inGameNow), NOT from the real-ms
+    // `elapsedMs` the sim accumulates — the two run at INGAME_SPEED (60x) apart. Formatting
+    // `elapsedMs` here used to show a clock 60x slower than the world it was reporting on.
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
 
   private drawFrame(t: Term): void {
@@ -1016,6 +1123,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * of landing on the card. A row for something already on the desk is drawn with its `*`
    * and left to the engine's refusal rather than quietly disabled — a disabled row is a
    * control the player cannot see the reason behind.
+   *
+   * The card carries a detail block for the row under the cursor — name, category,
+   * volatility and the catalog's flavor text (DESIGN.md §4.8 settled this as what the
+   * catalog browse must offer). Listing is permanent, so price and change alone ask the
+   * player to pick a risk profile they cannot see; the chart panel already reads this way
+   * for desk symbols, and the picker was the one surface that knew a price with no
+   * context at all.
    */
   private drawPicker(t: Term, s: GameState): void {
     const p = this.picker!;
@@ -1025,8 +1139,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const PRICE_W = 38; // right edge of the price column, inside the card
     const CHG_W = 49;
     const n = Math.max(1, s.assets.length);
-    // top border + column header + rows + gap + prompt + bottom border
-    const cardH = 5 + n;
+    const sel = s.assets[Math.min(p.sel, n - 1)];
+    // Detail block: title line + flavor wrapped to the card's inner width. Sized from the
+    // wrapped line count so a short flavor doesn't reserve a blank row forever.
+    const flavor = sel ? Term.wrap(this.engine.engine.catalogFlavor(sel.symbol), cardW - 4) : [];
+    const L = Math.max(1, flavor.length);
+    // top border + column header + rows + detail (title + flavor) + gap + prompt + bottom border
+    const cardH = 6 + n + L;
     const Y = Math.max(2, Math.floor((TradingDosComponent.H - cardH) / 2) - 2);
     t.fill(X, Y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
     t.box(X, Y, cardW, cardH, { fg: C.black, bg: C.white }, ` LIST INTO SLOT ${p.slot + 1} `);
@@ -1066,6 +1185,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         }
       });
     });
+
+    // Detail block, following the cursor: `Name — CATEGORY · VOL x.x%` over the wrapped
+    // flavor. Same reading as the chart panel's header for a desk symbol.
+    if (sel) {
+      const dy = Y + 2 + n;
+      t.str(
+        X + 2,
+        dy,
+        `${sel.name} — ${sel.category.toUpperCase()} · VOL ${(sel.volatility * 100).toFixed(1)}%`,
+        { fg: C.black },
+      );
+      flavor.forEach((line, k) => {
+        t.strFit(X + 2, dy + 1 + k, line, cardW - 4, { fg: C.dgrey });
+      });
+    }
 
     t.str(X + 2, Y + cardH - 2, 'ENTER LIST   ESC CANCEL', { fg: C.black });
   }
@@ -1244,6 +1378,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.str(3, y, m.read ? '  ' : 'NEW', on ? { fg: C.blue, bg: C.cyan } : { fg: C.white });
       t.strFit(7, y, m.from, 19, st);
       t.strFit(27, y, m.subject, W - 29, st);
+      // The whole row is the target — from-column, subject, marker all open the same
+      // letter. Without this the inbox was keyboard-only while every other list in the
+      // terminal (menu bar, picker, link actions) answered the mouse.
+      t.hit(1, y, W - 2, 1, `mail-row-${from + i}`);
+      this.mouse.on(`mail-row-${from + i}`, () => this.openMail(from + i));
     }
   }
 
@@ -1339,8 +1478,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   private openSelectedMail(): void {
-    const m = this.inbox(this.state)[this.mailSel];
+    this.openMail(this.mailSel);
+  }
+
+  /** Open the letter at `index` in the newest-first inbox, moving the cursor with it. */
+  private openMail(index: number): void {
+    const m = this.inbox(this.state)[index];
     if (!m) return;
+    this.mailSel = index;
     this.openMailId = m.id;
     this.mailScroll = 0;
     this.actionSel = 0;
@@ -1583,45 +1728,64 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    t.bar(22, C.blue, C.white);
+    // T24: red means "you cannot trade right now" — but only on the DESK, where that is
+    // true and where the banner says so in words. Tried it on every screen first: a red
+    // strip over the inbox explains nothing, because nothing on the mail screen is about
+    // the market, and red-without-a-referent reads as an alarm. An unexplained alarm is
+    // worse than no signal, so the colour stays where the meaning is.
+    // After-hours keeps the blue bar on the desk too: it runs 4:00–9:30 and 16:00–20:00,
+    // over half the game day, and a permanently amber banner is a banner nobody reads.
+    const sess = this.engine.engine.session();
+    const closed = sess === 'closed' && this.app === 'desk';
+    // T26: out of hours the ladder may refuse new risk outright. The bar stays BLUE — the
+    // market is open and prices are moving, this is a permission the player has not earned
+    // yet, not an emergency. Red is reserved for "the market is shut"; the words carry the
+    // difference, which is why three states do not need three colors.
+    const ahGate = this.engine.engine.afterHours;
+    const buysLocked = sess === 'after-hours' && !ahGate.unlocked;
+    const barBg = closed ? C.red : C.blue;
+    // Yellow on red is mud. The banner keeps its label/value hierarchy by going
+    // monochrome-white when it is red, rather than by dimming one half of it.
+    const accent = closed ? C.white : C.yellow;
+    t.bar(22, barBg, C.white);
 
     if (this.app === 'mail') {
       if (this.openMailId === null) {
         const mail = this.inbox(s);
         const m = mail[this.mailSel];
-        t.str(1, 22, ' MAIL ', { fg: C.white, bg: C.blue });
+        t.str(1, 22, ' MAIL ', { fg: C.white, bg: barBg });
         t.str(7, 22, m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY', {
-          fg: C.yellow,
-          bg: C.blue,
+          fg: accent,
+          bg: barBg,
         });
         t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
           fg: C.white,
-          bg: C.blue,
+          bg: barBg,
         });
         t.strFit(0, 23, `TAB CYCLE  UP/DN SELECT  ENTER OPEN  ESC BACK${this.appNavHint()}`, W, {
           fg: C.dgrey,
         });
       } else {
-        t.str(1, 22, ' READING ', { fg: C.white, bg: C.blue });
+        t.str(1, 22, ' READING ', { fg: C.white, bg: barBg });
         t.str(11, 22, 'LEFT/RIGHT ACTION  ENTER GO  ESC BACK', {
-          fg: C.yellow,
-          bg: C.blue,
+          fg: accent,
+          bg: barBg,
         });
         t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
           fg: C.white,
-          bg: C.blue,
+          bg: barBg,
         });
         t.strFit(0, 23, this.appNavHint() || 'READ THE MAIL', W, { fg: C.dgrey });
       }
     } else if (this.app === 'finance') {
-      t.str(1, 22, ' FINANCE ', { fg: C.white, bg: C.blue });
+      t.str(1, 22, ' FINANCE ', { fg: C.white, bg: barBg });
       t.str(11, 22, `BILL $${s.billAmount.toFixed(2)}  D ${this.dueString()}`, {
-        fg: C.yellow,
-        bg: C.blue,
+        fg: accent,
+        bg: barBg,
       });
       t.strRight(0, 22, ` EQUITY $${this.engine.engine.equity().toFixed(2)} `, W, {
         fg: C.white,
-        bg: C.blue,
+        bg: barBg,
       });
       // The defer hint follows canDeferBill(): during the back-rent grace there is no bill
       // to defer, and advertising a key that refuses is the same lie as a dead button.
@@ -1635,31 +1799,63 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     } else {
       const sym = this.selectedSymbol(s) ?? '---';
       const cost = this.priceOf(sym) * this.qty;
-      t.str(1, 22, ' DESK  ORDER ', { fg: C.white, bg: C.blue });
-      t.str(17, 22, `BUY ${this.qty} ${sym}  $${cost.toFixed(2)}`, {
-        fg: C.yellow,
-        bg: C.blue,
-      });
+      t.str(1, 22, ' DESK  ORDER ', { fg: C.white, bg: barBg });
+      // Quoting a buy price the engine will refuse is the same lie as a live button on a
+      // dead screen, so the centre segment names the state instead.
+      t.str(
+        17,
+        22,
+        this.deskOrderLabel(closed, sess, sym, cost),
+        { fg: accent, bg: barBg },
+      );
       t.strRight(
         0,
         22,
         `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)} `,
         W,
-        { fg: C.white, bg: C.blue },
+        { fg: C.white, bg: barBg },
       );
       // The picker's keys replace the desk's while it is up: a footer that names L LIST
-      // after L stopped doing anything is the same lie as a dead button.
+      // after L stopped doing anything is the same lie as a dead button. Same rule for a
+      // closed market — B and S are refused by the engine, so they come out of the footer
+      // rather than sitting there advertising an order that cannot be sent (T24). A locked
+      // after-hours refuses B only: selling to reduce risk still works, so S stays (T26).
       t.strFit(
         0,
         23,
         this.picker
           ? 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL'
-          : 'UP/DN MOVE  ENTER LIST  B BUY  S SELL  W WATCH  ,/. QTY  ESC EXIT',
+          : closed
+            ? 'UP/DN MOVE  ENTER LIST  W WATCH  ,/. QTY  ESC EXIT  ·  MARKET CLOSED'
+            : buysLocked
+              ? 'UP/DN MOVE  ENTER LIST  S SELL  W WATCH  ,/. QTY  ESC EXIT  ·  BUYS LOCKED OUT OF HOURS'
+              : 'UP/DN MOVE  ENTER LIST  B BUY  S SELL  W WATCH  ,/. QTY  ESC EXIT',
         W,
         { fg: C.dgrey },
       );
     }
 
     t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
+  }
+
+  /**
+   * What the desk's middle banner segment says about ordering right now (T24/T26).
+   *
+   * A quote is only shown for an order the engine would actually take: quoting a price the
+   * broker will refuse is the same lie as a live button over a dead one. So the session's
+   * state replaces the quote rather than sitting next to it.
+   */
+  private deskOrderLabel(closed: boolean, sess: string, sym: string, cost: number): string {
+    if (closed) return 'MARKET CLOSED  ORDERS REFUSED';
+    if (sess === 'after-hours') {
+      const g = this.engine.engine.afterHours;
+      if (!g.unlocked) {
+        return g.threshold <= 0
+          ? 'AFTER HOURS  BUYS UNLOCK WITH SAVINGS'
+          : `AFTER HOURS  BUYS UNLOCK AT $${g.threshold.toLocaleString()} SAVINGS`;
+      }
+      return `AFTER HOURS  ORDERS CAPPED AT $${AFTER_HOURS_MAX_NOTIONAL.toLocaleString()}`;
+    }
+    return `BUY ${this.qty} ${sym}  $${cost.toFixed(2)}`;
   }
 }

@@ -4,7 +4,7 @@
 > <http://127.0.0.1:7788>. It reads and writes these files directly — no database, because the
 > markdown in git _is_ the record — so a status change, a checkbox tick or a dated note all land
 > as an ordinary diff. Zero dependencies; binds localhost only. The **open** filter shows anything
-> neither done nor closed (**7** of 22 today: T10, T11, T12, T15, T18, T20, T21); where you are and
+> neither done nor closed (**10** of 26 today: T09, T10, T11, T15, T18, T20, T21, T22, T23, T25); where you are and
 > which filter is set live in the URL hash (`#T10?f=open`), so a reload keeps you on the same ticket
 > and a link can too.
 
@@ -55,6 +55,10 @@ smartphone unlock, reachable at `?modern=1`.
 | T20 | [A transfer's ledger row carries no account](T20-transfer-ledger-rows.md)                    | —          | todo — narrowed; `account` is not dead, `to` is    |
 | T21 | [Help does not cover the warehouse](T21-warehouse-help.md)                                   | T13        | todo — gap real, two claims corrected              |
 | T22 | [Prototype housekeeping (bundles, scaffolding, dead content)](T22-prototype-housekeeping.md) | —          | todo                                               |
+| T23 | [Levels: define the personal-account ladder](T23-levels.md)                                  | T14        | todo — short-sell gate shipped as first consumer  |
+| T24 | [The DOS view never says the market is closed](T24-dos-market-close.md)                      | T13        | ✅ done — desk-only red, after-hours moved to T26  |
+| T25 | [The chart's history is view-local: view swaps re-roll the past](T25-chart-history-is-view-local.md) | —          | todo — symptom measured, cause found              |
+| T26 | [After-hours trading is gated on the ladder (buys only)](T26-after-hours-ladder.md)          | T23, T24   | ✅ done — provisional rung, window cost recorded   |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a
