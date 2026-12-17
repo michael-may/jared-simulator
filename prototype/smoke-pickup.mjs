@@ -42,8 +42,25 @@ const pose = (x, z) => page.evaluate(([x, z]) => window.__warehouse.debugPose(x,
   ok((await guns()).every(g => g.packed), 'no loose gun exists at run start — they are all packed');
 
   // Open two crates so there are two guns on the floor, in two different places.
+  // Spawn order is random and crates can land close together; the "different
+  // crates" classifier below (nearest crate within 2.5 m) needs the pair farther
+  // apart than that, or it reads every gun as coming from one crate and the
+  // suite crashes on a missing gunB. Take the farthest pair, not the first two.
+  let iA = 0;
+  let iB = 1;
+  let pairD = -1;
+  for (let i = 0; i < p0.length; i++)
+    for (let j = i + 1; j < p0.length; j++) {
+      const d = Math.hypot(p0[i].x - p0[j].x, p0[i].z - p0[j].z);
+      if (d > pairD) {
+        pairD = d;
+        iA = i;
+        iB = j;
+      }
+    }
+  ok(pairD > 2.5, `the two crates are far enough apart to be told apart (${pairD.toFixed(1)} m)`);
   const opened = [];
-  for (const p of p0.slice(0, 2)) {
+  for (const p of [p0[iA], p0[iB]]) {
     await pose(p.x, p.z + 1.2);
     await page.evaluate((id) => window.__engine.dispatch({ type: 'pickupPackage', id }), p.id);
     const at = [p.x, p.z];

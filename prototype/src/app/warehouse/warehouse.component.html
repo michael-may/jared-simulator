@@ -56,7 +56,7 @@
           @if (gun.photo !== null) {
             · photo {{ gun.photo * 100 | number: '1.0-0' }}%
           }
-          <span class="hint">bench → clean · photo station → shoot · outgoing → stage</span>
+          <span class="hint">bench → clean · photo station → shoot · outgoing → stage (F, or E with a gun in hand)</span>
         </div>
       }
       @if (carryingPkg(); as pkg) {
@@ -92,6 +92,10 @@
         Press <kbd>F</kbd> — open {{ target.label }} · <kbd>E</kbd> to set down
       } @else if (target.kind === 'package') {
         Press <kbd>E</kbd> — pick up {{ target.label }} · <kbd>F</kbd> to open here
+      } @else if (target.kind === 'stage' && dropConsigns()) {
+        Press <kbd>E</kbd> or <kbd>F</kbd> — stage {{ target.label }} for auction
+      } @else if (target.kind === 'stage') {
+        Press <kbd>F</kbd> — stage {{ target.label }} for auction
       } @else {
         Press <kbd>{{ promptKey(target.kind) }}</kbd> —
         {{
@@ -103,8 +107,6 @@
                 ? 'scrub (hold F)'
                 : target.kind === 'photo'
                   ? 'photograph'
-                  : target.kind === 'stage'
-                    ? 'stage for auction'
                     : target.kind === 'unstage'
                       ? 'retrieve'
                       : target.kind === 'trash'

@@ -167,11 +167,19 @@ await ev(() => {
 });
 let staged = await ev(() => {
   const gun = window['__engine'].state.guns.find((g) => g.id === window.__t03gun);
-  return { staged: gun.staged, carried: gun.carried, x: gun.x, z: gun.z };
+  const oz = window['__warehouse'].outgoingZone;
+  return { staged: gun.staged, carried: gun.carried, x: gun.x, z: gun.z, oz };
 });
+// against the patch, not typed numbers: the grid is derived from it (ARCH §4.3),
+// and the old typed grid was the stage-teleport bug
 step(
-  'stageGun moves gun to staging grid',
-  staged.staged && !staged.carried && staged.x === -2.5 && staged.z === 9,
+  'stageGun moves gun onto the sale-floor patch',
+  staged.staged &&
+    !staged.carried &&
+    staged.x >= staged.oz.x0 &&
+    staged.x <= staged.oz.x1 &&
+    staged.z >= staged.oz.z0 &&
+    staged.z <= staged.oz.z1,
   JSON.stringify(staged),
 );
 

@@ -475,6 +475,13 @@ Fixed by having the renderer publish nearness from its own loop (`onNearbyChange
 when the target's identity changes), so the on-screen prompt and the key handler read one answer
 that tracks the camera. The general rule: **a derived value with a continuously-changing input
 belongs to the thing that sees that input change**, not to the event bus.
+A corollary from the E-consign clarity pass: a prompt must not _vary_ with a
+continuously-changing input either. The HUD repaints on state and nearby-identity
+changes, so a facing- or sub-position-dependent hint ("E consigns if your drop spot
+lands on the patch") went stale between repaints and promised E what E no longer
+did — turning away from the sale-floor patch still read "Press E or F — stage" while
+E had reverted to drop. Prompt inputs stay identity- or room-based; the sale floor's
+`stage` nearby kind is room-based for exactly this reason.
 
 ### 4.4 Test tiering — targeted before end-to-end
 

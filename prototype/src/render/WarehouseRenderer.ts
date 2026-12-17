@@ -1209,7 +1209,9 @@ export class WarehouseRenderer {
         best = { kind: 'photo', id: carried.id, label: `photograph ${carried.name}` };
       }
       if (this.roomAt(this.pos.x, this.pos.z) === 'Outgoing (sale floor)') {
-        best = { kind: 'stage', id: carried.id, label: `stage ${carried.name} for auction` };
+        // label is a noun phrase: the prompt verb carries the action, so
+        // "STAGE <name>" reads once, not "STAGE stage <name> for auction"
+        best = { kind: 'stage', id: carried.id, label: carried.name };
       }
     }
     for (const gun of state.guns) {
@@ -1221,7 +1223,7 @@ export class WarehouseRenderer {
         // staged guns on the sale floor can be retrieved (T04 settled behavior:
         // fouling timer resumes, fouling level is kept)
         best = gun.staged
-          ? { kind: 'unstage', id: gun.id, label: `retrieve ${gun.name} from staging` }
+          ? { kind: 'unstage', id: gun.id, label: gun.name }
           : { kind: 'gun', id: gun.id, label: gun.name };
       }
     }

@@ -300,7 +300,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       const line =
         held && eTarget
           ? ` [E] DROP ${(this.carrying()?.name ?? 'the crate').toUpperCase()} `
-          : ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
+          : target.kind === 'stage' && this.dropConsigns()
+            ? ` [E]/[F] STAGE ${target.label.toUpperCase()} `
+            : ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
       const p = new Term(line.length, 1);
       p.str(0, 0, line, { fg: C.black, bg: C.yellow });
       this.paint(this.hudPrompt, p);
@@ -444,6 +446,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return kind === 'gun' || kind === 'package' ? 'E' : 'F';
   }
 
+  /** True when E (put down) consigns right now: a gun in hand and the sale floor
+   *  underfoot — nearby()'s `stage` kind is exactly that, and it is identity-based,
+   *  so the prompt stays true between repaints. A facing-based rule (drop spot on
+   *  the patch) would go stale: the HUD repaints on state/nearby changes, and
+   *  turning around fires neither, so the prompt would promise E what E no longer
+   *  does (ARCHITECTURE §4.3's staleness rule). In the sale floor, put-down IS
+   *  consigning; everywhere else E stays put-down. */
+  protected dropConsigns(): boolean {
+    return !!this.carrying() && this.nearby()?.kind === 'stage';
+  }
+
   private onKey = (e: KeyboardEvent): void => {
     if (!this.locked()) return;
     if (this.photo()) {
@@ -454,7 +467,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // never inside the physics capsule
     if (e.code === 'KeyE' && !e.repeat) {
       const [dx, dz] = this.renderer.dropSpot();
-      if (this.carrying()) {
+      const held = this.carrying();
+      if (held && this.dropConsigns()) {
+        // Putting a gun down in the sale floor consigns it (clarity pass): a gun
+        // lying on the sale floor that silently never sold was a trap. F-stage
+        // stays the explicit key; the prompt shows both while the rule is live.
+        this.run(() => this.engine.dispatch({ type: 'stageGun', id: held.id }));
+      } else if (held) {
         this.run(() => this.engine.dispatch({ type: 'dropGun', x: dx, z: dz }));
       } else if (this.carryingPkg()) {
         this.run(() => this.engine.dispatch({ type: 'dropPackage', x: dx, z: dz }));
