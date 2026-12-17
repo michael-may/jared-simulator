@@ -81,10 +81,20 @@ export const RUST_VALUE_LOSS = 0.8; // fully rusted gun keeps 20% of base value
 export const CLEAN_CAP_BASELINE = 0.25; // baseline water/paper-towel tier can't clean below this fouling
 export const CLEAN_STEP = 0.06; // fouling removed per scrub tick
 export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half price
-const STAGE_X0 = -2.5;
-const STAGE_DX = 2.6;
-const STAGE_Z0 = 9;
-const STAGE_DZ = 1.4;
+// The staging patch inside the Outgoing (sale floor) room. Single source for the
+// engine's stage-slot grid AND the renderer's green floor marking — they were two
+// typed copies and drifted: the room became its own ROOMS entry while the stage grid
+// stayed on the old "zone in the work room" coordinates, so staging teleported guns
+// into the main work room against the dock wall. Keep the grid derived from the patch
+// so a map edit can't orphan it again.
+export const OUTGOING_ZONE = { x0: 7, x1: 16.4, z0: 13.5, z1: 18.4 };
+// 5 across, rows down, inset inside the green patch. Max half-extent of a scaled gun
+// is ~0.66 (shotgun), so the inset keeps props off the room walls.
+const STAGE_COLS = 5;
+const STAGE_X0 = OUTGOING_ZONE.x0 + 0.8;
+const STAGE_DX = (OUTGOING_ZONE.x1 - OUTGOING_ZONE.x0 - 1.6) / (STAGE_COLS - 1);
+const STAGE_Z0 = OUTGOING_ZONE.z0 + 0.8;
+const STAGE_DZ = 1.3;
 // bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
 // The catalog entry controls grace (schedule.afterMs), cadence, amount, escalation,
 // occurrence bound, and the player-initiated deferral penalty.

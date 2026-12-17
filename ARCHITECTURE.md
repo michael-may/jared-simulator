@@ -452,6 +452,19 @@ would change that. It doesn't — the **gate** is derived from engine state whil
 stays cosmetic. Doors only move behind the engine if something has to **path around** a closed
 one, which nothing does yet.
 
+**Zone geometry the engine places things into is engine-owned; the renderer draws from the same constant.**
+The auction staging patch (`OUTGOING_ZONE`) used to live in the renderer, while the engine's
+stage-slot grid was typed in from an _older_ map — back when the sale floor was a zone inside the
+work room. When Outgoing became its own room the two copies drifted: staged guns landed on the
+typed grid (the main work room, by the dock wall — a visible teleport) while the green patch stayed
+in the new room. Fix: `OUTGOING_ZONE` moves into `GameEngine.ts` beside `DELIVERY_ZONE` (the
+engine must not import three.js), the stage grid is **derived** from the patch's extents
+(`STAGE_COLS` / `STAGE_X0` / `STAGE_DX` / `STAGE_Z0` / `STAGE_DZ`), and the renderer imports the
+patch and re-exports it so existing import paths keep working. The general rule: one world-space
+rectangle, one owner, everyone else draws from it — never two copies. Regression: test-rules §13
+asserts every staged gun's (x, z) falls inside the patch, asserted against the patch rather than
+typed numbers.
+
 **A nearness the player causes must be recomputed from position, not from a state event.**
 The HUD's "what is in reach?" was a component signal refreshed in `onState()` — the handler the
 engine calls when something changes. But walking changes nothing the engine is told about, so

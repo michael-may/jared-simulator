@@ -7,6 +7,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
+import { OUTGOING_ZONE } from '../engine/GameEngine';
 
 export interface NearbyTarget {
   kind:
@@ -113,10 +114,10 @@ export const ROOMS: Room[] = [
   { name: 'Outgoing (sale floor)', x0: 5, x1: 17, z0: 12, z1: 19, color: 0x3d4a54 },
 ];
 
-/** Staging patch inside the outgoing room — the green floor, not the room's bounds.
- *  The room itself is a ROOMS entry; this is only where staged guns are considered
- *  "on the sale floor" for the floor marking. */
-export const OUTGOING_ZONE = { x0: 7, x1: 16.4, z0: 13.5, z1: 18.4 };
+// The staging patch (the green floor) is engine-owned now: the engine's stage-slot
+// grid derives from it, and two typed copies is how the grid once drifted into the
+// work room. Re-exported here so the renderer's fixture and any importer keep one path.
+export { OUTGOING_ZONE };
 const RUST_TINT = new THREE.Color(0x6b4a2b);
 
 /** half-extents of the placeholder gun GLBs (references/blender-asset-builders.py):

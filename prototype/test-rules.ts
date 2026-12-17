@@ -4,7 +4,7 @@
  *   npx esbuild test-rules.ts --bundle --platform=node --format=esm --outfile=test-rules.mjs \
  *     --loader:.json=json && node test-rules.mjs
  */
-import { GameEngine, SEED_GRANT, STARTING_DEBT } from './src/engine/GameEngine';
+import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE } from './src/engine/GameEngine';
 import eventsJson from './src/assets/game/events.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
@@ -829,6 +829,55 @@ console.log('\n== 12. first-regular-close tracking (onboarding) ==');
   // phase except menu/gameover/credits, so the warehouse trip above changes nothing).
   tick(60_000);
   check('the flag stays set through later time', s().flags['firstRegularClose'] === true);
+}
+
+console.log('\n== 13. the stage grid lands on the sale floor ==');
+// Regression: the stage-slot grid was typed coordinates from the old layout (sale floor
+// as a zone in the work room), so staging teleported guns into the main work room
+// against the dock wall. The grid now derives from OUTGOING_ZONE — the same patch the
+// renderer paints green — so assert against the patch, not against typed numbers.
+{
+  const engine = new GameEngine();
+  const s = () => engine.state;
+  const tick = (dt: number) => (engine as unknown as { tick(dt: number): void }).tick(dt);
+
+  engine.dispatch({ type: 'newGame', slot: 1 });
+  engine.pumpMail(3000);
+  const landlord = s().emails.find(e => e.tag === 'landlord-back-rent');
+  if (landlord) {
+    engine.dispatch({ type: 'readEmail', id: landlord.id });
+    engine.dispatch({ type: 'closeEmail', id: landlord.id });
+  }
+  engine.pumpMail(3000);
+  const uncle = s().emails.find(e => e.tag === 'uncle-seed');
+  if (uncle) engine.dispatch({ type: 'readEmail', id: uncle.id });
+  engine.dispatch({ type: 'claimSeed' });
+  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  engine.dispatch({ type: 'debugUnlockWarehouse' });
+  engine.dispatch({ type: 'goToWarehouse' });
+
+  // the daily delivery lands on the first business-day tick; open it in place
+  tick(60_000);
+  const pkg = s().packages[0];
+  check('the daily delivery landed', pkg !== undefined);
+  const open = engine.dispatch({ type: 'openPackage', id: pkg!.id, x: pkg!.x, z: pkg!.z });
+  check('the crate opens', open.ok, open.message ?? '');
+
+  const guns = s().guns.filter(g => !g.packed);
+  check('opening materialized guns', guns.length > 0, `${guns.length}`);
+  // stage every gun the crate held, one at a time (one carried gun at a time)
+  let staged = 0;
+  for (const g of guns) {
+    if (!engine.dispatch({ type: 'pickupGun', id: g.id }).ok) continue;
+    if (engine.dispatch({ type: 'stageGun', id: g.id }).ok) staged++;
+  }
+  check('the guns stage', staged === guns.length, `${staged}/${guns.length}`);
+  const onPatch = (g: { x: number; z: number }) =>
+    g.x >= OUTGOING_ZONE.x0 && g.x <= OUTGOING_ZONE.x1 &&
+    g.z >= OUTGOING_ZONE.z0 && g.z <= OUTGOING_ZONE.z1;
+  check('every staged gun lands on the green patch (the sale floor), not the work room',
+    s().guns.filter(g => g.staged).every(onPatch),
+    s().guns.filter(g => g.staged).map(g => `(${g.x.toFixed(1)},${g.z.toFixed(1)})`).join(' '));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
