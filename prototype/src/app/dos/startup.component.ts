@@ -49,7 +49,8 @@ function nearestCGA(r: number, g: number, b: number): number[] {
  * The boot sequence: a black tube, an A: prompt with a blinking cursor, the command
  * typed out character by character, dots sweeping the screen while the disk is read,
  * then the WordArt splash — metallic JARED, script simulator, a flared version line —
- * and a blinking PRESS ENTER.
+ * and a blinking PRESS ENTER. The splash also hums a terrible MIDI-ish rendition of
+ * the Tetris theme (WebAudio, gesture-gated) until the menu takes over.
  *
  * View-level, not an engine phase: nothing here touches GameState, so a reload replays
  * the boot and the menu phase (and its autosave semantics) is unchanged. It REPLACES
@@ -180,6 +181,11 @@ export class StartupComponent implements OnInit, OnDestroy {
   private typedIdx = 0;
   private splashTimer: number | null = null;
   private ticks = 0;
+
+  // ---- title-screen music state ----
+  private audio: AudioContext | null = null;
+  private musicTimer: number | null = null;
+  private musicGesture: (() => void) | null = null;
 
   ngOnInit(): void {
     // The cursor blinks alone for a beat first — a prompt that types the instant it
@@ -319,22 +325,28 @@ export class StartupComponent implements OnInit, OnDestroy {
     // textAlign is 'center' from the JARED pass: everything on this line positions off
     // the centre, vx is only the left edge the shine clip and the stars hang off.
     const vx = W / 2 - vw / 2;
-    // Metal without the groove: light-into-mid, no dark band. The dark middle row of
-    // the old grooved fill cut straight through the 8px strokes and made the line
-    // hard to read; this keeps a chrome read and the white sweep still flares over it.
-    const metal = ctx.createLinearGradient(0, vy - 9, 0, vy + 2);
-    metal.addColorStop(0, PALETTE[15]);
-    metal.addColorStop(1, PALETTE[7]);
-    ctx.fillStyle = metal;
+    // One fill, one animated gradient: the flare is a white band INSIDE the gradient
+    // that fills the letters, so the highlight cannot mismatch the metal. The old
+    // flare was a second flat-white pass clipped to a rect — and it was drawn at `vx`
+    // while the base fill went at `W/2`, so under center alignment the "shine" landed
+    // half a line-width away from the text it was supposed to light.
+    const band = ((phase * 0.05) % 1.4) - 0.2; // 0..1 across the line, with off-time
+    const shine = ctx.createLinearGradient(vx - 8, 0, vx + vw + 8, 0);
+    const cl = (v: number): number => Math.max(0, Math.min(1, v));
+    shine.addColorStop(0, PALETTE[7]);
+    if (band - 0.1 > 0) shine.addColorStop(cl(band - 0.1), PALETTE[7]);
+    if (band >= 0 && band <= 1) {
+      // Two white stops with room between them: a single stop with gray on both sides
+      // is a zero-width band (an instant, not an area) and the flare vanished; an
+      // 0.08 core quantized down to a couple of speck pixels, not a shine. The core is
+      // ~a character-and-a-half wide now, ramps either side.
+      shine.addColorStop(cl(band), PALETTE[15]);
+      shine.addColorStop(cl(band + 0.18), PALETTE[15]);
+      shine.addColorStop(cl(band + 0.28), PALETTE[7]);
+    }
+    shine.addColorStop(1, PALETTE[7]);
+    ctx.fillStyle = shine;
     ctx.fillText('VERSION 2.1', W / 2, vy);
-    const sweep = ((phase * 5) % (vw + 30)) - 15;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(vx + sweep, vy - 9, 7, 11);
-    ctx.clip();
-    ctx.fillStyle = PALETTE[15];
-    ctx.fillText('VERSION 2.1', vx, vy);
-    ctx.restore();
 
     // Two stars, blinking out of phase.
     ctx.fillStyle = PALETTE[14];
@@ -369,6 +381,127 @@ export class StartupComponent implements OnInit, OnDestroy {
     if (this.splashTimer !== null) return;
     this.splashTimer = window.setInterval(() => this.drawSplash(), 125);
     this.drawSplash();
+    this.armMusic();
+  }
+
+  /**
+   * The Tetris theme, as a terrible MIDI-ish rendition would play it: square-wave
+   * lead with a few cents of drift per note (the cheap-detune wobble of a bad
+   * soundfont), triangle bass alternating A2/E2 every two beats — the least
+   * ambitious harmonic plan that still counts as arrangement.
+   *
+   * Korobeiniki, the "Type A" loop everyone knows: [frequency Hz, length in
+   * eighth notes]; frequency 0 is a rest.
+   */
+  private static readonly TUNE: Array<[number, number]> = [
+    [659.25, 2], [493.88, 1], [523.25, 1], [587.33, 2], [523.25, 1], [493.88, 1],
+    [440.0, 2], [440.0, 1], [523.25, 1], [659.25, 2], [587.33, 1], [523.25, 1],
+    [493.88, 3], [523.25, 1], [587.33, 2], [659.25, 2],
+    [523.25, 2], [440.0, 2], [440.0, 2], [0, 2],
+    [587.33, 3], [698.46, 1], [880.0, 2], [783.99, 1], [698.46, 1],
+    [659.25, 3], [523.25, 1], [659.25, 2], [587.33, 1], [523.25, 1],
+    [493.88, 3], [523.25, 1], [587.33, 2], [659.25, 2],
+    [523.25, 2], [440.0, 2], [440.0, 2], [0, 2],
+  ];
+
+  /** Seconds per eighth note — brisk, but not drum'n'bass. */
+  private static readonly TUNE_BEAT = 0.18;
+
+  /** Called when the splash appears. Browsers only allow audio after a user
+   *  gesture, so a context that comes up suspended waits for the first
+   *  keypress/click; if the player leaves the title screen before that, the
+   *  music simply never plays. */
+  private armMusic(): void {
+    if (this.audio) return;
+    const Ctor: typeof AudioContext | undefined =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
+    const ac = new Ctor();
+    this.audio = ac;
+    const go = (): void => {
+      this.scheduleLoop(ac.currentTime + 0.05);
+      (window as unknown as { __bootMusic?: boolean }).__bootMusic = true;
+    };
+    if (ac.state === 'running') {
+      go();
+      return;
+    }
+    const resume = (): void => {
+      ac
+        .resume()
+        .then(() => {
+          if (ac.state === 'running') go();
+        })
+        .catch(() => undefined);
+      window.removeEventListener('keydown', this.musicGesture as EventListener);
+      window.removeEventListener('pointerdown', this.musicGesture as EventListener);
+      this.musicGesture = null;
+    };
+    this.musicGesture = resume;
+    window.addEventListener('keydown', this.musicGesture as EventListener);
+    window.addEventListener('pointerdown', this.musicGesture as EventListener);
+  }
+
+  /** Schedules one full loop of tune + bass, then re-arms itself. */
+  private scheduleLoop(at: number): void {
+    const ac = this.audio;
+    if (!ac) return;
+    const B = StartupComponent.TUNE_BEAT;
+    let t = at;
+    for (const [f, beats] of StartupComponent.TUNE) {
+      // 0.92 gate length: a hair of air between notes, the chiptune staccato.
+      if (f > 0) this.voice(ac, f, 'square', t, beats * B * 0.92, 0.05);
+      t += beats * B;
+    }
+    let bt = at;
+    let i = 0;
+    while (bt < t) {
+      this.voice(ac, i % 2 === 0 ? 110.0 : 82.41, 'triangle', bt, 2 * B * 0.9, 0.06);
+      bt += 2 * B;
+      i++;
+    }
+    this.musicTimer = window.setTimeout(
+      () => this.scheduleLoop(ac.currentTime + 0.05),
+      (t - at) * 1000,
+    );
+  }
+
+  private voice(
+    ac: AudioContext,
+    freq: number,
+    type: OscillatorType,
+    t: number,
+    dur: number,
+    vol: number,
+  ): void {
+    const o = ac.createOscillator();
+    o.type = type;
+    o.frequency.value = freq;
+    // A few cents of drift per note — the detune wobble of a cheap MIDI port.
+    o.detune.value = Math.random() * 14 - 7;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.012);
+    g.gain.setValueAtTime(vol, t + dur - 0.03);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(ac.destination);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  private stopMusic(): void {
+    if (this.musicTimer !== null) window.clearTimeout(this.musicTimer);
+    this.musicTimer = null;
+    if (this.musicGesture !== null) {
+      window.removeEventListener('keydown', this.musicGesture as EventListener);
+      window.removeEventListener('pointerdown', this.musicGesture as EventListener);
+      this.musicGesture = null;
+    }
+    const ac = this.audio;
+    this.audio = null;
+    if (ac) ac.close().catch(() => undefined);
   }
 
   @HostListener('window:keydown', ['$event'])
@@ -394,5 +527,6 @@ export class StartupComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.clearTimers();
     if (this.splashTimer !== null) window.clearInterval(this.splashTimer);
+    this.stopMusic();
   }
 }

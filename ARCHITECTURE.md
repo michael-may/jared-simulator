@@ -208,6 +208,15 @@ screens included.
   fonts and was rejected as too high-fidelity for the tube; the quantizer is what turns three
   grays into dithered chrome and a 20px brush face into chunky script. Enter mid-boot skips to the
   splash; the modern view does not boot at all.
+- **The splash hums a terrible MIDI-ish rendition of the Tetris theme** (Korobeiniki, "Type A"
+  loop) until the menu takes over: WebAudio, no asset — a square-wave lead with a few cents of
+  random detune per note (the cheap-soundfont wobble is the _point_: "terrible MIDI-ish" is the
+  brief), triangle bass alternating A2/E2 every two beats, notes gated at 92% for chiptune
+  staccato, one loop re-armed by a `setTimeout`. Audio is **gesture-gated**: the context is
+  created when the splash appears, and if it comes up `suspended` it waits for the first
+  keypress/click; leaving the title screen before that means no music, which is fine. `ngOnDestroy`
+  closes the context and clears the loop timer, so the handoff to the menu is silent (probed:
+  `window.__bootMusic` flips true at the splash, zero console errors after Enter).
 
 - **Three applications, not one screen.** A row-0 menu bar (`F1 HELP  F2 MAIL  F3 FINANCE  F4 DESK`,
   inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
