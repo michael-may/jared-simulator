@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { takeGlb } from './glb-cache';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
@@ -1513,21 +1514,35 @@ export class WarehouseRenderer {
     }
   }
 
-  /** the office cot (T07) — real glb prop; stub sleep interaction lives engine-side */
+  /** the office cot (T07) — real glb prop; stub sleep interaction lives engine-side.
+   *  The boot's loading screen preloads this into the GLB cache, so prefer the
+   *  cached scene; fall back to loading it ourselves on a cache miss. */
   private loadCot(): void {
-    new GLTFLoader().load('/models/office/cot_placeholder.glb', gltf => {
-      const cot = gltf.scene;
-      cot.position.set(COT_POS[0], 0, COT_POS[1]);
-      cot.rotation.y = Math.PI / 2; // length along z, against the west wall
-      cot.traverse(obj => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-        }
-      });
-      this.scene.add(cot);
-    }, undefined => console.warn('cot glb failed to load'));
+    const url = '/models/office/cot_placeholder.glb';
+    const cached = takeGlb(url);
+    if (cached) {
+      this.placeCot(cached);
+      return;
+    }
+    new GLTFLoader().load(
+      url,
+      (gltf) => this.placeCot(gltf.scene),
+      undefined,
+      () => console.warn('cot glb failed to load'),
+    );
+  }
+
+  private placeCot(cot: THREE.Group): void {
+    cot.position.set(COT_POS[0], 0, COT_POS[1]);
+    cot.rotation.y = Math.PI / 2; // length along z, against the west wall
+    cot.traverse(obj => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    this.scene.add(cot);
   }
 
   /**
@@ -2005,6 +2020,18 @@ export class WarehouseRenderer {
       this.gunMeshes.clear();
     };
     for (const [model, url] of files) {
+      // Prefer the scene the boot's loading screen preloaded into the cache; the
+      // grey-box fallback still covers a cache miss.
+      const cached = takeGlb(url);
+      if (cached) {
+        cached.traverse(o => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) m.castShadow = true;
+        });
+        this.gunGlbs.set(model, cached);
+        done();
+        continue;
+      }
       new GLTFLoader().load(
         url,
         gltf => {

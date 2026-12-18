@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import { PALETTE } from './term';
 import { TitleMusic } from '../title-music';
+import { preloadGlb } from '../../render/glb-cache';
 
 /** The command the player "types" at the floppy prompt. */
 const CMD = 'JAREDSIM.EXE';
@@ -50,22 +51,24 @@ function nearestCGA(r: number, g: number, b: number): number[] {
 /**
  * The boot sequence: a black tube, an A: prompt with a blinking cursor, the command
  * typed out character by character — then it WAITS for a keypress or click (no
- * on-screen prompt; the blinking cursor is the affordance), dots type in one at a
- * time while the disk is read, then the WordArt splash — metallic JARED, script
+ * on-screen prompt; the blinking cursor is the affordance), a dot bar sweeps across
+ * the tube while the disk is read — which is real: it preloads the warehouse's GLB
+ * assets into the renderer's cache — then the WordArt splash — metallic JARED, script
  * simulator, a flared version line — and a blinking PRESS ENTER. The post-typing
- * gate starts the title tune (TitleMusic, WebAudio): a loose Korobeiniki cover
- * with the Outside Place door's drone bed and stab blips woven in, carrying
- * through the disk read, the splash AND the menu, stopping only when a game
- * begins. The gate is the user gesture the autoplay policy demands, so the
- * context is born inside it.
+ * gate BIRDS the audio context (TitleMusic.unlock — the user gesture the autoplay
+ * policy demands) but stays silent; the title tune itself — a loose Korobeiniki
+ * cover with the Outside Place door's drone bed and stab blips woven in — starts
+ * when the PRESS ENTER splash lands and carries through the menu, stopping only
+ * when a game begins. The disk read between gate and splash is deliberately quiet.
  *
  * View-level, not an engine phase: nothing here touches GameState, so a reload replays
  * the boot and the menu phase (and its autosave semantics) is unchanged. It REPLACES
  * the menu in the DOS view rather than overlaying it: menu-dos binds window keydown, so
  * an overlay would let one Enter both dismiss the boot and load slot 1 underneath.
  *
- * Any key or click after the command is typed runs it; any key or click mid-boot
- * skips to the splash; Enter or a click on the splash emits `started`. The modern
+ * Any key or click after the command is typed runs it; while the command is still
+ * typing (or before), input is ignored — the boot plays its animation out, with no
+ * click-through to the splash; Enter or a click on the splash emits `started`. The modern
  * view does not boot: the tube theater is the DOS
  * presentation's opening act, and a fake DOS prompt in the clean UI would read as a bug.
  */
@@ -133,13 +136,17 @@ function nearestCGA(r: number, g: number, b: number): number[] {
         margin-top: 1.6em;
         color: #a8a8a8;
       }
-      /* Dots type in one at a time, the way a terminal progress indicator would —
-         no sweep, no glow: the accumulation is the whole animation. */
+      /* The dot bar travels across the tube as the real assets load: a row of dots
+         filling from the left edge toward the right, the sweep itself the progress
+         readout. No wrap, no glow. */
       .boot-dots {
         margin-top: 0.8em;
         color: #a8a8a8;
         white-space: pre;
-        letter-spacing: 0.35em;
+        letter-spacing: 0.3em;
+        overflow: hidden;
+        max-width: 100%;
+        min-height: 1.3em; /* hold the layout while the bar is empty */
       }
       @keyframes boot-blink {
         0%,
@@ -195,6 +202,13 @@ export class StartupComponent implements OnInit, OnDestroy {
   /** Set once JAREDSIM.EXE is fully typed: the boot waits here for a key or
    *  click (no on-screen prompt — the blinking cursor is the affordance). */
   private awaitingInput = false;
+  /** Real-preload state: GLBs landed so far, the dot-bar interval, the load start
+   *  time (for the bar's time ramp), and a flag so a gate firing after teardown
+   *  can't start the tune for a boot that no longer exists. */
+  private preloadDone = 0;
+  private barTimer: number | null = null;
+  private loadStart = 0;
+  private destroyed = false;
 
   private readonly music = inject(TitleMusic);
 
@@ -222,41 +236,83 @@ export class StartupComponent implements OnInit, OnDestroy {
   private beginLoading(): void {
     this.awaitingInput = false;
     // The gate keypress/click is the one moment the autoplay policy will
-    // definitely accept: start the title tune HERE, inside the gesture, not
-    // 2.5 s later at the splash. Safari wants the context born in a gesture.
-    this.music.start();
+    // definitely accept: BIRD the audio context here (unlock), but stay silent.
+    // The tune waits for the splash — the context is born in a gesture, and the
+    // running context carries the tune when it starts.
+    this.music.unlock();
     this.stage.set('loading');
-    // Paced like a real disk read: slow seek dots, then chunks a few at a time,
-    // then the burst — the rest of the file landing quickly once the head is
-    // positioned. [gap ms, dots this tick].
-    const steps: Array<[number, number]> = [
-      [420, 1],
-      [420, 1],
-      [420, 1],
-      [240, 2],
-      [240, 3],
-      [60, 5],
-      [60, 5],
-      [60, 4],
-    ];
-    let i = 0;
-    const add = (): void => {
-      if (i >= steps.length) return;
-      const [gap, count] = steps[i++];
-      this.after(gap, () => {
-        this.dots.update((d) => d + '.'.repeat(count));
-        add();
-      });
+    this.runPreload();
+  }
+
+  /** The WebGL assets the warehouse will need: the office cot and the three guns.
+   *  This is what makes the loading screen REAL — it fetches and parses them (into
+   *  the renderer's GLB cache) while the player is still at the prompt, and the dot
+   *  bar tracks the load instead of a fixed schedule. */
+  private static readonly PRELOAD_URLS = [
+    '/models/office/cot_placeholder.glb',
+    '/models/guns/pistol_placeholder.glb',
+    '/models/guns/shotgun_placeholder.glb',
+    '/models/guns/ar15_placeholder.glb',
+  ];
+
+  /** The dot bar's full width, in dots — the sweep spans most of the tube. */
+  private static readonly BAR_DOTS = 44;
+
+  private runPreload(): void {
+    const MIN_MS = 1300; // keep the screen up long enough to read it
+    const MAX_MS = 6000; // a failed/slow asset must never hang the boot
+    const TOTAL = StartupComponent.BAR_DOTS;
+    const N = StartupComponent.PRELOAD_URLS.length;
+    this.loadStart = performance.now();
+    this.preloadDone = 0;
+    this.dots.set('');
+
+    // The real work: fetch + parse each GLB into the cache the renderer reads from.
+    // preloadGlb never rejects (a missing asset resolves to null), so `all` always
+    // settles — the bar advances and the gate fires even when an asset 404s.
+    const all = Promise.all(
+      StartupComponent.PRELOAD_URLS.map((url) =>
+        preloadGlb(url).then(() => {
+          this.preloadDone++;
+        }),
+      ),
+    );
+
+    // The dot bar travels across the screen: a time ramp guarantees a smooth sweep
+    // even when the (small) GLBs land instantly, but it never sits at 100% while a
+    // real load is still running — it holds just shy of full until every GLB has
+    // landed, then runs out and snaps full as the splash takes over.
+    const tick = (): void => {
+      const timeFill = Math.min(1, (performance.now() - this.loadStart) / MIN_MS);
+      const allLanded = this.preloadDone >= N;
+      const fill = allLanded ? timeFill : Math.min(timeFill, 0.94);
+      this.dots.set('.'.repeat(Math.round(fill * TOTAL)));
     };
-    add();
-    this.after(2500, () => {
+    this.barTimer = window.setInterval(tick, 50);
+    tick();
+
+    // Gate the splash on real preload completion AND the minimum read time; the
+    // MAX_MS race is the fallback so the boot proceeds even if an asset truly hangs.
+    const minTime = new Promise<void>((resolve) => window.setTimeout(resolve, MIN_MS));
+    const hardTimeout = new Promise<void>((resolve) => window.setTimeout(resolve, MAX_MS));
+    void Promise.race([Promise.all([all, minTime]), hardTimeout]).then(() => {
+      if (this.destroyed) return;
+      if (this.barTimer !== null) {
+        window.clearInterval(this.barTimer);
+        this.barTimer = null;
+      }
+      this.dots.set('.'.repeat(TOTAL)); // snap the bar full as the splash lands
       this.stage.set('splash');
       this.startSplash();
+      // The tune starts when the PRESS ENTER splash lands. The context was born
+      // (unlocked) at the gate, so no new gesture is needed here.
+      this.music.start();
     });
   }
 
-  /** After the command is typed, ANY key or click runs it; mid-boot, any key or
-   *  click skips to the splash; on the splash, Enter or a click starts. */
+  /** After the command is typed, ANY key or click runs it; on the splash, Enter or
+   *  a click starts. While the command is still typing (or before), input is
+   *  ignored — the boot plays its animation out. */
   skipOrStart(): void {
     if (this.stage() === 'splash') {
       this.started.emit();
@@ -266,14 +322,9 @@ export class StartupComponent implements OnInit, OnDestroy {
       this.beginLoading();
       return;
     }
-    this.clearTimers();
-    // Mid-boot skip still lands on the splash: start the tune from this
-    // gesture too (Safari wants the context born in a gesture).
-    this.music.start();
-    this.typedIdx = CMD.length;
-    this.typed.set(CMD);
-    this.stage.set('splash');
-    this.startSplash();
+    // idle / typing: the boot plays out on its own. A click-through to the splash
+    // from here let users skip the whole typing + disk-read animation, which read
+    // as the show being broken rather than skipped — so input is ignored.
   }
 
   /**
@@ -434,7 +485,9 @@ export class StartupComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.clearTimers();
     if (this.splashTimer !== null) window.clearInterval(this.splashTimer);
+    if (this.barTimer !== null) window.clearInterval(this.barTimer);
   }
 }
