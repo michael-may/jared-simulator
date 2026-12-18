@@ -107,6 +107,15 @@ GameState {
 ### 3.5 SaveSystem
 
 - **Confirmed: multiple save slots** (proposal: 3+, each with name/metadata: playtime, net worth, last-saved timestamp)
+- **Settled: save metadata carries the level, and net worth subtracts margin debt.**
+  `SaveMeta.level` is the 0-indexed personal-account level at save time, computed by
+  `src/engine/ladder.ts` — the single source of the app's level numbering (DESIGN §4.7), so a rung
+  can never be named two ways. `netWorth()` sums the three accounts plus positions at market
+  **minus `marginDebt`**, matching the engine's own `equity()`; the version that didn't subtract
+  counted leveraged shares twice. `migrate()` defaults `marginDebt` to 0 so a pre-margin save reads
+  a number, not NaN. And the DOS slot list must draw all `SLOT_COUNT` rows: the separator line used
+  to sit on slot 6's row (`y = 10 + i` with `SLOT_COUNT = 6`) and ate it — five slots, six in the
+  constant.
 - **Confirmed: periodic autosave** — proposal: autosave the active slot every N seconds of _game_ time (pauses with the clock) + on important events + on unload/blur
 - **Settled: every accepted command persists, and the timer is only a backstop.** The original
   split — save at `newGame`, then a 30 s autosave inside `tick()` — lost the _entire intro arc_.

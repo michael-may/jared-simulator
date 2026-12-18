@@ -8,6 +8,7 @@ import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE } from './src/engi
 import eventsJson from './src/assets/game/events.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
+import { levelOf, levelFor, ladderRungs } from './src/engine/ladder';
 import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
 
 // ---- minimal localStorage shim (SaveSystem touches it at module scope) ----
@@ -878,6 +879,55 @@ console.log('\n== 13. the stage grid lands on the sale floor ==');
   check('every staged gun lands on the green patch (the sale floor), not the work room',
     s().guns.filter(g => g.staged).every(onPatch),
     s().guns.filter(g => g.staged).map(g => `(${g.x.toFixed(1)},${g.z.toFixed(1)})`).join(' '));
+}
+
+console.log('\n== 14. ladder levels + save net worth ==');
+// Level numbers are 0-indexed and computed in ladder.ts — the save menu, the slot
+// strips, the door prompts and the broker refusals all read from there instead of
+// retyping a number. And net worth subtracts margin debt (the engine's own equity()
+// does), so leveraged shares are not counted as wealth twice on the slot screen.
+{
+  // Pure ladder math against the shipped progression.json.
+  check('rungs are slot thresholds + room thresholds, sorted',
+    JSON.stringify(ladderRungs()) === JSON.stringify([-2000, 0, 500, 1500, 3000]),
+    ladderRungs().join(','));
+  check('a fresh run (savings -$2,000) is level 0 — there is no level -1',
+    levelOf(-STARTING_DEBT) === 0 && levelOf(-99999) === 0);
+  check('clearing rent is level 1, storage 2, photo 3, mod 4; the top rung holds',
+    levelOf(0) === 1 && levelOf(499) === 1 && levelOf(500) === 2 &&
+    levelOf(1500) === 3 && levelOf(3000) === 4 && levelOf(999999) === 4);
+  check('levelFor names a rung and returns null for a number that is not one',
+    levelFor(0) === 1 && levelFor(3000) === 4 && levelFor(250) === null);
+
+  // Wiring: the save meta carries the level, and netWorth follows equity().
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+
+  engine.save.save(1, s());
+  const meta = engine.save.meta(1)!;
+  check('save meta carries the 0-indexed level',
+    meta.level === levelOf(s().accounts.savings), `meta.level=${meta.level}`);
+
+  s().accounts.brokerage = 1000;
+  s().marginDebt = 400;
+  engine.save.save(2, s());
+  const nw = engine.save.netWorth(s());
+  const expected =
+    s().accounts.business + s().accounts.brokerage - s().marginDebt +
+    s().accounts.savings; // no positions yet
+  check('netWorth subtracts margin debt (no double-count of leveraged shares)',
+    Math.abs(nw - expected) < 1e-9, `nw=${nw} expected=${expected}`);
+  check('netWorth stays consistent with the engine\'s own equity()',
+    Math.abs(nw - (engine.equity() + s().accounts.business + s().accounts.savings)) < 1e-9);
+
+  // A save from before marginDebt existed must not read NaN through the whole sum.
+  const old = JSON.parse(JSON.stringify(s())) as { marginDebt?: number };
+  delete old.marginDebt;
+  localStorage.setItem('jared-sim-slot-3', JSON.stringify({ savedAt: Date.now(), state: old }));
+  const oldNw = engine.save.meta(3)!.netWorth;
+  check('a pre-margin save loads with marginDebt defaulted, not NaN',
+    Number.isFinite(oldNw), `nw=${oldNw}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

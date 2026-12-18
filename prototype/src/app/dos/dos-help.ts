@@ -150,7 +150,7 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
   },
   desk: {
     title: 'DESK',
-    blurb: 'The assets you have listed, your chart, and the slot ladder.',
+    blurb: 'The assets you have listed, your chart, and your levels.',
     sections: [
       {
         heading: 'MOVING AROUND',

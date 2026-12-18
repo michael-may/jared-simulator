@@ -1,7 +1,9 @@
 # T23 — Define the ladder as "levels": one personal-account progression track
 
-**Status:** todo — first consumer shipped (short-sell gate, 2026-08-14) · **Depends on:** T14
-(savings-ladder machinery) · **Found:** gating short selling behind progression, 2026-08-14
+**Status:** in progress — numbering + the vocabulary pass landed 2026-12-16 (see below); rung
+**names** (Q2), automation tiers as levels (Q4) and the rodent-control track (Q5) still open ·
+**Depends on:** T14 (savings-ladder machinery) · **Found:** gating short selling behind
+progression, 2026-08-14
 
 ## What changes
 
@@ -66,3 +68,25 @@ One concept, two names — and the second name is the one the player ever sees:
   where it cites history.
 - The short-sell gate keeps its `test-rules.ts` §9 green under whatever threshold/naming the
   definition lands on.
+
+## Shipped 2026-12-16 — numbering + the vocabulary pass
+
+The user directive settled open question 1 and most of 3: **the level list is shared with slots and
+rooms** (one track, one numbering), and **levels are 0-indexed** — a fresh run sits at level 0 (the
+−$2,000 starting balance is rung 0), clearing the back rent is level 1.
+
+- `src/engine/ladder.ts` is the single source: `ladderRungs()` merges `slotThresholds` +
+  `roomThresholds`, sorted; `levelOf(savings)` floors at 0 (no level −1); `levelFor(threshold)`
+  returns null for a number that is not a rung, and callers fall back to money copy — which is how
+  the diverged `shortSellThreshold` / `afterHoursThreshold` keys stay safe.
+- Copy scrubbed to levels: the slot readouts in both trading views ("Level 1 unlocks slot 2 at
+  $0.00 saved"; DOS `LV 1 UNLOCKS SLOT 2` over `$2,000.00 TO GO` — two short lines, because the
+  desk column is ~20 chars wide and the long form truncated), the warehouse door prompt and lock
+  toast (`LOCKED — LEVEL 2 · $500.00 TO GO`), the broker refusals (`short selling unlocks at level
+  1` — the old "you are still in rent" flavor branch went with the scrub), the help blurb, and the
+  save-slot screen (`LV n` + net worth, margin debt subtracted).
+- Still open: rung **names** (Q2 — numbers only today), automation tiers as levels (Q4), the
+  rodent-control track (Q5). DESIGN.md §4.7 carries the naming rule; the Decisions Log row is
+  2026-12-16.
+- `test-rules.ts` §14 pins the numbering against the shipped `progression.json` plus the
+  net-worth/margin-debt fix; §9's short-gate checks stayed green under the new copy.

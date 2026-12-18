@@ -54,8 +54,8 @@
              locked slots hides the ladder (T14). -->
           <div class="slot locked">
             <span class="slot-hint"
-              >Slot {{ slots().owned.length + 1 }} unlocks at
-              {{ slots().next!.threshold | money }} saved</span
+              >Level {{ lvl(slots().next!.threshold) }} unlocks slot
+              {{ slots().owned.length + 1 }} at {{ slots().next!.threshold | money }} saved</span
             >
             @if (slots().next!.missing > 0) {
               <span class="slot-hint dim">{{ slots().next!.missing | money }} to go</span>

@@ -245,7 +245,7 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
       // way a text-mode list cursor does — not a highlight box floating in whitespace.
       t.fill(4, y, W - 8, 1, ' ', st);
       const label = meta
-        ? ` ${i + 1}  $${meta.netWorth.toFixed(2)} net` +
+        ? ` ${i + 1}  LV ${meta.level}  ${this.money(meta.netWorth)} net` +
           `  ${Math.round(meta.elapsedMs / 60000)} min played`
         : ` ${i + 1}  -- empty --`;
       t.strFit(5, y, label, 46, st);
@@ -255,15 +255,17 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
       t.strRight(0, y, hint, W - 5, st);
     });
 
-    t.hline(4, 15, W - 8, '─', { fg: C.dgrey });
-    t.str(4, 16, 'UP/DN SELECT   ENTER START/LOAD   X ERASE   ', { fg: C.dgrey });
+    // One row below the sixth slot row (y = 10 + 5 = 15): the separator used to sit
+    // *on* slot 6, eating it — SLOT_COUNT = 6 and the rows start at y = 10.
+    t.hline(4, 16, W - 8, '─', { fg: C.dgrey });
+    t.str(4, 17, 'UP/DN SELECT   ENTER START/LOAD   X ERASE   ', { fg: C.dgrey });
     // The key legend doubles as the mouse legend: click the word, get the action.
-    t.str(47, 16, 'L LICENSES', { fg: C.cyan });
-    t.hit(47, 16, 11, 1, 'licenses');
+    t.str(47, 17, 'L LICENSES', { fg: C.cyan });
+    t.hit(47, 17, 11, 1, 'licenses');
     this.mouse.on('licenses', () => (this.showLicenses = true));
 
     // The machine answers. A silent menu is indistinguishable from a broken one.
-    if (this.note) t.strFit(4, 18, `> ${this.note}`, W - 8, { fg: C.lgreen });
+    if (this.note) t.strFit(4, 19, `> ${this.note}`, W - 8, { fg: C.lgreen });
 
     t.strRight(0, 21, 'v2.1  ', W, { fg: C.dgrey });
 
@@ -303,13 +305,25 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     const meta = this.slots[which];
     const line1 = `ERASE SLOT ${which + 1}?`;
     const line2 = meta
-      ? `$${meta.netWorth.toFixed(2)} · ${Math.round(meta.elapsedMs / 60000)} min played`
+      ? `LV ${meta.level} · ${this.money(meta.netWorth)} · ${Math.round(
+          meta.elapsedMs / 60000,
+        )} min played`
       : '(empty)';
     // strCenter, not strFit: a centred line is the question, and truncating the middle of
     // it would be worse than it not fitting.
     t.strCenter(x, y + 2, line1, cardW, { fg: C.black, bg: C.grey });
     t.strCenter(x, y + 3, line2, cardW, { fg: C.dgrey, bg: C.grey });
     t.strCenter(x, y + 5, '[Y] ERASE   [N] CANCEL', cardW, { fg: C.black, bg: C.white });
+  }
+
+  /** The money pipe's convention in character-grid form — sign outside the dollar,
+   *  grouped — so the two menus never disagree ($-2,000.00 vs -$2,000.00). */
+  private money(v: number): string {
+    const sign = v < 0 ? '-' : '';
+    return `${sign}$${Math.abs(v).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
   }
 
   private drawLicenses(t: Term): void {

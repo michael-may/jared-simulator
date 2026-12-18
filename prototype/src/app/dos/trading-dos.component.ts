@@ -16,6 +16,7 @@ import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 import { AFTER_HOURS_MAX_NOTIONAL } from '../../engine/GameEngine';
+import { levelFor } from '../../engine/ladder';
 import { isPnl } from '../ledger';
 import {
   APP_KEYS,
@@ -1068,13 +1069,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
     };
 
-    t.str(X, 2, 'SYM', { fg: C.dgrey });
-    t.strRight(X, 2, 'PRICE', PRICE_W, { fg: C.dgrey });
-    t.strRight(X, 2, 'CHG%', CHG_W, { fg: C.dgrey });
-
-    // ---- DESK: slotted assets only ----
-    let y = 3;
-    header(y, 'DESK', `${this.listedSymbols(s).length} LISTED`);
+    // The inventory count leads the column, above the SYM/PRICE/CHG% column titles:
+    // what is on the desk first, then how to read the rows under it. Rows start at the
+    // same y as before (the swap is within the two header rows).
+    let y = 2;
+    header(y, 'INVENTORY', `${this.listedSymbols(s).length} LISTED`);
+    y++;
+    t.str(X, y, 'SYM', { fg: C.dgrey });
+    t.strRight(X, y, 'PRICE', PRICE_W, { fg: C.dgrey });
+    t.strRight(X, y, 'CHG%', CHG_W, { fg: C.dgrey });
     y++;
     if (s.slots.length === 0) {
       // Cannot happen on a live ladder — slot 1's rung is the balance a new run starts
@@ -1104,7 +1107,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // visible, because hiding locked slots hides the ladder (T14).
     const rung = this.engine.engine.nextSlot;
     if (rung !== null && y <= 20) {
-      t.strFit(X, y, `SLOT ${s.slots.length + 1} AT ${money(rung.threshold)}`, W, { fg: C.grey });
+      // Two short lines, not one long one: the desk column is ~20 chars wide, and
+      // "LEVEL 1 UNLOCKS SLOT 2 AT $0.00" truncated to "…UNLOCKS SLO…". The level
+      // names the rung; the money line below is the concrete goal.
+      t.strFit(X, y, `LV ${levelFor(rung.threshold)} UNLOCKS SLOT ${s.slots.length + 1}`, W, {
+        fg: C.grey,
+      });
       y++;
       if (rung.missing > 0 && y <= 20) {
         t.strFit(X + 2, y, `${money(rung.missing)} TO GO`, W - 2, { fg: C.dgrey });

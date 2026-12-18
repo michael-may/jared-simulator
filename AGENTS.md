@@ -42,12 +42,13 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 ## Verification workflow
 
 - All commands run from `prototype/`.
-- **Run only targeted tests while iterating; hold the smoke suites for wrap-up.** The full
-  `smoke-*.mjs` set costs minutes of wall clock per pass, and a slow verify loop is not just
-  slow — it hides bugs, because the next thing to look at arrives after the wait. During an
-  active request: write a throwaway probe in `/tmp/` that checks the one behavior just
-  changed, or run the relevant `test-rules.ts` section. Run the whole suite set **once**, when
-  the request is landing, before the commit. Never "just to be safe" mid-iteration.
+- **The `smoke-*.mjs` suite set is DISABLED until the user explicitly says to run it**
+  (user directive, 2026-12-16: "treat this like a production app and it's still in early
+  prototype phase" — the suites cost minutes per pass and the app is still moving). Targeted
+  tests only: headless `test-rules.ts` sections, and throwaway single-behavior Playwright
+  probes in `/tmp/` for browser-facing changes. Do not re-enable or run the full set on your
+  own initiative, and do not let "the suite was green last time" stand in for a targeted probe.
+  (Former norm, superseded: run the whole set once when a request lands, before the commit.)
 - Targeted > end-to-end, always: a headless engine probe or a single Playwright assertion
   beats a suite.
 - Build check: `npx ng build` (bundle budgets in `prototype/angular.json` are raised for Three.js).

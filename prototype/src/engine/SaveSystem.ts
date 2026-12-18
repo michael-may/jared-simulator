@@ -1,10 +1,13 @@
 import { GameState } from './types';
+import { levelOf } from './ladder';
 
 export interface SaveMeta {
   slot: number;
   savedAt: string;
   netWorth: number;
   elapsedMs: number;
+  /** the personal-account level the save was at (ladder.ts, 0-indexed) */
+  level: number;
 }
 
 const PREFIX = 'jared-sim-slot-';
@@ -26,6 +29,9 @@ function migrate(state: GameState): GameState {
     acct['savings'] = acct['personal'];
     delete acct['personal'];
   }
+  // marginDebt landed with margin trading; a save from before it reads undefined and
+  // the netWorth sum would go NaN.
+  if (state.marginDebt === undefined) state.marginDebt = 0;
   return state;
 }
 
@@ -74,17 +80,31 @@ export class SaveSystem {
         savedAt: payload.savedAt ? new Date(payload.savedAt).toLocaleString() : 'unknown',
         netWorth: this.netWorth(state),
         elapsedMs: state.elapsedMs,
+        level: levelOf(state.accounts.savings),
       };
     } catch {
       return null;
     }
   }
 
+  /**
+   * Everything owned minus everything owed: the three accounts, plus positions at
+   * market, minus margin debt. The margin-debt term is not optional — the engine's own
+   * `equity()` subtracts it, and a net worth that didn't would count leveraged shares
+   * as wealth twice (once as the position, once as the cash it was bought with).
+   * Short positions carry negative qty, so their market value lands here negative too.
+   */
   netWorth(state: GameState): number {
     const positions = state.positions.reduce((sum, p) => {
       const asset = state.assets.find(a => a.symbol === p.symbol);
       return sum + (asset ? asset.price * p.qty : 0);
     }, 0);
-    return state.accounts.business + state.accounts.brokerage + state.accounts.savings + positions;
+    return (
+      state.accounts.business +
+      state.accounts.brokerage -
+      (state.marginDebt ?? 0) +
+      state.accounts.savings +
+      positions
+    );
   }
 }

@@ -16,6 +16,7 @@ import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
 import { Session, isBusinessDay, isoDate, marketSession } from './MarketCalendar';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
+import { levelFor } from './ladder';
 import {
   AccountName,
   Asset,
@@ -596,6 +597,18 @@ export class GameEngine {
   }
 
   /**
+   * How a gate names its unlock in player-facing copy: the level number when the
+   * threshold is a rung of the personal-account ladder (ladder.ts, 0-indexed), the
+   * money otherwise. The gates keep their own threshold keys so the numbers can
+   * diverge after playtest — a diverged gate falls back to money copy instead of
+   * inventing a level it does not have.
+   */
+  private unlockCopy(threshold: number): string {
+    const lv = levelFor(threshold);
+    return lv === null ? `$${threshold.toLocaleString()} in savings` : `level ${lv}`;
+  }
+
+  /**
    * Grant slots the savings ladder has already earned. Called wherever savings can move
    * (newGame, cashOut, load) rather than on a timer, so a rung is never late.
    *
@@ -905,9 +918,7 @@ export class GameEngine {
           const gate = this.afterHours;
           if (!gate.unlocked) {
             return fail(
-              gate.threshold <= 0
-                ? 'Broker declines — after-hours trading unlocks once your savings are clear'
-                : `Broker declines — after-hours trading unlocks at $${gate.threshold.toLocaleString()} in savings`,
+              `Broker declines — after-hours trading unlocks at ${this.unlockCopy(gate.threshold)}`,
             );
           }
           if (cost > AFTER_HOURS_MAX_NOTIONAL) {
@@ -968,9 +979,7 @@ export class GameEngine {
           const gate = this.shortSell;
           if (!gate.unlocked) {
             return fail(
-              gate.threshold <= 0
-                ? 'Broker declines — you are still in rent; short selling unlocks once your savings are clear'
-                : `Broker declines — short selling unlocks at $${gate.threshold.toLocaleString()} in savings`,
+              `Broker declines — short selling unlocks at ${this.unlockCopy(gate.threshold)}`,
             );
           }
           const newQty = held - cmd.qty;
@@ -1317,7 +1326,9 @@ export class GameEngine {
           const why =
             rung === null
               ? 'No empty slots — bank more to earn another'
-              : `No empty slots — slot ${s.slots.length + 1} unlocks at $${rung.threshold.toLocaleString()}`;
+              : `No empty slots — level ${levelFor(rung.threshold)} unlocks slot ${
+                  s.slots.length + 1
+                } at $${rung.threshold.toLocaleString()}`;
           this.toast(why);
           return fail(why);
         }

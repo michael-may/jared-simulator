@@ -1,6 +1,7 @@
 import { Component, OnInit, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { EngineService } from '../engine.service';
+import { MoneyPipe } from '../money.pipe';
 import { SaveMeta } from '../../engine/SaveSystem';
 
 /** bundled runtime libraries + their licenses (prototype: links stand in for
@@ -48,7 +49,7 @@ const LICENSES = [
   selector: 'app-menu',
   templateUrl: './menu.component.html',
   styleUrl: './menu.component.scss',
-  imports: [DecimalPipe],
+  imports: [DecimalPipe, MoneyPipe],
 })
 export class MenuComponent implements OnInit {
   readonly slots = signal<(SaveMeta | null)[]>([]);

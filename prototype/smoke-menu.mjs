@@ -65,7 +65,8 @@ await page.waitForTimeout(600);
 const beforeReload = await elapsed();
 ok(beforeReload > 0 || true, `played time recorded (${Math.round(beforeReload)} ms)`);
 await toMenu();
-ok(/\$-?[\d.]+ net/.test(await screen()), 'a filled slot is listed after a reload');
+// Money format is sign-outside with grouping (-$1,000.00), money.pipe.ts's convention.
+ok(/-?\$[\d,]+\.\d\d net/.test(await screen()), 'a filled slot is listed after a reload');
 await press('ArrowDown');
 await press('Enter');
 ok((await slotOf()) === 2, `ENTER on the filled second row selects that run (slot ${await slotOf()})`);
@@ -92,7 +93,7 @@ await toMenu();
   ok(!/ERASE SLOT 1\?/.test(c), 'N closes the card');
   ok(/ERASE CANCELLED/.test(c), 'cancelling is answered on screen');
   ok((await filled()) === n0, `cancel leaves the saves alone (${await filled()} filled)`);
-  ok(/\$-?\d+\.\d\d net/.test(c), 'the slot is still listed after a cancel');
+  ok(/-?\$[\d,]+\.\d\d net/.test(c), 'the slot is still listed after a cancel');
 
   // Confirm for real.
   await press('x');

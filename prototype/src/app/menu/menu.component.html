@@ -8,7 +8,7 @@
         <span class="slot-num">Slot {{ $index + 1 }}</span>
         @if (meta) {
           <span class="slot-info">
-            Net worth: ${{ meta.netWorth.toFixed(2) }} ·
+            Net worth: {{ meta.netWorth | money }} · Level {{ meta.level }} ·
             {{ meta.elapsedMs / 60000 | number: '1.0-0' }} min played
           </span>
           <button (click)="load(meta.slot)">Load</button>

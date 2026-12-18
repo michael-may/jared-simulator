@@ -5,6 +5,7 @@ import { EngineService } from '../engine.service';
 import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
+import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 import { C, Term } from '../dos/term';
 import { DosMouse } from '../dos/dos-mouse';
@@ -172,7 +173,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    */
   private doorVerb(id: string, money: (v: number) => string): string {
     const lock = this.renderer.doorLock(id);
-    if (lock) return `LOCKED — $${money(lock.missing)} TO GO`;
+    if (lock) return `LOCKED — LEVEL ${levelFor(lock.threshold)} · $${money(lock.missing)} TO GO`;
     return this.renderer.doorOpen(id) ? 'CLOSE' : 'OPEN';
   }
 
@@ -394,7 +395,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
           const room = target.label.toUpperCase();
           this.engine.engine.bus.emit({
             type: 'toast',
-            message: `${room} IS LOCKED — $${lock.missing.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MORE IN SAVINGS.`,
+            message: `${room} IS LOCKED — LEVEL ${levelFor(lock.threshold)} · $${lock.missing.toLocaleString(
+              'en-US',
+              { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+            )} MORE IN SAVINGS.`,
           });
           break;
         }

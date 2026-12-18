@@ -119,7 +119,7 @@ ck('no permanent watchlist sidebar', (await p.locator('.watchlist table').count(
 ck('the desk opens with a slot', (await p.evaluate(() => window['__engine'].state.slots)).length === 1);
 ck('the locked slot is a readout, not a button', (await p.locator('button.slot.locked').count()) === 0);
 const rung = (await p.locator('.slot.locked').innerText()).replace(/\s+/g, ' ');
-ck('the readout names the next rung', rung.includes('unlocks at $0.00'), rung);
+ck('the readout names the next rung by level', rung.includes('Level 1 unlocks slot 2 at $0.00'), rung);
 ck('the readout says how far to go', rung.includes('$2,000.00 to go'), rung);
 await p.locator('.slot.empty').click();
 await p.waitForTimeout(400);

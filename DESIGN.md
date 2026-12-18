@@ -245,6 +245,16 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
   frame reads as an obstacle. Closing a doorway is then the player's business and the ladder
   never re-opens it — the reconciliation only ever shuts doors, so a save can't be surprised
   by a door moving on its own.
+- **Player-facing numbering is 0-indexed "levels", and the numbering lives in one module.**
+  `src/engine/ladder.ts` merges the slot thresholds and the room thresholds into one sorted rung
+  list: `levelOf(savings)` is the index of the highest rung reached (floored at 0 — a run below the
+  first rung is level 0, never −1), `levelFor(threshold)` names a rung or returns `null` for a
+  number that is not one. Every player-facing readout — slot strips, door prompts, lock toasts,
+  broker refusals, help, save slots — maps thresholds through it, so a rung added to
+  `progression.json` can never be named two ways at once (the stage-grid drift, §4.3 of
+  ARCHITECTURE, avoided by construction). Feature gates (short sell, after-hours) keep their own
+  threshold keys so the numbers can diverge after playtest; a gate whose number is not a rung says
+  the money instead of inventing a level.
 - **The thresholds are provisional numbers, labelled as such** (`roomThresholds` in
   `progression.json`): Storage 500, Photography 1500, Cleaning / Mod 3000 against a run that
   starts at −$2,000. **Invented for the build, not derived from a curve and not playtested.**
@@ -1123,6 +1133,7 @@ is **content, not engine code**.
 | — | **The first regular-session close is the soft reveal: a one-shot modal suggests the warehouse, and the unlock rides the flag.** The kick is no longer the only route to the second job. At 16:00 on day one the desk pushes a `TRADING DAY DONE` note (ENTER clocks in, ESC stays), and `rules.json` unlocks the warehouse on the same `firstRegularClose` flag, so the suggestion is honest instead of pointing at a locked door. The broke-kick still fires as before for players who zero out; the reveal simply arrives earlier and by choice. Tracked engine-side (`flags.firstRegularClose`, set on the regular→after-hours crossing — 16:00, not the 20:00 `closed`, because a new player doesn't know after-hours exists yet) because no trigger fires on session change. Known gap: a player in the warehouse phase at 16:00 misses the note (the DOS component is unmounted by the phase switch); the unlock toast carries the news. |
 | — | **The DAY counter rolls at in-game midnight, not at the 09:30 trading open.** It was derived as `floor((now − epoch)/day) + 1` against a 09:30 epoch, so the displayed day disagreed with the engine's calendar-date daily keys (settlement, delivery) for half a day. Now start-of-day based with DST rounding. |
 | — | **On the sale floor, put-down is the auction verb: while carrying a gun there, E consigns (same effect as F-staging), and the prompt shows both keys for exactly as long as the rule is live.** The E/F split (E handles, F interacts) stays settled; the sale floor is the one place E's put-down verb _is_ the auction verb, because a gun put down on the sale floor that silently never sold was a trap and both keys' auction roles should be real and prompted, not one of them a mispress. The rule is room-based, not facing-based — a facing-dependent prompt hint would go stale between HUD repaints. Prompt grammar fixed at the same time: station prompts read `STAGE <name>`, not `STAGE stage <name> for auction`. | Confirmed (§4.2 controls) — E/F clarity pass, 2026-12-16 |
+| — | **The save-slot screen is a status readout, and every ladder increment in the app is named as a 0-indexed level.** Slots showed net worth + playtime only, and that net worth **summed accounts without subtracting `marginDebt`** — leveraged shares counted twice (once as the position, once as the cash that bought it); the engine's own `equity()` subtracts it, so `SaveSystem.netWorth()` now does too, and `migrate()` defaults `marginDebt` to 0 for pre-margin saves. Slot metadata carries `level`, and the numbering lives in exactly one module (`src/engine/ladder.ts`: rungs = slot thresholds + room thresholds merged, `levelOf` floors at 0 — there is no level −1 — and `levelFor` returns null for a threshold that is not a rung, so a diverged feature gate falls back to money copy). Slot strips (both views), door prompts and lock toasts, broker refusals, help text and the save screen all name levels through it. Fixed on the way: the DOS menu drew 5 of 6 slots — the separator sat on slot 6's row. | Confirmed — save screen + level naming, 2026-12-16 |
 
 ## 7. Next Steps
 
