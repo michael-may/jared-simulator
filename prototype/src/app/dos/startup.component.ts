@@ -89,6 +89,11 @@ function nearestCGA(r: number, g: number, b: number): number[] {
             [attr.width]="SPLASH_W"
             [attr.height]="SPLASH_H"
           ></canvas>
+          <!-- Browsers refuse audio until the page gets a real keypress/click, so
+               the splash says so in DOS: the hint blinks until sound is live. -->
+          @if (!musicLive()) {
+            <div class="boot-hint">PRESS ANY KEY FOR SOUND</div>
+          }
         </div>
       }
     </div>
@@ -147,7 +152,17 @@ function nearestCGA(r: number, g: number, b: number): number[] {
       /* ---- the splash ---- */
       .boot-splash {
         margin: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
         animation: boot-fade 0.6s steps(4) both;
+      }
+      .boot-hint {
+        margin-top: 1.1em;
+        color: #a8a8a8;
+        font-size: min(1.3vw, 2.2vh);
+        letter-spacing: 0.3em;
+        animation: boot-blink 1.06s step-end infinite;
       }
       @keyframes boot-fade {
         from {
@@ -172,6 +187,8 @@ export class StartupComponent implements OnInit, OnDestroy {
   readonly stage = signal<'idle' | 'typing' | 'loading' | 'splash'>('idle');
   readonly typed = signal('');
   readonly dots = signal('');
+  /** True once the title music is actually scheduled — drives the sound hint. */
+  readonly musicLive = signal(false);
   readonly SPLASH_W = SPLASH_W;
   readonly SPLASH_H = SPLASH_H;
 
@@ -421,6 +438,7 @@ export class StartupComponent implements OnInit, OnDestroy {
     this.audio = ac;
     const go = (): void => {
       this.scheduleLoop(ac.currentTime + 0.05);
+      this.musicLive.set(true);
       (window as unknown as { __bootMusic?: boolean }).__bootMusic = true;
     };
     if (ac.state === 'running') {

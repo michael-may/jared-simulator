@@ -216,7 +216,11 @@ screens included.
   created when the splash appears, and if it comes up `suspended` it waits for the first
   keypress/click; leaving the title screen before that means no music, which is fine. `ngOnDestroy`
   closes the context and clears the loop timer, so the handoff to the menu is silent (probed:
-  `window.__bootMusic` flips true at the splash, zero console errors after Enter).
+  `window.__bootMusic` flips true at the splash, zero console errors after Enter). Because the
+  gesture requirement is invisible, the splash shows a blinking **PRESS ANY KEY FOR SOUND** hint
+  (`musicLive` signal) until audio is actually scheduled — a passive viewer got silence and read
+  it as a bug, not as browser policy. Any non-Enter key on the splash resumes the music and keeps
+  you on the title screen; Enter/click still mean "start the game."
 
 - **Three applications, not one screen.** A row-0 menu bar (`F1 HELP  F2 MAIL  F3 FINANCE  F4 DESK`,
   inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
