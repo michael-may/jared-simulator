@@ -488,6 +488,10 @@ export class WarehouseRenderer {
   /** Outside Place escalation state (T06) */
   private escalT = 0;
   private stabAcc = 0;
+  private prevDoorTier = 0;
+  /** Count of stabs fired — debug fixture, so a probe can assert approach beeps
+   *  without a microphone. */
+  stabCount = 0;
   private audioCtx: AudioContext | null = null;
   private droneGain: GainNode | null = null;
 
@@ -1593,6 +1597,10 @@ export class WarehouseRenderer {
   }
 
   private playStab(): void {
+    // Count the trigger even when the context isn't unlocked yet: the fixture
+    // answers "did the escalation fire?", and "no context" is an unlock problem,
+    // not an escalation problem.
+    this.stabCount++;
     if (!this.audioCtx) return;
     const t = this.audioCtx.currentTime;
     const osc = this.audioCtx.createOscillator();
@@ -1611,6 +1619,12 @@ export class WarehouseRenderer {
     this.escalT += dt;
     const d = this.distXZ(DOOR_POS[0], DOOR_POS[1]);
     const tier = d < DOOR_TIER_3 ? 3 : d < DOOR_TIER_2 ? 2 : d < DOOR_TIER_1 ? 1 : 0;
+
+    // Approaching is HEARD, not just seen: each tier crossing gets the door's
+    // existing stab, so the escalation announces itself before the flicker and
+    // tint do their work. Walking away and back re-fires it — the door notices.
+    if (tier > this.prevDoorTier) this.playStab();
+    this.prevDoorTier = tier;
 
     // tier 1+: light flicker (gated sine beats = irregular stutter)
     const flick = tier >= 1 && Math.sin(this.escalT * 23) * Math.sin(this.escalT * 7.7) > 0.2 ? 0.4 : 1;

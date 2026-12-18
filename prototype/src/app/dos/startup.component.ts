@@ -417,23 +417,24 @@ export class StartupComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * The Tetris theme, as a terrible MIDI-ish rendition would play it: square-wave
+   * Korobeiniki — the Tetris theme — as a LOOSE COVER, not a copy: square-wave
    * lead with a few cents of drift per note (the cheap-detune wobble of a bad
-   * soundfont), triangle bass alternating A2/E2 every two beats — the least
-   * ambitious harmonic plan that still counts as arrangement.
+   * soundfont), triangle bass alternating A2/E2 every two beats, three altered
+   * spots (a regrouped bar-3, a split peak, a B instead of A at the final
+   * cadence) so it recognises as the tune without being the tune. Playtest:
+   * "less like actual tetris" — the alterations are the dial.
    *
-   * Korobeiniki, the "Type A" loop everyone knows: [frequency Hz, length in
-   * eighth notes]; frequency 0 is a rest.
+   * [frequency Hz, length in eighth notes]; frequency 0 is a rest.
    */
   private static readonly TUNE: Array<[number, number]> = [
     [659.25, 2], [493.88, 1], [523.25, 1], [587.33, 2], [523.25, 1], [493.88, 1],
     [440.0, 2], [440.0, 1], [523.25, 1], [659.25, 2], [587.33, 1], [523.25, 1],
-    [493.88, 3], [523.25, 1], [587.33, 2], [659.25, 2],
+    [493.88, 2], [523.25, 2], [587.33, 2], [659.25, 2],
     [523.25, 2], [440.0, 2], [440.0, 2], [0, 2],
-    [587.33, 3], [698.46, 1], [880.0, 2], [783.99, 1], [698.46, 1],
+    [587.33, 3], [698.46, 1], [880.0, 1], [783.99, 1], [698.46, 1],
     [659.25, 3], [523.25, 1], [659.25, 2], [587.33, 1], [523.25, 1],
     [493.88, 3], [523.25, 1], [587.33, 2], [659.25, 2],
-    [523.25, 2], [440.0, 2], [440.0, 2], [0, 2],
+    [523.25, 2], [440.0, 2], [493.88, 2], [0, 2],
   ];
 
   /** Seconds per eighth note — brisk, but not drum'n'bass. */
@@ -534,14 +535,20 @@ export class StartupComponent implements OnInit, OnDestroy {
     if (!ac || ac.state === 'closed') return;
     const B = StartupComponent.TUNE_BEAT;
     const horizon = ac.currentTime + 0.25;
+    // The tempo wanders: a ±6% sine over ~9 s, shared by lead and bass, so the
+    // whole tune sits off the metronome and drifts back. Playtest: "make the
+    // beats off the tempo a bit" — this is the dial.
+    const drift = 1 + 0.06 * Math.sin(performance.now() / 9000);
     while (this.nextNoteTime < horizon) {
       const [f, beats] = StartupComponent.TUNE[this.noteIdx % StartupComponent.TUNE.length];
-      // 0.92 gate length: a hair of air between notes, the chiptune staccato.
-      // Volumes are deliberately loud: a quiet square-wave tune reads as
-      // "broken" even when it is playing (Safari report: audio icon present,
-      // "I hear nothing").
-      if (f > 0) this.voice(ac, f, 'square', this.nextNoteTime, beats * B * 0.92, 0.16);
-      this.nextNoteTime += beats * B;
+      // Each note is rushed or dragged a little on its own (0.86–1.16 of its
+      // written length) — a player, not a sequencer. 0.92 gate length leaves a
+      // hair of air between notes, the chiptune staccato. Volumes are
+      // deliberately loud: a quiet square-wave tune reads as "broken" even when
+      // it is playing (Safari report: audio icon present, "I hear nothing").
+      const human = drift * (0.86 + Math.random() * 0.3);
+      if (f > 0) this.voice(ac, f, 'square', this.nextNoteTime, beats * B * 0.92 * human, 0.16);
+      this.nextNoteTime += beats * B * human;
       this.noteIdx++;
     }
     while (this.nextBassTime < horizon) {
@@ -550,10 +557,10 @@ export class StartupComponent implements OnInit, OnDestroy {
         this.bassIdx % 2 === 0 ? 110.0 : 82.41,
         'triangle',
         this.nextBassTime,
-        2 * B * 0.9,
+        2 * B * 0.9 * drift,
         0.18,
       );
-      this.nextBassTime += 2 * B;
+      this.nextBassTime += 2 * B * drift;
       this.bassIdx++;
     }
   }
