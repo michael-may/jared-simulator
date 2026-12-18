@@ -74,10 +74,7 @@ function nearestCGA(r: number, g: number, b: number): number[] {
           </div>
           @if (stage() === 'loading') {
             <div class="boot-cap">READING DISK IN A: — DO NOT REMOVE</div>
-            <div class="boot-track">
-              <span class="boot-dot d1"></span><span class="boot-dot d2"></span
-              ><span class="boot-dot d3"></span>
-            </div>
+            <div class="boot-dots">{{ dots() }}</div>
           }
         </div>
       } @else {
@@ -125,40 +122,15 @@ function nearestCGA(r: number, g: number, b: number): number[] {
       }
       .boot-cap {
         margin-top: 1.6em;
-        color: #54fc54;
+        color: #a8a8a8;
       }
-      .boot-track {
-        position: relative;
-        margin-top: 1.2em;
-        height: 1em;
-        overflow: hidden;
-      }
-      .boot-dot {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 0.55em;
-        height: 0.55em;
-        border-radius: 50%;
-        background: #54fc54;
-        box-shadow: 0 0 8px rgba(84, 252, 84, 0.8);
-        animation: boot-sweep 1.7s linear infinite;
-      }
-      .boot-dot.d2 {
-        animation-delay: 0.22s;
-        opacity: 0.75;
-      }
-      .boot-dot.d3 {
-        animation-delay: 0.44s;
-        opacity: 0.5;
-      }
-      @keyframes boot-sweep {
-        from {
-          transform: translateX(-2vw);
-        }
-        to {
-          transform: translateX(100vw);
-        }
+      /* Dots type in one at a time, the way a terminal progress indicator would —
+         no sweep, no glow: the accumulation is the whole animation. */
+      .boot-dots {
+        margin-top: 0.8em;
+        color: #a8a8a8;
+        white-space: pre;
+        letter-spacing: 0.35em;
       }
       @keyframes boot-blink {
         0%,
@@ -198,6 +170,7 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   readonly stage = signal<'idle' | 'typing' | 'loading' | 'splash'>('idle');
   readonly typed = signal('');
+  readonly dots = signal('');
   readonly SPLASH_W = SPLASH_W;
   readonly SPLASH_H = SPLASH_H;
 
@@ -227,6 +200,15 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   private beginLoading(): void {
     this.stage.set('loading');
+    // Dots type in down the line, a few at a time, until the disk is done reading.
+    const iv = window.setInterval(() => {
+      if (this.dots().length >= 14) {
+        window.clearInterval(iv);
+        return;
+      }
+      this.dots.update((d) => d + '.');
+    }, 170);
+    this.timers.push(iv);
     this.after(2600, () => {
       this.stage.set('splash');
       this.startSplash();
@@ -285,8 +267,8 @@ export class StartupComponent implements OnInit, OnDestroy {
     ctx.save();
     ctx.translate(W / 2 + 16, 62);
     ctx.rotate(-0.05);
-    ctx.font = 'bold italic 20px "Brush Script MT", "Bradley Hand Bold", cursive';
-    const gold = ctx.createLinearGradient(0, -16, 0, 6);
+    ctx.font = 'bold italic 23px "Brush Script MT", "Bradley Hand Bold", cursive';
+    const gold = ctx.createLinearGradient(0, -18, 0, 6);
     gold.addColorStop(0, PALETTE[14]);
     gold.addColorStop(1, PALETTE[6]);
     ctx.lineWidth = 2;
@@ -304,7 +286,15 @@ export class StartupComponent implements OnInit, OnDestroy {
     // textAlign is 'center' from the JARED pass: everything on this line positions off
     // the centre, vx is only the left edge the shine clip and the stars hang off.
     const vx = W / 2 - vw / 2;
-    ctx.fillStyle = PALETTE[7];
+    // Metal, not flat gray: a grooved band fill (light-dark-light) the quantizer
+    // chunks into rows, and the white sweep below reads as the flare passing over it.
+    // The base tops out at light gray on purpose — #fcfcfc is the brightest color the
+    // palette has, so a white-on-white chrome band would swallow its own flare.
+    const metal = ctx.createLinearGradient(0, vy - 8, 0, vy + 2);
+    metal.addColorStop(0, PALETTE[7]);
+    metal.addColorStop(0.5, PALETTE[8]);
+    metal.addColorStop(1, PALETTE[7]);
+    ctx.fillStyle = metal;
     ctx.fillText('VERSION 2.1', W / 2, vy);
     const sweep = ((phase * 5) % (vw + 30)) - 15;
     ctx.save();

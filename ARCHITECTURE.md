@@ -198,8 +198,8 @@ screens included.
   depend on the default — flipping the default silently invalidated four of them. The URL flags now
   let each suite state which UI it means to test instead of inheriting whatever is current.
 - **The DOS view boots like the machine it pretends to be** (`dos/startup.component.ts`): an A:
-  floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character, dots sweeping
-  the screen while the disk is read, then a splash and a blinking PRESS ENTER. View-level, not an
+  floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character, dots typing in
+  one at a time down the line while the disk is read, then a splash and a blinking PRESS ENTER. View-level, not an
   engine phase — a reload replays it and the menu phase (and its persistence semantics) are
   unchanged. It **replaces** the menu rather than overlaying it: `menu-dos` binds `window:keydown`,
   so an overlay would let one Enter dismiss the boot and load slot 1 underneath in the same
