@@ -63,6 +63,12 @@
       }
     }
   }
+
+  .vol-slider {
+    flex: 1;
+    min-width: 120px;
+    accent-color: #d9a441;
+  }
 }
 .check-row {
   display: flex;

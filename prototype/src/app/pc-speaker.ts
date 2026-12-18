@@ -1,4 +1,5 @@
 import { Injectable, OnDestroy } from '@angular/core';
+import { AudioVolume } from './audio-volume';
 
 /**
  * The IBM PC's internal speaker, as far as we need it.
@@ -66,6 +67,7 @@ const WAVEFORM: OscillatorType = 'square';
 @Injectable({ providedIn: 'root' })
 export class PcSpeaker implements OnDestroy {
   private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
   private unlocked = false;
 
   /**
@@ -86,9 +88,12 @@ export class PcSpeaker implements OnDestroy {
     this.ensure();
   };
 
-  constructor() {
+  constructor(private readonly volume: AudioVolume) {
     window.addEventListener('pointerdown', this.onGesture, { once: true });
     window.addEventListener('keydown', this.onGesture, { once: true });
+    this.volume.subscribe((v) => {
+      if (this.master) this.master.gain.value = v;
+    });
     // Same escape hatch as __engine / __warehouse: when the question is "did the
     // sound fire or was it refused?", that has to be answerable from the console
     // rather than guessed at by ear.
@@ -152,7 +157,7 @@ export class PcSpeaker implements OnDestroy {
     gain.gain.setValueAtTime(CHIME_VOLUME, at);
     gain.gain.setValueAtTime(CHIME_VOLUME, at + seconds);
     gain.gain.setValueAtTime(0, at + seconds);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.master ?? ctx.destination);
     osc.start(at);
     osc.stop(at + seconds);
   }
@@ -167,6 +172,10 @@ export class PcSpeaker implements OnDestroy {
       const Ctor = w.AudioContext ?? w.webkitAudioContext;
       if (!Ctor) return null;
       this.ctx = new Ctor();
+      // Master gain for the debug-panel volume slider (AudioVolume fans out).
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.volume.value();
+      this.master.connect(this.ctx.destination);
     }
     // suspended until a gesture; resume is idempotent and cheap to re-request
     if (this.ctx.state === 'suspended') void this.ctx.resume();
@@ -178,6 +187,7 @@ export class PcSpeaker implements OnDestroy {
     window.removeEventListener('keydown', this.onGesture);
     const w = window as unknown as Record<string, unknown>;
     if (w['__speaker'] === this) delete w['__speaker'];
+    this.master = null;
     void this.ctx?.close();
   }
 }

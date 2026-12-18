@@ -2,6 +2,7 @@ import { Component, model, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { GameState } from '../../engine/types';
 import { EngineService } from '../engine.service';
+import { AudioVolume } from '../audio-volume';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 
 const SPEEDS = [0.5, 1, 2, 5, 20];
@@ -29,6 +30,7 @@ export class DebugComponent {
   constructor(
     protected readonly engine: EngineService,
     protected readonly telemetry: TelemetryService,
+    protected readonly volume: AudioVolume,
   ) {}
 
   toggle(): void {

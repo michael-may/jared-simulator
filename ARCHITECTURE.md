@@ -238,11 +238,24 @@ screens included.
   `suspended`, a listener keeps nudging `resume()` on **every** keypress/click until the context
   actually runs (Safari can refuse the first resume). Leaving the title screen before that means
   no music, which is fine. Fixtures: `__bootMusic` (boolean), `__titleMusic` (the service, with
-  an `isRunning` getter), `__bootAudio` (the context).
-  **Diagnostic order when a sound is reported missing:** first prove the graph audible with an
-  `OfflineAudioContext` render of the same nodes (this tune measures ~0.08 RMS / 0.34 peak),
-  then check the browser's delivery side — tab mute, per-site auto-play setting, output device —
-  before touching the code. A lit tab indicator with total silence, plus the email chime silent
+  an `isRunning` getter), `__bootAudio` (the context), `__titleMusicMaster` (the master gain the
+  volume slider drives).
+- **Every audio system hangs off a master gain driven by one debug slider.** `AudioVolume`
+  (`src/app/audio-volume.ts`, root) is the fan-out point: each system keeps its own
+  `AudioContext`, so there is no single bus — the service holds the value and a `subscribe()`
+  (fires immediately, so late joiners start in sync) that each system applies to its master
+  gain. `TitleMusic` and `PcSpeaker` inject it; `WarehouseRenderer` takes it as a structural
+  property (`audioVolume`) assigned by the warehouse component, keeping `render/` free of `app/`
+  imports. The slider lives in the debug panel (double `` ` `` in any view), range 0–3×,
+  session-only — a diagnostic, not a player setting.
+  **Diagnostic order when a sound is reported missing:** first drag the **debug volume slider**
+  (double `` ` `` → panel → Volume, 0–3×): if it becomes audible at 2–3× the mix is simply too
+  quiet (raise the constants, as `CHIME_VOLUME` was); if nothing is audible even at 3×, it is not
+  a level problem. Then prove the graph audible with an `OfflineAudioContext` render of the same
+  nodes (this tune measures ~0.08 RMS / 0.34 peak), then check the browser's delivery side — tab
+  mute, per-site auto-play setting, output device — before touching the code. Note the tab's audio
+  indicator is no longer evidence of audibility: the keep-alive silent loop holds it lit even when
+  the tune is inaudible. A lit tab indicator with total silence, plus the email chime silent
   at the same time, pointed at Safari's delivery side, not at either sound's code; the offline
   render is what ended the hunt. The in-page counters (`__speaker.stats`, `__bootAudio.state`)
   answer "did it fire or was it refused" from the console. The

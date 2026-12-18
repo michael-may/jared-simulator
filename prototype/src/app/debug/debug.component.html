@@ -40,6 +40,22 @@
     </div>
 
     <div class="row">
+      <span
+        >Volume: <strong>{{ volume.value().toFixed(2) }}×</strong></span
+      >
+      <input
+        class="vol-slider"
+        type="range"
+        min="0"
+        max="3"
+        step="0.05"
+        [value]="volume.value()"
+        (input)="volume.set(+$any($event.target).value)"
+        title="Master debug volume: title tune, mail chime, warehouse door. Diagnostic only — not saved."
+      />
+    </div>
+
+    <div class="row">
       <button (click)="addFunds('brokerage', 1000)">+$1,000 brokerage</button>
       <button (click)="addFunds('business', 1000)">+$1,000 business</button>
     </div>

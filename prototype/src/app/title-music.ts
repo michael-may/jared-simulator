@@ -1,4 +1,5 @@
 import { Injectable } from '@angular/core';
+import { AudioVolume } from './audio-volume';
 
 /**
  * The title tune: a LOOSE COVER of Korobeiniki (the Tetris theme) — square-wave
@@ -31,6 +32,14 @@ export class TitleMusic {
   private noteIdx = 0;
   private bassIdx = 0;
   private running = false;
+  private master: GainNode | null = null;
+
+  constructor(private readonly volume: AudioVolume) {
+    this.volume.subscribe((v) => {
+      if (this.master) this.master.gain.value = v;
+    });
+    // (the subscribe callback fires immediately with the current slider value)
+  }
 
   /**
    * Start the tune. Call from inside a user gesture (the boot gate): Safari
@@ -46,6 +55,14 @@ export class TitleMusic {
     if (!Ctor) return;
     const ac = new Ctor();
     this.ctx = ac;
+    // Master gain: the debug-panel volume slider hangs here (AudioVolume fans
+    // out to every audio system; each has its own context, so there is no bus).
+    this.master = ac.createGain();
+    this.master.gain.value = this.volume.value();
+    this.master.connect(ac.destination);
+    // Debug handle for the volume fan-out probe: the slider's effect has to be
+    // assertable without a microphone.
+    (window as unknown as { __titleMusicMaster?: GainNode }).__titleMusicMaster = this.master;
     // Debug handles (prototype convention, cf. __engine/__warehouse): let a probe
     // or the Safari console watch the context and the player over time.
     (window as unknown as { __bootAudio?: AudioContext }).__bootAudio = ac;
@@ -101,6 +118,7 @@ export class TitleMusic {
     this.droneOsc = [];
     const ac = this.ctx;
     this.ctx = null;
+    (window as unknown as { __titleMusicMaster?: GainNode }).__titleMusicMaster = undefined;
     if (ac) ac.close().catch(() => undefined);
     this.running = false;
     (window as unknown as { __bootMusic?: boolean }).__bootMusic = false;
@@ -178,7 +196,7 @@ export class TitleMusic {
       g.gain.setValueAtTime(0.09, at);
       g.gain.exponentialRampToValueAtTime(0.0001, at + 0.15);
       o.connect(g);
-      g.connect(ac.destination);
+      g.connect(this.master ?? ac.destination);
       o.start(at);
       o.stop(at + 0.16);
     }
@@ -189,7 +207,7 @@ export class TitleMusic {
   private startDrone(ac: AudioContext): void {
     const gain = ac.createGain();
     gain.gain.value = 0.012;
-    gain.connect(ac.destination);
+    gain.connect(this.master ?? ac.destination);
     this.droneOsc = [55, 57.5].map((f) => {
       const o = ac.createOscillator();
       o.type = 'sawtooth';
@@ -236,7 +254,7 @@ export class TitleMusic {
     g.gain.setValueAtTime(vol, t + dur - 0.03);
     g.gain.linearRampToValueAtTime(0.0001, t + dur);
     o.connect(g);
-    g.connect(ac.destination);
+    g.connect(this.master ?? ac.destination);
     o.start(t);
     o.stop(t + dur + 0.02);
   }

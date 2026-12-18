@@ -490,6 +490,12 @@ export class WarehouseRenderer {
   private stabAcc = 0;
   private audioCtx: AudioContext | null = null;
   private droneGain: GainNode | null = null;
+  private master: GainNode | null = null;
+  private volUnsub: (() => void) | null = null;
+  /** Set by the warehouse component (structural type — render/ stays free of
+   *  app/ imports): the debug-panel volume fan-out. Applied at audio init and
+   *  on every slider change. */
+  audioVolume: { subscribe(fn: (v: number) => void): () => void } | null = null;
 
   private holsterMeshes = new Map<string, THREE.Mesh>();
   private packageMeshes = new Map<string, THREE.Group>();
@@ -1043,6 +1049,9 @@ export class WarehouseRenderer {
     window.removeEventListener('keyup', this.onKeyUp);
     this.perfEl?.remove();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.volUnsub?.();
+    this.volUnsub = null;
+    this.master = null;
     void this.audioCtx?.close();
     this.physWorld?.free();
     this.physWorld = null;
@@ -1579,10 +1588,20 @@ export class WarehouseRenderer {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     this.audioCtx = new Ctx();
+    // Master gain for the debug-panel volume slider (AudioVolume fans out).
+    this.master = this.audioCtx.createGain();
+    this.master.gain.value = 1;
+    this.master.connect(this.audioCtx.destination);
+    // subscribe() fires immediately with the current slider value, so a late
+    // joiner (warehouse mounts after the title screen) starts in sync.
+    this.volUnsub =
+      this.audioVolume?.subscribe((v) => {
+        if (this.master) this.master.gain.value = v;
+      }) ?? null;
     // low detuned drone, silent until tier 2
     this.droneGain = this.audioCtx.createGain();
     this.droneGain.gain.value = 0;
-    this.droneGain.connect(this.audioCtx.destination);
+    this.droneGain.connect(this.master);
     for (const freq of [55, 57.5]) {
       const osc = this.audioCtx.createOscillator();
       osc.type = 'sawtooth';
@@ -1602,7 +1621,7 @@ export class WarehouseRenderer {
     gain.gain.setValueAtTime(0.12, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
     osc.connect(gain);
-    gain.connect(this.audioCtx.destination);
+    gain.connect(this.master ?? this.audioCtx.destination);
     osc.start(t);
     osc.stop(t + 0.16);
   }
