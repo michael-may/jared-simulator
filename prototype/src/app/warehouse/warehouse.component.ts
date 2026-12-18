@@ -3,6 +3,7 @@ import { DecimalPipe } from '@angular/common';
 import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { AudioVolume } from '../audio-volume';
+import { SharedAudio } from '../shared-audio';
 import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
@@ -63,6 +64,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     protected readonly engine: EngineService,
     private readonly host: ElementRef<HTMLElement>,
     private readonly volume: AudioVolume,
+    private readonly shared: SharedAudio,
   ) {
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
@@ -72,8 +74,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     const canvas = document.getElementById('warehouse-canvas') as HTMLCanvasElement;
     this.renderer = new WarehouseRenderer(canvas);
-    // The debug-panel volume fan-out reaches the door's drone/stabs through here.
+    // The debug-panel volume fan-out reaches the door's drone/stabs through here,
+    // and the door sounds hang off the app's ONE shared AudioContext.
     this.renderer.audioVolume = this.volume;
+    this.renderer.audioContextProvider = this.shared;
     this.renderer.init();
     this.renderer.sync(this.engine.state);
     this.renderer.onLockChange = (locked) => {

@@ -248,6 +248,18 @@ screens included.
   property (`audioVolume`) assigned by the warehouse component, keeping `render/` free of `app/`
   imports. The slider lives in the debug panel (double `` ` `` in any view), range 0–3×,
   session-only — a diagnostic, not a player setting.
+- **One AudioContext for the whole app.** Safari goes dead silent when a page runs *multiple*
+  AudioContexts — playtest evidence: a minimal single-context beep page was audible while the game
+  page, with three contexts alive (speaker, tune, a throwaway test context), was silent on every
+  one of them with two tab audio indicators lit. `SharedAudio` (`src/app/shared-audio.ts`) is the
+  app's single context, created lazily inside the first gesture (the autoplay policy's requirement);
+  `TitleMusic`, `PcSpeaker` and `WarehouseRenderer` (via a structural `audioContextProvider`
+  property, assigned by the warehouse component) all hang off it, each keeping its own master gain
+  for the volume slider. Teardown discipline: `stop()`/`dispose()` remove only their own nodes and
+  never close the context; the renderer closes a context only when it fell back to creating its own
+  (no provider, e.g. standalone test use). The sound check is now a single 440 Hz tone on the
+  shared context — the old two-tone variant that spawned a throwaway second context is retired,
+  because a second context on the page is exactly what Safari chokes on.
   **Diagnostic order when a sound is reported missing:** first drag the **debug volume slider**
   (double `` ` `` → panel → Volume, 0–3×): if it becomes audible at 2–3× the mix is simply too
   quiet (raise the constants, as `CHIME_VOLUME` was); if nothing is audible even at 3×, it is not

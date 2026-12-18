@@ -1,5 +1,6 @@
 import { Injectable, OnDestroy } from '@angular/core';
 import { AudioVolume } from './audio-volume';
+import { SharedAudio } from './shared-audio';
 
 /**
  * The IBM PC's internal speaker, as far as we need it.
@@ -88,7 +89,10 @@ export class PcSpeaker implements OnDestroy {
     this.ensure();
   };
 
-  constructor(private readonly volume: AudioVolume) {
+  constructor(
+    private readonly volume: AudioVolume,
+    private readonly shared: SharedAudio,
+  ) {
     window.addEventListener('pointerdown', this.onGesture, { once: true });
     window.addEventListener('keydown', this.onGesture, { once: true });
     this.volume.subscribe((v) => {
@@ -162,24 +166,22 @@ export class PcSpeaker implements OnDestroy {
     osc.stop(at + seconds);
   }
 
-  /** Lazily create + resume the context; null when Web Audio is unavailable. */
+  /** Lazily create + resume the context; null when Web Audio is unavailable.
+   *  The context is the app's ONE shared AudioContext (SharedAudio) — Safari
+   *  goes dead silent when a page runs several — with this speaker's own master
+   *  gain on top for the debug-panel volume slider. */
   private ensure(): AudioContext | null {
-    if (!this.ctx) {
-      const w = window as unknown as {
-        AudioContext?: typeof AudioContext;
-        webkitAudioContext?: typeof AudioContext;
-      };
-      const Ctor = w.AudioContext ?? w.webkitAudioContext;
-      if (!Ctor) return null;
-      this.ctx = new Ctor();
-      // Master gain for the debug-panel volume slider (AudioVolume fans out).
-      this.master = this.ctx.createGain();
+    const ctx = this.shared.ensure();
+    if (!ctx) return null;
+    if (!this.master) {
+      this.master = ctx.createGain();
       this.master.gain.value = this.volume.value();
-      this.master.connect(this.ctx.destination);
+      this.master.connect(ctx.destination);
     }
+    this.ctx = ctx;
     // suspended until a gesture; resume is idempotent and cheap to re-request
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
-    return this.ctx;
+    if (ctx.state === 'suspended') void ctx.resume();
+    return ctx;
   }
 
   ngOnDestroy(): void {
@@ -188,6 +190,8 @@ export class PcSpeaker implements OnDestroy {
     const w = window as unknown as Record<string, unknown>;
     if (w['__speaker'] === this) delete w['__speaker'];
     this.master = null;
-    void this.ctx?.close();
+    this.ctx = null;
+    // NOT closing the context: it is the app's shared one (SharedAudio), and
+    // the tune / door sounds still need it.
   }
 }

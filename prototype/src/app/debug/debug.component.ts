@@ -46,7 +46,7 @@ export class DebugComponent {
    * at all" from "the tune's scheduling is the problem".
    */
   runSoundCheck(): void {
-    this.tune.testTones();
+    this.tune.testTone();
     const ac = this.tune.context;
     if (!ac) {
       this.soundCheck.set('no AudioContext available');
@@ -61,9 +61,8 @@ export class DebugComponent {
           `clock: ${dt > 0 ? 'advancing' : 'FROZEN'} (+${dt.toFixed(2)}s over 350ms)\n` +
           `notes scheduled: ${this.tune.notesScheduled}\n` +
           `master gain: ${master ? master.gain.value.toFixed(2) : 'n/a (tune not started)'}\n` +
-          `tone 1: 440 Hz on the tune's context, now\n` +
-          `tone 2: 880 Hz on a FRESH context, ~1 s later\n` +
-          `→ did you hear ONE beep or TWO?`,
+          `tone: 440 Hz on the SHARED context, direct to output\n` +
+          `→ did you hear the beep?`,
       );
     }, 350);
   }

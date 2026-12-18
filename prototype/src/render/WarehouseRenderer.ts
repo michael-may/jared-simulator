@@ -496,6 +496,12 @@ export class WarehouseRenderer {
    *  app/ imports): the debug-panel volume fan-out. Applied at audio init and
    *  on every slider change. */
   audioVolume: { subscribe(fn: (v: number) => void): () => void } | null = null;
+  /** Set by the warehouse component: the app's shared-AudioContext provider
+   *  (structural type — render/ stays free of app/ imports). One context per
+   *  page: Safari goes dead silent when a page runs several. Falls back to its
+   *  own context when no provider is set (standalone use in tests). */
+  audioContextProvider: { ensure(): AudioContext | null } | null = null;
+  private ownsAudioCtx = false;
 
   private holsterMeshes = new Map<string, THREE.Mesh>();
   private packageMeshes = new Map<string, THREE.Group>();
@@ -1052,7 +1058,10 @@ export class WarehouseRenderer {
     this.volUnsub?.();
     this.volUnsub = null;
     this.master = null;
-    void this.audioCtx?.close();
+    // Only close the context if we created it — the shared one belongs to the
+    // whole app (SharedAudio) and outlives this renderer.
+    if (this.ownsAudioCtx) void this.audioCtx?.close();
+    this.audioCtx = null;
     this.physWorld?.free();
     this.physWorld = null;
     this.scene.traverse(obj => {
@@ -1585,9 +1594,17 @@ export class WarehouseRenderer {
       if (this.audioCtx.state === 'suspended') void this.audioCtx.resume();
       return;
     }
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    this.audioCtx = new Ctx();
+    // Prefer the app's single shared context (SharedAudio); fall back to our
+    // own when no provider is set.
+    const shared = this.audioContextProvider?.ensure() ?? null;
+    if (shared) {
+      this.audioCtx = shared;
+    } else {
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      this.audioCtx = new Ctx();
+      this.ownsAudioCtx = true;
+    }
     // Master gain for the debug-panel volume slider (AudioVolume fans out).
     this.master = this.audioCtx.createGain();
     this.master.gain.value = 1;

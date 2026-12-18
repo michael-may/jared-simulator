@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { AudioVolume } from './audio-volume';
+import { SharedAudio } from './shared-audio';
 
 /**
  * The title tune: a LOOSE COVER of Korobeiniki (the Tetris theme) — square-wave
@@ -38,7 +39,10 @@ export class TitleMusic {
    *  (read via __titleMusic.notesScheduled, or the debug panel's sound check). */
   notesScheduled = 0;
 
-  constructor(private readonly volume: AudioVolume) {
+  constructor(
+    private readonly volume: AudioVolume,
+    private readonly shared: SharedAudio,
+  ) {
     this.volume.subscribe((v) => {
       if (this.master) this.master.gain.value = v;
     });
@@ -53,14 +57,14 @@ export class TitleMusic {
    */
   start(): void {
     if (this.running) return;
-    const Ctor: typeof AudioContext | undefined =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return;
-    const ac = new Ctor();
+    // One AudioContext for the whole app (SharedAudio): Safari goes dead silent
+    // when a page runs several, so the tune hangs off the same context as the
+    // mail chime and the door sounds. ensure() creates it inside this gesture.
+    const ac = this.shared.ensure();
+    if (!ac) return;
     this.ctx = ac;
     // Master gain: the debug-panel volume slider hangs here (AudioVolume fans
-    // out to every audio system; each has its own context, so there is no bus).
+    // out to every audio system; the context is shared, the gain is per-system).
     this.master = ac.createGain();
     this.master.gain.value = this.volume.value();
     this.master.connect(ac.destination);
@@ -120,10 +124,12 @@ export class TitleMusic {
       }
     }
     this.droneOsc = [];
-    const ac = this.ctx;
-    this.ctx = null;
+    this.master?.disconnect();
+    this.master = null;
     (window as unknown as { __titleMusicMaster?: GainNode }).__titleMusicMaster = undefined;
-    if (ac) ac.close().catch(() => undefined);
+    // The context is SHARED (SharedAudio) — the chime and the door sounds still
+    // need it, so tear down only this tune's nodes, never the context itself.
+    this.ctx = null;
     this.running = false;
     (window as unknown as { __bootMusic?: boolean }).__bootMusic = false;
   }
@@ -135,45 +141,23 @@ export class TitleMusic {
 
   /** The live context, for diagnostics (the debug panel's sound check). */
   get context(): AudioContext | null {
-    return this.ctx;
+    return this.ctx ?? this.shared.context;
   }
 
   /**
-   * Two test tones, straight to the output — bypassing the tune, the master
-   * gain and the volume slider:
-   *
-   *   tone 1 — 440 Hz on the context the tune uses (created, if needed, inside
-   *            this call — i.e. inside the click);
-   *   tone 2 — 880 Hz, ~1 s later, on a BRAND-NEW context created inside this
-   *            same click.
-   *
-   * The pair isolates the failure: tone 1 audible + tone 2 silent means new
-   * contexts are fine and the tune's existing one is cursed; tone 1 silent +
-   * tone 2 audible means the page mutes the pre-existing context (a second
-   * AudioContext, or one born in a keydown rather than a click, are the known
-   * Safari-shaped suspects); both silent means the page mutes everything.
-   * Call from a click: the click is the gesture Safari wants the contexts born
-   * in.
+   * Raw 440 Hz test tone on the SHARED context, straight to the destination —
+   * bypassing the tune, the master gain and the volume slider. If this is
+   * silent while the context reports `running`, the problem is below the graph
+   * (browser delivery), not in our nodes. Call from a click: the click is the
+   * gesture Safari wants the context born in. (The old two-tone variant that
+   * created a throwaway second context is retired — a second context on the
+   * page is exactly what Safari chokes on.)
    */
-  testTones(): void {
-    const Ctor: typeof AudioContext | undefined =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return;
-    if (!this.ctx) {
-      this.ctx = new Ctor();
-      (window as unknown as { __bootAudio?: AudioContext }).__bootAudio = this.ctx;
-    }
-    const ac = this.ctx;
+  testTone(): void {
+    const ac = this.shared.ensure();
+    if (!ac) return;
     if (ac.state !== 'running') void ac.resume();
-    this.blip(ac, 440, ac.currentTime + 0.05, 0.6);
-
-    // A second, throwaway context — born in this same click, closed after the
-    // test so it can't linger.
-    const ac2 = new Ctor();
-    if (ac2.state !== 'running') void ac2.resume();
-    this.blip(ac2, 880, ac2.currentTime + 1.0, 0.6);
-    window.setTimeout(() => void ac2.close().catch(() => undefined), 3000);
+    this.blip(ac, 440, ac.currentTime + 0.05, 0.8);
   }
 
   /** One sine blip, direct to the destination. */
