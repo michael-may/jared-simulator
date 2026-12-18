@@ -56,6 +56,13 @@
     </div>
 
     <div class="row">
+      <button (click)="runSoundCheck()">🔊 Sound check</button>
+    </div>
+    @if (soundCheck(); as d) {
+      <pre class="sound-check">{{ d }}</pre>
+    }
+
+    <div class="row">
       <button (click)="addFunds('brokerage', 1000)">+$1,000 brokerage</button>
       <button (click)="addFunds('business', 1000)">+$1,000 business</button>
     </div>

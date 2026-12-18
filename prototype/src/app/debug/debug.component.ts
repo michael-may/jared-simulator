@@ -1,4 +1,5 @@
 import { Component, model, signal } from '@angular/core';
+import { TitleMusic } from '../title-music';
 import { CommonModule } from '@angular/common';
 import { GameState } from '../../engine/types';
 import { EngineService } from '../engine.service';
@@ -27,11 +28,43 @@ export class DebugComponent {
     return this.engine.state;
   }
 
+  /** Last sound-check readout, shown under the button. */
+  readonly soundCheck = signal<string | null>(null);
+
   constructor(
     protected readonly engine: EngineService,
     protected readonly telemetry: TelemetryService,
     protected readonly volume: AudioVolume,
+    protected readonly tune: TitleMusic,
   ) {}
+
+  /**
+   * Plays a raw 440 Hz test tone straight to the output (bypassing the tune and
+   * the volume slider) and reports what the audio side looks like: context
+   * state, whether the audio clock is actually advancing, and whether the tune
+   * pump is scheduling notes. One click separates "Safari won't play WebAudio
+   * at all" from "the tune's scheduling is the problem".
+   */
+  runSoundCheck(): void {
+    this.tune.testTone();
+    const ac = this.tune.context;
+    if (!ac) {
+      this.soundCheck.set('no AudioContext available');
+      return;
+    }
+    const t0 = ac.currentTime;
+    window.setTimeout(() => {
+      const dt = ac.currentTime - t0;
+      const master = (window as unknown as { __titleMusicMaster?: GainNode }).__titleMusicMaster;
+      this.soundCheck.set(
+        `ctx: ${ac.state} @ ${ac.sampleRate} Hz\n` +
+          `clock: ${dt > 0 ? 'advancing' : 'FROZEN'} (+${dt.toFixed(2)}s over 350ms)\n` +
+          `notes scheduled: ${this.tune.notesScheduled}\n` +
+          `master gain: ${master ? master.gain.value.toFixed(2) : 'n/a (tune not started)'}\n` +
+          `tone: 440 Hz sine, 1.2 s, direct to output`,
+      );
+    }, 350);
+  }
 
   toggle(): void {
     this.open.update((v) => !v);

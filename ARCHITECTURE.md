@@ -251,7 +251,13 @@ screens included.
   **Diagnostic order when a sound is reported missing:** first drag the **debug volume slider**
   (double `` ` `` → panel → Volume, 0–3×): if it becomes audible at 2–3× the mix is simply too
   quiet (raise the constants, as `CHIME_VOLUME` was); if nothing is audible even at 3×, it is not
-  a level problem. Then prove the graph audible with an `OfflineAudioContext` render of the same
+  a level problem. Then click **🔊 Sound check** (same panel): it plays a raw 440 Hz tone *direct*
+  to the output — bypassing the tune, the master gain and the slider — and reports context state,
+  whether the audio clock is advancing, and the tune pump's scheduled-note count (`notesScheduled`).
+  A silent tone with a `running` context and an advancing clock means the browser is swallowing
+  WebAudio output (per-site settings, or a delivery quirk — Firefox-works/Safari-silent is exactly
+  this signature); an audible tone with a silent tune points at scheduling, and the note count says
+  whether the pump is alive. Then prove the graph audible with an `OfflineAudioContext` render of the same
   nodes (this tune measures ~0.08 RMS / 0.34 peak), then check the browser's delivery side — tab
   mute, per-site auto-play setting, output device — before touching the code. Note the tab's audio
   indicator is no longer evidence of audibility: the keep-alive silent loop holds it lit even when

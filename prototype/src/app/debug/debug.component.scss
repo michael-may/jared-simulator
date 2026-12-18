@@ -69,6 +69,18 @@
     min-width: 120px;
     accent-color: #d9a441;
   }
+
+  .sound-check {
+    margin: 0 0 10px;
+    padding: 8px;
+    background: #101216;
+    border: 1px solid #333;
+    border-radius: 4px;
+    color: #9aa0ab;
+    font-size: 0.7rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
 }
 .check-row {
   display: flex;

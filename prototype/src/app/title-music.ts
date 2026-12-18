@@ -34,6 +34,10 @@ export class TitleMusic {
   private running = false;
   private master: GainNode | null = null;
 
+  /** Notes scheduled so far — a diagnostic for "is the pump scheduling at all?"
+   *  (read via __titleMusic.notesScheduled, or the debug panel's sound check). */
+  notesScheduled = 0;
+
   constructor(private readonly volume: AudioVolume) {
     this.volume.subscribe((v) => {
       if (this.master) this.master.gain.value = v;
@@ -129,6 +133,44 @@ export class TitleMusic {
     return this.running;
   }
 
+  /** The live context, for diagnostics (the debug panel's sound check). */
+  get context(): AudioContext | null {
+    return this.ctx;
+  }
+
+  /**
+   * Raw 440 Hz test tone, straight to the destination — bypassing the tune, the
+   * master gain and the volume slider entirely. If this is silent while the
+   * context reports `running`, the browser is swallowing WebAudio output
+   * (per-site settings or a delivery quirk), not our graph. Call from a click:
+   * the click is the gesture that may create/resume the context when the tune
+   * never started (e.g. the modern view, which has no boot gate).
+   */
+  testTone(): void {
+    if (!this.ctx) {
+      const Ctor: typeof AudioContext | undefined =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return;
+      this.ctx = new Ctor();
+      (window as unknown as { __bootAudio?: AudioContext }).__bootAudio = this.ctx;
+    }
+    const ac = this.ctx;
+    if (ac.state !== 'running') void ac.resume();
+    const t = ac.currentTime + 0.02;
+    const o = ac.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 440;
+    const g = ac.createGain();
+    g.gain.setValueAtTime(0.3, t);
+    g.gain.setValueAtTime(0.3, t + 1.0);
+    g.gain.linearRampToValueAtTime(0.0001, t + 1.2);
+    o.connect(g);
+    g.connect(ac.destination); // direct: bypass master and slider
+    o.start(t);
+    o.stop(t + 1.25);
+  }
+
   /** Korobeiniki — the Tetris theme — as a LOOSE COVER, not a copy: three
    *  altered spots (a regrouped bar-3, a split peak, a B instead of A at the
    *  final cadence) so it recognises as the tune without being the tune.
@@ -167,7 +209,10 @@ export class TitleMusic {
       // deliberately loud: a quiet square-wave tune reads as "broken" even when
       // it is playing (Safari report: audio icon present, "I hear nothing").
       const human = drift * (0.86 + Math.random() * 0.3);
-      if (f > 0) this.voice(ac, f, 'square', this.nextNoteTime, beats * B * 0.92 * human, 0.16);
+      if (f > 0) {
+        this.notesScheduled++;
+        this.voice(ac, f, 'square', this.nextNoteTime, beats * B * 0.92 * human, 0.16);
+      }
       this.nextNoteTime += beats * B * human;
       this.noteIdx++;
     }
