@@ -47,18 +47,22 @@ function nearestCGA(r: number, g: number, b: number): number[] {
 
 /**
  * The boot sequence: a black tube, an A: prompt with a blinking cursor, the command
- * typed out character by character, dots sweeping the screen while the disk is read,
- * then the WordArt splash — metallic JARED, script simulator, a flared version line —
- * and a blinking PRESS ENTER. The splash also hums a terrible MIDI-ish rendition of
- * the Tetris theme (WebAudio, gesture-gated) until the menu takes over.
+ * typed out character by character — then it WAITS for a keypress or click (no
+ * on-screen prompt; the blinking cursor is the affordance), dots type in one at a
+ * time while the disk is read, then the WordArt splash — metallic JARED, script
+ * simulator, a flared version line — and a blinking PRESS ENTER. The splash hums
+ * a terrible MIDI-ish rendition of the Tetris theme (WebAudio) until the menu takes
+ * over; the post-typing gate is the user gesture the audio policy demands, so the
+ * music is unlocked by the time the splash lands.
  *
  * View-level, not an engine phase: nothing here touches GameState, so a reload replays
  * the boot and the menu phase (and its autosave semantics) is unchanged. It REPLACES
  * the menu in the DOS view rather than overlaying it: menu-dos binds window keydown, so
  * an overlay would let one Enter both dismiss the boot and load slot 1 underneath.
  *
- * Enter during the terminal stages skips to the splash; Enter on the splash (or a
- * click) emits `started`. The modern view does not boot: the tube theater is the DOS
+ * Any key or click after the command is typed runs it; any key or click mid-boot
+ * skips to the splash; Enter or a click on the splash emits `started`. The modern
+ * view does not boot: the tube theater is the DOS
  * presentation's opening act, and a fake DOS prompt in the clean UI would read as a bug.
  */
 @Component({
@@ -89,11 +93,6 @@ function nearestCGA(r: number, g: number, b: number): number[] {
             [attr.width]="SPLASH_W"
             [attr.height]="SPLASH_H"
           ></canvas>
-          <!-- Browsers refuse audio until the page gets a real keypress/click, so
-               the splash says so in DOS: the hint blinks until sound is live. -->
-          @if (!musicLive()) {
-            <div class="boot-hint">PRESS ANY KEY FOR SOUND</div>
-          }
         </div>
       }
     </div>
@@ -157,13 +156,6 @@ function nearestCGA(r: number, g: number, b: number): number[] {
         align-items: center;
         animation: boot-fade 0.6s steps(4) both;
       }
-      .boot-hint {
-        margin-top: 1.1em;
-        color: #a8a8a8;
-        font-size: min(1.3vw, 2.2vh);
-        letter-spacing: 0.3em;
-        animation: boot-blink 1.06s step-end infinite;
-      }
       @keyframes boot-fade {
         from {
           opacity: 0;
@@ -187,8 +179,6 @@ export class StartupComponent implements OnInit, OnDestroy {
   readonly stage = signal<'idle' | 'typing' | 'loading' | 'splash'>('idle');
   readonly typed = signal('');
   readonly dots = signal('');
-  /** True once the title music is actually scheduled — drives the sound hint. */
-  readonly musicLive = signal(false);
   readonly SPLASH_W = SPLASH_W;
   readonly SPLASH_H = SPLASH_H;
 
@@ -198,6 +188,9 @@ export class StartupComponent implements OnInit, OnDestroy {
   private typedIdx = 0;
   private splashTimer: number | null = null;
   private ticks = 0;
+  /** Set once JAREDSIM.EXE is fully typed: the boot waits here for a key or
+   *  click (no on-screen prompt — the blinking cursor is the affordance). */
+  private awaitingInput = false;
 
   // ---- title-screen music state ----
   private audio: AudioContext | null = null;
@@ -214,7 +207,10 @@ export class StartupComponent implements OnInit, OnDestroy {
         this.typed.set(CMD.slice(0, this.typedIdx));
         if (this.typedIdx >= CMD.length) {
           window.clearInterval(iv);
-          this.after(350, () => this.beginLoading());
+          // The boot does not run itself: it waits for the player. This gate is
+          // also the user gesture the audio policy demands, so the title music
+          // is unlocked by the time the splash lands.
+          this.awaitingInput = true;
         }
       }, 95);
       this.timers.push(iv);
@@ -222,6 +218,7 @@ export class StartupComponent implements OnInit, OnDestroy {
   }
 
   private beginLoading(): void {
+    this.awaitingInput = false;
     this.stage.set('loading');
     // Paced like a real disk read: slow seek dots, then chunks a few at a time,
     // then the burst — the rest of the file landing quickly once the head is
@@ -252,10 +249,15 @@ export class StartupComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** Enter (or a click) mid-boot jumps to the splash; on the splash it starts. */
+  /** After the command is typed, ANY key or click runs it; mid-boot, any key or
+   *  click skips to the splash; on the splash, Enter or a click starts. */
   skipOrStart(): void {
     if (this.stage() === 'splash') {
       this.started.emit();
+      return;
+    }
+    if (this.awaitingInput) {
+      this.beginLoading();
       return;
     }
     this.clearTimers();
@@ -438,7 +440,6 @@ export class StartupComponent implements OnInit, OnDestroy {
     this.audio = ac;
     const go = (): void => {
       this.scheduleLoop(ac.currentTime + 0.05);
-      this.musicLive.set(true);
       (window as unknown as { __bootMusic?: boolean }).__bootMusic = true;
     };
     if (ac.state === 'running') {
@@ -524,10 +525,11 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   @HostListener('window:keydown', ['$event'])
   onKey(event: KeyboardEvent): void {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      this.skipOrStart();
-    }
+    if (event.key === 'Enter') event.preventDefault();
+    // The post-typing gate takes ANY key, but the splash keeps its own contract
+    // (the canvas says PRESS ENTER) — other keys must not start the game there.
+    if (this.stage() === 'splash' && event.key !== 'Enter') return;
+    this.skipOrStart();
   }
 
   private after(ms: number, fn: () => void): void {

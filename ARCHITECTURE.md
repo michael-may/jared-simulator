@@ -198,16 +198,19 @@ screens included.
   depend on the default — flipping the default silently invalidated four of them. The URL flags now
   let each suite state which UI it means to test instead of inheriting whatever is current.
 - **The DOS view boots like the machine it pretends to be** (`dos/startup.component.ts`): an A:
-  floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character, dots typing in
-  one at a time down the line while the disk is read, then a splash and a blinking PRESS ENTER. View-level, not an
+  floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character — then the boot
+  **waits for a keypress or click** (no on-screen prompt; the blinking cursor is the affordance),
+  dots typing in one at a time down the line while the disk is read, then a splash and a blinking
+  PRESS ENTER. View-level, not an
   engine phase — a reload replays it and the menu phase (and its persistence semantics) are
   unchanged. It **replaces** the menu rather than overlaying it: `menu-dos` binds `window:keydown`,
   so an overlay would let one Enter dismiss the boot and load slot 1 underneath in the same
   keystroke. The splash is a 192x108 canvas quantized to `term.ts`'s CGA 16 and upscaled
   `image-rendering: pixelated` — the first pass was CSS chrome gradients plus system calligraphy
   fonts and was rejected as too high-fidelity for the tube; the quantizer is what turns three
-  grays into dithered chrome and a 20px brush face into chunky script. Enter mid-boot skips to the
-  splash; the modern view does not boot at all.
+  grays into dithered chrome and a 20px brush face into chunky script. Any key or click after the
+  command is typed runs it; any key or click mid-boot skips to the splash; Enter or a click on the
+  splash starts. The modern view does not boot at all.
 - **The splash hums a terrible MIDI-ish rendition of the Tetris theme** (Korobeiniki, "Type A"
   loop) until the menu takes over: WebAudio, no asset — a square-wave lead with a few cents of
   random detune per note (the cheap-soundfont wobble is the _point_: "terrible MIDI-ish" is the
@@ -216,11 +219,12 @@ screens included.
   created when the splash appears, and if it comes up `suspended` it waits for the first
   keypress/click; leaving the title screen before that means no music, which is fine. `ngOnDestroy`
   closes the context and clears the loop timer, so the handoff to the menu is silent (probed:
-  `window.__bootMusic` flips true at the splash, zero console errors after Enter). Because the
-  gesture requirement is invisible, the splash shows a blinking **PRESS ANY KEY FOR SOUND** hint
-  (`musicLive` signal) until audio is actually scheduled — a passive viewer got silence and read
-  it as a bug, not as browser policy. Any non-Enter key on the splash resumes the music and keeps
-  you on the title screen; Enter/click still mean "start the game."
+  `window.__bootMusic` flips true at the splash, zero console errors after Enter). The
+  post-typing gate **is** the gesture the policy demands, so the music is unlocked before the
+  splash ever lands — it replaced a blinking "PRESS ANY KEY FOR SOUND" hint, because a passive
+  viewer who never touched the keyboard got silence and read it as a broken feature rather than
+  as browser policy. The splash keeps its own contract: Enter or a click starts the game; other
+  keys do nothing there.
 
 - **Three applications, not one screen.** A row-0 menu bar (`F1 HELP  F2 MAIL  F3 FINANCE  F4 DESK`,
   inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
