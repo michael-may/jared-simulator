@@ -200,8 +200,8 @@ screens included.
 - **The DOS view boots like the machine it pretends to be** (`dos/startup.component.ts`): an A:
   floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character — then the boot
   **waits for a keypress or click** (no on-screen prompt; the blinking cursor is the affordance),
-  dots typing in one at a time down the line while the disk is read, then a splash and a blinking
-  PRESS ENTER. View-level, not an
+  a dot bar sweeping across the tube while the disk is read — a real preload of the WebGL models
+  (see §4.3) — then a splash and a blinking PRESS ENTER. View-level, not an
   engine phase — a reload replays it and the menu phase (and its persistence semantics) are
   unchanged. It **replaces** the menu rather than overlaying it: `menu-dos` binds `window:keydown`,
   so an overlay would let one Enter dismiss the boot and load slot 1 underneath in the same
@@ -211,20 +211,24 @@ screens included.
   grays into dithered chrome and a 20px brush face into chunky script. The boot root carries
   `.dos-crt dos-screen` — the *same* chrome classes the menu's host element uses — because the
   A:\> stage read as "too clean and sharp" next to a real text-mode screen; same classes, same
-  tube. Any key or click after the command is typed runs it; any key or click mid-boot skips to the
-  splash; Enter or a click on the splash starts. The modern view does not boot at all.
+  tube. Input during the idle/typing stages is **ignored** — the animation plays out and cannot be
+  clicked past (a mid-boot click read as the show being broken, not skipped). Only two inputs
+  remain: the gate after `JAREDSIM.EXE` is typed, and Enter or a click on the splash. The modern
+  view does not boot at all.
 - **The title tune lives in a root-level `TitleMusic` service** (`src/app/title-music.ts`), so it
-  survives the boot → menu handoff: it starts at the boot gate (the user gesture the autoplay
-  policy demands), plays through the disk-read dots, the splash **and the menu**, and stops only
+  survives the boot → menu handoff: the gate births the AudioContext **silently** (`unlock()` —
+  the user gesture the autoplay policy demands), the disk-read dots run quiet, and the tune starts
+  when the splash lands (`start()`), playing through the splash **and the menu** and stopping only
   when a game begins (`EngineService.dispatch` calls `stop()` on `newGame`/`loadSlot`). The tune
   is a terrible MIDI-ish rendition of the Tetris theme (Korobeiniki, "Type A" loop): WebAudio, no
-  asset — a square-wave lead with a few cents of random detune per note (the cheap-soundfont
-  wobble is the _point_: "terrible MIDI-ish" is the brief), triangle bass alternating A2/E2 every
-  two beats, notes gated at 92% for chiptune staccato, a ±6% tempo sine and per-note humanize
-  (loose cover, off-tempo — the playtest dials). **Elements of the Outside Place door are woven
-  in as texture**: a faint 55/57.5 Hz saw drone bed (the door's own oscillator pair, at 0.012
-  gain) and an occasional dissonant stab blip (~1% of pump ticks, i.e. roughly one every few
-  seconds) — the warehouse's menace arrives in the menu's music without the door itself changing
+  asset — a square-wave lead, triangle bass alternating A2/E2 every two beats, notes gated at 92%
+  for chiptune staccato. The imperfection **is** the brief ("terrible MIDI-ish", then "weirder and
+  more unhinged"): ±20¢ random detune per note, a tape-wobble LFO (0.7 Hz, ±7¢) on every
+  oscillator, ~8% of notes lurch in pitch (×2 / ÷2 / a semitone) and ~22% slide in from off-pitch,
+  over a slow double-sine tempo wander around ~130 BPM. **Elements of the Outside Place door are
+  woven in as texture**: a 55/57.5 Hz saw drone bed plus a 77.78 Hz tritone saw (0.04 gain) and an
+  occasional dissonant stab blip (3.5% of pump ticks, 350–1400 Hz) — the warehouse's menace
+  arrives in the menu's music without the door itself changing
   (the door-approach-stab experiment was reverted; user: "I didn't want the outside place
   adjusted, I just wanted elements of that brought to the menu"). Scheduling is a **lookahead
   pump** — a 90 ms wall-clock tick queues anything due within 250 ms of *audio* time ("a tale of
@@ -232,12 +236,12 @@ screens included.
   clock and left silent gaps between loops, and the tab's audio indicator flashed on and off. A
   one-second silent buffer looped at -80 dB keeps the render graph continuously active between
   notes, and the same tick resumes a context the browser suspended. Audio is **gesture-gated,
-  Safari-style**: `start()` is called *inside the gate keypress/click handler* (`beginLoading`
-  and the mid-boot skip path), creating the AudioContext there, because Safari wants the context
-  born in a gesture rather than instantiated seconds later at the splash; if it still comes up
-  `suspended`, a listener keeps nudging `resume()` on **every** keypress/click until the context
-  actually runs (Safari can refuse the first resume). Leaving the title screen before that means
-  no music, which is fine. Fixtures: `__bootMusic` (boolean), `__titleMusic` (the service, with
+  Safari-style**: the gate handler calls `unlock()`, which births the AudioContext **inside the
+  gesture** (Safari wants the context born in a gesture, not instantiated seconds later) but stays
+  silent; `start()` — called when the splash lands — only then begins the pump. If the context
+  still comes up `suspended`, a listener keeps nudging `resume()` on **every** keypress/click until
+  it actually runs (Safari can refuse the first resume). Leaving the title screen before the splash
+  means no music, which is fine. Fixtures: `__bootMusic` (boolean), `__titleMusic` (the service, with
   an `isRunning` getter), `__bootAudio` (the context), `__titleMusicMaster` (the master gain the
   volume slider drives).
 - **Every audio system hangs off a master gain driven by one debug slider.** `AudioVolume`
@@ -527,6 +531,15 @@ Prototype gotchas that must survive into the proper build:
 - `src/render/` owns a Three.js scene: warehouse rooms, guns, rodents, holsters, first-person controller (pointer lock)
 - Renderer subscribes to engine events/state for entity sync (spawn rodent → add mesh; contaminate gun → change material/overlay); issues commands for player actions (pick up, clean, photograph, collect holster)
 - **Canvas lifecycle proposal:** create/destroy the WebGL context on warehouse enter/exit rather than keeping it alive across screens (avoids context-loss hazards and frees GPU for the DOM-heavy trading screen). Trade-off: scene re-init cost on switching — acceptable given switching will be occasional early on.
+- **The warehouse's GLB models are preloaded at boot, not on entry** (`src/render/glb-cache.ts`).
+  The boot's loading screen fetches and parses the four GLBs (cot + three guns) into a module-level
+  cache while its dot bar sweeps; `WarehouseRenderer` consumes the cache (`takeGlb`, consume-once)
+  so the props are instant on entry, falling back to loading them itself on a cache miss (so
+  `?modern=1`, which skips the boot, still works). The cache lives in `render/` — the boot imports
+  *down* into it, honoring the no-`app`-imports rule — and the parse reuses what the renderer would
+  have done, so preloading adds no work, it only moves it earlier behind a progress bar. General
+  rule: **an asset a screen will certainly need is fetched while the player watches a progress
+  bar, not while they wait on the screen itself.**
 - Rendering is _presentation only_ — authoritative positions/values live in engine state; renderer interpolates for smoothness
 - Steadiness/sway (photo mechanic) and health/dirtiness effects are engine-computed; renderer just reflects them
 - **Post chain + perf overlay (prototype):** the warehouse renders through an `EffectComposer` — `RenderPass` → `SSAOPass` (contact darkening) → radial chromatic-aberration `ShaderPass` → `OutputPass` (tonemap/sRGB last). Two gotchas hit in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
