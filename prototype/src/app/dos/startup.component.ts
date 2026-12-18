@@ -1,0 +1,377 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  EventEmitter,
+  HostListener,
+  OnDestroy,
+  OnInit,
+  Output,
+  ViewChild,
+  signal,
+} from '@angular/core';
+import { PALETTE } from './term';
+
+/** The command the player "types" at the floppy prompt. */
+const CMD = 'JAREDSIM.EXE';
+
+/** The splash buffer: 192x108 "pixels", upscaled pixelated. Small on purpose — the
+ *  chunk is the style. Everything drawn here is quantized to the CGA 16 afterwards. */
+const SPLASH_W = 192;
+const SPLASH_H = 108;
+
+const PAL_RGB = PALETTE.map((h) => [
+  parseInt(h.slice(1, 3), 16),
+  parseInt(h.slice(3, 5), 16),
+  parseInt(h.slice(5, 7), 16),
+]);
+
+/** Nearest of the 16 CGA colors — the dithered chrome and the chunky script edges come
+ *  out of this quantization, not out of gradients (user: too high-fidelity otherwise). */
+function nearestCGA(r: number, g: number, b: number): number[] {
+  let best = 0;
+  let bd = Infinity;
+  for (let i = 0; i < PAL_RGB.length; i++) {
+    const [pr, pg, pb] = PAL_RGB[i];
+    const dr = r - pr;
+    const dg = g - pg;
+    const db = b - pb;
+    const d = dr * dr + dg * dg + db * db;
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  return PAL_RGB[best];
+}
+
+/**
+ * The boot sequence: a black tube, an A: prompt with a blinking cursor, the command
+ * typed out character by character, dots sweeping the screen while the disk is read,
+ * then the WordArt splash — metallic JARED, script simulator, a flared version line —
+ * and a blinking PRESS ENTER.
+ *
+ * View-level, not an engine phase: nothing here touches GameState, so a reload replays
+ * the boot and the menu phase (and its autosave semantics) is unchanged. It REPLACES
+ * the menu in the DOS view rather than overlaying it: menu-dos binds window keydown, so
+ * an overlay would let one Enter both dismiss the boot and load slot 1 underneath.
+ *
+ * Enter during the terminal stages skips to the splash; Enter on the splash (or a
+ * click) emits `started`. The modern view does not boot: the tube theater is the DOS
+ * presentation's opening act, and a fake DOS prompt in the clean UI would read as a bug.
+ */
+@Component({
+  selector: 'app-startup',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="dos-crt boot-screen" (click)="skipOrStart()">
+      @if (stage() !== 'splash') {
+        <div class="boot-term">
+          <div class="boot-line">
+            <span class="boot-prompt">A:\\&gt;</span><span>{{ typed() }}</span
+            ><span class="boot-cursor"></span>
+          </div>
+          @if (stage() === 'loading') {
+            <div class="boot-cap">READING DISK IN A: — DO NOT REMOVE</div>
+            <div class="boot-track">
+              <span class="boot-dot d1"></span><span class="boot-dot d2"></span
+              ><span class="boot-dot d3"></span>
+            </div>
+          }
+        </div>
+      } @else {
+        <!-- Chunky CGA pixel art on a low-res canvas, upscaled pixelated. Smooth CSS
+             gradients read as too high-fi for the tube; the quantizer below is what
+             makes chrome out of three grays and script out of a 20px brush face. -->
+        <div class="boot-splash">
+          <canvas
+            #splash
+            class="boot-canvas"
+            [attr.width]="SPLASH_W"
+            [attr.height]="SPLASH_H"
+          ></canvas>
+        </div>
+      }
+    </div>
+  `,
+  styles: [
+    `
+      .boot-screen {
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-start;
+        cursor: default;
+        user-select: none;
+      }
+
+      /* ---- the terminal stages ---- */
+      .boot-term {
+        font-size: min(1.9vw, 3.3vh);
+        line-height: 1.35;
+        padding-top: 0.4em;
+      }
+      .boot-prompt {
+        color: #fcfc54;
+      }
+      .boot-cursor {
+        display: inline-block;
+        width: 0.6em;
+        height: 1.1em;
+        margin-left: 1px;
+        vertical-align: text-bottom;
+        background: #a8a8a8;
+        animation: boot-blink 1.06s step-end infinite;
+      }
+      .boot-cap {
+        margin-top: 1.6em;
+        color: #54fc54;
+      }
+      .boot-track {
+        position: relative;
+        margin-top: 1.2em;
+        height: 1em;
+        overflow: hidden;
+      }
+      .boot-dot {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 0.55em;
+        height: 0.55em;
+        border-radius: 50%;
+        background: #54fc54;
+        box-shadow: 0 0 8px rgba(84, 252, 84, 0.8);
+        animation: boot-sweep 1.7s linear infinite;
+      }
+      .boot-dot.d2 {
+        animation-delay: 0.22s;
+        opacity: 0.75;
+      }
+      .boot-dot.d3 {
+        animation-delay: 0.44s;
+        opacity: 0.5;
+      }
+      @keyframes boot-sweep {
+        from {
+          transform: translateX(-2vw);
+        }
+        to {
+          transform: translateX(100vw);
+        }
+      }
+      @keyframes boot-blink {
+        0%,
+        49% {
+          opacity: 1;
+        }
+        50%,
+        100% {
+          opacity: 0;
+        }
+      }
+
+      /* ---- the splash ---- */
+      .boot-splash {
+        margin: auto;
+        animation: boot-fade 0.6s steps(4) both;
+      }
+      @keyframes boot-fade {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+      /* Chunk is the style: a 192x108 buffer upscaled with no smoothing. */
+      .boot-canvas {
+        image-rendering: pixelated;
+        width: min(92vw, 980px);
+        height: auto;
+      }
+    `,
+  ],
+})
+export class StartupComponent implements OnInit, OnDestroy {
+  @Output() readonly started = new EventEmitter<void>();
+
+  readonly stage = signal<'idle' | 'typing' | 'loading' | 'splash'>('idle');
+  readonly typed = signal('');
+  readonly SPLASH_W = SPLASH_W;
+  readonly SPLASH_H = SPLASH_H;
+
+  @ViewChild('splash') private splashRef?: ElementRef<HTMLCanvasElement>;
+
+  private timers: number[] = [];
+  private typedIdx = 0;
+  private splashTimer: number | null = null;
+  private ticks = 0;
+
+  ngOnInit(): void {
+    // The cursor blinks alone for a beat first — a prompt that types the instant it
+    // appears reads as a replay, not as a machine waking up.
+    this.after(800, () => {
+      this.stage.set('typing');
+      const iv = window.setInterval(() => {
+        this.typedIdx++;
+        this.typed.set(CMD.slice(0, this.typedIdx));
+        if (this.typedIdx >= CMD.length) {
+          window.clearInterval(iv);
+          this.after(350, () => this.beginLoading());
+        }
+      }, 95);
+      this.timers.push(iv);
+    });
+  }
+
+  private beginLoading(): void {
+    this.stage.set('loading');
+    this.after(2600, () => {
+      this.stage.set('splash');
+      this.startSplash();
+    });
+  }
+
+  /** Enter (or a click) mid-boot jumps to the splash; on the splash it starts. */
+  skipOrStart(): void {
+    if (this.stage() === 'splash') {
+      this.started.emit();
+      return;
+    }
+    this.clearTimers();
+    this.typedIdx = CMD.length;
+    this.typed.set(CMD);
+    this.stage.set('splash');
+    this.startSplash();
+  }
+
+  /**
+   * One frame of the splash, drawn small and quantized: chrome is three grays banded
+   * and dithered by the quantizer, the script is a 20px brush face whose upscale does
+   * the chunking, the version flare is a clipped white band sweeping the text. Redrawn
+   * on a ~8 fps interval — the frame rate is part of the look.
+   */
+  private drawSplash(): void {
+    const cv = this.splashRef?.nativeElement;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const W = SPLASH_W;
+    const H = SPLASH_H;
+    const phase = this.ticks++;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = PALETTE[0];
+    ctx.fillRect(0, 0, W, H);
+
+    // JARED — chrome bands over a heavy face, black-outlined like the WordArt it quotes.
+    ctx.font = 'bold 34px Impact, "Arial Black", sans-serif';
+    const jy = 44;
+    const chrome = ctx.createLinearGradient(0, jy - 30, 0, jy + 4);
+    chrome.addColorStop(0, PALETTE[15]);
+    chrome.addColorStop(0.3, PALETTE[7]);
+    chrome.addColorStop(0.5, PALETTE[8]);
+    chrome.addColorStop(0.55, PALETTE[15]);
+    chrome.addColorStop(0.8, PALETTE[7]);
+    chrome.addColorStop(1, PALETTE[15]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = PALETTE[0];
+    ctx.strokeText('JARED', W / 2, jy);
+    ctx.fillStyle = chrome;
+    ctx.fillText('JARED', W / 2, jy);
+
+    // simulator — brush script in gold, offset right the way WordArt stacked its halves.
+    ctx.save();
+    ctx.translate(W / 2 + 16, 62);
+    ctx.rotate(-0.05);
+    ctx.font = 'bold italic 20px "Brush Script MT", "Bradley Hand Bold", cursive';
+    const gold = ctx.createLinearGradient(0, -16, 0, 6);
+    gold.addColorStop(0, PALETTE[14]);
+    gold.addColorStop(1, PALETTE[6]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = PALETTE[0];
+    ctx.strokeText('simulator', 0, 0);
+    ctx.fillStyle = gold;
+    ctx.fillText('simulator', 0, 0);
+    ctx.restore();
+
+    // VERSION 2.1 — gray metal with a white shine band sweeping across the letters.
+    ctx.font = '8px "Courier New", monospace';
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '3px';
+    const vy = 84;
+    const vw = ctx.measureText('VERSION 2.1').width;
+    // textAlign is 'center' from the JARED pass: everything on this line positions off
+    // the centre, vx is only the left edge the shine clip and the stars hang off.
+    const vx = W / 2 - vw / 2;
+    ctx.fillStyle = PALETTE[7];
+    ctx.fillText('VERSION 2.1', W / 2, vy);
+    const sweep = ((phase * 5) % (vw + 30)) - 15;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vx + sweep, vy - 9, 7, 11);
+    ctx.clip();
+    ctx.fillStyle = PALETTE[15];
+    ctx.fillText('VERSION 2.1', vx, vy);
+    ctx.restore();
+
+    // Two stars, blinking out of phase.
+    ctx.fillStyle = PALETTE[14];
+    if (phase % 8 < 4) this.star(ctx, vx - 10, vy - 5);
+    if ((phase + 4) % 8 < 4) this.star(ctx, vx + vw + 6, vy - 5);
+
+    // PRESS ENTER — blinks like the terminal cursor did.
+    if (phase % 8 < 4) {
+      ctx.font = '9px "Courier New", monospace';
+      ctx.fillStyle = PALETTE[11];
+      ctx.fillText('PRESS ENTER', W / 2, 101);
+    }
+
+    // The CGA pass: every pixel snaps to the nearest of the 16.
+    const img = ctx.getImageData(0, 0, W, H);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const q = nearestCGA(d[i], d[i + 1], d[i + 2]);
+      d[i] = q[0];
+      d[i + 1] = q[1];
+      d[i + 2] = q[2];
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  private star(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.fillRect(x + 1, y, 1, 3);
+    ctx.fillRect(x, y + 1, 3, 1);
+  }
+
+  private startSplash(): void {
+    if (this.splashTimer !== null) return;
+    this.splashTimer = window.setInterval(() => this.drawSplash(), 125);
+    this.drawSplash();
+  }
+
+  @HostListener('window:keydown', ['$event'])
+  onKey(event: KeyboardEvent): void {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      this.skipOrStart();
+    }
+  }
+
+  private after(ms: number, fn: () => void): void {
+    this.timers.push(window.setTimeout(fn, ms));
+  }
+
+  private clearTimers(): void {
+    for (const t of this.timers) {
+      window.clearTimeout(t);
+      window.clearInterval(t);
+    }
+    this.timers = [];
+  }
+
+  ngOnDestroy(): void {
+    this.clearTimers();
+    if (this.splashTimer !== null) window.clearInterval(this.splashTimer);
+  }
+}

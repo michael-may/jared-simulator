@@ -31,7 +31,14 @@
   @switch (s().phase) {
     @case ('menu') {
       @if (dosView()) {
-        <app-menu-dos />
+        <!-- Boot REPLACES the menu rather than overlaying it: menu-dos binds window
+             keydown, and an overlay would let one Enter dismiss the boot and load
+             slot 1 underneath in the same keystroke. -->
+        @if (booted()) {
+          <app-menu-dos />
+        } @else {
+          <app-startup (started)="booted.set(true)" />
+        }
       } @else {
         <app-menu />
       }

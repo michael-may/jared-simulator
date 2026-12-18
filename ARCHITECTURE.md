@@ -197,6 +197,17 @@ screens included.
   decides only when neither is given. Forcing explicitly matters because every smoke suite used to
   depend on the default — flipping the default silently invalidated four of them. The URL flags now
   let each suite state which UI it means to test instead of inheriting whatever is current.
+- **The DOS view boots like the machine it pretends to be** (`dos/startup.component.ts`): an A:
+  floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character, dots sweeping
+  the screen while the disk is read, then a splash and a blinking PRESS ENTER. View-level, not an
+  engine phase — a reload replays it and the menu phase (and its persistence semantics) are
+  unchanged. It **replaces** the menu rather than overlaying it: `menu-dos` binds `window:keydown`,
+  so an overlay would let one Enter dismiss the boot and load slot 1 underneath in the same
+  keystroke. The splash is a 192x108 canvas quantized to `term.ts`'s CGA 16 and upscaled
+  `image-rendering: pixelated` — the first pass was CSS chrome gradients plus system calligraphy
+  fonts and was rejected as too high-fidelity for the tube; the quantizer is what turns three
+  grays into dithered chrome and a 20px brush face into chunky script. Enter mid-boot skips to the
+  splash; the modern view does not boot at all.
 
 - **Three applications, not one screen.** A row-0 menu bar (`F1 HELP  F2 MAIL  F3 FINANCE  F4 DESK`,
   inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above

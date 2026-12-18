@@ -10,6 +10,7 @@ import { GameoverComponent } from './gameover/gameover.component';
 import { CreditsComponent } from './credits/credits.component';
 import { TradingDosComponent } from './dos/trading-dos.component';
 import { MenuDosComponent } from './dos/menu-dos.component';
+import { StartupComponent } from './dos/startup.component';
 import { DebugComponent } from './debug/debug.component';
 
 @Component({
@@ -23,6 +24,7 @@ import { DebugComponent } from './debug/debug.component';
     DebugComponent,
     TradingDosComponent,
     MenuDosComponent,
+    StartupComponent,
     DecimalPipe,
     MoneyPipe,
   ],
@@ -38,6 +40,10 @@ export class App {
 
   /** v0 transition treatment (T02): brief fade covering trading↔warehouse swaps */
   protected readonly fading = signal(false);
+
+  /** The DOS boot sequence plays once per page load, in place of the menu (view-level,
+   *  not an engine phase — a reload replays it; see startup.component.ts). */
+  protected readonly booted = signal(false);
 
   /**
    * The baseline presentation (T13): the whole game runs on an MS-DOS terminal, and
