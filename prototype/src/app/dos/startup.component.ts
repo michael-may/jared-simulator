@@ -299,31 +299,31 @@ export class StartupComponent implements OnInit, OnDestroy {
     ctx.translate(W / 2 + 16, 62);
     ctx.rotate(-0.05);
     ctx.font = 'bold italic 23px "Brush Script MT", "Bradley Hand Bold", cursive';
-    const gold = ctx.createLinearGradient(0, -18, 0, 6);
-    gold.addColorStop(0, PALETTE[14]);
-    gold.addColorStop(1, PALETTE[6]);
+    // Cyan into magenta, not gold: the warm script sat too close to the red extrude
+    // on JARED and muddied both; the cool pair separates from it and from the chrome.
+    const script = ctx.createLinearGradient(0, -18, 0, 6);
+    script.addColorStop(0, PALETTE[11]);
+    script.addColorStop(1, PALETTE[13]);
     ctx.lineWidth = 2;
     ctx.strokeStyle = PALETTE[0];
     ctx.strokeText('simulator', 0, 0);
-    ctx.fillStyle = gold;
+    ctx.fillStyle = script;
     ctx.fillText('simulator', 0, 0);
     ctx.restore();
 
     // VERSION 2.1 — gray metal with a white shine band sweeping across the letters.
-    ctx.font = '8px "Courier New", monospace';
-    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '3px';
+    ctx.font = '10px "Courier New", monospace';
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '2px';
     const vy = 84;
     const vw = ctx.measureText('VERSION 2.1').width;
     // textAlign is 'center' from the JARED pass: everything on this line positions off
     // the centre, vx is only the left edge the shine clip and the stars hang off.
     const vx = W / 2 - vw / 2;
-    // Metal, not flat gray: a grooved band fill (light-dark-light) the quantizer
-    // chunks into rows, and the white sweep below reads as the flare passing over it.
-    // The base tops out at light gray on purpose — #fcfcfc is the brightest color the
-    // palette has, so a white-on-white chrome band would swallow its own flare.
-    const metal = ctx.createLinearGradient(0, vy - 8, 0, vy + 2);
-    metal.addColorStop(0, PALETTE[7]);
-    metal.addColorStop(0.5, PALETTE[8]);
+    // Metal without the groove: light-into-mid, no dark band. The dark middle row of
+    // the old grooved fill cut straight through the 8px strokes and made the line
+    // hard to read; this keeps a chrome read and the white sweep still flares over it.
+    const metal = ctx.createLinearGradient(0, vy - 9, 0, vy + 2);
+    metal.addColorStop(0, PALETTE[15]);
     metal.addColorStop(1, PALETTE[7]);
     ctx.fillStyle = metal;
     ctx.fillText('VERSION 2.1', W / 2, vy);
