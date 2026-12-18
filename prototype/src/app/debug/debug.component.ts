@@ -46,7 +46,7 @@ export class DebugComponent {
    * at all" from "the tune's scheduling is the problem".
    */
   runSoundCheck(): void {
-    this.tune.testTone();
+    this.tune.testTones();
     const ac = this.tune.context;
     if (!ac) {
       this.soundCheck.set('no AudioContext available');
@@ -61,9 +61,18 @@ export class DebugComponent {
           `clock: ${dt > 0 ? 'advancing' : 'FROZEN'} (+${dt.toFixed(2)}s over 350ms)\n` +
           `notes scheduled: ${this.tune.notesScheduled}\n` +
           `master gain: ${master ? master.gain.value.toFixed(2) : 'n/a (tune not started)'}\n` +
-          `tone: 440 Hz sine, 1.2 s, direct to output`,
+          `tone 1: 440 Hz on the tune's context, now\n` +
+          `tone 2: 880 Hz on a FRESH context, ~1 s later\n` +
+          `→ did you hear ONE beep or TWO?`,
       );
     }, 350);
+  }
+
+  /** Wipes localStorage (saves, telemetry) and reloads — a forced from-scratch
+   *  start for debugging. Destructive by design; it lives in the debug panel. */
+  clearLocalData(): void {
+    localStorage.clear();
+    location.reload();
   }
 
   toggle(): void {
@@ -77,6 +86,7 @@ export class DebugComponent {
   billNow(): void {
     this.engine.dispatch({ type: 'debugBillNow' });
   }
+
 
   unlockWarehouse(): void {
     this.engine.dispatch({ type: 'debugUnlockWarehouse' });

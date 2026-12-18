@@ -139,36 +139,56 @@ export class TitleMusic {
   }
 
   /**
-   * Raw 440 Hz test tone, straight to the destination — bypassing the tune, the
-   * master gain and the volume slider entirely. If this is silent while the
-   * context reports `running`, the browser is swallowing WebAudio output
-   * (per-site settings or a delivery quirk), not our graph. Call from a click:
-   * the click is the gesture that may create/resume the context when the tune
-   * never started (e.g. the modern view, which has no boot gate).
+   * Two test tones, straight to the output — bypassing the tune, the master
+   * gain and the volume slider:
+   *
+   *   tone 1 — 440 Hz on the context the tune uses (created, if needed, inside
+   *            this call — i.e. inside the click);
+   *   tone 2 — 880 Hz, ~1 s later, on a BRAND-NEW context created inside this
+   *            same click.
+   *
+   * The pair isolates the failure: tone 1 audible + tone 2 silent means new
+   * contexts are fine and the tune's existing one is cursed; tone 1 silent +
+   * tone 2 audible means the page mutes the pre-existing context (a second
+   * AudioContext, or one born in a keydown rather than a click, are the known
+   * Safari-shaped suspects); both silent means the page mutes everything.
+   * Call from a click: the click is the gesture Safari wants the contexts born
+   * in.
    */
-  testTone(): void {
+  testTones(): void {
+    const Ctor: typeof AudioContext | undefined =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return;
     if (!this.ctx) {
-      const Ctor: typeof AudioContext | undefined =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctor) return;
       this.ctx = new Ctor();
       (window as unknown as { __bootAudio?: AudioContext }).__bootAudio = this.ctx;
     }
     const ac = this.ctx;
     if (ac.state !== 'running') void ac.resume();
-    const t = ac.currentTime + 0.02;
+    this.blip(ac, 440, ac.currentTime + 0.05, 0.6);
+
+    // A second, throwaway context — born in this same click, closed after the
+    // test so it can't linger.
+    const ac2 = new Ctor();
+    if (ac2.state !== 'running') void ac2.resume();
+    this.blip(ac2, 880, ac2.currentTime + 1.0, 0.6);
+    window.setTimeout(() => void ac2.close().catch(() => undefined), 3000);
+  }
+
+  /** One sine blip, direct to the destination. */
+  private blip(ac: AudioContext, hz: number, at: number, dur: number): void {
     const o = ac.createOscillator();
     o.type = 'sine';
-    o.frequency.value = 440;
+    o.frequency.value = hz;
     const g = ac.createGain();
-    g.gain.setValueAtTime(0.3, t);
-    g.gain.setValueAtTime(0.3, t + 1.0);
-    g.gain.linearRampToValueAtTime(0.0001, t + 1.2);
+    g.gain.setValueAtTime(0.3, at);
+    g.gain.setValueAtTime(0.3, at + dur - 0.05);
+    g.gain.linearRampToValueAtTime(0.0001, at + dur);
     o.connect(g);
-    g.connect(ac.destination); // direct: bypass master and slider
-    o.start(t);
-    o.stop(t + 1.25);
+    g.connect(ac.destination);
+    o.start(at);
+    o.stop(at + dur + 0.02);
   }
 
   /** Korobeiniki — the Tetris theme — as a LOOSE COVER, not a copy: three

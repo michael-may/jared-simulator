@@ -63,6 +63,15 @@
     }
 
     <div class="row">
+      <button
+        (click)="clearLocalData()"
+        title="Wipes localStorage (saves, telemetry) and reloads — a forced from-scratch start"
+      >
+        🗑 Clear saved data
+      </button>
+    </div>
+
+    <div class="row">
       <button (click)="addFunds('brokerage', 1000)">+$1,000 brokerage</button>
       <button (click)="addFunds('business', 1000)">+$1,000 business</button>
     </div>
