@@ -261,21 +261,38 @@ export class StartupComponent implements OnInit, OnDestroy {
     ctx.fillStyle = PALETTE[0];
     ctx.fillRect(0, 0, W, H);
 
-    // JARED — chrome bands over a heavy face, black-outlined like the WordArt it quotes.
+    // JARED — the Word 95 clipart preset: per-letter arch and slant, a dark-red
+    // extruded side for the bevel depth, chrome bands on the face. Letter by letter
+    // because the arch and the per-glyph extrude both need the position; the
+    // quantizer chunks the gradient bands into the metallic rows afterwards.
     ctx.font = 'bold 34px Impact, "Arial Black", sans-serif';
-    const jy = 44;
+    const jy = 46;
     const chrome = ctx.createLinearGradient(0, jy - 30, 0, jy + 4);
     chrome.addColorStop(0, PALETTE[15]);
-    chrome.addColorStop(0.3, PALETTE[7]);
+    chrome.addColorStop(0.35, PALETTE[7]);
     chrome.addColorStop(0.5, PALETTE[8]);
     chrome.addColorStop(0.55, PALETTE[15]);
     chrome.addColorStop(0.8, PALETTE[7]);
     chrome.addColorStop(1, PALETTE[15]);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = PALETTE[0];
-    ctx.strokeText('JARED', W / 2, jy);
-    ctx.fillStyle = chrome;
-    ctx.fillText('JARED', W / 2, jy);
+    ctx.save();
+    ctx.transform(1, 0, -0.22, 1, 0, 0); // the slant
+    const word = [...'JARED'];
+    const widths = word.map((ch) => ctx.measureText(ch).width + 1);
+    const total = widths.reduce((a, b) => a + b, 0);
+    ctx.textAlign = 'left';
+    // The shear shifts the word left as y grows; start right to compensate.
+    let x = W / 2 - total / 2 + 8;
+    word.forEach((ch, i) => {
+      const t = (i + 0.5) / word.length;
+      const y = jy - Math.sin(t * Math.PI) * 5; // arch: the middle letters ride high
+      ctx.fillStyle = PALETTE[4]; // extruded side, down-right
+      ctx.fillText(ch, x + 2, y + 2);
+      ctx.fillStyle = chrome;
+      ctx.fillText(ch, x, y);
+      x += widths[i];
+    });
+    ctx.restore();
+    ctx.textAlign = 'center';
 
     // simulator — brush script in gold, offset right the way WordArt stacked its halves.
     ctx.save();
