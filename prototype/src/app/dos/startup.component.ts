@@ -196,6 +196,7 @@ export class StartupComponent implements OnInit, OnDestroy {
   private audio: AudioContext | null = null;
   private musicTimer: number | null = null;
   private musicGesture: (() => void) | null = null;
+  private musicRunning = false;
 
   ngOnInit(): void {
     // The cursor blinks alone for a beat first — a prompt that types the instant it
@@ -219,6 +220,10 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   private beginLoading(): void {
     this.awaitingInput = false;
+    // The gate keypress/click is the one moment the audio policy will definitely
+    // accept: create the AudioContext HERE, inside the gesture, not 2.5 s later
+    // at the splash. Safari in particular wants the context born in a gesture.
+    this.ensureAudio();
     this.stage.set('loading');
     // Paced like a real disk read: slow seek dots, then chunks a few at a time,
     // then the burst — the rest of the file landing quickly once the head is
@@ -261,6 +266,9 @@ export class StartupComponent implements OnInit, OnDestroy {
       return;
     }
     this.clearTimers();
+    // Mid-boot skip still lands on the splash: give the audio context the
+    // gesture-born treatment too (Safari wants it created in a gesture).
+    this.ensureAudio();
     this.typedIdx = CMD.length;
     this.typed.set(CMD);
     this.stage.set('splash');
@@ -426,19 +434,41 @@ export class StartupComponent implements OnInit, OnDestroy {
   /** Seconds per eighth note — brisk, but not drum'n'bass. */
   private static readonly TUNE_BEAT = 0.18;
 
-  /** Called when the splash appears. Browsers only allow audio after a user
-   *  gesture, so a context that comes up suspended waits for the first
-   *  keypress/click; if the player leaves the title screen before that, the
-   *  music simply never plays. */
-  private armMusic(): void {
-    if (this.audio) return;
+  /**
+   * Create the AudioContext. Safari wants the context BORN inside a user gesture,
+   * so this runs from the gate keypress/click (beginLoading), not from the splash.
+   * Idempotent; an existing suspended context gets a resume nudge while we're
+   * still inside a gesture.
+   */
+  private ensureAudio(): void {
+    if (this.audio) {
+      if (this.audio.state !== 'running') this.audio.resume().catch(() => undefined);
+      return;
+    }
     const Ctor: typeof AudioContext | undefined =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
     const ac = new Ctor();
     this.audio = ac;
+    if (ac.state !== 'running') ac.resume().catch(() => undefined);
+  }
+
+  /**
+   * Called when the splash appears. The context should already exist and be
+   * running (the gate created it inside a gesture); if it is somehow still
+   * suspended — Safari can refuse the first resume — a listener keeps nudging
+   * resume() on EVERY keypress/click until the context actually runs. If the
+   * player leaves the title screen before that, the music never plays, which is
+   * fine.
+   */
+  private armMusic(): void {
+    const ac = this.audio;
+    if (!ac) return;
     const go = (): void => {
+      if (this.musicRunning) return;
+      this.musicRunning = true;
+      this.dropMusicGesture();
       this.scheduleLoop(ac.currentTime + 0.05);
       (window as unknown as { __bootMusic?: boolean }).__bootMusic = true;
     };
@@ -446,20 +476,24 @@ export class StartupComponent implements OnInit, OnDestroy {
       go();
       return;
     }
-    const resume = (): void => {
+    this.musicGesture = (): void => {
       ac
         .resume()
         .then(() => {
           if (ac.state === 'running') go();
         })
         .catch(() => undefined);
+    };
+    window.addEventListener('keydown', this.musicGesture as EventListener);
+    window.addEventListener('pointerdown', this.musicGesture as EventListener);
+  }
+
+  private dropMusicGesture(): void {
+    if (this.musicGesture !== null) {
       window.removeEventListener('keydown', this.musicGesture as EventListener);
       window.removeEventListener('pointerdown', this.musicGesture as EventListener);
       this.musicGesture = null;
-    };
-    this.musicGesture = resume;
-    window.addEventListener('keydown', this.musicGesture as EventListener);
-    window.addEventListener('pointerdown', this.musicGesture as EventListener);
+    }
   }
 
   /** Schedules one full loop of tune + bass, then re-arms itself. */
@@ -513,11 +547,7 @@ export class StartupComponent implements OnInit, OnDestroy {
   private stopMusic(): void {
     if (this.musicTimer !== null) window.clearTimeout(this.musicTimer);
     this.musicTimer = null;
-    if (this.musicGesture !== null) {
-      window.removeEventListener('keydown', this.musicGesture as EventListener);
-      window.removeEventListener('pointerdown', this.musicGesture as EventListener);
-      this.musicGesture = null;
-    }
+    this.dropMusicGesture();
     const ac = this.audio;
     this.audio = null;
     if (ac) ac.close().catch(() => undefined);

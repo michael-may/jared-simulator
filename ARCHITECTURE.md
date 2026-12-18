@@ -215,9 +215,12 @@ screens included.
   loop) until the menu takes over: WebAudio, no asset — a square-wave lead with a few cents of
   random detune per note (the cheap-soundfont wobble is the _point_: "terrible MIDI-ish" is the
   brief), triangle bass alternating A2/E2 every two beats, notes gated at 92% for chiptune
-  staccato, one loop re-armed by a `setTimeout`. Audio is **gesture-gated**: the context is
-  created when the splash appears, and if it comes up `suspended` it waits for the first
-  keypress/click; leaving the title screen before that means no music, which is fine. `ngOnDestroy`
+  staccato, one loop re-armed by a `setTimeout`. Audio is **gesture-gated, Safari-style**: the
+  AudioContext is created *inside the gate keypress/click handler* (`ensureAudio` in
+  `beginLoading`), because Safari wants the context born in a gesture rather than instantiated
+  seconds later at the splash; if it still comes up `suspended`, a listener keeps nudging
+  `resume()` on **every** keypress/click until the context actually runs (Safari can refuse the
+  first resume). Leaving the title screen before that means no music, which is fine. `ngOnDestroy`
   closes the context and clears the loop timer, so the handoff to the menu is silent (probed:
   `window.__bootMusic` flips true at the splash, zero console errors after Enter). The
   post-typing gate **is** the gesture the policy demands, so the music is unlocked before the
