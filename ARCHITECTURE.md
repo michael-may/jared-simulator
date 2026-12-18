@@ -230,7 +230,14 @@ screens included.
   first resume). Leaving the title screen before that means no music, which is fine. `ngOnDestroy`
   closes the context, stops the keep-alive source, and clears the pump, so the handoff to the menu
   is silent (probed:
-  `window.__bootMusic` flips true at the splash, zero console errors after Enter). The
+  `window.__bootMusic` flips true at the splash, zero console errors after Enter).
+  **Diagnostic order when a sound is reported missing:** first prove the graph audible with an
+  `OfflineAudioContext` render of the same nodes (this tune measures ~0.08 RMS / 0.34 peak),
+  then check the browser's delivery side — tab mute, per-site auto-play setting, output device —
+  before touching the code. A lit tab indicator with total silence, plus the email chime silent
+  at the same time, pointed at Safari's delivery side, not at either sound's code; the offline
+  render is what ended the hunt. The in-page counters (`__speaker.stats`, `__bootAudio.state`)
+  answer "did it fire or was it refused" from the console. The
   post-typing gate **is** the gesture the policy demands, so the music is unlocked before the
   splash ever lands — it replaced a blinking "PRESS ANY KEY FOR SOUND" hint, because a passive
   viewer who never touched the keyboard got silence and read it as a broken feature rather than
