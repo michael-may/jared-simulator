@@ -213,24 +213,32 @@ screens included.
   A:\> stage read as "too clean and sharp" next to a real text-mode screen; same classes, same
   tube. Any key or click after the command is typed runs it; any key or click mid-boot skips to the
   splash; Enter or a click on the splash starts. The modern view does not boot at all.
-- **The splash hums a terrible MIDI-ish rendition of the Tetris theme** (Korobeiniki, "Type A"
-  loop) until the menu takes over: WebAudio, no asset — a square-wave lead with a few cents of
-  random detune per note (the cheap-soundfont wobble is the _point_: "terrible MIDI-ish" is the
-  brief), triangle bass alternating A2/E2 every two beats, notes gated at 92% for chiptune
-  staccato. Scheduling is a **lookahead pump** — a 90 ms wall-clock tick queues anything due
-  within 250 ms of *audio* time ("a tale of two clocks") — because the original whole-loop
-  `setTimeout` re-arm drifted against the audio clock and left silent gaps between loops, and the
-  tab's audio indicator flashed on and off. A one-second silent buffer looped at -80 dB keeps the
-  render graph continuously active between notes, and the same tick resumes a context the browser
-  suspended. Audio is **gesture-gated, Safari-style**: the
-  AudioContext is created *inside the gate keypress/click handler* (`ensureAudio` in
-  `beginLoading`), because Safari wants the context born in a gesture rather than instantiated
-  seconds later at the splash; if it still comes up `suspended`, a listener keeps nudging
-  `resume()` on **every** keypress/click until the context actually runs (Safari can refuse the
-  first resume). Leaving the title screen before that means no music, which is fine. `ngOnDestroy`
-  closes the context, stops the keep-alive source, and clears the pump, so the handoff to the menu
-  is silent (probed:
-  `window.__bootMusic` flips true at the splash, zero console errors after Enter).
+- **The title tune lives in a root-level `TitleMusic` service** (`src/app/title-music.ts`), so it
+  survives the boot → menu handoff: it starts at the boot gate (the user gesture the autoplay
+  policy demands), plays through the disk-read dots, the splash **and the menu**, and stops only
+  when a game begins (`EngineService.dispatch` calls `stop()` on `newGame`/`loadSlot`). The tune
+  is a terrible MIDI-ish rendition of the Tetris theme (Korobeiniki, "Type A" loop): WebAudio, no
+  asset — a square-wave lead with a few cents of random detune per note (the cheap-soundfont
+  wobble is the _point_: "terrible MIDI-ish" is the brief), triangle bass alternating A2/E2 every
+  two beats, notes gated at 92% for chiptune staccato, a ±6% tempo sine and per-note humanize
+  (loose cover, off-tempo — the playtest dials). **Elements of the Outside Place door are woven
+  in as texture**: a faint 55/57.5 Hz saw drone bed (the door's own oscillator pair, at 0.012
+  gain) and an occasional dissonant stab blip (~1% of pump ticks, i.e. roughly one every few
+  seconds) — the warehouse's menace arrives in the menu's music without the door itself changing
+  (the door-approach-stab experiment was reverted; user: "I didn't want the outside place
+  adjusted, I just wanted elements of that brought to the menu"). Scheduling is a **lookahead
+  pump** — a 90 ms wall-clock tick queues anything due within 250 ms of *audio* time ("a tale of
+  two clocks") — because the original whole-loop `setTimeout` re-arm drifted against the audio
+  clock and left silent gaps between loops, and the tab's audio indicator flashed on and off. A
+  one-second silent buffer looped at -80 dB keeps the render graph continuously active between
+  notes, and the same tick resumes a context the browser suspended. Audio is **gesture-gated,
+  Safari-style**: `start()` is called *inside the gate keypress/click handler* (`beginLoading`
+  and the mid-boot skip path), creating the AudioContext there, because Safari wants the context
+  born in a gesture rather than instantiated seconds later at the splash; if it still comes up
+  `suspended`, a listener keeps nudging `resume()` on **every** keypress/click until the context
+  actually runs (Safari can refuse the first resume). Leaving the title screen before that means
+  no music, which is fine. Fixtures: `__bootMusic` (boolean), `__titleMusic` (the service, with
+  an `isRunning` getter), `__bootAudio` (the context).
   **Diagnostic order when a sound is reported missing:** first prove the graph audible with an
   `OfflineAudioContext` render of the same nodes (this tune measures ~0.08 RMS / 0.34 peak),
   then check the browser's delivery side — tab mute, per-site auto-play setting, output device —

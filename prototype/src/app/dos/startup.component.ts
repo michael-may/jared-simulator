@@ -8,9 +8,11 @@ import {
   OnInit,
   Output,
   ViewChild,
+  inject,
   signal,
 } from '@angular/core';
 import { PALETTE } from './term';
+import { TitleMusic } from '../title-music';
 
 /** The command the player "types" at the floppy prompt. */
 const CMD = 'JAREDSIM.EXE';
@@ -50,10 +52,12 @@ function nearestCGA(r: number, g: number, b: number): number[] {
  * typed out character by character — then it WAITS for a keypress or click (no
  * on-screen prompt; the blinking cursor is the affordance), dots type in one at a
  * time while the disk is read, then the WordArt splash — metallic JARED, script
- * simulator, a flared version line — and a blinking PRESS ENTER. The splash hums
- * a terrible MIDI-ish rendition of the Tetris theme (WebAudio) until the menu takes
- * over; the post-typing gate is the user gesture the audio policy demands, so the
- * music is unlocked by the time the splash lands.
+ * simulator, a flared version line — and a blinking PRESS ENTER. The post-typing
+ * gate starts the title tune (TitleMusic, WebAudio): a loose Korobeiniki cover
+ * with the Outside Place door's drone bed and stab blips woven in, carrying
+ * through the disk read, the splash AND the menu, stopping only when a game
+ * begins. The gate is the user gesture the autoplay policy demands, so the
+ * context is born inside it.
  *
  * View-level, not an engine phase: nothing here touches GameState, so a reload replays
  * the boot and the menu phase (and its autosave semantics) is unchanged. It REPLACES
@@ -192,16 +196,8 @@ export class StartupComponent implements OnInit, OnDestroy {
    *  click (no on-screen prompt — the blinking cursor is the affordance). */
   private awaitingInput = false;
 
-  // ---- title-screen music state ----
-  private audio: AudioContext | null = null;
-  private musicPump: number | null = null;
-  private musicGesture: (() => void) | null = null;
-  private musicRunning = false;
-  private noteIdx = 0;
-  private nextNoteTime = 0;
-  private bassIdx = 0;
-  private nextBassTime = 0;
-  private keepAliveSrc: AudioBufferSourceNode | null = null;
+  private readonly music = inject(TitleMusic);
+
 
   ngOnInit(): void {
     // The cursor blinks alone for a beat first — a prompt that types the instant it
@@ -225,10 +221,10 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   private beginLoading(): void {
     this.awaitingInput = false;
-    // The gate keypress/click is the one moment the audio policy will definitely
-    // accept: create the AudioContext HERE, inside the gesture, not 2.5 s later
-    // at the splash. Safari in particular wants the context born in a gesture.
-    this.ensureAudio();
+    // The gate keypress/click is the one moment the autoplay policy will
+    // definitely accept: start the title tune HERE, inside the gesture, not
+    // 2.5 s later at the splash. Safari wants the context born in a gesture.
+    this.music.start();
     this.stage.set('loading');
     // Paced like a real disk read: slow seek dots, then chunks a few at a time,
     // then the burst — the rest of the file landing quickly once the head is
@@ -271,9 +267,9 @@ export class StartupComponent implements OnInit, OnDestroy {
       return;
     }
     this.clearTimers();
-    // Mid-boot skip still lands on the splash: give the audio context the
-    // gesture-born treatment too (Safari wants it created in a gesture).
-    this.ensureAudio();
+    // Mid-boot skip still lands on the splash: start the tune from this
+    // gesture too (Safari wants the context born in a gesture).
+    this.music.start();
     this.typedIdx = CMD.length;
     this.typed.set(CMD);
     this.stage.set('splash');
@@ -413,215 +409,8 @@ export class StartupComponent implements OnInit, OnDestroy {
     if (this.splashTimer !== null) return;
     this.splashTimer = window.setInterval(() => this.drawSplash(), 125);
     this.drawSplash();
-    this.armMusic();
   }
 
-  /**
-   * Korobeiniki — the Tetris theme — as a LOOSE COVER, not a copy: square-wave
-   * lead with a few cents of drift per note (the cheap-detune wobble of a bad
-   * soundfont), triangle bass alternating A2/E2 every two beats, three altered
-   * spots (a regrouped bar-3, a split peak, a B instead of A at the final
-   * cadence) so it recognises as the tune without being the tune. Playtest:
-   * "less like actual tetris" — the alterations are the dial.
-   *
-   * [frequency Hz, length in eighth notes]; frequency 0 is a rest.
-   */
-  private static readonly TUNE: Array<[number, number]> = [
-    [659.25, 2], [493.88, 1], [523.25, 1], [587.33, 2], [523.25, 1], [493.88, 1],
-    [440.0, 2], [440.0, 1], [523.25, 1], [659.25, 2], [587.33, 1], [523.25, 1],
-    [493.88, 2], [523.25, 2], [587.33, 2], [659.25, 2],
-    [523.25, 2], [440.0, 2], [440.0, 2], [0, 2],
-    [587.33, 3], [698.46, 1], [880.0, 1], [783.99, 1], [698.46, 1],
-    [659.25, 3], [523.25, 1], [659.25, 2], [587.33, 1], [523.25, 1],
-    [493.88, 3], [523.25, 1], [587.33, 2], [659.25, 2],
-    [523.25, 2], [440.0, 2], [493.88, 2], [0, 2],
-  ];
-
-  /** Seconds per eighth note — brisk, but not drum'n'bass. */
-  private static readonly TUNE_BEAT = 0.18;
-
-  /**
-   * Create the AudioContext. Safari wants the context BORN inside a user gesture,
-   * so this runs from the gate keypress/click (beginLoading), not from the splash.
-   * Idempotent; an existing suspended context gets a resume nudge while we're
-   * still inside a gesture.
-   */
-  private ensureAudio(): void {
-    if (this.audio) {
-      if (this.audio.state !== 'running') this.audio.resume().catch(() => undefined);
-      return;
-    }
-    const Ctor: typeof AudioContext | undefined =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctor) return;
-    const ac = new Ctor();
-    this.audio = ac;
-    // Debug handle (prototype convention, cf. __engine/__warehouse): lets a probe
-    // or the Safari console watch the context state over time.
-    (window as unknown as { __bootAudio?: AudioContext }).__bootAudio = ac;
-    if (ac.state !== 'running') ac.resume().catch(() => undefined);
-  }
-
-  /**
-   * Called when the splash appears. The context should already exist and be
-   * running (the gate created it inside a gesture); if it is somehow still
-   * suspended — Safari can refuse the first resume — a listener keeps nudging
-   * resume() on EVERY keypress/click until the context actually runs. If the
-   * player leaves the title screen before that, the music never plays, which is
-   * fine.
-   */
-  private armMusic(): void {
-    const ac = this.audio;
-    if (!ac) return;
-    const go = (): void => {
-      if (this.musicRunning) return;
-      this.musicRunning = true;
-      this.dropMusicGesture();
-      this.startTune(ac.currentTime + 0.1);
-      (window as unknown as { __bootMusic?: boolean }).__bootMusic = true;
-    };
-    if (ac.state === 'running') {
-      go();
-      return;
-    }
-    this.musicGesture = (): void => {
-      ac
-        .resume()
-        .then(() => {
-          if (ac.state === 'running') go();
-        })
-        .catch(() => undefined);
-    };
-    window.addEventListener('keydown', this.musicGesture as EventListener);
-    window.addEventListener('pointerdown', this.musicGesture as EventListener);
-  }
-
-  private dropMusicGesture(): void {
-    if (this.musicGesture !== null) {
-      window.removeEventListener('keydown', this.musicGesture as EventListener);
-      window.removeEventListener('pointerdown', this.musicGesture as EventListener);
-      this.musicGesture = null;
-    }
-  }
-
-  /**
-   * Lookahead scheduler ("a tale of two clocks"): a 90 ms wall-clock tick queues
-   * anything due within the next 250 ms of AUDIO time. The old whole-loop
-   * setTimeout re-arm drifted against the audio clock and left silent gaps
-   * between loops — the tab's audio indicator flashed on and off. The same tick
-   * also resumes the context if the browser suspended it, and a silent looping
-   * source keeps the render graph continuously active between notes.
-   */
-  private startTune(at: number): void {
-    const ac = this.audio;
-    if (!ac) return;
-    this.noteIdx = 0;
-    this.nextNoteTime = at;
-    this.bassIdx = 0;
-    this.nextBassTime = at;
-    this.startKeepAlive(ac);
-    this.pumpTune();
-    this.musicPump = window.setInterval(() => {
-      const a = this.audio;
-      if (!a) return;
-      if (a.state === 'suspended') a.resume().catch(() => undefined);
-      if (a.state !== 'closed') this.pumpTune();
-    }, 90);
-  }
-
-  private pumpTune(): void {
-    const ac = this.audio;
-    if (!ac || ac.state === 'closed') return;
-    const B = StartupComponent.TUNE_BEAT;
-    const horizon = ac.currentTime + 0.25;
-    // The tempo wanders: a ±6% sine over ~9 s, shared by lead and bass, so the
-    // whole tune sits off the metronome and drifts back. Playtest: "make the
-    // beats off the tempo a bit" — this is the dial.
-    const drift = 1 + 0.06 * Math.sin(performance.now() / 9000);
-    while (this.nextNoteTime < horizon) {
-      const [f, beats] = StartupComponent.TUNE[this.noteIdx % StartupComponent.TUNE.length];
-      // Each note is rushed or dragged a little on its own (0.86–1.16 of its
-      // written length) — a player, not a sequencer. 0.92 gate length leaves a
-      // hair of air between notes, the chiptune staccato. Volumes are
-      // deliberately loud: a quiet square-wave tune reads as "broken" even when
-      // it is playing (Safari report: audio icon present, "I hear nothing").
-      const human = drift * (0.86 + Math.random() * 0.3);
-      if (f > 0) this.voice(ac, f, 'square', this.nextNoteTime, beats * B * 0.92 * human, 0.16);
-      this.nextNoteTime += beats * B * human;
-      this.noteIdx++;
-    }
-    while (this.nextBassTime < horizon) {
-      this.voice(
-        ac,
-        this.bassIdx % 2 === 0 ? 110.0 : 82.41,
-        'triangle',
-        this.nextBassTime,
-        2 * B * 0.9 * drift,
-        0.18,
-      );
-      this.nextBassTime += 2 * B * drift;
-      this.bassIdx++;
-    }
-  }
-
-  /** One second of silence, looped forever: present to the render graph (and to
-   *  the browser's "this tab is playing audio" notion) without a single audible
-   *  sample. Gain stays at -80 dB so even a buggy mix can't leak a hum. */
-  private startKeepAlive(ac: AudioContext): void {
-    if (this.keepAliveSrc) return;
-    const buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-    const src = ac.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    const g = ac.createGain();
-    g.gain.value = 0.0001;
-    src.connect(g);
-    g.connect(ac.destination);
-    src.start();
-    this.keepAliveSrc = src;
-  }
-
-  private voice(
-    ac: AudioContext,
-    freq: number,
-    type: OscillatorType,
-    t: number,
-    dur: number,
-    vol: number,
-  ): void {
-    const o = ac.createOscillator();
-    o.type = type;
-    o.frequency.value = freq;
-    // A few cents of drift per note — the detune wobble of a cheap MIDI port.
-    o.detune.value = Math.random() * 14 - 7;
-    const g = ac.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.012);
-    g.gain.setValueAtTime(vol, t + dur - 0.03);
-    g.gain.linearRampToValueAtTime(0.0001, t + dur);
-    o.connect(g);
-    g.connect(ac.destination);
-    o.start(t);
-    o.stop(t + dur + 0.02);
-  }
-
-  private stopMusic(): void {
-    if (this.musicPump !== null) window.clearInterval(this.musicPump);
-    this.musicPump = null;
-    this.dropMusicGesture();
-    if (this.keepAliveSrc !== null) {
-      try {
-        this.keepAliveSrc.stop();
-      } catch {
-        // already stopped — nothing to clean up
-      }
-      this.keepAliveSrc = null;
-    }
-    const ac = this.audio;
-    this.audio = null;
-    if (ac) ac.close().catch(() => undefined);
-  }
 
   @HostListener('window:keydown', ['$event'])
   onKey(event: KeyboardEvent): void {
@@ -647,6 +436,5 @@ export class StartupComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.clearTimers();
     if (this.splashTimer !== null) window.clearInterval(this.splashTimer);
-    this.stopMusic();
   }
 }

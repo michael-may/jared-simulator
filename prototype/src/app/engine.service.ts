@@ -1,6 +1,7 @@
 import { Injectable, OnDestroy, signal } from '@angular/core';
 import { GameEngine } from '../engine/GameEngine';
 import { PcSpeaker } from './pc-speaker';
+import { TitleMusic } from './title-music';
 import { Command, CommandResult, GameState } from '../engine/types';
 
 /**
@@ -34,6 +35,7 @@ export class EngineService implements OnDestroy {
 
   constructor(
     private readonly speaker: PcSpeaker,
+    private readonly tune: TitleMusic,
   ) {
     this.engine.clock.onPauseChange = (p) => this.paused.set(p);
     // pause on focus loss (design decision — no catch-up simulation)
@@ -57,7 +59,11 @@ export class EngineService implements OnDestroy {
   }
 
   dispatch(cmd: Command): CommandResult {
-    return this.engine.dispatch(cmd);
+    const result = this.engine.dispatch(cmd);
+    // The title tune (boot gate -> splash -> menu) stops the moment a game
+    // begins: the desk and the warehouse have their own sounds.
+    if (result.ok && (cmd.type === 'newGame' || cmd.type === 'loadSlot')) this.tune.stop();
+    return result;
   }
 
   saveNow(): void {
