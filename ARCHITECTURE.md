@@ -369,6 +369,16 @@ screens included.
   The palette itself is now **unscoped** for the same reason: `fN`/`bN` are generated names
   with no other users in the app, and a container-scoped definition is one more thing to
   remember for every future host.
+- **The phosphor blur is engine-dependent, so WebKit is dialed back explicitly.** The tube's
+  `filter: blur(…)` glows differently per engine: WebKit (Safari, and every iOS browser) blooms
+  even sub-pixel blur into a heavy phosphor haze, while Blink and Gecko render sub-1px blur as
+  near-nothing — so the original `blur(0.3px)` gave a soft tube in Safari and a crisp one in
+  Firefox/Chrome. No single value satisfies all three, so the default is `blur(1px)` (enough to
+  bloom in Blink/Gecko) and `app.ts` tags `<html>` with `crt-webkit` when
+  `navigator.vendor === 'Apple Computer, Inc.'`; a matching rule returns WebKit to the original
+  `0.3px`. Only the blur varies by engine — the text-shadow stays uniform, because blur is the
+  one knob the engines disagree on. (CSS alone cannot tell Safari from Chrome — they share the
+  `-webkit-` prefixes — hence the one-line vendor check rather than an `@supports` query.)
 - **Reaching into a component you don't own needs `!important`, and that is the only place it is
   used.** Game over and credits use default encapsulation, so Angular compiles their rules to
   `.gameover[_ngcontent-x] h1[_ngcontent-x]` — three class-level selectors, which beats anything

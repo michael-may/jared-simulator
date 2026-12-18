@@ -95,6 +95,13 @@ export class App {
     // dev hook for Playwright smoke tests / console debugging (prototype-only)
     (window as unknown as Record<string, unknown>)['__engine'] = this.engine;
 
+    // WebKit (Safari, and every iOS browser) blooms sub-pixel CRT blur into a heavy
+    // phosphor glow; Blink/Gecko render it as near-nothing. Flag the document so
+    // dos-crt.scss keeps WebKit on the original subtle blur while the others get more.
+    if (typeof navigator !== 'undefined' && navigator.vendor === 'Apple Computer, Inc.') {
+      document.documentElement.classList.add('crt-webkit');
+    }
+
     let prev = this.engine.state.phase;
     effect(() => {
       const phase = this.s().phase;

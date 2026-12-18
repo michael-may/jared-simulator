@@ -43,7 +43,11 @@
 
   // A DOS-era monitor is not pixel-perfect: a touch of blur plus glow sells the period
   // more than crispness does, and it hides that block glyphs are approximations.
-  filter: blur(0.3px);
+  // WebKit (Safari, and every iOS browser) blooms even sub-pixel filter blur into a heavy
+  // phosphor glow, but Gecko and Blink render sub-1px blur as near-nothing — so the tube
+  // came out crisp in Firefox/Chrome and soft only in Safari. 1px blooms in all three; the
+  // `crt-webkit` class (set in app.ts) dials WebKit back to its original 0.3px, see below.
+  filter: blur(1px);
   text-shadow:
     0 0 2px currentColor,
     0 0 7px rgba(120, 255, 160, 0.14);
@@ -58,6 +62,13 @@
     'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
   position: relative;
   overflow: hidden;
+}
+
+/* WebKit blooms sub-pixel blur into a heavy glow, so it keeps the original 0.3px; Blink
+   and Gecko use the 1px above. `crt-webkit` is set on <html> in app.ts for WebKit. */
+html.crt-webkit .dos-crt,
+html.crt-webkit .dos-screen {
+  filter: blur(0.3px);
 }
 
 // The character-grid half. Only screens that render a term.ts buffer need this.
