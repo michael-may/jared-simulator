@@ -200,16 +200,30 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   private beginLoading(): void {
     this.stage.set('loading');
-    // Dots type in down the line, a few at a time, until the disk is done reading.
-    const iv = window.setInterval(() => {
-      if (this.dots().length >= 14) {
-        window.clearInterval(iv);
-        return;
-      }
-      this.dots.update((d) => d + '.');
-    }, 170);
-    this.timers.push(iv);
-    this.after(2600, () => {
+    // Paced like a real disk read: slow seek dots, then chunks a few at a time,
+    // then the burst — the rest of the file landing quickly once the head is
+    // positioned. [gap ms, dots this tick].
+    const steps: Array<[number, number]> = [
+      [420, 1],
+      [420, 1],
+      [420, 1],
+      [240, 2],
+      [240, 3],
+      [60, 5],
+      [60, 5],
+      [60, 4],
+    ];
+    let i = 0;
+    const add = (): void => {
+      if (i >= steps.length) return;
+      const [gap, count] = steps[i++];
+      this.after(gap, () => {
+        this.dots.update((d) => d + '.'.repeat(count));
+        add();
+      });
+    };
+    add();
+    this.after(2500, () => {
       this.stage.set('splash');
       this.startSplash();
     });
