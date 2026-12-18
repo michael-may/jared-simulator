@@ -70,7 +70,7 @@ function nearestCGA(r: number, g: number, b: number): number[] {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="dos-crt boot-screen" (click)="skipOrStart()">
+    <div class="dos-crt dos-screen boot-screen" (click)="skipOrStart()">
       @if (stage() !== 'splash') {
         <div class="boot-term">
           <div class="boot-line">
@@ -194,9 +194,14 @@ export class StartupComponent implements OnInit, OnDestroy {
 
   // ---- title-screen music state ----
   private audio: AudioContext | null = null;
-  private musicTimer: number | null = null;
+  private musicPump: number | null = null;
   private musicGesture: (() => void) | null = null;
   private musicRunning = false;
+  private noteIdx = 0;
+  private nextNoteTime = 0;
+  private bassIdx = 0;
+  private nextBassTime = 0;
+  private keepAliveSrc: AudioBufferSourceNode | null = null;
 
   ngOnInit(): void {
     // The cursor blinks alone for a beat first — a prompt that types the instant it
@@ -451,6 +456,9 @@ export class StartupComponent implements OnInit, OnDestroy {
     if (!Ctor) return;
     const ac = new Ctor();
     this.audio = ac;
+    // Debug handle (prototype convention, cf. __engine/__warehouse): lets a probe
+    // or the Safari console watch the context state over time.
+    (window as unknown as { __bootAudio?: AudioContext }).__bootAudio = ac;
     if (ac.state !== 'running') ac.resume().catch(() => undefined);
   }
 
@@ -469,7 +477,7 @@ export class StartupComponent implements OnInit, OnDestroy {
       if (this.musicRunning) return;
       this.musicRunning = true;
       this.dropMusicGesture();
-      this.scheduleLoop(ac.currentTime + 0.05);
+      this.startTune(ac.currentTime + 0.1);
       (window as unknown as { __bootMusic?: boolean }).__bootMusic = true;
     };
     if (ac.state === 'running') {
@@ -496,28 +504,75 @@ export class StartupComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Schedules one full loop of tune + bass, then re-arms itself. */
-  private scheduleLoop(at: number): void {
+  /**
+   * Lookahead scheduler ("a tale of two clocks"): a 90 ms wall-clock tick queues
+   * anything due within the next 250 ms of AUDIO time. The old whole-loop
+   * setTimeout re-arm drifted against the audio clock and left silent gaps
+   * between loops — the tab's audio indicator flashed on and off. The same tick
+   * also resumes the context if the browser suspended it, and a silent looping
+   * source keeps the render graph continuously active between notes.
+   */
+  private startTune(at: number): void {
     const ac = this.audio;
     if (!ac) return;
+    this.noteIdx = 0;
+    this.nextNoteTime = at;
+    this.bassIdx = 0;
+    this.nextBassTime = at;
+    this.startKeepAlive(ac);
+    this.pumpTune();
+    this.musicPump = window.setInterval(() => {
+      const a = this.audio;
+      if (!a) return;
+      if (a.state === 'suspended') a.resume().catch(() => undefined);
+      if (a.state !== 'closed') this.pumpTune();
+    }, 90);
+  }
+
+  private pumpTune(): void {
+    const ac = this.audio;
+    if (!ac || ac.state === 'closed') return;
     const B = StartupComponent.TUNE_BEAT;
-    let t = at;
-    for (const [f, beats] of StartupComponent.TUNE) {
+    const horizon = ac.currentTime + 0.25;
+    while (this.nextNoteTime < horizon) {
+      const [f, beats] = StartupComponent.TUNE[this.noteIdx % StartupComponent.TUNE.length];
       // 0.92 gate length: a hair of air between notes, the chiptune staccato.
-      if (f > 0) this.voice(ac, f, 'square', t, beats * B * 0.92, 0.05);
-      t += beats * B;
+      // Volumes are deliberately loud: a quiet square-wave tune reads as
+      // "broken" even when it is playing (Safari report: audio icon present,
+      // "I hear nothing").
+      if (f > 0) this.voice(ac, f, 'square', this.nextNoteTime, beats * B * 0.92, 0.16);
+      this.nextNoteTime += beats * B;
+      this.noteIdx++;
     }
-    let bt = at;
-    let i = 0;
-    while (bt < t) {
-      this.voice(ac, i % 2 === 0 ? 110.0 : 82.41, 'triangle', bt, 2 * B * 0.9, 0.06);
-      bt += 2 * B;
-      i++;
+    while (this.nextBassTime < horizon) {
+      this.voice(
+        ac,
+        this.bassIdx % 2 === 0 ? 110.0 : 82.41,
+        'triangle',
+        this.nextBassTime,
+        2 * B * 0.9,
+        0.18,
+      );
+      this.nextBassTime += 2 * B;
+      this.bassIdx++;
     }
-    this.musicTimer = window.setTimeout(
-      () => this.scheduleLoop(ac.currentTime + 0.05),
-      (t - at) * 1000,
-    );
+  }
+
+  /** One second of silence, looped forever: present to the render graph (and to
+   *  the browser's "this tab is playing audio" notion) without a single audible
+   *  sample. Gain stays at -80 dB so even a buggy mix can't leak a hum. */
+  private startKeepAlive(ac: AudioContext): void {
+    if (this.keepAliveSrc) return;
+    const buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = ac.createGain();
+    g.gain.value = 0.0001;
+    src.connect(g);
+    g.connect(ac.destination);
+    src.start();
+    this.keepAliveSrc = src;
   }
 
   private voice(
@@ -545,9 +600,17 @@ export class StartupComponent implements OnInit, OnDestroy {
   }
 
   private stopMusic(): void {
-    if (this.musicTimer !== null) window.clearTimeout(this.musicTimer);
-    this.musicTimer = null;
+    if (this.musicPump !== null) window.clearInterval(this.musicPump);
+    this.musicPump = null;
     this.dropMusicGesture();
+    if (this.keepAliveSrc !== null) {
+      try {
+        this.keepAliveSrc.stop();
+      } catch {
+        // already stopped — nothing to clean up
+      }
+      this.keepAliveSrc = null;
+    }
     const ac = this.audio;
     this.audio = null;
     if (ac) ac.close().catch(() => undefined);

@@ -208,20 +208,28 @@ screens included.
   keystroke. The splash is a 192x108 canvas quantized to `term.ts`'s CGA 16 and upscaled
   `image-rendering: pixelated` — the first pass was CSS chrome gradients plus system calligraphy
   fonts and was rejected as too high-fidelity for the tube; the quantizer is what turns three
-  grays into dithered chrome and a 20px brush face into chunky script. Any key or click after the
-  command is typed runs it; any key or click mid-boot skips to the splash; Enter or a click on the
-  splash starts. The modern view does not boot at all.
+  grays into dithered chrome and a 20px brush face into chunky script. The boot root carries
+  `.dos-crt dos-screen` — the *same* chrome classes the menu's host element uses — because the
+  A:\> stage read as "too clean and sharp" next to a real text-mode screen; same classes, same
+  tube. Any key or click after the command is typed runs it; any key or click mid-boot skips to the
+  splash; Enter or a click on the splash starts. The modern view does not boot at all.
 - **The splash hums a terrible MIDI-ish rendition of the Tetris theme** (Korobeiniki, "Type A"
   loop) until the menu takes over: WebAudio, no asset — a square-wave lead with a few cents of
   random detune per note (the cheap-soundfont wobble is the _point_: "terrible MIDI-ish" is the
   brief), triangle bass alternating A2/E2 every two beats, notes gated at 92% for chiptune
-  staccato, one loop re-armed by a `setTimeout`. Audio is **gesture-gated, Safari-style**: the
+  staccato. Scheduling is a **lookahead pump** — a 90 ms wall-clock tick queues anything due
+  within 250 ms of *audio* time ("a tale of two clocks") — because the original whole-loop
+  `setTimeout` re-arm drifted against the audio clock and left silent gaps between loops, and the
+  tab's audio indicator flashed on and off. A one-second silent buffer looped at -80 dB keeps the
+  render graph continuously active between notes, and the same tick resumes a context the browser
+  suspended. Audio is **gesture-gated, Safari-style**: the
   AudioContext is created *inside the gate keypress/click handler* (`ensureAudio` in
   `beginLoading`), because Safari wants the context born in a gesture rather than instantiated
   seconds later at the splash; if it still comes up `suspended`, a listener keeps nudging
   `resume()` on **every** keypress/click until the context actually runs (Safari can refuse the
   first resume). Leaving the title screen before that means no music, which is fine. `ngOnDestroy`
-  closes the context and clears the loop timer, so the handoff to the menu is silent (probed:
+  closes the context, stops the keep-alive source, and clears the pump, so the handoff to the menu
+  is silent (probed:
   `window.__bootMusic` flips true at the splash, zero console errors after Enter). The
   post-typing gate **is** the gesture the policy demands, so the music is unlocked before the
   splash ever lands — it replaced a blinking "PRESS ANY KEY FOR SOUND" hint, because a passive
