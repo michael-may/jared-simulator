@@ -7,6 +7,9 @@
     width: 100%;
     height: 100%;
     display: block;
+    // The renderer draws at RES_SCALE of this size; upscale with nearest-neighbor so the
+    // low-res buffer stays crunchy instead of blurry (matches the DOS/splash aesthetic).
+    image-rendering: pixelated;
   }
 }
 

@@ -10,6 +10,16 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
 import { OUTGOING_ZONE } from '../engine/GameEngine';
 
+/** Internal render scale: the warehouse draws at this fraction of the CSS resolution and
+ *  the canvas upscales it with nearest-neighbor (`image-rendering: pixelated` on
+ *  #warehouse-canvas). A crunchy, retro look that is also a large perf win — the scene,
+ *  SSAO and the post chain all run at this resolution, and Firefox in particular is
+ *  fill-rate bound. MSAA is off for the same reason: with an EffectComposer the scene
+ *  renders to non-multisampled targets and the final pass is a fullscreen quad, so
+ *  `antialias: true` cost a multisampled default framebuffer for zero visible effect.
+ *  Tune live from the console: `__warehouse.setResScale(0.7)`. */
+const RES_SCALE = 0.5;
+
 export interface NearbyTarget {
   kind:
     | 'gun'
@@ -563,8 +573,9 @@ export class WarehouseRenderer {
   constructor(private canvas: HTMLCanvasElement) {}
 
   init(): void {
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
+    // Crunchy low-res render (see RES_SCALE); the composer picks this ratio up at construction.
+    this.renderer.setPixelRatio(RES_SCALE);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // filmic highlight rolloff — keeps fluorescents and sheen from clipping to white
@@ -2287,6 +2298,16 @@ export class WarehouseRenderer {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   };
+
+  /** Live internal-resolution tuning (console aid: `__warehouse.setResScale(x)`).
+   *  Lower = crunchier and faster. Keeps the composer's ratio in sync so SSAO and the
+   *  post chain follow the scene down, then re-runs the resize. */
+  setResScale(scale: number): void {
+    const s = Math.max(0.15, Math.min(2, scale));
+    this.renderer.setPixelRatio(s);
+    this.composer.setPixelRatio(s);
+    this.resize();
+  }
 
   private onPointerLockChange = (): void => {
     this.locked = document.pointerLockElement === this.canvas;

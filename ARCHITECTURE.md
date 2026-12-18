@@ -543,6 +543,16 @@ Prototype gotchas that must survive into the proper build:
 - Rendering is _presentation only_ — authoritative positions/values live in engine state; renderer interpolates for smoothness
 - Steadiness/sway (photo mechanic) and health/dirtiness effects are engine-computed; renderer just reflects them
 - **Post chain + perf overlay (prototype):** the warehouse renders through an `EffectComposer` — `RenderPass` → `SSAOPass` (contact darkening) → radial chromatic-aberration `ShaderPass` → `OutputPass` (tonemap/sRGB last). Two gotchas hit in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
+- **The warehouse renders at half resolution, upscaled nearest-neighbor — crunchy on purpose
+  (`RES_SCALE` in `WarehouseRenderer.ts`).** The scene, SSAO and the post chain all draw at this
+  fraction of the CSS resolution and `#warehouse-canvas` upscales with `image-rendering: pixelated` —
+  both the retro look (it matches the DOS/splash chunk) and a large perf win, because Firefox in
+  particular is fill-rate bound. `antialias` is **off** for the same reason it would be useless here:
+  with an EffectComposer the scene renders to non-multisampled targets and the final pass is a
+  fullscreen quad, so MSAA only cost a multisampled default framebuffer. The composer's pixel ratio
+  must track the renderer's (`setResScale` sets both), or SSAO/post stay at full res and the cut buys
+  nothing. Tune live: `__warehouse.setResScale(0.7)`. Remaining heavy levers, deliberately untouched
+  because they change the look: the 2048px soft shadow map and SSAO itself (now 4x cheaper at half res).
 - **Audio (aspiration — research needed):** spatial/positioned audio for warehouse ambience and delirium phantoms (DESIGN.md §4.8) — phantom chimes should come _from_ their source device/location. Three.js provides `AudioListener`/`PositionalAudio` over the Web Audio API natively, so a baseline exists; research whether that suffices or helper libs are needed. Note the canvas-lifecycle proposal above interacts with audio: a destroyed/recreated context must also tear down/rebuild the audio graph.
 
 **Room locks are derived, not stored.** Storage / Photography / Cleaning-Mod start locked and
