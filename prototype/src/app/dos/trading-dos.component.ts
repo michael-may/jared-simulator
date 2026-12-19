@@ -906,7 +906,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       by++;
     }
 
-    t.strFit(x + 2, by, 'ENTER  CLOCK IN', cardW - 4, { fg: C.black, bg: C.yellow });
+    t.strFit(x + 2, by, 'ENTER  CONFIRM', cardW - 4, { fg: C.black, bg: C.yellow });
   }
 
   /**
