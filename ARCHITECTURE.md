@@ -345,10 +345,19 @@ screens included.
   earned and locked alike (`{ threshold, earned, missing }`, `threshold: null` for a slot the rule
   system gifted outside the ladder, which is why the length is the wider of the two), and the view
   draws a `─` rule between every cell with locked ones greyed in the same cell an earned one gets.
-  The header counts `1/2 SLOTS` rather than `1 LISTED`. This is T14's "hiding locked slots hides the
-  ladder" taken to its conclusion: the empty cells *are* the ladder. **The caveat worth remembering:
-  `slotThresholds` is only two rungs long**, so no amount of rendering fills that panel — the lever
-  for "it looks empty" is content, not layout.
+  The header counts `n/TOTAL SLOTS` rather than `n LISTED`. This is T14's "hiding locked slots hides
+  the ladder" taken to its conclusion: the empty cells *are* the ladder. Only the rung being climbed
+  toward carries a countdown — four competing `$X TO GO` lines turned the ladder into a price list;
+  the rungs beyond it name the level they open at.
+
+  The ladder now runs **five rungs long, one desk slot per catalog asset** (`investables.json` holds
+  exactly five), so the panel fills without any layout invention. Rungs 3–5 share the room ladder's
+  provisional thresholds, which means clearing a rung opens a slot *and* a room on the same beat —
+  a shared-curve decision, and the room numbers' "invented, unplaytested" caveat covers both. **The
+  shape is a content invariant, so it is asserted:** `test-rules` checks
+  `slotThresholds.length === investables.length`, because a seventh investable with five rungs
+  leaves an asset with nowhere to sit. When that fires, the fix is a rung in `progression.json`,
+  not a change to the panel.
 - **The always-visible bars carry player state, not dev state.** Two corrections from a playtest, both
   the same mistake: the top-right readout showed `x1` (the debug time-scale) where it now shows
   `LV. n` from `levelOf(savings)`, and the mail reader's footer read `LEFT/RIGHT ACTION` when the

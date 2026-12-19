@@ -1130,6 +1130,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(X, y, 'NO SLOTS — BANK MORE', W, { fg: C.dgrey });
       y++;
     }
+    // The first rung the player has not earned is the one that gets a countdown; the rest
+    // of the locked cells name a level instead.
+    const firstLocked = ladder.findIndex((r) => !r.earned);
     rule();
     for (let i = 0; i < ladder.length && y <= 20; i++) {
       const rung = ladder[i];
@@ -1140,13 +1143,22 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         t.strFit(X, y, `${i + 1} LOCKED`, W, { fg: C.dgrey });
         y++;
         if (y <= 20) {
+          // Only the rung the player is actually climbing toward gets a countdown. Every
+          // locked cell quoting its own "TO GO" turned the ladder into a price list and left
+          // four competing goals on screen; the ones beyond the next just name the level
+          // they will open at, which is the currency the rest of the game speaks.
+          // The rung being climbed toward gets a countdown; the rest name a level. A next
+          // rung with nothing missing means savings cleared it but the ladder has not caught
+          // up — unreachable today, because `cashOut` is the only writer to savings and it
+          // syncs straight after — so it falls back to the level rather than printing a
+          // contradictory "bank more" with nothing left to bank.
           const lv = rung.threshold === null ? null : levelFor(rung.threshold);
           const note =
-            rung.missing > 0
+            i === firstLocked && rung.missing > 0
               ? `${money(rung.missing)} TO GO`
               : lv === null
                 ? 'EARNED BY BANKING'
-                : `LV ${lv} — BANK MORE`;
+                : `LEVEL ${lv}`;
           t.strFit(X + 2, y, note, W - 2, { fg: C.dgrey });
           y++;
         }

@@ -8,6 +8,7 @@ import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE } from './src/engi
 import eventsJson from './src/assets/game/events.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
+import investablesJson from './src/assets/game/investables.json';
 import { levelOf, levelFor, ladderRungs } from './src/engine/ladder';
 import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
 
@@ -491,7 +492,8 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
   // The whole ladder draws, earned and locked alike, so the desk reads as fixed *slots*
   // rather than a log that has not been written yet. Locked cells carry the countdown.
   const ladder = engine.slotLadder;
-  check('the ladder preloads every rung, not just the earned ones', ladder.length === 2,
+  const SLOT_RUNGS = (progressionJson as { slotThresholds: number[] }).slotThresholds.length;
+  check('the ladder preloads every rung, not just the earned ones', ladder.length === SLOT_RUNGS,
     JSON.stringify(ladder));
   check('rung 1 is earned and rung 2 is not',
     ladder[0]?.earned === true && ladder[1]?.earned === false, JSON.stringify(ladder));
@@ -519,20 +521,39 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
   engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 1500 });
   check('clearing the debt opens slot 2', s().slots.length === 2, JSON.stringify(s().slots));
   check('savings sits exactly on the rung', s().accounts.savings === 0, `savings=${s().accounts.savings}`);
-  check('the ladder is spent when the last rung is reached', engine.nextSlot === null,
+  // Two rungs is no longer the top: the desk carries one slot per catalog asset.
+  check('the ladder is NOT spent at rung 2 — rungs remain',
+    engine.nextSlot !== null && engine.nextSlot.threshold === 500,
     JSON.stringify(engine.nextSlot));
-  check('every rung reads earned once the ladder is spent',
-    engine.slotLadder.every((r) => r.earned), JSON.stringify(engine.slotLadder));
 
-  // Banking more must not keep minting slots off a null rung.
+  // One desk slot per catalog asset is the shape of the whole ladder, and it is a content
+  // invariant: a seventh investable with five rungs would leave an asset with nowhere to sit.
+  check('one desk slot per catalog asset',
+    SLOT_RUNGS === (investablesJson as unknown[]).length,
+    `rungs=${SLOT_RUNGS} assets=${(investablesJson as unknown[]).length}`);
+
+  // Climb the rest of the ladder. Each rung is one threshold, so banking to the top opens
+  // every slot rather than one per command.
+  const top = (progressionJson as { slotThresholds: number[] }).slotThresholds[SLOT_RUNGS - 1];
+  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: top });
+  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: top });
+  check('banking to the top rung opens every slot', s().slots.length === SLOT_RUNGS,
+    `${s().slots.length} of ${SLOT_RUNGS}`);
+  check('every rung reads earned at the top',
+    engine.slotLadder.every((r) => r.earned), JSON.stringify(engine.slotLadder));
+  check('the ladder is spent at the top', engine.nextSlot === null,
+    JSON.stringify(engine.nextSlot));
+
+  // Banking past the top must not keep minting slots off a null rung.
   engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 10_000 });
   engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 10_000 });
-  check('a spent ladder grants nothing further', s().slots.length === 2, JSON.stringify(s().slots));
+  check('banking past the top grants nothing further', s().slots.length === SLOT_RUNGS,
+    JSON.stringify(s().slots));
 
   // The command is retired, not deleted: it still refuses, loudly and without effect.
   const buy = engine.dispatch({ type: 'buySlot' });
   check('buySlot is refused', !buy.ok, buy.message ?? '');
-  check('a refused slot purchase changes nothing', s().slots.length === 2);
+  check('a refused slot purchase changes nothing', s().slots.length === SLOT_RUNGS);
 
   // An older save predates the ladder. Loading it must top up rather than leave the
   // player one slot short of what their savings have already earned (a rename without a

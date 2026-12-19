@@ -856,20 +856,30 @@ warehouse grows controls that are not self-evident.
     one-way and never spent (§4.7) — a threshold ladder costs the player nothing, so there is
     no "spend now or unlock later" decision to design, and no money leaving an account that
     still has to pay bills.
-    - **Landed shape (2026-08):** `progression.json` holds `slotThresholds: [-2000, 0]` where
-      `slotCosts` was. The engine reads it in one place (`nextSlotThreshold()`) and hands every
-      client a `nextSlot` readout of `{ threshold, have, missing }`, so "how far to go" is one
-      number computed once instead of three clients doing the arithmetic their own way.
-      `syncSlotLadder()` runs wherever savings can move (new game, cash-out, load) and grants
-      every rung already met, so a rung is never late and an older save tops itself up on load.
-    - **Only two rungs exist, on purpose.** The old curve was six invented prices; two settled
-      numbers beat six guessed ones, and the file says so rather than inviting someone to
-      extrapolate. Rung 1 is **−$2,000**, which is the balance every new run starts on, so the
-      desk opens with its slot already paid for — no purchase, no charge, no button. Rung 2 is
-      **$0**, clearing the back rent.
-    - **The buy button became a readout**: `SLOT 2 AT $0.00` with `$2,000.00 TO GO` under it.
-      A locked slot stays visible — hiding it would hide the ladder (§4.8 investment UI). It is
-      a readout in **both** views, and the hover that promised a click is gone.
+    - **Landed shape (2026-08):** `progression.json` holds `slotThresholds` where `slotCosts` was.
+      The engine reads it in one place (`nextSlotThreshold()`) and hands every client a `nextSlot`
+      readout of `{ threshold, have, missing }`, so "how far to go" is one number computed once
+      instead of three clients doing the arithmetic their own way. `syncSlotLadder()` runs wherever
+      savings can move (new game, cash-out, load) and grants every rung already met, so a rung is
+      never late and an older save tops itself up on load.
+    - **Five rungs: one desk slot per catalog asset** (`investables.json` holds exactly five, so a
+      full desk is a full catalog and the ladder's shape comes from the content rather than from a
+      guessed curve). Rungs are **−$2,000, $0, $500, $1,500, $3,000** — the first two are the
+      settled ones (rung 1 is the balance a new run starts on, so the desk opens with its slot
+      already paid for; rung 2 is clearing the back rent) and **rungs 3–5 ride the room ladder's
+      thresholds**, so clearing a rung opens a desk slot *and* a room on the same beat.
+      - ⚠ **That is a shared-curve decision, and the numbers inherit the room ladder's caveat.**
+        `roomThresholds` are still provisional and unplaytested, so this is one set of invented
+        numbers doing double duty, not two. Deciding whether a slot and a room should ever come
+        apart is a separate question from tuning them.
+    - **The whole ladder is drawn, not just what is earned.** The desk panel renders every rung as
+      a cell — earned ones holding an asset, locked ones greyed and separated by rules — because a
+      list that grows downward reads as a log nobody wrote yet while a fixed set of cells reads as
+      *slots*. Only the rung being climbed toward carries a countdown; the ones beyond it name the
+      level they open at, so four competing goals never sit on screen at once. Hiding a locked slot
+      would hide the ladder (§4.8 investment UI).
+    - **The buy button became a readout.** A locked slot is a readout in **both** views, and the
+      hover that promised a click is gone.
     - `buySlot` is **retired, not deleted**: the command still exists and refuses with
       "Desk slots unlock on their own as your savings grow." A stale keybinding or an old save
       should get a loud no, not a silent nothing (a debug tool that does nothing is worse than
@@ -1122,7 +1132,8 @@ is **content, not engine code**.
 | — | **Help never advertises a key that refuses, in prose as well as pixels.** The finance topic drops `D` while the bill is on hold for the back rent, and mail says ESC _leaves the terminal_ until a desk exists. Where a key's meaning depends on state, help asks the engine | Confirmed (§4.8b) |
 | — | **The key map is one table rendered by the menu bar, both footers and help.** It had been written out four separate ways and free to drift; a help screen would have been a fifth copy | Confirmed (§4.8b) |
 | — | **Terminal help covers keys, not mechanics.** Explaining short selling or margin fees would hand over the lesson §4.1.1 wants the player to feel; the section/row layout is kept so a glossary can be added if playtests ask for it | Confirmed (§4.8b) |
-| — | **Desk slots unlock at savings thresholds, not at a price: `[-2000, 0]`, two rungs only.** Rung 1 is the balance a new run starts on, so the desk opens with its slot already paid for; rung 2 is clearing the back rent. The buy button becomes a readout in both views, and `buySlot` is kept as a loud refusal rather than deleted | Confirmed (§4.8) — room locks specced in T14, not built |
+| — | **Desk slots unlock at savings thresholds, not at a price — five rungs, one per catalog asset:** −$2,000, $0, $500, $1,500, $3,000. Rung 1 is the balance a new run starts on, so the desk opens with its slot already paid for; rung 2 is clearing the back rent. The buy button becomes a readout in both views, and `buySlot` is kept as a loud refusal rather than deleted | Confirmed (§4.8) — **reverses the earlier two-rung cap**: the shape came from the content (five investables), and rungs 3–5 share the room ladder's provisional numbers, so a slot and a room open on the same beat |
+| — | **The desk draws every rung as a cell, locked ones included.** | Confirmed (§4.8) — a fixed set of empty cells reads as _slots_; a list that grows downward reads as a log nobody wrote yet. Only the rung being climbed gets a countdown |
 | — | **Every accepted command persists; the 30 s autosave is a backstop, not the mechanism.** The intro arc ran behind the onboarding clock gate, and the autosave lived inside the gated tick — so the whole onboarding was unpersisted and a reload restored the fresh-run snapshot. A gate on simulation time must not gate persistence | Confirmed (§4.8, T15) |
 | — | **A save file describes somewhere to resume to.** Writes are guarded on the state's phase, never on a command name, so a `menu`/`gameover` state can't be saved into a file that loads back onto the same dead-end screen | Confirmed (ARCH §3.5) |
 | — | **FINANCE is the money hub: transfers live on the account screen, not on a separate one.** The terminal had been printing `TRANSFERS NOT IN TERMINAL VIEW YET` on the screen you go to in order to move money. Two routes shown at a time with a highlighted selection rather than a list of six — the ledger is the point of that screen and a route list would cost it half its history. Savings is a destination only, reached from the UI via cash-out, matching the engine. The source balance sits on the highlighted row so insufficient funds is visible before ENTER, not after | Confirmed (§4.3.3, T13) |
