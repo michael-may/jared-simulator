@@ -336,7 +336,9 @@ export type Command =
   /** Land the clock `minutes` game-minutes before the next regular close (default 1). */
   | { type: 'debugJumpToClose'; minutes?: number }
   /** Arm (or clear) a debug trend over the whole market for `minutes` market minutes. */
-  | { type: 'debugMarketRegime'; kind: 'bull' | 'crash' | 'off'; minutes?: number };
+  | { type: 'debugMarketRegime'; kind: 'bull' | 'crash' | 'off'; minutes?: number }
+  /** Latch a progression flag from the UI. Idempotent; fires `flagSet` like a rule effect. */
+  | { type: 'markSeen'; flag: string };
 
 /** a calendar event definition (src/assets/game/events.json) — see DESIGN.md §4.3.2 */
 export interface CalendarEventDef {

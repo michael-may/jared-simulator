@@ -1340,6 +1340,14 @@ export class GameEngine {
         if (s.phase === 'trading') s.phase = 'warehouse';
         return { ok: true };
       }
+      case 'markSeen': {
+        // A one-shot card the UI owns the timing of but the engine owns the memory of: the
+        // flag lives in GameState, so a reload does not re-show it. Routed through the
+        // command bus rather than written to `state.flags` from the component, because
+        // `setFlag` also raises `flagSet` and a flag nothing can react to is still a flag.
+        this.setFlag(cmd.flag);
+        return { ok: true };
+      }
       case 'debugJumpToClose': {
         // Land the clock `minutes` game-minutes before the next REGULAR close, so the
         // 16:00 beat (the close note, the after-hours gate, the business-account reveal)

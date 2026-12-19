@@ -44,6 +44,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private mouse!: DosMouse;
 
   readonly locked = signal(false);
+  /**
+   * The gate card over the live 3D view: the warehouse onboarding, once, and a plain
+   * [PAUSED] card after that. Drawn with `term.ts` rather than dressed in CSS because the
+   * desk's own modals are character buffers, and a CSS approximation of a `═` border with a
+   * title cut into it is the one place this would stop reading as the same machine.
+   *
+   * A signal of HTML, not a painted <pre>: the overlay is inside an `@if (!locked())`, so a
+   * ViewChild would be re-created every time the lock dropped and the imperative paint would
+   * have to race change detection to find the new node. A bound string has no such moment.
+   */
+  readonly gateCard = signal('');
   readonly nearby = signal<NearbyTarget | null>(null);
   readonly room = signal('');
   /** Compass bearing, refreshed with the room — see WarehouseRenderer.heading. */
@@ -82,6 +93,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.sync(this.engine.state);
     this.renderer.onLockChange = (locked) => {
       this.locked.set(locked);
+      this.drawGate();
       if (locked) this.onState();
     };
     // Redraw, don't just set the signal: the DOM HUD reads room() through an Angular
@@ -108,6 +120,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.start();
     window.addEventListener('keydown', this.onKey);
     this.mouse = new DosMouse(this.host.nativeElement);
+    this.drawGate();
     this.onState();
     // dev hook for Playwright smoke tests (prototype-only)
     (window as unknown as Record<string, unknown>)['__warehouse'] = this.renderer;
@@ -136,8 +149,20 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   // public: bound from the template (the click-to-play overlay sits above the canvas)
   onCanvasClick = (): void => {
-    if (!this.locked()) this.renderer.requestLock();
+    if (this.locked()) return;
+    // Latched on the click, not on the paint: the card is the whole first-time briefing, and
+    // a click that fails to grab the lock should not have spent it.
+    if (!this.s().flags[WAREHOUSE_INTRO]) {
+      this.engine.dispatch({ type: 'markSeen', flag: WAREHOUSE_INTRO });
+    }
+    this.drawGate();
+    this.renderer.requestLock();
   };
+
+  /** First time in the warehouse: what the job is. After that: nothing but [PAUSED]. */
+  private drawGate(): void {
+    this.gateCard.set(this.s().flags[WAREHOUSE_INTRO] ? gatePaused() : gateWelcome());
+  }
 
   returnToTrading(): void {
     this.run(() => this.engine.dispatch({ type: 'returnToTrading' }));
@@ -508,4 +533,55 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       }
     }
   };
+}
+
+/** The one-shot onboarding flag. An engine flag, not component state: it has to survive a
+ *  reload, and "have I briefed this player yet" is a fact about the run. */
+const WAREHOUSE_INTRO = 'warehouseIntro';
+
+/**
+ * Card metrics shared by both gate cards. The desk's modals are 46–62 columns; the
+ * warehouse overlay is not on an 80-column grid, so these are chosen for the copy and
+ * the panel shrink-wraps whatever it draws.
+ */
+const GATE_INK = { fg: C.black, bg: C.grey };
+const GATE_EDGE = { fg: C.black, bg: C.white };
+const GATE_PROMPT = { fg: C.black, bg: C.yellow };
+
+/** The first-time briefing: the job is unpack, clean, photograph, stage. */
+function gateWelcome(): string {
+  const W = 56;
+  const body = [
+    '',
+    'The guns you buy arrive in crates.',
+    'They will not sell that way.',
+    '',
+    'Open the crates. Clean the rust off.',
+    'Take photos. Then stage what you have',
+    'on the outgoing floor. Everything',
+    'staged there sells at the close of business.',
+    '',
+  ];
+  // title + body + prompt + bottom border
+  const H = body.length + 3;
+  const t = new Term(W, H);
+  t.fill(0, 0, W, H, ' ', GATE_INK);
+  t.box(0, 0, W, H, GATE_EDGE, ' WELCOME TO THE WAREHOUSE ');
+  body.forEach((line, i) => t.strFit(2, i + 1, line, W - 4, GATE_INK));
+  // No key list. The HUD's own bottom bar carries the keys, and the grid sits above this
+  // overlay — a second copy here would be the one that goes stale.
+  t.strFit(2, H - 2, 'CLICK  START', W - 4, GATE_PROMPT);
+  return t.toHTML();
+}
+
+/** Every later appearance: the lock dropped, so the machine stopped. Nothing to teach. */
+function gatePaused(): string {
+  const W = 34;
+  const H = 6;
+  const t = new Term(W, H);
+  t.fill(0, 0, W, H, ' ', GATE_INK);
+  t.box(0, 0, W, H, GATE_EDGE, ' SYSTEM ');
+  t.strCenter(2, 2, '[ PAUSED ]', W - 4, GATE_INK);
+  t.strFit(2, H - 2, 'CLICK TO RESUME', W - 4, GATE_PROMPT);
+  return t.toHTML();
 }

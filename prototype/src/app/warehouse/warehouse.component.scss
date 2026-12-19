@@ -23,6 +23,10 @@
   pointer-events: none;
 }
 
+// The gate over the live 3D view: the warehouse briefing on first arrival, [PAUSED] after
+// that. It stays a full-screen catcher rather than a small box because the click that
+// dismisses it is also the click that requests pointer lock — the whole view has to be the
+// button. Only the card inside is dressed (see the note further down).
 .click-to-play {
   position: absolute;
   inset: 0;
@@ -31,21 +35,17 @@
   justify-content: center;
   background: rgba(10, 12, 16, 0.6);
   cursor: pointer;
+}
 
-  .inner {
-    text-align: center;
-
-    h2 {
-      margin-bottom: 0.3em;
-    }
-    p {
-      color: #aab3c2;
-    }
-    .controls {
-      font-size: 0.85em;
-      color: #6b7484;
-    }
-  }
+// A term.ts buffer: the cell metrics are what make the box characters line up, so the card
+// takes the HUD's font and line height rather than a proportional face.
+.gate-card {
+  margin: 0;
+  white-space: pre;
+  width: max-content;
+  font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: min(1.9vw, 3.3vh);
+  line-height: 1.12;
 }
 
 .hud {
@@ -259,8 +259,7 @@
   .carrying,
   .dirt,
   .goal,
-  .prompt,
-  .click-to-play .inner {
+  .prompt {
     background: #050605;
     border: 2px solid #3a3f46;
     color: #33ff33;
@@ -345,12 +344,8 @@
 
   // NOTE: `.click-to-play` is inset:0 over the canvas. It must stay translucent — an
   // opaque field here hides the 3D view entirely, which is exactly how the first pass
-  // of this skin shipped a black screen. Only its inner card is dressed.
-  .click-to-play h2,
-  .click-to-play p {
-    color: #33ff33;
-    text-shadow: 0 0 6px rgba(51, 255, 51, 0.45);
-  }
+  // of this skin shipped a black screen. Only the card inside is dressed, and the gate
+  // card paints its own CGA greys, so it takes no phosphor rule from in here.
 }
 
 /* ---------------------------------------------------------------------------

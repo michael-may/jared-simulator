@@ -754,11 +754,23 @@ deskAt/doorAt/doorPropAt/doorTiers`, `GameEngine.deliveryZone`) so a moved map c
   one, because it trains you to re-run instead of read.
 
 Every new assertion here gets an A/B: break the renderer, watch it fail, restore. A
-green suite that cannot fail proves nothing. Two ways an A/B has caught an assertion that
+green suite that cannot fail proves nothing. Three ways an A/B has caught an assertion that
 proved nothing on the spot: an assertion written against an **empty** row could not see a
 newly bound key (there was no symbol to list — it had to move onto a listed row, where the
-observable is the status line), and "the named slot was honoured" was indistinguishable from
-"the first empty slot" on a two-slot desk until a **taken** slot was asserted too.
+observable is the status line), "the named slot was honoured" was indistinguishable from
+"the first empty slot" on a two-slot desk until a **taken** slot was asserted too, and a
+migration test that called `engine.save.load(11)` and then asserted on `engine.state`.
+
+- **`save.load()` only reads. Only the `loadSlot` command replaces `engine.state`.**
+  `SaveSystem.load()` is a pure reader that returns a migrated state; the engine assigns it
+  inside `case 'loadSlot'`, which is also where the per-field defaults for new fields live
+  (`marketRegime ?? null`, `lastLiquidation ?? null`, …). A test that writes an old-shaped save,
+  calls `save.load()`, and asserts on state therefore passes **without loading anything** — the
+  assertion was checking the pre-existing field. This sat green through the whole regime arc and
+  was only caught by a *new* round-trip test failing for the opposite reason. The rule for
+  migration tests: dispatch `loadSlot`, and assert both that it was `ok` and that a field which
+  would be `undefined` in the old save is now the default.
+
 
 ### 4.5 Angular ↔ Engine bridge
 
@@ -770,7 +782,9 @@ observable is the status line), and "the named slot was honoured" was indistingu
 - **Debug state is reported where debug state lives.** `marketRegime` is on `GameState` (so it survives a reload and can expire on the next price step) but is read out **only in the debug panel** — the always-visible bars carry player state, not dev state, so putting `· BULL RUN` on row 23 would break that rule. Same reasoning as the `LV. n` chrome change: a bar column is a promise that the thing shown belongs to the player.
 - **A trend the simulator cannot produce has to be added as a bias, not a replacement.** `updatePrices()` is a random walk with no momentum, so a debug "bull"/"crash" adds `±REGIME_BIAS` to each tick's drift instead of overriding prices. Bias-plus-noise keeps the chart honest and makes the outcome arrive on an unpredictable minute; a scripted override would make every crash identical and every test meaningless. Note the unit: prices step once per **in-game minute**, which at `INGAME_SPEED` is also one real second, so `SIM_MS_PER_GAME_MINUTE = GAME_MINUTE_MS / INGAME_SPEED` is the same 1000 for both the deadline and the readout.
 - **Derive debug clock jumps from the calendar, not from the epoch.** `debugJumpToClose` searches forward for the next business day's 16:00 rather than subtracting from `BASE_GAME_EPOCH_MS`; the epoch is a Monday morning and a run can be any number of days in, so a hardcoded offset lands on the wrong session after a weekend. Jumping still fires the bill scheduler for everything that came due in between — that is what the clock does, and it is why the button is not the way to test bills.
-- **A notification channel has to be verified in every view, not just the one it was built in.** The engine announced margin calls and forced liquidations through the toast bus the whole time, and the shell rendered `.toast` only under `@if (!dosView())` — so in the DOS view, the one players use, every engine message was silently dropped. The symptom read as a missing feature ("I just lose my position") rather than a missing renderer. When adding a view, grep the shell for `!dosView()` / `dosView()` gates and check each one is still true of the new view.
+- **A notification channel has to be verified in every view, not just the one it was built in.** The engine announced margin calls and forced liquidations through the toast bus the whole time, and the shell rendered `.toast` only under `@if (!dosView())` — so in the DOS view, the one players use, every engine message was silently dropped. The symptom read as a missing feature ("I just lose my position") rather than a missing renderer. The DOS view now renders **no** toast at all: untagged messages go to the terminal's own status line (row 24), tagged ones already have a screen that says them in context. When adding a view, grep the shell for `!dosView()` / `dosView()` gates and check each one is still true of the new view.
+- **One-shot UI state goes through a command, so the engine owns the memory.** The warehouse gate card is drawn by the component but latched by `dispatch({ type: 'markSeen', flag })`, which routes to the private `setFlag` and so still raises `flagSet`. Writing `state.flags[…] = true` from the component would work and would be wrong twice over: it bypasses the trigger vocabulary, and "have I briefed this player" is a fact about the *run* that has to survive a reload. Note the latch is on the **click**, not on the paint — a click that fails to grab pointer lock should not have spent the briefing.
+- **Bind overlay content as a string signal when its host lives inside an `@if`.** The gate card is `[innerHTML]="gateCard()"`, not a painted `<pre>` behind a `ViewChild`: the overlay is re-created every time pointer lock drops, so an imperative paint has to race change detection to find the new node. `Term.toHTML()` emits only `<span class="fN bN">`, so it survives Angular's sanitizer and the palette classes are global (`dos-crt.scss`, deliberately unscoped).
 - **Overlay stacking inside `.content` is DOM order, and the terminal is opaque.** A notice placed before the screen element in `app.html` paints underneath it and vanishes without an error. Anything that must sit on the glass goes after the `@switch`. (The DOS toast that prompted this rule is now gone entirely; the lesson still applies to `crt-flash`, which is an overlay in `main`.)
 - **An exit animation belongs to the component that is leaving, not to a watcher on the new state.** The desk's CRT power-off is played by `TradingDosComponent` on its own host element *before* it dispatches `goToWarehouse`. A shell-level `effect()` on the phase crossing fires after Angular has already unmounted the desk, so it would animate the *arriving* screen — and with `animation-fill-mode: forwards` on a collapse-to-zero-scale that leaves the warehouse invisible. The same reasoning does **not** apply to the arrival (`crt-expand`), because the arriving screen is mounted by the time the effect runs; the two directions are asymmetric and that asymmetry is the load-bearing part.
 - **A scaled element cannot host its own glow.** `scaleY(0.006)` flattens children with it, and compressing dark text vertically makes it *fainter* rather than brighter, so the bright scanline of a CRT power-off is drawn as a sibling overlay on the unscaled ancestor, driven by an `output()` from the leaving component. Same trap as CSS `filter` on a parent.

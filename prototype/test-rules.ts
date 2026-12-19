@@ -1055,7 +1055,10 @@ console.log('\n== 14. ladder levels + save net worth ==');
   const old = JSON.parse(JSON.stringify(s())) as { marketRegime?: unknown };
   delete old.marketRegime;
   localStorage.setItem('jared-sim-slot-11', JSON.stringify({ savedAt: Date.now(), state: old }));
-  engine.save.load(11);
+  // `loadSlot`, not `save.load` — the latter only *reads* a slot, and only this command
+  // replaces `engine.state`. Asserting after `save.load` passed while testing nothing.
+  const migrated = engine.dispatch({ type: 'loadSlot', slot: 11 });
+  check('a pre-regime save loads', migrated.ok, migrated.message);
   check('a pre-regime save loads with marketRegime defaulted to null',
     s().marketRegime === null);
 
@@ -1093,6 +1096,38 @@ console.log('\n== 14. ladder levels + save net worth ==');
     engine.dispatch({ type: 'debugMarketRegime', kind: 'crash', minutes: 999 });
     step(400);
     return s().assets.every((a) => a.price >= 0.01);
+  })());
+}
+
+// ---- markSeen (the warehouse gate card) ----
+//
+// The card is drawn by the UI, but "have I briefed this player" is run state: latching it
+// anywhere else would re-show the briefing after every reload.
+{
+  console.log('\n-- markSeen --');
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+
+  check('a fresh run has not been briefed', s().flags['warehouseIntro'] !== true);
+
+  const res = engine.dispatch({ type: 'markSeen', flag: 'warehouseIntro' });
+  check('markSeen is accepted', res.ok, res.message);
+  check('the flag lands on state', s().flags['warehouseIntro'] === true);
+
+  // Idempotent, because the click that dismisses the card can fire more than once and the
+  // flag also raises `flagSet` — a repeat would re-raise triggers for a beat already played.
+  const again = engine.dispatch({ type: 'markSeen', flag: 'warehouseIntro' });
+  check('markSeen is idempotent', again.ok && s().flags['warehouseIntro'] === true);
+
+  check('markSeen survives a save/load round trip', (() => {
+    const engine2 = new GameEngine();
+    engine2.dispatch({ type: 'newGame' });
+    engine2.dispatch({ type: 'markSeen', flag: 'warehouseIntro' });
+    engine2.save.save(12, engine2.state);
+    const fresh = new GameEngine();
+    fresh.dispatch({ type: 'loadSlot', slot: 12 });
+    return fresh.state.flags['warehouseIntro'] === true;
   })());
 }
 

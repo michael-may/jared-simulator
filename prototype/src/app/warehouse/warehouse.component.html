@@ -3,14 +3,7 @@
 
   @if (!locked()) {
     <div class="click-to-play" (click)="onCanvasClick()">
-      <div class="inner">
-        <h2>Gun Broker Warehouse</h2>
-        <p>Click to start</p>
-        <p class="controls">
-          WASD to move · Shift to sprint · C to crouch · Mouse to look · E pick up / set down · F
-          interact · ` perf
-        </p>
-      </div>
+      <pre class="gate-card" [innerHTML]="gateCard()"></pre>
     </div>
   }
 
