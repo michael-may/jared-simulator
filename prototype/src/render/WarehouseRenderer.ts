@@ -539,7 +539,6 @@ export class WarehouseRenderer {
   private physWorld: RAPIER.World | null = null;
   private physReady = false;
   private lastState: GameState | null = null;
-  private locksApplied = false;
   private bodies = new Map<string, RAPIER.RigidBody>();
   private playerBody: RAPIER.RigidBody | null = null;
 
@@ -655,7 +654,7 @@ export class WarehouseRenderer {
       this.stepPhysics(dt);
       this.checkRoom();
       this.checkNearby();
-      this.applyRoomLocks(false);
+      this.applyRoomLocks();
       this.renderer.info.reset();
       this.composer.render();
       if (this.perfEl) this.perfTick(t);
@@ -737,9 +736,8 @@ export class WarehouseRenderer {
           // Chosen on the first open, from whichever side the player is standing on: the
           // leaf swings away from whoever opens it, never into them.
           dir: 1,
-          // Unlocked doorways are opened by applyRoomLocks() on the first sync, snapped
-          // rather than swung, so the building reads as entered rather than as doors
-          // opening by themselves. Locked ones stay shut until the ladder opens them.
+          // Nothing opens on its own. applyRoomLocks() takes a doorway off the ladder's lock
+          // list and leaves the leaf shut; the player swings it. See applyRoomLocks.
           open: false,
           t: 0,
           locked: true,
@@ -876,10 +874,14 @@ export class WarehouseRenderer {
    * event: savings moves on commands, and a lock that only updates when something else
    * happens is a lock that updates late — the nearness bug in a different coat.
    *
-   * `snap` is for the first pass, when the doors are being built: unlocked rooms appear
-   * already open instead of swinging open in front of the player.
+   * Unlocking is **not** opening. The ladder takes a doorway off the lock list and stops
+   * there: the leaf stays shut until the player swings it. Two reasons, and the second is
+   * the one that matters — a door the player opens themselves is a moment the game can hang
+   * something on, and a building that opens its own doors has no such moment. (Door open/closed
+   * is renderer state, not `GameState`, so this also means every reload starts with the
+   * building shut — see tickets/T28-first-door-open.md for what that costs a trigger.)
    */
-  private applyRoomLocks(snap: boolean): void {
+  private applyRoomLocks(): void {
     if (!this.roomLockProvider) return;
     for (const d of this.doors) {
       const lock = this.lockOf(d);
@@ -895,15 +897,9 @@ export class WarehouseRenderer {
         continue;
       }
       if (!d.locked) continue;
-      // The ladder just opened it. Unlocked doorways stay where the player left them after
-      // that — closing one is their business, not something the ladder re-opens.
+      // Unlocked, and still shut. From here the leaf belongs to the player: closing it is
+      // their business, and so is opening it (see toggleDoor).
       d.locked = false;
-      d.open = true;
-      if (snap) {
-        d.t = 1;
-        d.hinge.rotation.y = d.base + d.dir * DOOR_SWING;
-        this.setDoorBox(d, false);
-      }
     }
   }
 
@@ -1132,12 +1128,6 @@ export class WarehouseRenderer {
   sync(state: GameState): void {
     // remembered so the async physics init can re-sync itself (see initPhysics)
     this.lastState = state;
-    // First pass opens the unlocked doorways without animating them; later passes just
-    // watch for the ladder moving (see applyRoomLocks).
-    if (!this.locksApplied) {
-      this.locksApplied = true;
-      this.applyRoomLocks(true);
-    }
     for (const gun of state.guns) {
       let group = this.gunMeshes.get(gun.id);
       if (!group) {
