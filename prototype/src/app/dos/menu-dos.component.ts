@@ -88,6 +88,14 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
    *  cancels leaving the selection alone, and that is only true if canceling changes
    *  nothing. */
   private confirmErase: number | null = null;
+  /**
+   * The name gag (see `askName()`): the slot waiting on it, and how many letters of
+   * `GAG_NAME` are showing. Null = the card is not up.
+   */
+  private nameSlot: number | null = null;
+  private nameTyped = 0;
+  /** Every keypress types the next letter of this, whatever the key was. */
+  private static readonly GAG_NAME = 'JARED';
   private raf = 0;
   private mouse!: DosMouse;
 
@@ -135,6 +143,12 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     // The confirm owns every key while it is up. Not a guard inside each branch: an
     // early return here is the whole of the rule, so no new key can accidentally reach
     // the list underneath it without also having to pass through the modal.
+    if (this.nameSlot !== null) {
+      this.nameKey(k);
+      e.preventDefault();
+      return;
+    }
+
     if (this.confirmErase !== null) {
       // Only the two answers the card prints may act. The first version of this also took
       // ENTER and DELETE for "yes", which put an *unadvertised* yes on the one irreversible
@@ -166,7 +180,52 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
   /** The one verb: create what isn't there, load what is. */
   private start(): void {
     if (this.slots[this.sel]) this.load();
-    else this.newGame();
+    else this.askName();
+  }
+
+  /**
+   * The name-entry gag that stands in front of every new game. The field accepts anything
+   * and writes the same five letters: the machine does not take an identity, it dictates one.
+   * It is a gate, not a feature — the name is never stored and never read again, so there is
+   * nothing here to keep in sync with the engine.
+   */
+  private askName(): void {
+    this.nameSlot = this.sel;
+    this.nameTyped = 0;
+    this.note = '';
+    this.refresh();
+  }
+
+  /** One keypress against the name card. The card owns every key while it is up. */
+  private nameKey(k: string): void {
+    const full = MenuDosComponent.GAG_NAME.length;
+    if (k === 'Escape') {
+      // A gag you cannot leave is a trap, and the erase card beside it has already taught
+      // this screen that Escape means "never mind".
+      this.nameSlot = null;
+      this.note = 'NEVER MIND.';
+      this.refresh();
+      return;
+    }
+    if (k === 'Backspace') {
+      if (this.nameTyped > 0) this.nameTyped--;
+      this.refresh();
+      return;
+    }
+    if (k === 'Enter') {
+      if (this.nameTyped < full) {
+        this.note = 'FINISH THE NAME FIRST.';
+        this.refresh();
+        return;
+      }
+      this.nameSlot = null;
+      this.newGame(); // the name itself goes nowhere, by design
+      return;
+    }
+    // Everything else — letters, digits, punctuation, Tab — types the next letter of the
+    // same name. Once it is full there is nothing left to type, so the key is swallowed.
+    if (this.nameTyped < full) this.nameTyped++;
+    this.refresh();
   }
 
   private newGame(): void {
@@ -238,7 +297,7 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
       this.mouse.on(`act-${i}`, () => {
         this.sel = i;
         if (meta) this.load();
-        else this.newGame();
+        else this.askName();
       });
       const st = on ? { fg: C.black, bg: C.yellow } : { fg: C.grey, bg: C.black };
       // Full-width rows so the selection reads as inverse video across the screen, the
@@ -273,6 +332,7 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     // on the screen and registers its own hit region last, so it claims the keys and the
     // clicks — the same rule the intro note follows.
     if (this.confirmErase !== null) this.drawConfirm(t);
+    if (this.nameSlot !== null) this.drawName(t);
 
     if (this.showLicenses) this.drawLicenses(t);
 
@@ -314,6 +374,42 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     t.strCenter(x, y + 2, line1, cardW, { fg: C.black, bg: C.grey });
     t.strCenter(x, y + 3, line2, cardW, { fg: C.dgrey, bg: C.grey });
     t.strCenter(x, y + 5, '[Y] ERASE   [N] CANCEL', cardW, { fg: C.black, bg: C.white });
+  }
+
+  /**
+   * The name card: the same grey-on-black geometry as the erase confirm, because on a screen
+   * with no compositing that inversion is the only way to say "on top of something". It covers
+   * the slot rows and registers its hit region last, so it claims the clicks too — otherwise a
+   * pointer would start a game it cannot see the card for.
+   */
+  private drawName(t: Term): void {
+    const W = MenuDosComponent.W;
+    const cardW = 46;
+    const cardH = 7;
+    const x = Math.floor((W - cardW) / 2);
+    const y = 9;
+    t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
+    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' NEW PLAYER ');
+    t.hit(x, y, cardW, cardH, 'name-card');
+    // A click on the card is a keypress, and a keypress types a letter. Swallowing it would
+    // make the mouse a dead keyboard, which is the one thing this screen refuses to be.
+    this.mouse.on('name-card', () => this.nameKey('x'));
+
+    t.strCenter(x, y + 2, 'WHO ARE YOU?', cardW, { fg: C.black, bg: C.grey });
+    const typed = MenuDosComponent.GAG_NAME.slice(0, this.nameTyped);
+    const caret = this.nameTyped < MenuDosComponent.GAG_NAME.length ? '_' : ' ';
+    // White-on-grey rather than a brighter field colour: the card is grey, so the one thing
+    // that must read as "the answer goes here" is the only line with white behind it.
+    t.strCenter(x, y + 3, `NAME: ${typed}${caret}`, cardW, { fg: C.black, bg: C.white });
+    t.strCenter(
+      x,
+      y + 5,
+      this.nameTyped < MenuDosComponent.GAG_NAME.length
+        ? 'TYPE YOUR NAME'
+        : '[ENTER] START   [ESC] NEVER MIND',
+      cardW,
+      { fg: C.black, bg: C.white },
+    );
   }
 
   /** The money pipe's convention in character-grid form — sign outside the dollar,

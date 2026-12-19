@@ -327,6 +327,17 @@ screens included.
   hints as a filtered list makes that structural — each app lists what is live — instead of a
   convention every new branch has to remember. Navigation (`F3 FINANCE`) stays in the key list,
   because it *is* a key; `navKeys()` drops the current app, since that is not somewhere you can go.
+- **A gag modal is deliberately *not* engine state.** The new-game name card (`MenuDosComponent`) writes
+  `JARED` whatever the player types, and the name is never stored or read again — so there is no
+  `GameState` field, no save migration and nothing to keep in sync. It reuses the erase-confirm's
+  contract exactly, because that contract is the load-bearing part: **the card owns every key** via an
+  early return above the list's handler ("an early return here is the whole of the rule, so no new key
+  can accidentally reach the list underneath"), it registers its hit region **last** so a pointer
+  cannot act on what it covers, and a **click on the card counts as a keypress** — otherwise the mouse
+  becomes a dead keyboard, which this screen refuses to be. Escape cancels: a gag you cannot leave is a
+  trap, and the adjacent erase card already taught the screen that Escape means "never mind". Note both
+  doors to a new game (`start()` on Enter and the row's `act-` click region) route through `askName()`;
+  adding a third caller of `newGame()` would walk straight past the card.
 - **The always-visible bars carry player state, not dev state.** Two corrections from a playtest, both
   the same mistake: the top-right readout showed `x1` (the debug time-scale) where it now shows
   `LV. n` from `levelOf(savings)`, and the mail reader's footer read `LEFT/RIGHT ACTION` when the
