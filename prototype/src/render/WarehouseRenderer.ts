@@ -1828,8 +1828,14 @@ export class WarehouseRenderer {
       }
       this.carriedGunId = want;
       this.camera.add(this.carriedMesh);
-      this.carriedMesh.position.set(0.28, -0.22, -0.55);
-      this.carriedMesh.rotation.set(0.15, -0.3, 0.1);
+      // Viewmodel framing (T46). The old (0.28, -0.22, -0.55) put a 1.07 m Mossberg at
+      // screen x 0.53..1.13 — a sixth of it off the right edge, floating mid-screen and
+      // reading as detached chunks against a bright wall rather than a gun in hand. This
+      // pose keeps every catalog gun fully in frame, anchored low-right, with the yaw
+      // foreshortening the length so long guns stop dominating the view.
+      // Tuned against the longest guns; measured, not eyeballed (see /tmp/vmframe.mjs).
+      this.carriedMesh.position.set(0.26, -0.36, -0.72);
+      this.carriedMesh.rotation.set(0.12, -0.6, 0.22);
     }
     this.carriedMesh.visible = true;
     // same per-material fouling as the world props — the carried gun is the one the player
@@ -2070,6 +2076,9 @@ export class WarehouseRenderer {
     }
     group.scale.setScalar(GUN_SCALE);
     group.position.set(gun.x, 0, gun.z);
+    // Only matters before the physics step takes the transform over; once a body exists
+    // the step writes mesh.quaternion from it every frame.
+    group.rotation.y = gun.rot ?? 0;
     return group;
   }
 
@@ -2326,8 +2335,16 @@ export class WarehouseRenderer {
 
   private spawnGunBody(gun: Gun): void {
     if (!this.physWorld) return;
+    // Yaw the body at spawn (T46). Physics owns the mesh transform from here on, so this
+    // is the only lever on which way a heap's guns face — without it every body starts
+    // axis-aligned and a pile of 34 rifles settles into an identical rack.
+    // Y-rotation only, which also leaves the collider's vertical offset (0, hy*G, 0)
+    // unaffected; the box turns with the gun so collision still matches the visual.
+    const yaw = gun.rot ?? 0;
     const body = this.physWorld.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setTranslation(gun.x, 0.12, gun.z)
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(gun.x, 0.12, gun.z)
+        .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) })
         // guns shouldn't skate across the floor when bumped (playtest feedback)
         .setLinearDamping(0.6).setAngularDamping(1.5)
     );

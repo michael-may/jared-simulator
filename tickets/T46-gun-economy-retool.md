@@ -232,3 +232,37 @@ chunks. I first assumed near-plane clipping and measured it — in camera space 
 sits between z −0.69 and −0.33, well past the 0.1 near plane, so **clipping is ruled out**.
 The cause is still unknown. Do not "fix" it via `VIEWMODEL_MAX`; the comment in the source
 says the same.
+
+### Viewmodel framing and pile rotation (playtest feedback)
+
+**"The Mossberg is a bit disconnected from the frame."** The report came with a screenshot
+showing the gun as three separated chunks, which I had previously mis-attributed to
+near-plane clipping. Measured properly this time:
+
+- The GLB is solid — all five primitives overlap along X (`-0.338..0.664`, `-0.320..0.430`,
+  `-0.040..0.730`, `-0.004..0.680`, bead `0.713..0.719`). No gaps in the model.
+- Rendering the carried mesh with the room hidden shows one continuous shotgun. The
+  "chunks" were the gun against a bright wall, not missing geometry.
+- The real defect was framing: at `(0.28, -0.22, -0.55)` the Mossberg projected to screen
+  **x 0.53..1.13**, a sixth of it off the right edge, floating mid-screen.
+
+New pose `(0.26, -0.36, -0.72)` / rot `(0.12, -0.6, 0.22)`. Verified by projecting every
+vertex of every gun to screen space — mossberg 0.53..0.96, mosin 0.50..0.88, recce
+0.53..0.98, makarov 0.58..0.69, glock19 0.57..0.71, **all in frame**, nearest vertex
+−0.48..−0.66 against a 0.1 near plane.
+
+⚠ Two probe invariants were wrong before this number was trustworthy, and both produced a
+false "7 OVERFLOWS": the near-plane test tracked the *farthest* vertex instead of the
+nearest, and screen Y was read as image-space when it is camera-up (0 = bottom). Check
+which end of an axis you are measuring before calling something broken.
+
+**Pile guns looked uniform.** Gun bodies are dynamic with axis-aligned cuboid colliders, so
+every gun spawned facing the same way and settled the same way. `Gun.rot` (yaw, radians) is
+now set at creation and applied to the rigid body at spawn — physics owns the mesh transform
+from then on, so the body is the only lever. Yaw only: a pitched or rolled gun would
+intersect the floor it rests on. Y-rotation also leaves the collider's vertical offset
+`(0, hy*G, 0)` untouched, so the box still matches the visual. Measured: 34 guns → 21
+distinct 15° buckets, spread 0.7°..359.9°.
+
+Pre-T46 saves have no `rot`; readers default to 0 (`gun.rot ?? 0`) rather than migrating,
+since the field is purely cosmetic.

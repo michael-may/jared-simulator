@@ -58,6 +58,12 @@ export interface Gun {
   packed: boolean;
   x: number;
   z: number;
+  /**
+   * Yaw at spawn, radians (T46). Gun bodies are DYNAMIC with axis-aligned box colliders,
+   * so without this every gun in a heap settles the same way and a pile of 34 rifles reads
+   * as a rack. Purely cosmetic; pre-T46 saves have no `rot`, so readers default to 0.
+   */
+  rot: number;
   /** settled/sold at auction (kept for run stats + save compat) */
   pickedUp: boolean;
 }

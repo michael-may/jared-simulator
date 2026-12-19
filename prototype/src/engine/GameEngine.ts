@@ -322,6 +322,10 @@ function makeGun(id: string, spawn: GunSpawn, x: number, z: number, packed: bool
     model: c.family as GunModel,
     x,
     z,
+    // Full-circle yaw, not a small jitter: guns lying on a floor end up pointing any
+    // direction, and a narrow spread would still read as "lined up". Yaw only — a rolled
+    // or pitched gun would intersect the floor it is supposed to be resting on.
+    rot: Math.random() * Math.PI * 2,
     pickedUp: false,
   };
 }
