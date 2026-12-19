@@ -266,3 +266,66 @@ distinct 15° buckets, spread 0.7°..359.9°.
 
 Pre-T46 saves have no `rot`; readers default to 0 (`gun.rot ?? 0`) rather than migrating,
 since the field is purely cosmetic.
+
+---
+
+## OPEN — fouling does not read as dirty (T47 candidate)
+
+Playtest: *"I can see it, but I'm not sure it reads as dirty. We might have to brainstorm
+something — maybe an overlay model or some geometric pieces we can remove with the cleaning."*
+
+### Why the current tint doesn't land
+
+The fouling system is working as built — steel rusts brown, wood greys, roughness spreads —
+but it fails at three specific things:
+
+1. **It is uniform.** Every surface of a material gets the identical tint. Real grime is
+   patchy and collects where a gun can't reach: the feed ramps, under the handguard, around
+   the ejection port. A uniform brown is "painted brown", not "dirty".
+2. **The silhouette never changes.** A clean gun and a ruined gun are the same shape.
+   Nothing about the *outline* says corroded.
+3. **Cleaning has no visible payoff.** Scrubbing moves a colour back. The player cannot see
+   progress, which cheapens the single most time-consuming task in the game — and under the
+   0.95 penalty that task is *the* limiter.
+
+Point 3 is the one that matters most mechanically. The fix should make grime **countable**.
+
+### Options
+
+**A. Rust nodules at the joints** *(recommended)* — small dark boxes clustered at part
+boundaries, count driven by the existing stage number: 0 clean, ~5 at stage 1, ~12 at
+stage 2. They are removed as `rust` falls, so scrubbing visibly strips them off. Fits the
+all-boxes aesthetic exactly. Placed **procedurally in the renderer** from each mesh's
+bounding box with a deterministic hash, so it needs no per-gun authoring pass in Blender —
+17 guns would otherwise each need hand-placed grime.
+
+**B. Residue in the crevices** — dark boxes inside the receiver / around the ejection port,
+appearing only at stage 1+. Cheap and very readable, because it is where dirt actually
+collects. Complements A rather than replacing it; A alone would still leave the insides clean.
+
+**C. Grime decal patches** — flat blotch planes scattered on surfaces, scaled by stage.
+Reads as patchiness but risks z-fighting and needs surface-orientation work per part.
+
+**D. Crust shell** *(the "overlay model" idea)* — one low-poly crust mesh per gun at ~1.02×,
+fading out as it is cleaned. Rejected as the primary: it needs transparency, which is the
+most expensive and ugliest thing to do in this renderer, and a shrink-wrap crust tends to
+read as a second object rather than dirt on the first.
+
+**E. Vertex-colour blotches** — pre-baked patch pattern in the GLBs, revealed by fouling.
+No extra geometry, but needs a Blender pass over 17 models, and at box-level vertex density
+the blotches would be single-face blocks. Blocky *might* fit the aesthetic, but it is the
+most expensive option for the least control.
+
+### Recommendation
+
+**A + B**, both driven by the one fouling number we already have, so price and appearance
+stay locked together (the settled rule: material is presentation, one number drives money).
+The payoff to test is that **cleaning becomes legible** — the player watches nodules come
+off rather than watching a colour drift.
+
+Open questions before building:
+- Do nodules go on **every** gun, or only oxidising ones? Stainless showing rust nodules
+  would break the per-material rule that is already settled.
+- Should nodules be **removed in order** (visible progress per scrub) or fade by count?
+- Cost: ~10 pieces × 34 opening guns ≈ 340 extra meshes in the dock. Needs a perf check
+  before committing; instancing may be required.
