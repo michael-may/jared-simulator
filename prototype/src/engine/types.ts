@@ -207,6 +207,14 @@ export interface GameState {
    * explains the empty POSITIONS panel in place, for the rest of the day it happened on.
    */
   lastLiquidation: { reason: string; atMs: number; realized: number } | null;
+  /**
+   * Debug-only: a sustained trend armed over the market. The price model is a pure random
+   * walk with no momentum, so there is no bull market to find — a debug tool has to create
+   * the trend, not nudge it. `untilMs` is in sim milliseconds (see `debugMarketRegime`),
+   * which is why it is stored rather than derived: the regime has to survive a reload the
+   * same way `timeScale` does.
+   */
+  marketRegime: { kind: 'bull' | 'crash'; untilMs: number } | null;
   /** business account/UI revealed after the first warehouse kick */
   warehouseUnlocked: boolean;
   /** in-game date string of the last auction settlement (one per business day, 18:00) */
@@ -326,7 +334,9 @@ export type Command =
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
   | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }
   /** Land the clock `minutes` game-minutes before the next regular close (default 1). */
-  | { type: 'debugJumpToClose'; minutes?: number };
+  | { type: 'debugJumpToClose'; minutes?: number }
+  /** Arm (or clear) a debug trend over the whole market for `minutes` market minutes. */
+  | { type: 'debugMarketRegime'; kind: 'bull' | 'crash' | 'off'; minutes?: number };
 
 /** a calendar event definition (src/assets/game/events.json) — see DESIGN.md §4.3.2 */
 export interface CalendarEventDef {

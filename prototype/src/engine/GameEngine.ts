@@ -125,6 +125,21 @@ const DELIVERY_ZONE = { x0: -15, x1: -7, z0: 0, z1: 10 };
 // apart. (Was MARKET_TICK_MS = 2_000 of REAL ms: a second, independent timer that only
 // coincidentally matched game time, and read as the market and the clock disagreeing.)
 const GAME_MINUTE_MS = 60_000;
+
+/**
+ * Debug market regimes (`debugMarketRegime`). One sim millisecond is INGAME_SPEED game
+ * milliseconds, so a market minute is GAME_MINUTE_MS / INGAME_SPEED = 1_000 of them —
+ * which is also one real second, the same rate the market already ticks at.
+ *
+ * The bias is per market minute and deliberately larger than any asset's own volatility
+ * (the widest is MEME at 0.18), so a regime reads as a trend rather than a slightly
+ * livelier walk. 30 market minutes at +2.5%/minute is roughly +75% compounded, and a crash
+ * leaves about a sixth of the price — enough to walk an account into a margin call.
+ */
+const REGIME_BIAS = 0.025;
+const REGIME_DEFAULT_MINUTES = 30;
+export const SIM_MS_PER_GAME_MINUTE = GAME_MINUTE_MS / INGAME_SPEED;
+
 const AUTOSAVE_MS = 30_000;
 const UI_NOTIFY_MS = 250;
 
@@ -179,6 +194,7 @@ function freshState(slot: number): GameState {
     marginDebt: 0,
     marginCall: false,
     lastLiquidation: null,
+    marketRegime: null,
     emails: [],
     pendingMail: [],
     openEmailId: null,
@@ -896,6 +912,7 @@ export class GameEngine {
           marginDebt: loaded.marginDebt ?? 0,
           marginCall: loaded.marginCall ?? false,
           lastLiquidation: loaded.lastLiquidation ?? null,
+          marketRegime: loaded.marketRegime ?? null,
           scheduled: loaded.scheduled ?? [],
           lastSettledDay: loaded.lastSettledDay ?? '',
           packages: loaded.packages ?? [],
@@ -1339,6 +1356,22 @@ export class GameEngine {
         const leadElapsed = (lead * 60_000) / INGAME_SPEED;
         s.elapsedMs = Math.max(0, (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED - leadElapsed);
         return { ok: true, message: `JUMPED TO ${lead} GAME-MIN BEFORE CLOSE.` };
+      }
+      case 'debugMarketRegime': {
+        if (cmd.kind === 'off') {
+          s.marketRegime = null;
+          return { ok: true, message: 'REGIME CLEARED.' };
+        }
+        const minutes = Math.max(1, Math.round(cmd.minutes ?? REGIME_DEFAULT_MINUTES));
+        s.marketRegime = { kind: cmd.kind, untilMs: s.elapsedMs + minutes * SIM_MS_PER_GAME_MINUTE };
+        // Prices only move while the market is open (updatePrices is gated on the session),
+        // so arming a crash at 21:00 does nothing until the open. Saying so beats leaving
+        // the player watching a flat chart and assuming the button is broken.
+        const closed = this.session() === 'closed';
+        return {
+          ok: true,
+          message: `${cmd.kind === 'bull' ? 'BULL' : 'CRASH'} ARMED — ${minutes} MARKET MIN${closed ? ', BUT THE MARKET IS CLOSED' : ''}.`,
+        };
       }
       case 'buySlot': {
         // Slots are earned by banking, not bought, so there is nothing to buy — and a
@@ -1784,10 +1817,21 @@ export class GameEngine {
   }
 
   private updatePrices(): void {
-    for (const asset of this.state.assets) {
+    const s = this.state;
+    if (s.marketRegime && s.elapsedMs > s.marketRegime.untilMs) s.marketRegime = null;
+    // A regime is a bias added to the walk, not a replacement for it: a trend with no noise
+    // in it looks like a spreadsheet, and the noise is what makes a margin call arrive on an
+    // unpredictable minute rather than exactly the 30th one.
+    const bias = s.marketRegime
+      ? s.marketRegime.kind === 'bull'
+        ? REGIME_BIAS
+        : -REGIME_BIAS
+      : 0;
+    for (const asset of s.assets) {
       // random walk with occasional shock
       const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * 6 : 0;
-      const drift = (Math.random() - 0.5) * 2 * asset.volatility + shock * 0.1;
+      const drift =
+        (Math.random() - 0.5) * 2 * asset.volatility + shock * 0.1 + bias;
       asset.price = Math.max(0.01, asset.price * (1 + drift));
     }
   }

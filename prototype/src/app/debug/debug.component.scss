@@ -38,6 +38,15 @@
     margin-bottom: 10px;
     flex-wrap: wrap;
 
+    /* A trend with no visible source reads as a bug, so the armed regime is named. */
+    &.regime-readout {
+      font-family: 'SF Mono', Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      letter-spacing: 0.04em;
+      color: #ffd479;
+      margin-top: -4px;
+    }
+
     span {
       font-size: 0.85rem;
     }

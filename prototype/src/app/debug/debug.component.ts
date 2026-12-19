@@ -2,6 +2,7 @@ import { Component, model, signal } from '@angular/core';
 import { TitleMusic } from '../title-music';
 import { CommonModule } from '@angular/common';
 import { GameState } from '../../engine/types';
+import { SIM_MS_PER_GAME_MINUTE } from '../../engine/GameEngine';
 import { EngineService } from '../engine.service';
 import { AudioVolume } from '../audio-volume';
 import { TelemetryService, TrackedView } from '../telemetry.service';
@@ -92,6 +93,27 @@ export class DebugComponent {
    * 1 real second at INGAME_SPEED 60, so the 16:00 beat arrives about a second later —
    * fast enough to reach the close note without playing the session out.
    */
+  /**
+   * Arm or clear a debug trend over the market. The readout matters as much as the button:
+   * a trend with no visible source reads as a bug, and the debug panel is where dev state
+   * belongs — the always-visible bars carry player state, not debug state.
+   */
+  marketRegime(kind: 'bull' | 'crash' | 'off'): void {
+    this.engine.dispatch({ type: 'debugMarketRegime', kind });
+  }
+
+  /** Market minutes left on the armed regime, or null when none is armed. */
+  regimeLeft(): number | null {
+    const r = this.s().marketRegime;
+    if (!r) return null;
+    const left = Math.ceil((r.untilMs - this.s().elapsedMs) / SIM_MS_PER_GAME_MINUTE);
+    return left > 0 ? left : 0;
+  }
+
+  regimeLabel(): string {
+    return this.s().marketRegime?.kind === 'crash' ? 'CRASH' : 'BULL';
+  }
+
   jumpToClose(minutes: number): void {
     const res = this.engine.dispatch({ type: 'debugJumpToClose', minutes });
     if (!res.ok) this.soundCheck.set(res.message ?? 'JUMP REFUSED.');

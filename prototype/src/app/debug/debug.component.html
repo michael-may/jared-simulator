@@ -27,6 +27,32 @@
 
     <div class="row">
       <button
+        (click)="marketRegime('bull')"
+        title="Arm a sustained uptrend across every asset for 30 market minutes. The price model is a pure random walk with no momentum, so a bull market has to be created rather than found."
+      >
+        📈 Trigger bull
+      </button>
+      <button
+        (click)="marketRegime('crash')"
+        title="Arm a sustained downtrend across every asset for 30 market minutes — enough to walk an account into a margin call and a forced liquidation."
+      >
+        📉 Trigger crash
+      </button>
+      <button
+        (click)="marketRegime('off')"
+        title="Clear any armed trend and hand the market back to the random walk."
+      >
+        ✋ Clear
+      </button>
+    </div>
+    @if (regimeLeft() !== null) {
+      <div class="row regime-readout">
+        market: {{ regimeLabel() }} — {{ regimeLeft() }}m left
+      </div>
+    }
+
+    <div class="row">
+      <button
         (click)="jumpToClose(1)"
         title="Land the clock one game-minute (one real second) before the next 16:00 close, so the close note and the after-hours gate can be tested. Bills that came due in between will fire."
       >

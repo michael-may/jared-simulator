@@ -4,7 +4,7 @@
  *   npx esbuild test-rules.ts --bundle --platform=node --format=esm --outfile=test-rules.mjs \
  *     --loader:.json=json && node test-rules.mjs
  */
-import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE } from './src/engine/GameEngine';
+import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE, SIM_MS_PER_GAME_MINUTE } from './src/engine/GameEngine';
 import eventsJson from './src/assets/game/events.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
@@ -1030,6 +1030,70 @@ console.log('\n== 14. ladder levels + save net worth ==');
   check('the notice records the game time it happened at', notice?.atMs === g.elapsedMs);
   check('the book is actually empty — the notice explains a vanished position',
     g.positions.length === 0);
+}
+
+// ---- debug market regimes ----
+//
+// The price model is a pure random walk with no momentum, so there is no bull market to
+// find. These assert the trend the debug tool is supposed to create — and they step the
+// low-volatility asset (MOD, 0.02) rather than a whole portfolio, because a bias of 0.025
+// only *guarantees* direction against noise smaller than itself. Asserting on MEME (0.18)
+// would make this a coin flip that fails one run in twenty.
+{
+  console.log('\n-- debug market regimes --');
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+  const step = (n: number) => {
+    const priv = engine as unknown as { updatePrices(): void };
+    for (let i = 0; i < n; i++) priv.updatePrices();
+  };
+  const mod = () => s().assets.find((a) => a.symbol === 'MOD')!;
+
+  check('a fresh run has no market regime', s().marketRegime === null);
+
+  const old = JSON.parse(JSON.stringify(s())) as { marketRegime?: unknown };
+  delete old.marketRegime;
+  localStorage.setItem('jared-sim-slot-11', JSON.stringify({ savedAt: Date.now(), state: old }));
+  engine.save.load(11);
+  check('a pre-regime save loads with marketRegime defaulted to null',
+    s().marketRegime === null);
+
+  const armed = engine.dispatch({ type: 'debugMarketRegime', kind: 'bull', minutes: 10 });
+  check('arming a bull regime is accepted', armed.ok, armed.message);
+  check('the regime is readable on state', s().marketRegime?.kind === 'bull');
+  check('the deadline is 10 market minutes out in sim ms',
+    s().marketRegime !== null &&
+      Math.abs(s().marketRegime.untilMs - s().elapsedMs - 10 * SIM_MS_PER_GAME_MINUTE) < 1e-9);
+
+  const before = mod().price;
+  step(10);
+  check('a bull regime lifts the price over 10 market minutes', mod().price > before,
+    `${before} -> ${mod().price}`);
+
+  const crash = engine.dispatch({ type: 'debugMarketRegime', kind: 'crash', minutes: 10 });
+  check('arming a crash replaces the bull rather than stacking', crash.ok &&
+    s().marketRegime?.kind === 'crash');
+  const preCrash = mod().price;
+  step(10);
+  check('a crash regime craters the price over 10 market minutes', mod().price < preCrash,
+    `${preCrash} -> ${mod().price}`);
+
+  const cleared = engine.dispatch({ type: 'debugMarketRegime', kind: 'off' });
+  check('clearing the regime is accepted', cleared.ok);
+  check('the regime is gone from state', s().marketRegime === null);
+
+  // Expiry, not just the button: a regime left armed would keep bending the walk forever.
+  engine.dispatch({ type: 'debugMarketRegime', kind: 'bull', minutes: 3 });
+  s().elapsedMs += 5 * SIM_MS_PER_GAME_MINUTE;
+  step(1);
+  check('an expired regime clears itself on the next price step', s().marketRegime === null);
+
+  check('prices never reach zero, even deep in a crash', (() => {
+    engine.dispatch({ type: 'debugMarketRegime', kind: 'crash', minutes: 999 });
+    step(400);
+    return s().assets.every((a) => a.price >= 0.01);
+  })());
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
