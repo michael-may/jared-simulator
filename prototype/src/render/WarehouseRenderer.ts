@@ -135,7 +135,6 @@ export const ROOMS: Room[] = [
 // grid derives from it, and two typed copies is how the grid once drifted into the
 // work room. Re-exported here so the renderer's fixture and any importer keep one path.
 export { OUTGOING_ZONE };
-const RUST_TINT = new THREE.Color(0x6b4a2b);
 
 /** half-extents of the placeholder gun GLBs (references/blender-asset-builders.py):
  *  pistol 0.22x0.02x0.13, shotgun 1.03x0.04x0.12, ar15 0.89x0.04x0.2 — with a little margin */
@@ -147,6 +146,21 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
 
 /** Playtest note: real-world GLB sizes read small on the floor — props render at 1.3x. */
 const GUN_SCALE = 1.3;
+
+/**
+ * Longest dimension a CARRIED gun may occupy, in camera units (T46).
+ *
+ * The viewmodel hangs off the camera at z = -0.55, so at a flat 1.2x a 1.24 m Mosin is
+ * 1.48 m of gun about half a metre from the eye and runs clean off both edges of the
+ * frame. Capping the longest axis keeps every gun readable in hand. Pistols never reach
+ * the cap, so they are unchanged.
+ *
+ * NOTE: this is a framing fix, NOT a near-plane fix. Measured in camera space the whole
+ * gun sits between z = -0.69 and -0.33 even uncapped, comfortably past the 0.1 near
+ * plane — so a carried gun appearing in pieces is NOT explained by clipping and should
+ * not be "fixed" here. Re-measure before believing any other story about it.
+ */
+const VIEWMODEL_MAX = 0.62;
 /** Holster pickups hang at hip height (T37). The GLB's origin sits 0.18 m above its
  *  toe, so this puts the shell roughly where a worn holster would be and the grip
  *  poking out above it — they are not on a rack, which is the gag (DESIGN §1.1). */
@@ -1746,7 +1760,7 @@ export class WarehouseRenderer {
   /** Per-gun physics half-extents, measured from the resolved GLB (T38). */
   private gunColliders = new Map<string, [number, number, number]>();
   /** Per-gun fouling presentation state: base colours, and the stage last applied. */
-  private gunFouling = new Map<string, { base: Map<THREE.Mesh, THREE.Color>; rough: Map<THREE.Mesh, number>; stage: number }>();
+  private foulingStageOf = new Map<string, number>();
   private glbsReady = false;
   /** Storage holster model (T37); null until the GLB lands or if it 404s. */
   private holsterGlb: THREE.Group | null = null;
@@ -1773,7 +1787,19 @@ export class WarehouseRenderer {
       if (this.carriedMesh) this.carriedMesh.visible = false;
       return;
     }
-    if (this.carriedMesh && this.carriedGunId !== carried.id) {
+    // T38: resolve the REAL model by catalog id. This keyed on `carried.model`, which is
+    // the PLACEHOLDER family, so every gun was carried in its family's grey box — picking
+    // up a Mosin-Nagant showed the AR-15 placeholder in hand while the label read
+    // "MOSIN-NAGANT". Falls back to the family GLB for a legacy gun or a failed fetch.
+    const stem = this.catalogStem(carried);
+    const glbKey = this.glbsReady
+      ? (this.gunGlbs.has(stem) ? stem : (this.gunGlbs.has(carried.model ?? 'rifle') ? carried.model ?? 'rifle' : null))
+      : null;
+    // Rebuild when the SOURCE changes, not just when the gun does. GLBs take several
+    // seconds to arrive, so a gun picked up during that window used to keep its grey box
+    // for the rest of the session — the cache only compared ids, so it never upgraded.
+    const want = glbKey ? `${carried.id}@${glbKey}` : `${carried.id}@box`;
+    if (this.carriedMesh && this.carriedGunId !== want) {
       this.camera.remove(this.carriedMesh);
       // materials are per-instance clones (safe to dispose); geometry is SHARED
       // with the source GLB — never dispose it here.
@@ -1784,15 +1810,15 @@ export class WarehouseRenderer {
       this.carriedMesh = null;
     }
     if (!this.carriedMesh) {
-      const glb = this.glbsReady ? this.gunGlbs.get(carried.model ?? 'rifle') : undefined;
+      const glb = glbKey ? this.gunGlbs.get(glbKey) : undefined;
       if (glb) {
         const clone = glb.clone(true);
-        clone.scale.setScalar(1.2); // match GUN_SCALE presence in hand
-        // clone the materials so the rust tint never leaks into the shared GLB
-        clone.traverse(o => {
-          const m = o as THREE.Mesh;
-          if (m.isMesh) m.material = (m.material as THREE.MeshStandardMaterial).clone();
-        });
+        // clone the materials so the fouling tint never leaks into the shared GLB
+        this.cloneGunMaterials(clone);
+        // Fit the viewmodel so no part crosses the near plane (see VIEWMODEL_MAX).
+        const dim = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
+        const maxDim = Math.max(dim.x, dim.y, dim.z) || 1;
+        clone.scale.setScalar(Math.min(1.2, VIEWMODEL_MAX / maxDim));
         this.carriedMesh = clone;
       } else {
         this.carriedMesh = new THREE.Mesh(
@@ -1800,26 +1826,15 @@ export class WarehouseRenderer {
           new THREE.MeshStandardMaterial({ color: 0x9aa4ae, metalness: 0.7, roughness: 0.35 })
         );
       }
-      this.carriedGunId = carried.id;
+      this.carriedGunId = want;
       this.camera.add(this.carriedMesh);
       this.carriedMesh.position.set(0.28, -0.22, -0.55);
       this.carriedMesh.rotation.set(0.15, -0.3, 0.1);
     }
     this.carriedMesh.visible = true;
-    this.tintCarried(carried.rust);
-  }
-
-  /** tint a carried prop toward rust without touching shared GLB materials */
-  private tintCarried(rust: number): void {
-    if (!this.carriedMesh) return;
-    this.carriedMesh.traverse(o => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      const mat = m.material as THREE.MeshStandardMaterial;
-      if (!mat.color) return;
-      if (!mat.userData['baseColor']) mat.userData['baseColor'] = mat.color.clone();
-      mat.color.copy(mat.userData['baseColor'] as THREE.Color).lerp(RUST_TINT, rust);
-    });
+    // same per-material fouling as the world props — the carried gun is the one the player
+    // stares at for whole shifts, so it must agree with the same gun on the floor.
+    this.tintGunFouling(this.carriedMesh, carried);
   }
 
   /**
@@ -2034,19 +2049,7 @@ export class WarehouseRenderer {
       : undefined;
     if (glb) {
       const clone = glb.clone(true);
-      // Materials are SHARED by clone() — mutating one would tint every gun drawn from
-      // the same GLB. Clone them per instance so fouling is per-gun (T46).
-      const base = new Map<THREE.Mesh, THREE.Color>();
-      const rough = new Map<THREE.Mesh, number>();
-      clone.traverse(o => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        m.material = (m.material as THREE.MeshStandardMaterial).clone();
-        const mat = m.material as THREE.MeshStandardMaterial;
-        base.set(m, mat.color.clone());
-        rough.set(m, mat.roughness);
-      });
-      this.gunFouling.set(gun.id, { base, rough, stage: -1 });
+      this.cloneGunMaterials(clone);
       // snap the model to the floor regardless of where its origin sits
       const bb = new THREE.Box3().setFromObject(clone);
       clone.position.y = -bb.min.y;
@@ -2085,29 +2088,73 @@ export class WarehouseRenderer {
    * greys, polymer only grimy. Only touches materials when the STAGE changes, so a gun
    * sitting at 0.5 fouling does not rewrite its colours every frame.
    */
-  private applyFouling(gun: Gun): void {
-    const f = this.gunFouling.get(gun.id);
-    if (!f) return; // placeholder box — nothing to tint per material
+  /**
+   * Clone a GLB's materials per instance and record each one's CLEAN colour and roughness
+   * on the material itself.
+   *
+   * `clone()` SHARES materials, so mutating one would tint every gun drawn from the same
+   * GLB — fouling has to be per-instance. The clean values go in `userData` rather than a
+   * side map so the world props and the carried viewmodel can share ONE tint function:
+   * they were two separate paths and the carried one kept the old uniform `RUST_TINT`
+   * lerp after the per-material work landed, so a carried gun looked nothing like the
+   * same gun lying on the floor.
+   */
+  private cloneGunMaterials(root: THREE.Object3D): void {
+    root.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.material = (m.material as THREE.MeshStandardMaterial).clone();
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (mat.color && !mat.userData['baseColor']) {
+        mat.userData['baseColor'] = mat.color.clone();
+        mat.userData['baseRough'] = mat.roughness;
+      }
+    });
+  }
+
+  /**
+   * Tint a gun prop for its fouling level. Presentation only — `gun.rust` drives price
+   * (see `gunValue`). Used by BOTH the world props and the carried viewmodel.
+   */
+  private tintGunFouling(root: THREE.Object3D | null, gun: Gun): void {
+    if (!root) return;
     const stage = foulingStage(gun.rust);
-    if (stage === f.stage) return;
-    f.stage = stage;
-    let i = 0;
-    f.base.forEach((color, mesh) => {
-      const mat = mesh.material as THREE.MeshStandardMaterial;
-      const base = f.rough.get(mesh) ?? 0.5;
+    let idx = 0;
+    root.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      const base = mat.userData['baseColor'] as THREE.Color | undefined;
+      if (!mat.color || !base) return; // placeholder box — nothing per-material to tint
       const tint = foulingTint(foulingFamily(mat.name), stage);
-      const idx = i++;
       if (!tint) {
-        mat.color.copy(color);
-        mat.roughness = base;
+        mat.color.copy(base);
+        mat.roughness = mat.userData['baseRough'] as number;
         return;
       }
-      const out = applyTintTo(color, tint);
+      const out = applyTintTo(base, tint);
       mat.color.setRGB(out.r, out.g, out.b);
-      // clamp: a jitter that pushed a already-matte material past 1.0 would do nothing,
-      // and one that pushed a glossy material below its base would look freshly polished
-      mat.roughness = Math.min(1, Math.max(base, base + tint.rough + foulingRoughnessJitter(idx, stage)));
+      // per-mesh jitter: the roughness SPREAD is what makes heavy fouling read as grit
+      // rather than a uniform matte coat. Seeded off the mesh index so it is stable across
+      // frames — Math.random() here would shimmer on every sync.
+      // clamp: past 1.0 does nothing, and below the material's own base would look
+      // freshly polished.
+      const rough = mat.userData['baseRough'] as number;
+      mat.roughness = Math.min(1, Math.max(rough, rough + tint.rough + foulingRoughnessJitter(idx++, stage)));
     });
+  }
+
+  /**
+   * Tint a world gun prop, but only when its fouling STAGE changes — cheap to call on
+   * every sync, and the early-out stops it being per-frame churn across a roomful of guns.
+   */
+  private applyFouling(gun: Gun): void {
+    const root = this.gunMeshes.get(gun.id);
+    if (!root) return;
+    const stage = foulingStage(gun.rust);
+    if (this.foulingStageOf.get(gun.id) === stage) return;
+    this.foulingStageOf.set(gun.id, stage);
+    this.tintGunFouling(root, gun);
   }
 
   /** Load every catalog gun GLB plus the three placeholders, keyed by stem/family.
@@ -2129,7 +2176,7 @@ export class WarehouseRenderer {
       // Measured collider half-extents and fouling bases belong to the meshes being
       // thrown away; leaving them would let a rebuilt gun inherit the old gun's sizes.
       this.gunColliders.clear();
-      this.gunFouling.clear();
+      this.foulingStageOf.clear();
     };
     for (const [model, url] of files) {
       // Prefer the scene the boot's loading screen preloaded into the cache; the

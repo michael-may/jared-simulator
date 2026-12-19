@@ -194,3 +194,41 @@ up all the time" predates the trickle — and are left for a pass that rewrites 
   in a visible step. Smoothing is a follow-up if the pop reads badly.
 - **The FG 42 has never been seen in game.** At 0.19% per gun it will usually not appear
   in a session; verifying it needs a forced roll.
+### Post-commit fix: the carried viewmodel showed the wrong gun
+
+Reported with a screenshot: HUD read `CARRYING MOSIN-NAGANT FOUL 100%` while the gun in
+hand was the AR-15 placeholder.
+
+`syncCarried()` resolved the model with `gunGlbs.get(carried.model)`. `Gun.model` is the
+**placeholder family**, so every gun was carried in its family's grey box — the catalog
+resolution T38 added to `makeGunProp()` was never applied to the viewmodel. Two different
+code paths drew "the gun in your hand" and only one of them knew about `contentId`.
+
+`tintCarried()` had diverged the same way: it kept the old uniform `RUST_TINT` lerp, so a
+carried gun looked nothing like the same gun lying on the floor. Both now go through one
+`cloneGunMaterials()` + `tintGunFouling()` pair, with each material's clean colour and
+roughness stored in `mat.userData` instead of a side map — the side map could only ever
+describe world props, which is *why* the carried path drifted.
+
+Verified on a Mosin-Nagant at 100% fouling, per material:
+
+| material | clean | fouled | family behaviour |
+| --- | --- | --- | --- |
+| `Gun_Metal` | `76797e` cool steel | `9b7961` rust brown | oxidises ✓ |
+| `Gun_Wood` | `9e734d` | `7b634e` dry, greyed | greys, does **not** rust ✓ |
+| `Gun_WoodDark` | `865d3f` | `715c4a` | greys ✓ |
+
+**Second bug found while verifying.** `syncCarried()` cached the mesh by gun id alone, so a
+gun picked up during the few seconds GLBs take to arrive kept its grey box **for the rest
+of the session** — the cache never upgraded. The key is now `id@source`, so it rebuilds when
+the resolved source changes. GLB loading took 3–11 s across runs under swiftshader, so this
+window is easy to hit in normal play.
+
+**Also:** long guns were oversized in hand (a 1.24 m Mosin at 1.2× ran off both frame edges).
+`VIEWMODEL_MAX` caps the longest axis at 0.62; pistols never reach the cap.
+
+⚠ **Not fixed, and not diagnosed:** the same screenshot showed the gun in two disconnected
+chunks. I first assumed near-plane clipping and measured it — in camera space the whole gun
+sits between z −0.69 and −0.33, well past the 0.1 near plane, so **clipping is ruled out**.
+The cause is still unknown. Do not "fix" it via `VIEWMODEL_MAX`; the comment in the source
+says the same.
