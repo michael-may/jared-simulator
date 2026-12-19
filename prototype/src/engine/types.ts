@@ -36,8 +36,15 @@ export type GunModel = 'pistol' | 'shotgun' | 'rifle';
 export interface Gun {
   id: string;
   name: string;
+  /**
+   * Which catalog entry this is (src/assets/game/guns.json) — identity, grade, MSRP,
+   * material. Added in T46. ⚠ `model` below is the OLD placeholder family and stays for
+   * renderer compatibility; T38 is the ticket that makes the renderer load the real GLB
+   * by `contentId`. Until then `model` is derived from the catalog's `family`.
+   */
+  contentId: string;
   baseValue: number;
-  /** visual/physical archetype — which placeholder model to draw */
+  /** visual/physical archetype — which placeholder model to draw (superseded by contentId, T38) */
   model: GunModel;
   /** 0..1 fouling level (rust/contamination unified) — value = baseValue * (1 - RUST_VALUE_LOSS * rust) * photoFactor */
   rust: number;
@@ -336,6 +343,12 @@ export type Command =
   | { type: 'setTimeScale'; value: number }
   | { type: 'deferBill' }
   | { type: 'debugBillNow' }
+  /**
+   * Top savings up to the next rung of the ladder (T40). There is no stored level to
+   * increment — `levelOf(savings)` in ladder.ts is the level — so this moves money, which
+   * is also what opens the slot and the room riding that rung.
+   */
+  | { type: 'debugLevelUp' }
   | { type: 'debugUnlockWarehouse' }
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
   | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }

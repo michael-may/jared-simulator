@@ -17,6 +17,13 @@
   right: 0;
   z-index: 100;
   min-width: 260px;
+  /* The panel is anchored at its top edge and grows downward, so anything added to it
+     eventually runs off the bottom of the screen with no way to reach it — the gun
+     viewer (T39) is what tipped it over: its canvas + 12 rows put the last rows below a
+     720px viewport. Scroll rather than clip, and never let it pass the window. */
+  max-height: calc(100vh - 130px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: #16181d;
   border: 1px solid #d9a441;
   border-radius: 6px;

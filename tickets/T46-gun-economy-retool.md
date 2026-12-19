@@ -1,0 +1,196 @@
+# T46 — Gun economy retool: catalog, grades, filthy opening, severe fouling
+
+**Status:** done — content, economy, opening pile, T38 model wiring, fouling visuals
+**Blocked-on:** nothing (T38, previously a separate blocked ticket, is folded in here)
+
+## What was asked
+
+Replace the placeholder gun items with the seventeen models from the Blender pass and
+figure out how they fit the economy. Rarity scales with max sell price. Sell prices near
+real-life MSRP. Full-auto and/or historically significant guns (the FG 42 named) at an
+extremely low drop rate and the most valuable thing in the game. A plan for showing
+fouling — progressive rust/grime, per material.
+
+## What landed
+
+### One content file, not two
+
+`prototype/src/assets/game/guns.json` — identity, economy grade, MSRP anchor, material,
+`fullAuto`, and the FG 42's variants. Read through `prototype/src/engine/gun-content.ts`,
+the only reader.
+
+`render/gun-catalog.ts` was **not** deleted, but it is no longer a second catalog: it holds
+the viewer's render metadata and must not carry prices. ⚠ If a future change adds a price
+or a grade there, it has reintroduced the drift this ticket removed.
+
+### Grades and rarity
+
+| Grade | Name | Drop weight | Guns |
+| --- | --- | --- | --- |
+| 1 | Surplus | 100 | Makarov PM, Mosin-Nagant, Mossberg 500, SIG P365 |
+| 2 | Common | 40 | Glock 19, BCM Recce 16, AK-47 |
+| 3 | Collector | 12 | FN Five-seven, Uzi, CMMG Banshee, Springfield Hellion, FN PS90 |
+| 4 | Restricted | 3 | Colt Python, FN P90, HK MP5, Skorpion vz. 61 |
+| 5 | Relic | 0.3 | FG 42 |
+
+A grade's weight is split evenly across its members, so grade *totals* equal the authored
+weights. Catalog total ≈ 155.3.
+
+**FG 42 = 0.1932% per gun, ~1 in 518.** No pity timer, by explicit decision — it will
+usually never fire in a session. Do not "fix" this by raising the weight; see
+*Decisions* below.
+
+### The FG 42's secondary roll
+
+Reproduction 88 / Original 12, rolled at spawn:
+
+| Variant | baseValue | msrp |
+| --- | --- | --- |
+| Reproduction | $14,000 | $16,000 |
+| Original | **$110,000** | $90,000 |
+
+### Prices are compressed, not literal
+
+`msrp` is flavour shown to the player; `baseValue` is the in-game 100% price. A
+true-to-life FG 42 ($40–80k+) is **15× the entire progression ladder** (top rung $3,000),
+so the curve is compressed by grade and the FG 42 is the single deliberate exception.
+
+### The fouling penalty
+
+`RUST_VALUE_LOSS` 0.8 → **0.95**: a fully fouled gun keeps 5% of clean value.
+
+⚠ **Bug found and fixed:** `RUST_VALUE_LOSS` was declared at `GameEngine.ts:80` and its
+formula was documented in `types.ts`, but `gunValue` computed `const clean = 1 - gun.rust`
+— the constant was never used. A fully fouled gun therefore sold for **exactly $0**, not
+the documented 20%. The doc comment described code that did not run.
+
+### The opening situation
+
+`seedStartingStock()` replaces the three day-1 crates in `newGame`:
+
+- **26 loose guns**, `rust = 1.0`, scattered across the loading dock and spilling into the
+  work room, ids prefixed `start-`
+- **14 pieces of floor debris**
+- **no packages**
+
+Shipments in `tick()` are now gated: while `startingStockLeft()` is true, one crate every
+`TRICKLE_DAYS` (4); once the opening stock is cleared, the normal daily cadence resumes.
+
+## Decisions made, and why
+
+- **One fouling number, per-material appearance.** The user confirmed this. Stainless
+  never turns red, polymer never goes grey. Material is presentation, never mechanic.
+  This *extends* the settled "single unified fouling bar" in §4.2 rather than reversing it.
+- **The cleaning room is not a hard lock.** Asked whether cleaning should be gated on the
+  $3,000 Cleaning/Mod rung; decided **no**. Baseline supplies stay available everywhere
+  (cap 0.25) and the rung lifts the cap. Hard-locking at $3,000 with a 95% penalty needs
+  ~200 guns to reach the rung — arithmetically dead, not hard.
+- **Fouling-hides-provenance was proposed and DECLINED for now.** The idea that a dirty
+  FG 42's repro/original identity is only revealed by cleaning it is still on the table;
+  it is not built.
+- **P90 is `fullAuto: true` and outranks the PS90** (grade 4, $3,400 vs grade 3, $2,600)
+  even though the PS90 has a higher MSRP. Rarity tracks *value*, and the P90's value is
+  the higher one; the select-fire flag is the in-fiction reason.
+
+## Verification
+
+`npx ng build` clean (3 pre-existing warnings). Targeted probe `/tmp/probe-t46.ts`
+(25 assertions, all green): grade weights sum to the authored values, members within a
+grade equally likely, every catalog gun reachable, FG 42 under 0.5%, variant roll 12% ±
+0.5%, `RUST_VALUE_LOSS` wired in (fouled = 5%, clean = 100%), 26 loose fully-fouled guns
+at start with no crates, debris present, every starting gun carries a real catalog id.
+
+Two traps worth keeping:
+
+- **Don't test a variant roll through `rollGun()`.** At 0.19% the FG 42 appears ~386 times
+  in 200k draws, where sampling noise alone is ±1.6% — wider than any sane tolerance, so
+  the test measures dice. Roll `rollVariant` directly.
+- **Old saves need a `contentId` migration.** `loadSlot` spreads `...loaded`, so pre-T46
+  guns load with `contentId: undefined` and TypeScript does not catch it. Repaired
+  deterministically to the catalog entry whose `family` matches the placeholder — *not*
+  randomly, so the same save reloads to the same guns.
+
+## Added after the first pass: the pile, T38, and the fouling visuals
+
+### The opening pile is heaps, not scatter (reviewed)
+
+The first pass scattered across `DELIVERY_ZONE` widened by 6 m, which put guns at
+**x −2.5 and z 16.8** — straight through the Dock|Work-room wall at x −5 and 4.8 m past
+the south wall. The dock is `x −17..−5, z −2..12` (`WarehouseRenderer.ts` `ROOMS`).
+
+Now: **five heaps** at a 0.7 m radius, everything clamped to `DOCK_INNER`, and clear of
+both doorways (Dock|Storage at −11,−2 and Dock|Work-room at −5,5) so the player is never
+boxed in on arrival. 34 guns, 14 debris clustered round the same heaps.
+
+Two things the screenshots taught that the numbers did not:
+
+- **A wide radius reads as scattered sticks, not a pile.** 1.15 m spread 34 long thin
+  objects into a cloud. At 0.7 m they overlap into tangles, which is what a pile looks like.
+- **Uniform radius, not uniform area.** `r = R * random()` puts more guns per unit area
+  near the centre; `sqrt(random)` would even it out into a cloud.
+
+### T38 — the warehouse draws the real models
+
+`loadGunGlbs()` loads all 17 catalog GLBs **plus** the three placeholders, keyed by
+`glb` stem. `makeGunProp` resolves by `Gun.contentId`, falling back to the placeholder
+family for a legacy gun or a failed fetch. Physics half-extents are now **measured from
+the resolved GLB's bounding box** instead of a three-entry table — the table could not
+express 17 different guns.
+
+### Fouling visuals
+
+`render/gun-fouling.ts` — pure data, no Three.js, so it probes headlessly. One rust
+number in, a per-material look out, three stages. The renderer clones **materials per gun
+instance** (`clone(true)` shares them, so tinting one gun would have tinted every gun
+drawn from the same GLB) and only rewrites colours when the **stage** changes, not every
+frame.
+
+Measured in the running warehouse, same gun, same geometry:
+
+| | `Gun_Blued` colour | roughness |
+| --- | --- | --- |
+| clean (`rust 0.05`) | `0x555961` cool steel | 0.25 |
+| fouled (`rust 1.0`) | `0x957257` rust brown | 0.65 |
+
+**Plus per-mesh roughness jitter.** A uniform roughness bump makes a fouled gun look
+uniformly *matte* — coated rather than dirty — so the stage bump is spread across meshes
+(`foulingRoughnessJitter`): ±0.07 at stage 1, ±0.17 at stage 2, so heavy fouling reads as
+rougher as well as darker. Hashed off the mesh index, never `Math.random()` per frame —
+a fresh random value every frame would shimmer. Clamped to `[base, 1]` so a jitter can
+never polish a material below its own cleanliness.
+
+**Brief copy fixed:** "SORT THROUGH THE PILE OF BOXES" → "SORT THROUGH THE PILE". There
+are no boxes at the start any more (T46 opens on loose guns), so the old line described
+stock the player would never see. ⚠ The lines around it are still stale — "More are showing
+up all the time" predates the trickle — and are left for a pass that rewrites the briefing.
+
+## Traps found the hard way
+
+- **Chromium's disk cache served a stale bundle, and it looked like a code bug.** 17 of
+  20 GLBs never fetched, `glbsReady` stuck false, and `loadGunGlbs.toString()` reported
+  the *current* source — so every code-side check said the code was fine. Only
+  `CDP Network.setCacheDisabled` fixed it. **A probe that reports behaviour the current
+  code cannot produce must check what is actually being served before it checks the code.**
+- **`done()` clears `gunMeshes` and they only come back on the next `sync`.** Pre-existing,
+  but with 20 GLBs the window is longer: guns can pop out and back in when loading
+  finishes. Not fixed here — flag it if a playtest sees it.
+- **Two probe invariants were wrong, not the code.** "Stainless stays neutral" also
+  demanded `g >= b`, which a cool-toned stainless base fails correctly. And heavy rust is
+  a **hue** change — pulling dark blued steel toward orange can *raise* luminance, so
+  "ruined is darker" is the wrong invariant for `oxidising` and would have us fix correct
+  rust. Stainless/wood/polymer do darken monotonically; oxidising is asserted on red
+  dominance instead.
+- **The test caught a real tint bug.** A "grey-brown" tarnish target of `(0.31,0.29,0.26)`
+  pushed red above green on stainless — the one thing that family must not do. Now neutral.
+
+## Not done
+
+- **The pile has only been looked at from two poses** with placeholder-then-real models;
+  whether 34 guns in five heaps reads as *abandoned* rather than *tidied* at 2 m is a
+  playtest question.
+- **`START_GUN_COUNT`, `TRICKLE_DAYS`, heap positions and radii** are invented prototype
+  numbers, unplaytested.
+- **Fouling has three stages but no intermediate blend** — a gun crosses stage boundaries
+  in a visible step. Smoothing is a follow-up if the pop reads badly.
+- **The FG 42 has never been seen in game.** At 0.19% per gun it will usually not appear
+  in a session; verifying it needs a forced roll.

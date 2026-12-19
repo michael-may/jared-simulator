@@ -1,0 +1,34 @@
+<div class="gv-head">
+  <span class="gv-title">Gun models</span>
+  <button
+    class="gv-spin"
+    [class.active]="spinning()"
+    (click)="toggleSpin()"
+    title="Auto-rotate the turntable"
+  >
+    ⟳ spin
+  </button>
+  <button
+    class="gv-spin"
+    (click)="flip()"
+    title="Turn the model 180° to show the other flank. The default pose is the gun's RIGHT side — the export mirrors Y, so anything on the left (the FG 42's magazine) starts hidden behind the receiver."
+  >
+    ⇋ {{ facing() }}
+  </button>
+</div>
+
+<canvas #stage class="gv-stage"></canvas>
+
+<div class="gv-list">
+  @for (item of items; track item.id) {
+    <button
+      class="gv-item"
+      [class.active]="selectedId() === item.id"
+      (click)="select(item.id)"
+    >
+      {{ item.label }}
+    </button>
+  }
+</div>
+
+<pre class="gv-status">{{ status() }}</pre>

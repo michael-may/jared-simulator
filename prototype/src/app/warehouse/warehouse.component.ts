@@ -660,7 +660,7 @@ function modalWarehouseIntro(): string {
     { text: '' },
     { text: "Here's what you've got to do:" },
     { text: '' },
-    { text: '  1.  SORT THROUGH THE PILE OF BOXES' },
+    { text: '  1.  SORT THROUGH THE PILE' },
     { text: `  2.  ${REDACT.repeat(24)}`, st: { fg: C.black, bg: C.grey } },
     { text: `  3.  ${REDACT.repeat(15)}`, st: { fg: C.black, bg: C.grey } },
     { text: '  4.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION' },

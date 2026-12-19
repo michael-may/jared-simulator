@@ -1,0 +1,104 @@
+:host {
+  display: block;
+  border-top: 1px solid #333;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+
+.gv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.gv-title {
+  font-size: 0.75rem;
+  letter-spacing: 0.15em;
+  color: #d9a441;
+}
+
+.gv-stage {
+  display: block;
+  width: 100%;
+  /* Fixed height on purpose: the canvas is a WebGL surface, and letting it grow with
+     the panel would resize the drawing buffer every frame the panel reflows. */
+  height: 132px;
+  /* Mid grey, NOT the panel's near-black. The whole job of this viewer is reading
+     silhouettes, and every black polymer here sits at 0.085 base colour — against
+     #101216 the receiver and barrel vanish into the background and only the tan grip
+     is visible. Mid grey makes both the dark guns and the wood read. */
+  background: #6b7280;
+  border: 1px solid #333;
+  border-radius: 4px;
+  cursor: grab;
+  touch-action: none; /* the drag is the control — stop the page scrolling under it */
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.gv-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.gv-item {
+  background: #22262e;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: #eee;
+  cursor: pointer;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  padding: 4px 6px;
+  text-align: left;
+
+  &:hover {
+    border-color: #d9a441;
+  }
+
+  &.active {
+    background: #d9a441;
+    border-color: #d9a441;
+    color: #16181d;
+    font-weight: 600;
+  }
+}
+
+.gv-status {
+  margin: 0;
+  padding: 6px 8px;
+  background: #101216;
+  border: 1px solid #333;
+  border-radius: 4px;
+  color: #9aa0ab;
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.65rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.gv-spin {
+  background: #22262e;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: #eee;
+  cursor: pointer;
+  font-size: 0.68rem;
+  padding: 2px 8px;
+
+  &:hover {
+    border-color: #d9a441;
+  }
+
+  &.active {
+    background: #d9a441;
+    border-color: #d9a441;
+    color: #16181d;
+    font-weight: 600;
+  }
+}

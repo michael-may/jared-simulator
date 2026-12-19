@@ -18,7 +18,12 @@
     </div>
 
     <div class="row">
-      <button (click)="billNow()">🧾 Bill due now</button>
+      <button
+        (click)="levelUp()"
+        title="Savings jumps to the next rung of the ladder. There is no stored level — levelOf(savings) is the level — so this credits money, which is also what opens the desk slot and the room riding that rung."
+      >
+        ⬆ Level +1
+      </button>
     </div>
 
     <div class="row">
@@ -130,5 +135,17 @@
     <div class="row">
       <button (click)="resetTelemetry()">Reset telemetry</button>
     </div>
+
+    <div class="row">
+      <button
+        (click)="modelsOpen.set(!modelsOpen())"
+        title="Turntable inspector for the GLB assets — the eight real gun models from T29–T36 have never been spawned in game, so this is the only way to look at them without opening Blender."
+      >
+        🔫 {{ modelsOpen() ? 'Hide' : 'Show' }} gun models
+      </button>
+    </div>
+    @if (modelsOpen()) {
+      <app-gun-viewer />
+    }
   </div>
 }

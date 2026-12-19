@@ -4,6 +4,7 @@ import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
 import rulesJson from '../assets/game/rules.json';
 import progressionJson from '../assets/game/progression.json';
+import { GUN_CONTENT, GunSpawn, gunContentById, rollGun } from './gun-content';
 import {
   ConditionSpec,
   EffectSpec,
@@ -16,7 +17,7 @@ import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
 import { Session, isBusinessDay, isoDate, marketSession } from './MarketCalendar';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
-import { levelFor } from './ladder';
+import { ladderRungs, levelFor, levelOf } from './ladder';
 import {
   AccountName,
   Asset,
@@ -77,7 +78,15 @@ const UNCLE_TAG = 'uncle-seed';
 // also removes the "safety valve when you run out of money" role DESIGN §1.1 gave them —
 // that gap is accepted for now and is tracked in DESIGN.md, not silently papered over.
 export const BROKER_GOAL = 5_000; // brokerEarned needed to return to trading
-export const RUST_VALUE_LOSS = 0.8; // fully rusted gun keeps 20% of base value
+/**
+ * How much of a gun's value fouling destroys at rust = 1.0. RAISED from 0.8 to 0.95 in
+ * T46 (a fully fouled gun keeps 5%, not 20%) because the run now starts with every gun
+ * maximally fouled and no deliveries: the struggle is meant to be selling inventory well
+ * below its ideal value. ⚠ This constant was declared and documented in types.ts but
+ * NEVER USED before T46 — `gunValue` computed `1 - rust`, so a fully fouled gun sold for
+ * exactly $0. If you touch the fouling economy, check both sites.
+ */
+export const RUST_VALUE_LOSS = 0.95;
 // pipeline (T03) — prototype tuning
 export const CLEAN_CAP_BASELINE = 0.25; // baseline water/paper-towel tier can't clean below this fouling
 export const CLEAN_STEP = 0.06; // fouling removed per scrub tick
@@ -284,40 +293,33 @@ export function loadCalendarEvents(): CalendarEventDef[] {
 const EVENTS = loadCalendarEvents();
 const BILL_EVENT = EVENTS.find(e => e.type === 'bill') ?? null;
 
+/** The one line the game says when a run clears the back rent. A constant because two
+ *  paths reach that moment (`cashOut`, and the debug level-up grant) and the beat must
+ *  not be worded twice — see `creditSavings`. */
+const BACK_RENT_CLEARED =
+  'Back rent cleared — the landlord will start collecting in earnest now.';
+
 /** declarative rules (src/assets/game/rules.json — docs/event-system.md) */
 const RULES: RuleDef[] = loadRules(rulesJson);
 
-const GUN_NAMES = [
-  'Rusty Revolver',
-  'Tactical Spreader',
-  'Hipshot Special',
-  'Grandpa\u2019s Peacemaker',
-  'Backroom Blunderbuss',
-  'Negotiation Helper',
-  'Budget Defender',
-  'The Executive',
-];
-
-const MODEL_CYCLE: GunModel[] = ['pistol', 'shotgun', 'rifle'];
-
-function makeGun(
-  id: string,
-  name: string,
-  x: number,
-  z: number,
-  packed: boolean,
-  model: GunModel
-): Gun {
+/**
+ * Build a gun from a catalog roll. `contentId` is the real identity (which GLB, which
+ * grade, which material); `model` stays the placeholder family so the renderer keeps
+ * working until T38 swaps it for the real model.
+ */
+function makeGun(id: string, spawn: GunSpawn, x: number, z: number, packed: boolean, fouled: number): Gun {
+  const c = spawn.content;
   return {
     id,
-    name,
-    baseValue: 300 + Math.round(Math.random() * 700),
-    rust: Math.random() * 0.3,
+    name: spawn.variant ? spawn.variant.label : c.label,
+    contentId: c.id,
+    baseValue: spawn.variant ? spawn.variant.baseValue : c.baseValue,
+    rust: fouled,
     photo: null,
     carried: false,
     staged: false,
     packed,
-    model,
+    model: c.family as GunModel,
     x,
     z,
     pickedUp: false,
@@ -327,15 +329,106 @@ function makeGun(
 /** guns sealed in a delivery crate — materialize when the package is opened */
 function makeDeliveryGuns(pkgIdx: number, count: number): Gun[] {
   return Array.from({ length: count }, (_, i) =>
-    makeGun(
-      `pkg${pkgIdx}-gun${i}`,
-      `${GUN_NAMES[(pkgIdx * 3 + i) % GUN_NAMES.length]} (fresh)`,
-      0,
-      0,
-      true,
-      MODEL_CYCLE[i % MODEL_CYCLE.length]
-    )
+    makeGun(`pkg${pkgIdx}-gun${i}`, rollGun(), 0, 0, true, START_FOULING)
   );
+}
+
+/**
+ * The opening situation (T46): the warehouse is already a mess. A pile of loose, fully
+ * fouled guns across the loading dock and into the work room, plus debris on the floor.
+ * There are NO day-1 crates — the player starts with stock, not shipments.
+ *
+ * `START_FOULING = 1.0` is the whole point: every gun begins maximally fouled, so with
+ * RUST_VALUE_LOSS at 0.95 the first sales land at ~5% of value and the run is a grind
+ * until the cleaning supplies pay for themselves.
+ */
+const START_FOULING = 1.0;
+const START_GUN_COUNT = 34;
+const START_TRASH_COUNT = 14;
+
+/**
+ * Interior of the Loading Dock, inset from `ROOMS` in the renderer (which says
+ * x -17..-5, z -2..12). Guns are clamped into this, so retuning START_* can never put a
+ * gun inside a wall again — the first pass of T46 scattered to x -2.5 and z 16.8, i.e.
+ * straight through the Dock|Work-room wall at x -5 and 4.8 m past the south wall.
+ */
+const DOCK_INNER = { x0: -16.3, x1: -5.7, z0: -1.3, z1: 11.3 };
+
+/**
+ * Heap centres. The dock is read as ABANDONED STOCK, not a sprinkling, so guns are placed
+ * in clumps around these rather than uniformly. Each heap clears both doorways —
+ * Dock|Storage at (-11, -2) and Dock|Work-room at (-5, 5) — so the player is never boxed
+ * in on arrival. Prototype numbers, unplaytested.
+ */
+const START_HEAPS = [
+  { x: -15.0, z: 2.5, weight: 10 },
+  { x: -14.0, z: 7.5, weight: 8 },
+  { x: -11.5, z: 10.0, weight: 6 },
+  { x: -8.5, z: 7.0, weight: 6 },
+  { x: -7.5, z: 1.5, weight: 4 },
+];
+
+/**
+ * Heap radius in metres. TIGHT — 1.15 m read as scattered sticks on a floor rather than
+ * a pile, because a gun is a long thin object and a wide radius spreads them apart. At
+ * ~0.7 m they overlap into tangles, which is what a pile of guns actually looks like.
+ */
+const HEAP_RADIUS = 0.7;
+
+/**
+ * While the opening stock is uncleared, a crate arrives only every TRICKLE_DAYS.
+ * Prototype number, unplaytested (T46) — it exists so the trickle is *occasional*
+ * rather than daily, not because 4 is tuned.
+ */
+const TRICKLE_DAYS = 4;
+
+/** Whole in-game days since the epoch — a stable key for "every Nth day" gating. */
+function dayIndex(d: Date): number {
+  return Math.floor((d.getTime() - BASE_GAME_EPOCH_MS) / 86_400_000);
+}
+
+function clampToDock(p: { x: number; z: number }): void {
+  p.x = Math.min(DOCK_INNER.x1, Math.max(DOCK_INNER.x0, p.x));
+  p.z = Math.min(DOCK_INNER.z1, Math.max(DOCK_INNER.z0, p.z));
+}
+
+function seedStartingStock(s: GameState): void {
+  // Distribute the guns across the heaps by weight. Rounding can drop one, so the
+  // remainder goes to the first (largest) heap rather than being lost.
+  const totalW = START_HEAPS.reduce((n, h) => n + h.weight, 0);
+  const counts = START_HEAPS.map(h => Math.round((h.weight / totalW) * START_GUN_COUNT));
+  counts[0] += START_GUN_COUNT - counts.reduce((a, b) => a + b, 0);
+
+  let placed = 0;
+  START_HEAPS.forEach((heap, hi) => {
+    for (let k = 0; k < counts[hi]; k++) {
+      // r uniform (NOT sqrt) is what makes this read as a pile: uniform radius puts more
+      // guns per unit area near the centre, so the heap is dense in the middle and thin
+      // at the edges. Uniform-AREA density would spread it into an even cloud.
+      const a = Math.random() * Math.PI * 2;
+      const r = HEAP_RADIUS * Math.random();
+      const p = { x: heap.x + Math.cos(a) * r, z: heap.z + Math.sin(a) * r };
+      clampToDock(p);
+      s.guns.push(makeGun(`start-${placed}`, rollGun(), p.x, p.z, false, START_FOULING));
+      placed++;
+    }
+  });
+
+  // Debris clusters around the same heaps — packaging waste ends up where the unpacking
+  // happened — with a wider radius, since trash is sprawled rather than stacked.
+  for (let i = 0; i < START_TRASH_COUNT; i++) {
+    const heap = START_HEAPS[i % START_HEAPS.length];
+    const a = Math.random() * Math.PI * 2;
+    const r = HEAP_RADIUS * 1.6 * Math.random();
+    const p = { x: heap.x + Math.cos(a) * r, z: heap.z + Math.sin(a) * r };
+    clampToDock(p);
+    s.trash.push({ id: `start-trash-${i}`, x: p.x, z: p.z });
+  }
+}
+
+/** True while any of the opening stock is still around — gates the delivery trickle. */
+function startingStockLeft(s: GameState): boolean {
+  return s.guns.some(g => g.id.startsWith('start-'));
 }
 
 /** one daily shipment: a crate at the loading dock + its sealed guns (T05) */
@@ -653,6 +746,30 @@ export class GameEngine {
   }
 
   /**
+   * The one way savings moves. Extracted when the debug level-up button landed (T40):
+   * `cashOut` and the debug grant have to agree on the side effects or the debug button
+   * becomes a way to stand on a rung without arming the landlord. Savings is the
+   * progression currency — slots are granted from it and the back-rent gate reads it — so
+   * both syncs belong on every path, not on the one that happens to be written first.
+   *
+   * Callers toast their own note BEFORE this, because `toast()` holds a single message
+   * and the back-rent beat below is the one worth winning the slot.
+   */
+  private creditSavings(amount: number): void {
+    const s = this.state;
+    // captured before the credit: this is the crossing test, not the balance
+    const wasInDebt = s.accounts.savings < 0;
+    s.accounts.savings += amount;
+    this.syncBillGate();
+    this.syncSlotLadder();
+    // The back rent is the one moment the game should say something out loud: it is
+    // the first real win condition, and nothing else in the run marks it.
+    if (wasInDebt && s.accounts.savings >= 0) {
+      this.toast(BACK_RENT_CLEARED);
+    }
+  }
+
+  /**
    * Grant slots the savings ladder has already earned. Called wherever savings can move
    * (newGame, cashOut, load) rather than on a timer, so a rung is never late.
    *
@@ -899,10 +1016,10 @@ export class GameEngine {
     switch (cmd.type) {
       case 'newGame': {
         this.state = freshState(cmd.slot);
-        // day-1 shipment already waiting at the dock (T05) — three sealed crates
-        spawnDelivery(this.state);
-        spawnDelivery(this.state);
-        spawnDelivery(this.state);
+        // T46: no day-1 crates. The run opens on an already-filthy warehouse — loose,
+        // fully fouled guns across the dock plus debris — and shipments only trickle in
+        // afterwards (see the delivery gate in tick()).
+        seedStartingStock(this.state);
         this.state.lastDeliveryDay = isoDate(this.inGameNow());
         this.scheduler.sync(EVENTS, this.state);
         this.seedInbox();
@@ -932,6 +1049,15 @@ export class GameEngine {
           scheduled: loaded.scheduled ?? [],
           lastSettledDay: loaded.lastSettledDay ?? '',
           packages: loaded.packages ?? [],
+          // T46: guns predate `contentId`. Repair deterministically to the catalog entry
+          // whose family matches the placeholder they were drawn with — NOT randomly, so
+          // reloading the same old save twice gives the same guns. An unmigrated gun would
+          // otherwise read as "the model failed to load" rather than "this save is old".
+          guns: (loaded.guns ?? []).map((g: Gun & { contentId?: string }) =>
+            g.contentId !== undefined
+              ? g
+              : { ...g, contentId: (GUN_CONTENT.find(c => c.family === g.model) ?? GUN_CONTENT[0]).id }
+          ),
           trash: loaded.trash ?? [],
           lastDeliveryDay: loaded.lastDeliveryDay ?? '',
           emails: loaded.emails ?? [],
@@ -1121,18 +1247,9 @@ export class GameEngine {
         }
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
         s.accounts[cmd.from] -= cmd.amount;
-        // captured before the credit: this is the crossing test, not the balance
-        const wasInDebt = s.accounts.savings < 0;
-        s.accounts.savings += cmd.amount;
         this.tx('transfer', -cmd.amount, `Cash out ${cmd.from} → savings`);
         this.toast(`Cashed out $${cmd.amount.toFixed(2)} to savings account`);
-        // The back rent is the one moment the game should say something out loud: it is
-        // the first real win condition, and nothing else in the run marks it.
-        if (wasInDebt && s.accounts.savings >= 0) {
-          this.toast('Back rent cleared — the landlord will start collecting in earnest now.');
-        }
-        this.syncBillGate();
-        this.syncSlotLadder();
+        this.creditSavings(cmd.amount);
         this.checkKick();
         return { ok: true };
       }
@@ -1351,6 +1468,39 @@ export class GameEngine {
         this.tick(0); // process the bill immediately
         return { ok: true };
       }
+      case 'debugLevelUp': {
+        // Level IS savings (`levelOf` in ladder.ts) — there is no stored level to bump,
+        // and adding one would create the second source of truth ladder.ts exists to
+        // prevent. So "+1 level" tops savings up to the next rung, which is also what
+        // actually unlocks: slots are granted off savings and rooms are derived from it.
+        const s = this.state;
+        const have = s.accounts.savings;
+        const before = levelOf(have);
+        const target = ladderRungs().find((r) => r > have);
+        if (target === undefined) {
+          return fail(`Already at the top rung (level ${before}, $${have.toLocaleString()}).`);
+        }
+
+        const after = levelOf(target);
+        const unlocks: string[] = [];
+        const slotsAt = (progressionJson as { slotThresholds?: number[] }).slotThresholds ?? [];
+        const gainedSlots =
+          slotsAt.filter((t) => t <= target).length - slotsAt.filter((t) => t <= have).length;
+        if (gainedSlots > 0) unlocks.push(`desk slot ×${gainedSlots}`);
+        for (const [room, threshold] of Object.entries(GameEngine.roomThresholds())) {
+          if (threshold === target) unlocks.push(room);
+        }
+
+        // Toasted BEFORE the credit on purpose: `toast()` holds one message, and if this
+        // rung crosses out of debt the back-rent beat is the more surprising consequence,
+        // so creditSavings gets to overwrite this one.
+        this.toast(
+          `LEVEL ${after} — savings $${target.toLocaleString()}` +
+            (unlocks.length ? `. Opened: ${unlocks.join(', ')}.` : '.'),
+        );
+        this.creditSavings(target - have);
+        return { ok: true, message: `LEVEL ${after}.` };
+      }
       case 'debugUnlockWarehouse': {
         s.warehouseUnlocked = true;
         if (s.phase === 'trading') s.phase = 'warehouse';
@@ -1538,8 +1688,9 @@ export class GameEngine {
   }
 
   gunValue(gun: Gun): number {
-    // clean quality = 1 - fouling; photo quality gates the rest (no photo = half price)
-    const clean = 1 - gun.rust;
+    // clean quality = 1 - RUST_VALUE_LOSS*fouling; photo quality gates the rest
+    // (no photo = half price). See RUST_VALUE_LOSS for why this is not simply `1 - rust`.
+    const clean = 1 - RUST_VALUE_LOSS * gun.rust;
     return gun.baseValue * clean * (gun.photo ?? NO_PHOTO_FACTOR);
   }
 
@@ -1680,12 +1831,22 @@ export class GameEngine {
       this.settleAuction(dayKey);
     }
 
-    // daily shipment lands at the loading dock (T05)
-    if (isBusinessDay(now) && now.getHours() >= 8 && s.lastDeliveryDay !== dayKey) {
+    // Shipments (T46 retool). While the OPENING STOCK is still on the floor the player is
+    // already drowning, so deliveries TRICKLE — one crate every TRICKLE_DAYS, not daily.
+    // Once that stock is cleared the normal daily cadence resumes (§4.2: the delivery is
+    // the pressure, the out-settlement is the release).
+    const stockLeft = startingStockLeft(s);
+    const dueNow = isBusinessDay(now) && now.getHours() >= 8 && s.lastDeliveryDay !== dayKey;
+    if (dueNow && !stockLeft) {
       const pkg = spawnDelivery(s);
       this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
       // silent: the toast already announces it; the inbox keeps the record
       this.email('Shipping & Receiving', 'Daily delivery arrived', `${pkg.count} guns in one crate, left at the loading dock. Sign for nothing.`, 'silent');
+      s.lastDeliveryDay = dayKey;
+    } else if (dueNow && stockLeft && dayIndex(now) % TRICKLE_DAYS === 0) {
+      const pkg = spawnDelivery(s);
+      this.toast(`📦 One crate left at the dock — you have enough problem already`);
+      this.email('Shipping & Receiving', 'Partial delivery', `${pkg.count} guns. No further shipments until the existing stock moves.`, 'silent');
       s.lastDeliveryDay = dayKey;
     }
 

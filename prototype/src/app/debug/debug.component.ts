@@ -1,6 +1,7 @@
 import { Component, model, signal } from '@angular/core';
 import { TitleMusic } from '../title-music';
 import { CommonModule } from '@angular/common';
+import { GunViewerComponent } from './gun-viewer.component';
 import { GameState } from '../../engine/types';
 import { SIM_MS_PER_GAME_MINUTE } from '../../engine/GameEngine';
 import { EngineService } from '../engine.service';
@@ -11,7 +12,7 @@ const SPEEDS = [0.5, 1, 2, 5, 20];
 
 @Component({
   selector: 'app-debug',
-  imports: [CommonModule],
+  imports: [CommonModule, GunViewerComponent],
   templateUrl: './debug.component.html',
   styleUrl: './debug.component.scss',
 })
@@ -31,6 +32,13 @@ export class DebugComponent {
 
   /** Last sound-check readout, shown under the button. */
   readonly soundCheck = signal<string | null>(null);
+
+  /**
+   * Whether the GLB turntable is on screen (T39). Off by default: it opens a WebGL
+   * context and runs a render loop, and the debug panel is also mounted over the DOS
+   * terminal, where a second canvas is the last thing wanted.
+   */
+  readonly modelsOpen = signal(false);
 
   constructor(
     protected readonly engine: EngineService,
@@ -83,8 +91,16 @@ export class DebugComponent {
     this.engine.dispatch({ type: 'setTimeScale', value: v });
   }
 
-  billNow(): void {
-    this.engine.dispatch({ type: 'debugBillNow' });
+  /**
+   * Raise the player one rung up the ladder. There is no level to increment — level IS
+   * savings (`levelOf` in ladder.ts), so this tops savings up to the next rung, which is
+   * also what actually unlocks: desk slots and locked rooms are both read off that number.
+   * The `debugBillNow` button this replaced is still reachable from the console
+   * (`__engine.dispatch({ type: 'debugBillNow' })`) and is still what the smoke suites use.
+   */
+  levelUp(): void {
+    const res = this.engine.dispatch({ type: 'debugLevelUp' });
+    this.soundCheck.set(res.message ?? (res.ok ? 'LEVEL UP.' : 'REFUSED.'));
   }
 
 

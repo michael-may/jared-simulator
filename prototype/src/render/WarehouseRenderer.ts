@@ -9,6 +9,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
 import { OUTGOING_ZONE } from '../engine/GameEngine';
+import { GUN_CONTENT } from '../engine/gun-content';
+import { applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint } from './gun-fouling';
 
 /** Internal render scale: the warehouse draws at this fraction of the CSS resolution and
  *  the canvas upscales it with nearest-neighbor (`image-rendering: pixelated` on
@@ -145,6 +147,10 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
 
 /** Playtest note: real-world GLB sizes read small on the floor — props render at 1.3x. */
 const GUN_SCALE = 1.3;
+/** Holster pickups hang at hip height (T37). The GLB's origin sits 0.18 m above its
+ *  toe, so this puts the shell roughly where a worn holster would be and the grip
+ *  poking out above it — they are not on a rack, which is the gag (DESIGN §1.1). */
+const HOLSTER_Y = 0.9;
 /** Drop-ceiling height — 3.0m (10ft) commercial standard; 2.75m read cramped at eye height. */
 const CEIL_H = 3.0;
 
@@ -528,7 +534,9 @@ export class WarehouseRenderer {
   audioContextProvider: { ensure(): AudioContext | null } | null = null;
   private ownsAudioCtx = false;
 
-  private holsterMeshes = new Map<string, THREE.Mesh>();
+  // Object3D, not Mesh: the holster is a GLB scene (T37) with the grey box as its
+  // fallback, and the two are different types under the same map.
+  private holsterMeshes = new Map<string, THREE.Object3D>();
   private packageMeshes = new Map<string, THREE.Group>();
   private trashMeshes = new Map<string, THREE.Mesh>();
   private wallBoxes: WallBox[] = [];
@@ -620,6 +628,7 @@ export class WarehouseRenderer {
     this.buildDoors();
     this.loadCot();
     this.loadGunGlbs();
+    this.loadHolsterGlb();
 
     // Post chain: SSAO for contact darkening + subtle CA for a lens feel.
     // (Path/ray tracing is deliberately out — too heavy for this prototype.)
@@ -1175,12 +1184,7 @@ export class WarehouseRenderer {
         group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
         group.position.set(gun.x, 0, gun.z); // staged guns snap to auction slots
       }
-      // tint by rust: steel -> brown
-      const body = group.getObjectByName('body') as THREE.Mesh | undefined;
-      if (body) {
-        const mat = body.material as THREE.MeshStandardMaterial;
-        mat.color.setHex(0x9aa4ae).lerp(new THREE.Color(0x6b4a2b), gun.rust);
-      }
+      this.applyFouling(gun);
     }
     this.syncCarried(state);
     for (const holster of state.holsters) {
@@ -1733,8 +1737,19 @@ export class WarehouseRenderer {
   private composer!: EffectComposer;
 
   // ---- placeholder gun models (Blender GLBs; see references/blender-asset-builders.py) ----
-  private gunGlbs = new Map<GunModel, THREE.Group>();
+  /**
+   * Resolved gun models, keyed by catalog `glb` stem (T38). The three placeholder
+   * families are loaded under their family name too, so a legacy gun with no catalog
+   * entry — or one whose GLB failed to fetch — still draws something.
+   */
+  private gunGlbs = new Map<string, THREE.Group>();
+  /** Per-gun physics half-extents, measured from the resolved GLB (T38). */
+  private gunColliders = new Map<string, [number, number, number]>();
+  /** Per-gun fouling presentation state: base colours, and the stage last applied. */
+  private gunFouling = new Map<string, { base: Map<THREE.Mesh, THREE.Color>; rough: Map<THREE.Mesh, number>; stage: number }>();
   private glbsReady = false;
+  /** Storage holster model (T37); null until the GLB lands or if it 404s. */
+  private holsterGlb: THREE.Group | null = null;
   private carriedPkgMesh: THREE.Mesh | null = null;
   private syncCarried(state: GameState): void {
     // crate held in view (T05) — mutually exclusive with the gun view-model
@@ -2012,12 +2027,32 @@ export class WarehouseRenderer {
     // Gun lies directly on the floor. (It used to sit on a decorative wooden crate,
     // but crates read as delivery packages — playtest-prep decision: the work room
     // must not contain boxes; crates belong to the Loading Dock only.)
-    const glb = this.glbsReady ? this.gunGlbs.get(gun.model ?? 'rifle') : undefined;
+    // T38: resolve the REAL model by catalog id, falling back to the placeholder family
+    // for a legacy gun (old save, missing contentId) or a GLB that failed to fetch.
+    const glb = this.glbsReady
+      ? this.gunGlbs.get(this.catalogStem(gun)) ?? this.gunGlbs.get(gun.model ?? 'rifle')
+      : undefined;
     if (glb) {
       const clone = glb.clone(true);
+      // Materials are SHARED by clone() — mutating one would tint every gun drawn from
+      // the same GLB. Clone them per instance so fouling is per-gun (T46).
+      const base = new Map<THREE.Mesh, THREE.Color>();
+      const rough = new Map<THREE.Mesh, number>();
+      clone.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.material = (m.material as THREE.MeshStandardMaterial).clone();
+        const mat = m.material as THREE.MeshStandardMaterial;
+        base.set(m, mat.color.clone());
+        rough.set(m, mat.roughness);
+      });
+      this.gunFouling.set(gun.id, { base, rough, stage: -1 });
       // snap the model to the floor regardless of where its origin sits
       const bb = new THREE.Box3().setFromObject(clone);
       clone.position.y = -bb.min.y;
+      // physics half-extents measured from the real model, not a 3-entry table
+      const size = bb.getSize(new THREE.Vector3());
+      this.gunColliders.set(gun.id, [Math.max(size.x / 2, 0.02), Math.max(size.y / 2, 0.02), Math.max(size.z / 2, 0.02)]);
       group.add(clone);
     } else {
       // placeholder box until the GLBs finish loading (or if a file is missing)
@@ -2035,14 +2070,55 @@ export class WarehouseRenderer {
     return group;
   }
 
-  /** Load the three placeholder gun GLBs built by references/blender-asset-builders.py.
+  /**
+   * The catalog stem a gun draws with (T38). A gun with no `contentId` — a pre-T46 save
+   * whose migration missed — falls back to its placeholder family rather than the grey box.
+   */
+  private catalogStem(gun: Gun): string {
+    const entry = GUN_CONTENT.find(c => c.id === gun.contentId);
+    return entry ? entry.glb : (gun.model ?? 'rifle');
+  }
+
+  /**
+   * Fouling appearance (T46 / DESIGN §4.2). One rust number, three visible stages, and
+   * the LOOK depends on the material: steel rusts, stainless only tarnishes, wood only
+   * greys, polymer only grimy. Only touches materials when the STAGE changes, so a gun
+   * sitting at 0.5 fouling does not rewrite its colours every frame.
+   */
+  private applyFouling(gun: Gun): void {
+    const f = this.gunFouling.get(gun.id);
+    if (!f) return; // placeholder box — nothing to tint per material
+    const stage = foulingStage(gun.rust);
+    if (stage === f.stage) return;
+    f.stage = stage;
+    let i = 0;
+    f.base.forEach((color, mesh) => {
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      const base = f.rough.get(mesh) ?? 0.5;
+      const tint = foulingTint(foulingFamily(mat.name), stage);
+      const idx = i++;
+      if (!tint) {
+        mat.color.copy(color);
+        mat.roughness = base;
+        return;
+      }
+      const out = applyTintTo(color, tint);
+      mat.color.setRGB(out.r, out.g, out.b);
+      // clamp: a jitter that pushed a already-matte material past 1.0 would do nothing,
+      // and one that pushed a glossy material below its base would look freshly polished
+      mat.roughness = Math.min(1, Math.max(base, base + tint.rough + foulingRoughnessJitter(idx, stage)));
+    });
+  }
+
+  /** Load every catalog gun GLB plus the three placeholders, keyed by stem/family.
    *  Props built before loading completes fall back to a grey box and are rebuilt
    *  once every GLB has resolved (or failed — the box is then permanent). */
   private loadGunGlbs(): void {
-    const files: Array<[GunModel, string]> = [
+    const files: Array<[string, string]> = [
       ['pistol', '/models/guns/pistol_placeholder.glb'],
       ['shotgun', '/models/guns/shotgun_placeholder.glb'],
       ['rifle', '/models/guns/ar15_placeholder.glb'],
+      ...GUN_CONTENT.map(c => [c.glb, `/models/guns/${c.glb}.glb`] as [string, string]),
     ];
     let pending = files.length;
     const done = () => {
@@ -2050,6 +2126,10 @@ export class WarehouseRenderer {
       this.glbsReady = true;
       for (const g of this.gunMeshes.values()) this.scene.remove(g);
       this.gunMeshes.clear();
+      // Measured collider half-extents and fouling bases belong to the meshes being
+      // thrown away; leaving them would let a rebuilt gun inherit the old gun's sizes.
+      this.gunColliders.clear();
+      this.gunFouling.clear();
     };
     for (const [model, url] of files) {
       // Prefer the scene the boot's loading screen preloaded into the cache; the
@@ -2115,18 +2195,55 @@ export class WarehouseRenderer {
     return mesh;
   }
 
-  private makeHolsterProp(holster: Holster): THREE.Mesh {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.35, 0.5, 0.15),
-      new THREE.MeshStandardMaterial({
-        color: 0x8a4b25,
-        emissive: 0x33160a,
-        roughness: 0.8,
-      })
+  /** Storage-room holster pickup (T37). The GLB is a tapered shell with a pistol grip
+   *  poking out of the mouth — the grip is the part that reads at warehouse distance;
+   *  an empty holster and a shoe look alike. Grey box stays as the fallback for a
+   *  missing file or a prop built before the GLB landed. */
+  private makeHolsterProp(holster: Holster): THREE.Object3D {
+    const prop: THREE.Object3D = this.holsterGlb
+      ? this.holsterGlb.clone(true)
+      : new THREE.Mesh(
+          new THREE.BoxGeometry(0.35, 0.5, 0.15),
+          new THREE.MeshStandardMaterial({
+            color: 0x8a4b25,
+            emissive: 0x33160a,
+            roughness: 0.8,
+          })
+        );
+    prop.position.set(holster.x, HOLSTER_Y, holster.z);
+    prop.traverse(obj => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) mesh.castShadow = true;
+    });
+    return prop;
+  }
+
+  /** Load the holster GLB (T37). Props built before it resolves fall back to the box
+   *  and are rebuilt once it lands — same shape as the gun GLBs, and for the same
+   *  reason: the boot usually preloads it, but a cache miss must not strand boxes. */
+  private loadHolsterGlb(): void {
+    const url = '/models/props/holster.glb';
+    const adopt = (scene: THREE.Group): void => {
+      scene.traverse(obj => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) mesh.castShadow = true;
+      });
+      this.holsterGlb = scene;
+      // rebuild anything already placed as a box
+      for (const mesh of this.holsterMeshes.values()) this.scene.remove(mesh);
+      this.holsterMeshes.clear();
+    };
+    const cached = takeGlb(url);
+    if (cached) {
+      adopt(cached);
+      return;
+    }
+    new GLTFLoader().load(
+      url,
+      gltf => adopt(gltf.scene),
+      undefined,
+      () => console.warn('holster glb failed to load — keeping box props'),
     );
-    mesh.position.set(holster.x, 0.9, holster.z);
-    mesh.castShadow = true;
-    return mesh;
   }
 
   // ---- physics (T08) ----
@@ -2167,9 +2284,9 @@ export class WarehouseRenderer {
         // guns shouldn't skate across the floor when bumped (playtest feedback)
         .setLinearDamping(0.6).setAngularDamping(1.5)
     );
-    // collider rides above the body origin (mesh origin = base of the prop);
-    // half-extents match the placeholder GLB for this gun's model
-    const [hx, hy, hz] = GUN_COLLIDER[gun.model ?? 'rifle'];
+    // collider rides above the body origin (mesh origin = base of the prop); half-extents
+    // are measured from the resolved GLB (T38), falling back to the family table
+    const [hx, hy, hz] = this.gunColliders.get(gun.id) ?? GUN_COLLIDER[gun.model ?? 'rifle'];
     this.physWorld.createCollider(
       RAPIER.ColliderDesc.cuboid(hx * GUN_SCALE, hy * GUN_SCALE, hz * GUN_SCALE).setTranslation(0, hy * GUN_SCALE, 0).setFriction(0.95),
       body

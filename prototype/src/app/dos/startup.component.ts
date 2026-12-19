@@ -244,15 +244,20 @@ export class StartupComponent implements OnInit, OnDestroy {
     this.runPreload();
   }
 
-  /** The WebGL assets the warehouse will need: the office cot and the three guns.
+  /** The WebGL assets the warehouse will need: the office cot, the three gun
+   *  placeholders, and the Storage holster (T37).
    *  This is what makes the loading screen REAL — it fetches and parses them (into
    *  the renderer's GLB cache) while the player is still at the prompt, and the dot
-   *  bar tracks the load instead of a fixed schedule. */
+   *  bar tracks the load instead of a fixed schedule.
+   *  Only what the warehouse draws *on arrival* belongs here. The eight real gun
+   *  models from T29–T36 are not spawned yet (T38 owns that decision), so preloading
+   *  them would add ~300 KB to every boot to draw nothing. */
   private static readonly PRELOAD_URLS = [
     '/models/office/cot_placeholder.glb',
     '/models/guns/pistol_placeholder.glb',
     '/models/guns/shotgun_placeholder.glb',
     '/models/guns/ar15_placeholder.glb',
+    '/models/props/holster.glb',
   ];
 
   /** The dot bar's full width, in dots — the sweep spans most of the tube. */

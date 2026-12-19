@@ -59,6 +59,26 @@ smartphone unlock, reachable at `?modern=1`.
 | T24 | [The DOS view never says the market is closed](T24-dos-market-close.md)                      | T13        | ✅ done — desk-only red, after-hours moved to T26  |
 | T25 | [The chart's history is view-local: view swaps re-roll the past](T25-chart-history-is-view-local.md) | —          | todo — symptom measured, cause found              |
 | T26 | [After-hours trading is gated on the ladder (buys only)](T26-after-hours-ladder.md)          | T23, T24   | ✅ done — provisional rung, window cost recorded   |
+| T27 | [The DOS bottom three rows have no contract](T27-dos-chrome-rows.md)            | T13, T24   | ✅ done — display only, as scoped                 |
+| T28 | ["First door open" has no event to hang on](T28-first-door-open.md)             | T14        | ✅ shipped — via the `doorOpened` trigger channel |
+| T29 | [FN Five-seven MRD model](T29-fn-five-seven-mrd.md)                             | —          | ✅ done — not spawned; see T38                    |
+| T30 | [Colt Python model](T30-colt-python.md)                                         | —          | ✅ done — not spawned; see T38                    |
+| T31 | [CMMG Banshee (short) model](T31-cmmg-banshee-short.md)                         | —          | ✅ done — not spawned; see T38                    |
+| T32 | [Mossberg 500 model](T32-mossberg-500.md)                                       | —          | ✅ done — not spawned; see T38                    |
+| T33 | [BCM Recce 16 model](T33-bcm-recce-16.md)                                       | —          | ✅ done — not spawned; see T38                    |
+| T34 | [Springfield Hellion model](T34-springfield-hellion.md)                         | —          | ✅ done — not spawned; see T38                    |
+| T35 | [Mosin-Nagant model](T35-mosin-nagant.md)                                       | —          | ✅ done — not spawned; see T38                    |
+| T36 | [FG 42 model](T36-fg42.md)                                                      | —          | ✅ done — not spawned; see T38                    |
+| T37 | [Holster prop: replace the box](T37-holster-prop-model.md)                      | —          | ✅ done — wired + preloaded; not seen in-game yet |
+| T38 | [Wiring the real gun models into the warehouse](T38-gun-catalog-wiring.md)      | T29–T36    | blocked — needs a content decision (3 options)   |
+| T39 | [Debug turntable for the GLB assets](T39-debug-gun-viewer.md)                      | T29–T37    | ✅ done — found and fixed the Python grip (T30) |
+| T40 | [Debug menu: "Level +1" replaces "Bill due now"](T40-level-up-debug-button.md)     | —          | ✅ done — credits savings; level IS savings     |
+| T41 | [Second review pass on the guns + holster](T41-second-review-pass.md)              | T29–T37    | ✅ done — 5 faults; +2 floaters the check found |
+| T42 | [FG 42 mag, four SMGs, three more pistols](T42-smgs-and-pistols.md)                | T29–T37, T39 | ✅ done — 7 new GLBs; render_check was cropping every pistol |
+| T43 | [Fourth review pass: FG 42 mag, holster swoop](T43-fourth-review-pass.md)          | T42          | ✅ done — fg42 86 mm proud; holster's top edge swept |
+| T44 | [FN P90 and FN PS90](T44-p90-ps90.md)                                              | —            | ✅ done — one builder, two barrel lengths; catalog now 18 |
+| T45 | [FN Five-seven in FDE](T45-fde-five-seven.md)                                     | —            | ✅ done — first non-black polymer in the set |
+| T46 | [Gun economy retool](T46-gun-economy-retool.md)                                         | —            | ✅ done — economy, filthy opening, real models, fouling visuals |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a

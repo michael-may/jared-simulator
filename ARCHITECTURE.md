@@ -103,6 +103,22 @@ GameState {
   timer, so a rung is never late and an older save tops itself up on load. One engine getter
   (`nextSlot` → `{ threshold, have, missing }`) serves every client, because three clients doing
   "how far to go" their own way is three ways to be wrong.
+- **Savings has exactly one write path: `GameEngine.creditSavings()`.** Extracted in T40 when the
+  debug menu gained a "Level +1" button. The trap it closes: `syncBillGate()` and
+  `syncSlotLadder()` both hang off savings moving, so a second path that wrote `accounts.savings`
+  directly became a way to *stand on a rung without arming the landlord* — the debug tool would have
+  been the only way to reach a level the game itself never opens. Any future grant to savings goes
+  through the helper. Two details that are easy to lose:
+  - **`levelOf(savings)` is the level; there is no stored level to increment.** A "+1 level" control
+    therefore has to move money, not a counter. Adding a stored `level` field would create the second
+    source of truth `ladder.ts` exists to prevent (its header: "the only place the numbering lives").
+  - **Toast ordering is load-bearing.** `toast()` holds *one* message, and crossing out of debt fires
+    the back-rent beat, so callers emit their own note *before* `creditSavings()` and let the crossing
+    overwrite it. The back-rent sentence is the `BACK_RENT_CLEARED` constant for the same reason — two
+    paths reach that moment and it must not be worded twice.
+  - Probe trap: `engine.toast()` is the **writer**, not a getter. Calling it with no argument to "read"
+    the current toast emits a garbage toast and returns `undefined`, which looks exactly like a toast
+    that never fired. Collect from `engine.bus` instead.
 
 ### 3.5 SaveSystem
 
@@ -617,6 +633,37 @@ Prototype gotchas that must survive into the proper build:
 
 ### 4.3 Warehouse (WebGL via Three.js)
 
+- **Gun identity lives in `src/assets/game/guns.json`, read through `src/engine/gun-content.ts`**
+  (T46). One entry per gun carries `id`, `label`, `glb`, `family`, `grade`, `msrp`,
+  `baseValue`, `material`, `fullAuto` and optionally `variants`. Grade drop weights are
+  split evenly across a grade's members, so a grade's *total* weight equals the authored
+  number. `rollGun()` does the two rolls (which gun, then which variant); `rnd` is
+  injectable so a probe can seed it instead of hoping.
+  - `render/gun-catalog.ts` is **render metadata only** — it must not grow a price or a
+    grade. Two catalogs is the drift §4.3's stage grid already taught us about once.
+  - ⚠ **`Gun.contentId` is new and old saves do not have it.** `loadSlot` spreads
+    `...loaded`, so a pre-T46 gun loads with `contentId: undefined` and **TypeScript does
+    not catch it** — the spread is typed `GameState`. It is repaired deterministically to
+    the catalog entry whose `family` matches the placeholder, never randomly, so reloading
+    the same save gives the same guns.
+  - ⚠ **A constant that is declared and documented but never used is worse than no
+    constant.** `RUST_VALUE_LOSS` sat in `GameEngine.ts` with its formula written into
+    `types.ts`, while `gunValue` computed `1 - gun.rust` — so a fully fouled gun sold for
+    exactly **$0** instead of the documented 20%. Nothing failed loudly; the economy was
+    simply wrong. When a doc comment states a formula, grep for the constant.
+- **The warehouse draws the REAL gun models (T38/T46).** `loadGunGlbs()` loads all 17
+  catalog GLBs *plus* the three placeholders, keyed by `glb` stem; `makeGunProp` resolves by
+  `Gun.contentId` and falls back to the placeholder family for a legacy gun or a failed
+  fetch. Physics half-extents are **measured from the resolved GLB's bounding box**, not a
+  table — a three-entry table cannot express 17 guns.
+  - ⚠ `GLTFLoader`/`clone(true)` **shares materials**. Tinting fouling on one clone would
+    tint every gun drawn from that GLB, so materials are cloned per gun instance.
+  - ⚠ `done()` clears `gunMeshes` and they only return on the next `sync` — with 20 GLBs
+    that window is long enough to pop.
+- **Fouling appearance lives in `src/render/gun-fouling.ts`** — pure data, no Three.js, so
+  it can be probed headlessly. One rust number in, a per-material look out, three stages.
+  Tints are *multiply then lerp*: a multiply alone cannot produce the orange of rust, and a
+  lerp alone turns a near-black polymer the same brown as everything else.
 - `src/render/` owns a Three.js scene: warehouse rooms, guns, rodents, holsters, first-person controller (pointer lock)
 - Renderer subscribes to engine events/state for entity sync (spawn rodent → add mesh; contaminate gun → change material/overlay); issues commands for player actions (pick up, clean, photograph, collect holster)
 - **Canvas lifecycle proposal:** create/destroy the WebGL context on warehouse enter/exit rather than keeping it alive across screens (avoids context-loss hazards and frees GPU for the DOM-heavy trading screen). Trade-off: scene re-init cost on switching — acceptable given switching will be occasional early on.
@@ -842,21 +889,237 @@ migration test that called `engine.save.load(11)` and then asserted on `engine.s
 
 **Export conventions (keep):** GLB via `bpy.ops.export_scene.gltf(filepath, use_selection=True)`; units = meters; +X = muzzle direction; one joined mesh per gun; origin at the grip/base point (FPS pickup) via cursor + `ORIGIN_CURSOR`; named Principled-BSDF materials shared across builders.
 
-**Assets so far** (all low-poly placeholder quality, screenshot-verified):
+**Assets so far** (all low-poly placeholder quality, render-verified):
 
-| File                                  | Size    | Dims (m)              | Materials                                     |
-| ------------------------------------- | ------- | --------------------- | --------------------------------------------- |
+| File                                  | Size    | Dims (m)              | Materials / notes                            |
+| ------------------------------------- | ------- | --------------------- | -------------------------------------------- |
 | `models/guns/pistol_placeholder.glb`  | 39 KB   | 0.217 × 0.024 × 0.126 | Gunmetal, BluedSteel, GripRubber, BrassAccent |
 | `models/guns/shotgun_placeholder.glb` | 37.6 KB | 1.033 × 0.042 × 0.123 | + GunWood                                     |
 | `models/guns/ar15_placeholder.glb`    | 42.6 KB | 0.892 × 0.036 × 0.203 | + ARBlack                                     |
 | `models/office/cot_placeholder.glb`   | 51 KB   | 1.93 × 0.68 × 0.42    | Cot_MetalFrame, Cot_Fabric                    |
 
-Builders live in `references/blender-asset-builders.py` (semi-durable; verified). Verification loop: run builders → `get_viewport_screenshot` → look at the image (screenshots caught a floating trigger guard and detached grip that code review missed; the first screenshot attempt can time out — retry).
+**Real gun models (tickets T29–T37, T42–T44, 2026-12-19).** Seventeen named guns plus the Storage
+holster prop, same lo-fi register, `references/blender-gun-model-pass.py`. Listed shortest-first,
+matching `GUN_ARCHETYPES` in `src/render/gun-catalog.ts`:
+
+| File                                | Size  | Dims (m) × z    | Tris | Read-at-distance trait      |
+| ----------------------------------- | ----- | --------------- | ---- | --------------------------- |
+| `models/guns/makarov.glb`           | 30 KB | 0.149 × 0.035   | 436  | blunt slide, exposed hammer |
+| `models/guns/p365.glb`              | 28 KB | 0.154 × 0.032   | 408  | micro-compact, serrs both ends |
+| `models/guns/glock19.glb`           | 27 KB | 0.190 × 0.032   | 384  | slab slide, no hammer, no rail |
+| `models/guns/fn_five_seven.glb`     | 31 KB | 0.205 × 0.033   | 424  | **FDE** slide + frame, dark working parts |
+| `models/guns/colt_python.glb`       | 43 KB | 0.308 × 0.049   | 652  | underlug + fluted drum      |
+| `models/guns/uzi.glb`               | 40 KB | 0.334 × 0.049   | 632  | shallow box, mag from the grip floor |
+| `models/guns/skorpion.glb`          | 35 KB | 0.336 × 0.046   | 500  | tall wood grip, wire stock over the top |
+| `models/guns/p90.glb`               | 28 KB | 0.521 × 0.068   | 368  | pale top magazine, two holes through the body |
+| `models/guns/mp5.glb`               | 42 KB | 0.720 × 0.053   | 644  | long forend, near-straight mag |
+| `models/guns/cmmg_banshee.glb`      | 38 KB | 0.549 × 0.045   | 552  | no stock, brace stub        |
+| `models/guns/ps90.glb`              | 29 KB | 0.671 × 0.068   | 380  | the P90 receiver, 16" barrel + scope rail |
+| `models/guns/springfield_hellion.glb` | 36 KB | 0.700 × 0.065 | 500  | bullpup — mag behind grip   |
+| `models/guns/ak47.glb`              | 37 KB | 0.838 × 0.071   | 540  | banana mag, wood furniture  |
+| `models/guns/bcm_recce16.glb`       | 39 KB | 0.885 × 0.039   | 588  | rail handguard, no CH       |
+| `models/guns/mossberg_500.glb`      | 41 KB | 1.068 × 0.043   | 600  | perforated heat shield      |
+| `models/guns/fg42.glb`              | 42 KB | 1.170 × 0.142   | 604  | side magazine on the left   |
+| `models/guns/mosin_nagant.glb`      | 38 KB | 1.236 × 0.091   | 592  | full wood, bolt on the right |
+| `models/props/holster.glb`          | 20 KB | 0.153 × 0.050   | 260  | swooped top edge, 2 straps, **empty** |
+
+> **These seventeen are inert.** `GunModel` is still `'pistol' | 'shotgun' | 'rifle'`, `MODEL_CYCLE`
+> cycles those three, and `GUN_NAMES` is a hardcoded array — so nothing in the warehouse spawns
+> them, and they are deliberately **not** in the boot's `PRELOAD_URLS` (that would add ~660 KB to
+> every boot to draw nothing). The holster **is** wired: `makeHolsterProp()` clones it at
+> `HOLSTER_Y` and falls back to the old grey box on a fetch failure. Getting the guns into the
+> game is [T38](tickets/T38-gun-catalog-wiring.md), and it is blocked on a content decision, not
+> on plumbing. `angular.json`'s asset glob is `**/*` over `src/assets/models`, so a new
+> subdirectory (`models/props/`) needs no config change.
+
+**Because they are inert, they were invisible** — built, exported and fetching with a 200, and never
+looked at by a human. [T39](tickets/T39-debug-gun-viewer.md) added a turntable to the debug panel
+(`src/app/debug/gun-viewer.component.ts`) over a new inventory module, `src/render/gun-catalog.ts`,
+which lists the eighteen archetypes plus the three placeholders and is **deliberately not wired to the
+game** — it is the inventory T38 will consume, not a second catalog. Two rules for reading GLBs
+anywhere outside the warehouse:
+
+- **Use `preloadGlb` + `.clone()`, never `takeGlb`.** `takeGlb` is consume-once; a viewer click would
+  empty the entry the boot preloaded and make the warehouse re-fetch and re-parse on arrival.
+- **Never `dispose()` a clone.** `clone()` shares geometry and materials with the cached scene, so
+  disposing would blank every other viewer of that asset, warehouse included.
+
+The panel also needed `max-height` + `overflow-y: auto`: it is anchored at its top edge and grows
+downward, so the viewer's canvas pushed the last rows below a 720 px viewport with no way to reach them.
+
+**Second review pass (2026-12-19) — the turntable and the player both found real defects.** After the
+first pass the models were reviewed on the turntable and sent back with five faults: a detached buffer
+tube on the Recce 16, a detached tube *and a hole in the back* on the Banshee, the Mosin mirrored (bolt
+on the wrong side), the FG 42's magazine sticking out the disconnected **right** side, and the holster
+reading as "a drinking mug" (and it should not have a gun in it). Four durable lessons came out:
+
+- **Handedness: with +X the muzzle and +Z up, the gun's RIGHT side is −Y.** Derivation: `right =
+  forward × up`, so `X × Z = −Y`. Two builders had this inverted, and the check renders could not catch
+  it **because the view labels were inverted with them** — the Mosin's bolt went on the left and the
+  shot labelled `right` *was* the left side, so the image looked correct and the gun was a mirror
+  image. A render whose labels can be wrong is not a check. `render_check()` now defaults to both
+  flanks plus a front and a **rear** three-quarter.
+- **`check_floating()` — assert detachment instead of eyeballing it.** Overlapping-but-unmerged
+  primitives stay separate topological islands after a join, so island *count* proves nothing. What
+  does: an island whose bounding box overlaps **no other** island's is floating in empty space. One
+  pass of this found the two reported tubes *plus two floaters nobody had seen* — the Mossberg's brass
+  bead 10 mm past the heat shield's front edge, and the Mosin's lug 4 mm below the barrel's underside.
+  It is a net, not a proof (bbox overlap is generous), but it converts the whole "detached part"
+  class from a visual bug into a build-time warning. **Run it on every export.**
+- **A corner clip is not a joint.** "Attached" needs overlap in *both* axes, not a bounding-box kiss.
+  The Banshee's tube met the lower receiver over 7.5 mm of X and, sitting at z 0.128 against a receiver
+  whose top edge is 0.125, barely touched in Z either — a crescent of contact with open air above the
+  receiver between it and the brace. **That notch is the "hole in the back."** Both tubes now bury
+  47–65 mm into the receiver and reach under the upper.
+- **The GLB export MIRRORS Y, and the debug turntable was showing the wrong flank because of it.**
+  Blender is Z-up and glTF is Y-up, and the remap is not the obvious one — it is
+  **`glTF.z = −Blender.y`** (with `glTF.y = Blender.z`). Verified off the FG 42's accessor min/max
+  rather than assumed: the mag sits at Blender y −0.028..+0.081 and comes out of the GLB as
+  glTF z **−0.083..+0.028**, mirrored. The turntable camera sits at glTF **+Z** looking down −Z, so
+  **its default pose is the gun's RIGHT flank, always**, and every left-flank feature is hidden
+  behind the receiver on first load.
+
+  This is why the FG 42's left-side magazine was reported as "still wrong" **twice while sitting
+  exactly where it belongs** — the model was right both times. Two rules out of it: **never decide
+  which side a part is on from a render; read the accessor min/max out of the GLB**, and **a viewer
+  that cannot say which flank it is showing manufactures false bug reports.** The viewer now holds a
+  pose by default (a live auto-spin makes "is it on the left?" unanswerable and any label stale
+  within a second), starts at a three-quarter rather than a dead-on flank — a side-mounted part is
+  foreshortened to its own face in profile, which is how a protruding magazine reads as "a block
+  under the receiver" — and carries a **⇋ flip** button whose label names the flank out loud.
+- **A flared vessel with a rim ring reads as a cup, whatever the material.** Three holster attempts
+  kept the continuous flare to a wide open mouth and kept reading as a mug, then a pail, then a funnel.
+  What broke it was **inverting the top half** — narrow toe, *widest below the middle*, narrowing again
+  to the top (a leaf, not a funnel) — and making the mouth the dark segment rather than a proud rim
+  torus. The gun in it was deleted on request: an empty holster is a prop, a holstered pistol is a
+  *character* sprite.
+- **…and the leaf was still wrong a fourth time.** Against a supplied reference photo:
+  *"looks a bit like a pouch — it should be flatter and more squared to fit the style."* Two words,
+  two unrelated fixes. **Flatter**: the build measured 0.078 across and almost all of that was the
+  BACK PADDLE — 0.078 deep against a shell only 0.048 deep, so the widest part of the object was a
+  plate on its back. Shell 0.040, paddle 0.036, total 0.048 against a 0.148 length (≈3:1, which is
+  what a holster against a body is). **Squared**: every cone deleted and straight sides top to
+  bottom — the leaf taper went too, it was the last round thing left — with a stepped toe and two
+  straps as in the reference rather than one. `add_cone` lost its only caller and was **removed**
+  rather than left defined, because an available frustum helper invites the next person to put the
+  roundness back. Final 0.148 × 0.048 × 0.272, 188 tris, 15 KB.
+- **A part can be on the correct side and still read as being on the wrong one.** The FG 42's
+  magazine was finally legible only when it stopped hanging: at 0.175 tall and canted 32°, 9 cm of
+  it ran below the receiver and the 39 mm side offset was a footnote, in the same visual language
+  as the grip — which is also an angled box hanging down. Turned on its side (long along X, 0.064
+  tall, protruding 53 mm proud of the flank) it reads as a side-mounted magazine at a glance.
+
+**Third pass (T42, 2026-12-19) — four SMGs, three more pistols, and the harness that was lying.**
+The FG 42's magazine went from 53 mm proud to 69 mm (it read as a bulge on the receiver, not a
+magazine hanging off it), then MP5, Uzi, Škorpion vz. 61, AK-47, Glock 19, SIG P365 and Makarov PM
+were built from reference photos. Four durable lessons:
+
+- **`render_check` framed by the widest axis only, so every pistol came back cropped and the crop
+  read as a modelling fault.** `ortho_scale` covers the frame's *larger* dimension; at 560×360 that
+  is the horizontal, so a 0.15 m pistol 0.13 m tall was cut at muzzle and mag floor. Fit both axes
+  against the render's own aspect: `span = max(max(spans) * 1.15, spans[2] * 1.15 * w / h)`. Note
+  the direction — the vertical needs **w/h**, not h/w; the first attempt had it inverted and the
+  next render was cropped identically. **Before reviewing a model, check that the render shows the
+  whole model.**
+- **Box ribs on a cylinder read as a comb of teeth.** A 0.040 box wrapped on an r 0.018 cylinder
+  stands 10 mm proud at its 45° corners, so the Uzi's foregrip grew a row of fangs hanging below it.
+  Ribs are thin *cylinders* (`segs=8` is plenty — 14 cost 200 tris for a detail seen at 2 m) with a
+  radius just over the thing they wrap.
+- **`check_floating()` misses a floater whose neighbour's bbox overlaps it.** The Makarov's hammer
+  boss sat 8 mm behind the slide and the check stayed silent, because the hammer *spur* — a separate
+  island — overlapped the boss's box while neither touched the gun. Same for all three pistols'
+  trigger guards, which floated clear of the frame but overlapped the grip's envelope. **The net is
+  only as good as the pairing; a small part attached to another small part can hide from it.** Eyeball
+  the joints that matter.
+- **A magazine is an arc, and guessing the sweep produced a hook.** Both the AK and the MP5 came out
+  with the mag floor 12 cm below the grip because a 50° arc was used where the reference photo shows
+  ~28°. Place the segments on a real arc rather than by eye: for a spine of radius `R` starting at
+  `(x0, z0)`, segment *i* sits at `(x0 + R(1−cos a), z0 − R sin a)` with rotation **−a** about Y (so
+  the bottom leads forward and the top trails back). Then measure the tip against the grip's floor and
+  adjust `R` and the total sweep until it lands where the photo has it.
+
+**Fourth pass (T43, 2026-12-19) — "add the characteristic swoop on the top; it still looks a
+little flat from the profile on top."** The FG 42's magazine got its third adjustment: 71 mm proud →
+**86 mm**, and raised so it *straddles* the receiver's flank instead of hanging beneath it. The
+receiver spans z 0.091..0.169 and the mag body used to span 0.065..0.131, i.e. most of it was below
+the line it was supposed to be proud of; it now spans 0.080..0.152, so it reads as a slab bolted to
+the side rather than a box slung underneath. Measure protrusion off the flank (receiver half-width
+0.028), not off the receiver's centreline.
+
+That was still not enough, and the over-correction is the lesson: **"it looks double tall."** Pushing
+a side-mounted part outboard for legibility had also grown its cross-section — the mag to 72 mm tall
+and its housing to 80 mm, i.e. the *housing taller than the mag it houses*, so the two read as stacked
+boxes and the assembly came out 84 mm against a receiver only 78 mm. The fix is to **stop scaling the
+protrusion and the cross-section together**: protrusion stays at 86 mm (that is what makes it legible
+at 2 m) and the slab comes down to 48 mm tall inside a 54 mm housing, so the mag sits *inside* the
+housing's z span and the housing frames it instead of stacking on it. Assembly 0.093..0.159, inside
+the receiver's 0.091..0.169.
+
+The holster got a swooped top edge, and getting there cost two wrong builds worth keeping:
+
+- **Which face a staircase lands on is decided by the axis you stack along.** Five full-width slabs
+  stacked in Z read as a pile of crates: stacking in Z puts the steps on the **side** — the one face
+  that was already fine. The requested swoop was in the *side profile*, so the fix had to vary the
+  **top edge along X**, not the height of stacked layers.
+- **Varying depth to fix the plan view corrugates the side.** Six full-height columns with different
+  Y depths did give the top view an organic outline, but the depth steps ran the full length as
+  vertical grooves and the shell read as corrugated sheet, not moulded leather. Columns that differ
+  in their **top edge only, all one depth** get both: the side profile becomes a curve and the flanks
+  stay flat, because coplanar side faces show no seam at all.
+- **"Flat on top" is a complaint about an edge, not about a surface.** Read it as *the profile of the
+  top edge* before reaching for taper or flare. And make the rise **ease, not ramp** — 6/8/10/13/14/12
+  mm per step rather than a constant 7 — or the sweep reads as a straight slope with a lip on it.
+- **A part mounted on a flank has three independent axes; "more visible" only ever needs one.** Each
+  FG 42 adjustment moved two at once, so four rounds of feedback produced one part that was right in
+  protrusion and wrong in every other dimension. When a side-mounted part reads as too big, change the
+  *cross-section*, not the standoff — and check that no sub-part is taller than the part it contains.
+
+**Fifth pass (T44, 2026-12-19) — FN P90 and FN PS90.** One builder, `ps90=False`, two barrel
+lengths; the PS90 is the P90 receiver with a 16" barrel, a handguard around its root and a scope
+rail. Three lessons, all from measuring the reference rather than recalling the gun:
+
+- **A magazine you build from memory comes out the wrong length.** The first P90 put the mag at 30%
+  of the body and it read as a pale *patch*; the reference has it at 51%, running from the tail's
+  front face into the feed tower. Read the photo's part positions as **fractions of overall length**
+  (tail s 0–0.33, mag 0.33–0.84, tower 0.58–0.90) and convert at the scale you already measured
+  (910 px = 509 mm → 0.56 mm/px). That also gave the holes their real sizes for free.
+- **The P90 is the one gun in the set with no pistol grip.** Its body is a slab with two holes
+  through it and the "grip" is a hook reaching ~6 mm past the belly — a flat bottom is correct, and
+  the instinct to add a grip is wrong. Model the holes as **real openings**: split the body into an
+  upper rail, a lower rail and two posts, and the gaps are empty rather than painted.
+- **A proud detail must not set the overall dimension.** The ribbed charging pads were 6 mm proud on
+  each flank and made the gun 74 mm wide against a 62 mm spec; the barrel was centred on
+  `(front+tip)/2` with its overlap depth included, which overshot the muzzle by half the overlap and
+  made it 536 mm long. Both were caught only by comparing the exported `dims` against the spec —
+  the renders looked fine either way.
+
+Builders live in `references/blender-asset-builders.py` (the placeholder trio + cot) and
+`references/blender-gun-model-pass.py` (the seventeen + holster, with the check-render harness).
+Verification loop: run builders → look at the check renders (screenshots caught a floating
+trigger guard and detached grip that code review missed; the first screenshot attempt can time
+out — retry).
 
 **Modeling gotchas (verified while building the cot):**
 
 - **Don't set `ob.rotation_quaternion`/`rotation_euler` after creation and `transform_apply` per part** — two cot attempts with that pattern produced scrambled, scattered geometry (despite correct reported bounds). The gun builders are fine because they bake rotation **at creation time** (`primitive_*_add(rotation=...)`). For arbitrary orientations, the reliable path is **raw `bmesh.ops` (`create_cube`, `create_cone`) + `mathutils.Matrix` placement** — the verified cot builder (`build_cot`) does this; helper for a cylinder between two points: `Matrix.Translation(mid) @ d.to_track_quat('Z','Y').to_matrix().to_4x4()`.
 - The MCP `look` tool's `target=` framing was unreliable (kept framing unrelated objects). Reliable verification: **temp camera + Workbench render to a PNG file, then view the image** (`scene.render.filepath` + `bpy.ops.render.render(write_still=True)`).
+
+**More from the gun passes (2026-12-19) — all four cost real debugging time:**
+
+- **A check render must isolate its subject.** `bpy.ops.render.render` shoots the *whole* scene, so with several guns built at the origin every check shot showed a different gun's grip stacked on the one under review. `render_check()` in `references/blender-gun-model-pass.py` hides everything else and restores it.
+- **Check renders must be orthographic.** A perspective camera 2.3 m out with a 40 mm lens projects the top edge of a 1.2 m box as a *sloped* line, so an axis-aligned rifle stock read as if it had been rotated upward — and I rewrote geometry that was never wrong. Set `cam.data.type = 'ORTHO'` for silhouette checks.
+- **The rotation sign rule.** `Ry(θ)` maps `(x,0,z) → (x·cosθ + z·sinθ, 0, −x·sinθ + z·cosθ)`. On a box long along **X** (a stock), `θ>0` drops the front and raises the **butt**; on a box long along **Z** (a grip), `θ>0` puts the top **forward**. Grips want `+θ`; every stock in the pass came out with its butt floating until it became an axis-aligned box simply positioned lower — which is also easier to reason about. Same trap for the FG 42's side magazine.
+- **A cylinder along X has the same rectangular side silhouette as a box**, so a plain drum is invisible in profile. The Python's flutes only read once they sit *proud* of the drum surface (r 0.0215 on a 0.021 drum); buried at 0.019 they showed nothing. Related: keep black polymers off pure black (0.085–0.09 base, not 0.045) — a 0.04 value reads as a silhouette hole in check renders *and* under the warehouse's dim lighting.
+
+**And the one that only the turntable caught (T39):** the Python's grip was a single 3.8 × 9.4 cm box
+raked 17° — a flat plank hanging off the frame, on the one feature that makes a Python a Python. The
+Blender check renders had framed it tight against a dark background with flat workbench shading, where
+a slab reads as a plausible grip. **A check render that only ever shows the object it was tuned on is
+not a check.** Fixed with five grip segments carrying a progressive rake (0→16→23→27→6°) and a
+thickness that varies with it (flare, waist, butt flare), a barrel shroud halved in height (it had
+been frame-height, which read as a shotgun's slab), and a new `Gun_Mahogany` — `Gun_Wood` rendered as
+flat tan and the gun read as a toy. Added as a new material key rather than editing `wood`, which the
+Mosin and FG 42 walnut depend on.
 
 ## 6. Open Architectural Questions
 

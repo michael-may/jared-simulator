@@ -1,0 +1,45 @@
+{
+  "_comment": "Gun content: identity, economy grade and material. ONE source — render/gun-catalog.ts derives its viewer list from this, so a gun can never be priced one way and listed another (the drift ARCHITECTURE.md §4.3 warns about). `msrp` is the real-world US anchor the grade is derived from, shown to the player as flavour; `baseValue` is the in-game clean+photographed 100% price, which is a COMPRESSED version of msrp on purpose — see tickets/T46-garden-of-forking-values.md for the curve and why an FG 42 at true MSRP is 15x the whole progression ladder. `grade` drives drop weight: rarity scales with value, so expensive guns are rarer. `material` drives the fouling PRESENTATION only (one rust number, per-material look) — see DESIGN.md §4.2. `variants` is optional and only the FG 42 uses it: a secondary roll at spawn picks repro vs original.",
+  "_gradeBands": "1 <600 | 2 600-1600 | 3 1600-2700 | 4 2700-4000 | 5 relic",
+  "grades": [
+    { "grade": 1, "name": "Surplus", "dropWeight": 100 },
+    { "grade": 2, "name": "Common", "dropWeight": 40 },
+    { "grade": 3, "name": "Collector", "dropWeight": 12 },
+    { "grade": 4, "name": "Restricted", "dropWeight": 3 },
+    { "grade": 5, "name": "Relic", "dropWeight": 0.3 }
+  ],
+  "guns": [
+    { "id": "makarov", "label": "Makarov PM", "glb": "makarov", "family": "pistol", "grade": 1, "msrp": 350, "baseValue": 350, "material": "steel", "fullAuto": false, "tell": "Blunt slide front, exposed hammer, round guard, maroon grips" },
+    { "id": "mosin_nagant", "label": "Mosin-Nagant", "glb": "mosin_nagant", "family": "rifle", "grade": 1, "msrp": 400, "baseValue": 400, "material": "wood", "fullAuto": false, "tell": "Full-length barrel under a one-piece walnut, bolt on the right" },
+    { "id": "mossberg_500", "label": "Mossberg 500", "glb": "mossberg_500", "family": "shotgun", "grade": 1, "msrp": 450, "baseValue": 450, "material": "blued", "fullAuto": false, "tell": "Tube-mag pump with a bead front sight and a heat shield" },
+    { "id": "p365", "label": "SIG P365", "glb": "p365", "family": "pistol", "grade": 1, "msrp": 520, "baseValue": 520, "material": "polymer", "fullAuto": false, "tell": "Tiny micro-compact slide, grip shorter than the slide" },
+    { "id": "glock19", "label": "Glock 19", "glb": "glock19", "family": "pistol", "grade": 2, "msrp": 650, "baseValue": 650, "material": "polymer", "fullAuto": false, "tell": "Square slab slide, no external safety, blocky polymer grip" },
+    { "id": "bcm_recce16", "label": "BCM Recce 16", "glb": "bcm_recce16", "family": "rifle", "grade": 2, "msrp": 1300, "baseValue": 1300, "material": "polymer", "fullAuto": false, "tell": "Carbine-length AR with a handguard rail and a collapsible stock" },
+    { "id": "ak47", "label": "AK-47", "glb": "ak47", "family": "rifle", "grade": 2, "msrp": 1500, "baseValue": 1500, "material": "wood", "fullAuto": true, "tell": "Curved magazine, wood handguard and grip over a stamped receiver" },
+    { "id": "fn_five_seven", "label": "FN Five-seven MRD", "glb": "fn_five_seven", "family": "pistol", "grade": 3, "msrp": 1600, "baseValue": 1600, "material": "polymer", "fullAuto": false, "tell": "FDE over the whole gun — the only non-black polymer in the set" },
+    { "id": "uzi", "label": "Uzi", "glb": "uzi", "family": "rifle", "grade": 3, "msrp": 1900, "baseValue": 1900, "material": "steel", "fullAuto": true, "tell": "Plain box receiver, magazine through the grip, folding stock" },
+    { "id": "cmmg_banshee", "label": "CMMG Banshee (short)", "glb": "cmmg_banshee", "family": "rifle", "grade": 3, "msrp": 2000, "baseValue": 2000, "material": "polymer", "fullAuto": false, "tell": "Very short carbine, long handguard over a stubby receiver" },
+    { "id": "springfield_hellion", "label": "Springfield Hellion", "glb": "springfield_hellion", "family": "rifle", "grade": 3, "msrp": 2200, "baseValue": 2200, "material": "polymer", "fullAuto": false, "tell": "Bullpup — the magazine sits behind the trigger, no stock to speak of" },
+    { "id": "fn_ps90", "label": "FN PS90", "glb": "ps90", "family": "rifle", "grade": 3, "msrp": 2600, "baseValue": 2600, "material": "polymer", "fullAuto": false, "tell": "Long transparent top magazine over a compact bullpup body" },
+    { "id": "colt_python", "label": "Colt Python", "glb": "colt_python", "family": "pistol", "grade": 4, "msrp": 2800, "baseValue": 2800, "material": "stainless", "fullAuto": false, "tell": "Stainless snub revolver, full underlug, ventilated rib" },
+    { "id": "fn_p90", "label": "FN P90", "glb": "p90", "family": "rifle", "grade": 4, "msrp": 3200, "baseValue": 3400, "material": "polymer", "fullAuto": true, "tell": "Pale top magazine over a flat two-rail body — select-fire, so it outranks its own civilian derivative" },
+    { "id": "mp5", "label": "HK MP5", "glb": "mp5", "family": "rifle", "grade": 4, "msrp": 3000, "baseValue": 3600, "material": "steel", "fullAuto": true, "tell": "Pressed-steel rear body, roller-delayed, straight magazine" },
+    { "id": "skorpion", "label": "Skorpion vz. 61", "glb": "skorpion", "family": "rifle", "grade": 4, "msrp": 3500, "baseValue": 4000, "material": "steel", "fullAuto": true, "tell": "Round perforated shroud over the barrel, wire stock along the top" },
+    {
+      "id": "fg42",
+      "label": "FG 42",
+      "glb": "fg42",
+      "family": "rifle",
+      "grade": 5,
+      "msrp": 60000,
+      "baseValue": 14000,
+      "material": "wood",
+      "fullAuto": true,
+      "tell": "Side-mounted magazine, thick receiver over a short barrel — never commercially produced",
+      "variants": [
+        { "id": "repro", "label": "FG 42 (reproduction)", "weight": 88, "baseValue": 14000, "msrp": 16000, "note": "Modern licensed build. Worth a fortune, not a retirement." },
+        { "id": "original", "label": "FG 42 (original)", "weight": 12, "baseValue": 110000, "msrp": 90000, "note": "WWII original. The most valuable thing in the game." }
+      ]
+    }
+  ]
+}
