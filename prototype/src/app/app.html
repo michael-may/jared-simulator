@@ -73,23 +73,6 @@
     <div class="crt-flash"></div>
   }
 
-  @if (dosView()) {
-    @if (engine.toast(); as message) {
-      <!-- The DOS toast lives INSIDE the screen rather than fixed to the viewport: the tube
-           is inset from the window edge, so a viewport-anchored notice floats in the black
-           margin beside the monitor and reads as a bug. Placed AFTER the screen on purpose:
-           the terminal is opaque, so anything earlier in the DOM paints underneath it and
-           silently vanishes. Hidden during the power-off — a monitor switching off does not
-           keep a notification hovering outside the picture. -->
-      <!-- Tagged messages are hidden here on purpose: the desk says them diegetically in
-           its own chrome, and a floating box over a screen that already has the context to
-           explain it is worse than the box. Untagged toasts still land, because nothing
-           else carries them (the set lives in app.ts next to where it is explained). -->
-      @if (!crtFlash() && !dosHandledTags.has(engine.toastTag() ?? '')) {
-        <div class="toast toast-dos">{{ message }}</div>
-      }
-    }
-  }
 </main>
 
 @if (dosView()) {

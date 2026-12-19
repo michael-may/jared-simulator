@@ -160,6 +160,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private introFor: DosApp | null = null;
   /** Guards the clock-in animation: a second keypress must not re-enter it. */
   private leaving = false;
+  private unsubBus: (() => void) | null = null;
 
   /**
    * Has the seed been claimed, as *this component* last saw it. `null` means "not yet
@@ -226,6 +227,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     this.mouse = new DosMouse(this.host.nativeElement);
     this.seedHistory();
+    this.unsubBus = this.engine.engine.bus.on((e) => {
+      if (e.type !== 'toast' || e.tag) return;
+      // The terminal's own status line carries engine news. There is no floating notice in
+      // this view at all: row 24 is where a text-mode program reports what it just did, and
+      // a box drawn over the screen is a different program's idea of the same job.
+      //
+      // Tagged messages are skipped because a screen already says them somewhere better —
+      // `margin` is the broker notice in the POSITIONS panel and the red call on the bar,
+      // `close` is the end-of-day note. A tag means "handled in context", and printing it
+      // on the status line too would truncate it anyway.
+      this.message = e.message;
+    });
     this.loop();
   }
 
@@ -236,6 +249,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.mouse.destroy();
+    this.unsubBus?.();
     if (this.raf) cancelAnimationFrame(this.raf);
   }
 

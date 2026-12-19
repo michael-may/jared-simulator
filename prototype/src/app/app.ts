@@ -16,15 +16,6 @@ import { DebugComponent } from './debug/debug.component';
 /** Length of the scanline overlay. Keep in sync with `crt-line` in app.scss. */
 const CRT_FLASH_MS = 620;
 
-/**
- * Toast tags the DOS view swallows because the desk says the same thing inside its own
- * chrome. `'margin'` is the broker's risk warnings (the POSITIONS panel carries the notice
- * and the DESK bar the live call); `'close'` is the end-of-day beat (the desk raises its
- * own note and the bar already reads `MARKET CLOSED`). Add here only when a screen has an
- * in-context replacement — an unhandled tag is a floating box again.
- */
-const DOS_HANDLED_TAGS = new Set(['margin', 'close']);
-
 @Component({
   selector: 'app-root',
   imports: [
@@ -64,9 +55,6 @@ export class App {
 
   /** Bright scanline overlay while the desk switches off (see TradingDosComponent.crtOff). */
   protected readonly crtFlash = signal(false);
-
-  /** Tags the DOS view hides because the desk says them in its own chrome. */
-  protected readonly dosHandledTags = DOS_HANDLED_TAGS;
 
   /** The DOS boot sequence plays once per page load, in place of the menu (view-level,
    *  not an engine phase — a reload replays it; see startup.component.ts). */

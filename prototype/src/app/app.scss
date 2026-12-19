@@ -76,46 +76,11 @@
 }
 
 /*
-  The DOS view used to render no toast at all — every engine message was swallowed by the
-  terminal that drew over it. That is how the margin call and the forced liquidation went
-  missing: the engine said them out loud and nothing on screen repeated it, so a breached
-  account just silently emptied. The DOS variant is drawn as terminal text (green on black,
-  square, VGA font) rather than the modern card so it belongs on the screen.
+  There is deliberately no DOS toast. Engine news reaches the terminal through the desk's
+  own status line (row 24 — see TradingDosComponent's bus subscription), and the broker's
+  risk warnings through the POSITIONS panel and the bar. A floating box over a screen that
+  already has somewhere to say things is a second, worse channel.
 */
-.toast-dos {
-  position: absolute;
-  bottom: 30px;
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
-  background: #000;
-  border: 2px solid #54fc54;
-  border-radius: 0;
-  color: #54fc54;
-  font-family:
-    'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono',
-    monospace;
-  font-size: 15px;
-  letter-spacing: 0.06em;
-  padding: 8px 16px;
-  max-width: 76ch;
-  text-align: center;
-}
-
-@keyframes toast-dos-in {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(-50%);
-  }
-}
-
-.toast-dos {
-  animation: toast-dos-in 0.15s ease-out;
-}
 
 .pause-overlay {
   position: fixed;
