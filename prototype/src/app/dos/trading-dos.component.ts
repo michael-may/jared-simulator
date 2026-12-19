@@ -30,6 +30,9 @@ import {
   type DosScreen,
 } from './dos-help';
 
+/** Length of the CRT power-off collapse, in ms. Keep in sync with `crt-off` in app.scss. */
+const CRT_OFF_MS = 620;
+
 /**
  * The DOS machine runs *applications*, not tabs. `app.ts` hides the modern top bar in
  * this view, so switching apps has to live inside the screen or the player is locked
@@ -149,6 +152,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * is here now because the finance note would otherwise have to be un-shaped later.
    */
   private introFor: DosApp | null = null;
+  /** Guards the clock-in animation: a second keypress must not re-enter it. */
+  private leaving = false;
 
   /**
    * Has the seed been claimed, as *this component* last saw it. `null` means "not yet
@@ -197,6 +202,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * and only "exit" from the desk app, which a window-level listener cannot tell apart.
    */
   readonly exitView = output<void>();
+  /**
+   * Emitted when the power-off collapse starts. The bright scanline that sells the gesture
+   * cannot live inside the collapsing element — the parent's scaleY would crush it along
+   * with everything else — so the shell draws it over the top for the length of the
+   * animation. See `crt-flash` in app.scss.
+   */
+  readonly crtOff = output<void>();
 
   // Constructor ElementRef is the host element, which is exactly what we want here:
   // <app-trading-dos> is styled as the CRT screen and receives the grid directly.
@@ -282,12 +294,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * note is missed — the unlock toast carries the news instead.
    */
   private syncCloseNote(_s: GameState): void {
+    if (this.closeNoteSeen) return;
     const closed = this.engine.state.flags['firstRegularClose'] === true;
-    if (this.closeNoteSeen === null) {
-      this.closeNoteSeen = closed;
-      return;
-    }
-    if (!closed || this.closeNoteSeen) return;
+    if (!closed) return;
+    // Never announce a trip the engine would refuse (T24). Onboarding unlocks the
+    // warehouse well before the first close, so this is belt-and-braces — but a skipped
+    // or half-finished onboarding would otherwise hand the player a card whose only
+    // action answers "Warehouse not unlocked". Latching on "shown" rather than on "flag
+    // seen" is what lets it wait here instead of burning its one appearance.
+    if (!this.engine.state.warehouseUnlocked) return;
     this.closeNoteSeen = true;
     // Pulled to the desk the way the finance note pulls to finance: the note is about
     // leaving, and it should land where the leaving happens.
@@ -318,21 +333,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // card says so in as many words.
     if (this.introFor) {
       const note = this.introFor;
+      // The close note is a one-way door: it reports the day ending and clocks you in.
+      // Escape does NOT mean "stay" here — the card offers no staying, and a key that
+      // quietly declined the trip would be the note lying about itself. Nothing is
+      // swallowed either: every key, including Escape, takes the one exit.
+      if (note === 'desk') {
+        this.clockIn();
+        e.preventDefault();
+        return;
+      }
       if (k === 'Enter') {
         this.introFor = null;
         if (note === 'finance') this.setApp('desk');
-        // The close note's payload is the warehouse trip itself. The unlock already
-        // happened with the flag (rules.json), so the dispatch cannot refuse on that
-        // account — `note()` still carries any refusal loudly rather than silently.
-        if (note === 'desk') {
-          this.note(this.engine.dispatch({ type: 'goToWarehouse' }), 'CLOCKING IN.');
-        }
         e.preventDefault();
         return;
       }
       if (k === 'Escape') {
         this.introFor = null;
-        this.message = note === 'desk' ? 'STAYING ON THE DESK.' : 'STAYING ON FINANCE.';
+        this.message = 'STAYING ON FINANCE.';
         e.preventDefault();
         return;
       }
@@ -845,43 +863,50 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private drawCloseNote(t: Term): void {
     const W = TradingDosComponent.W;
-    const cardW = 62;
-    // title row + 7 body lines + the prompt row + the bottom border
-    const cardH = 11;
+    const cardW = 46;
+    // title row + blank + 2 body lines + blank + the prompt row + the bottom border
+    const cardH = 7;
     const x = Math.floor((W - cardW) / 2);
-    const y = 5;
+    const y = 8;
     t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
     t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' TRADING DAY DONE ');
-    // The card covers the desk's own hit regions, so it claims the click too (see
-    // drawIntroNote). A click retires the note — staying is the safe default; only
-    // ENTER clocks in, because a stray pointer click should not teleport anyone.
+    // One way out. The card covers the desk's own hit regions, so it claims the click too
+    // (see drawIntroNote) — and clicking it clocks in, exactly like every key does.
     t.hit(x, y, cardW, cardH, 'intro-note');
-    this.mouse.on('intro-note', () => {
-      this.introFor = null;
-    });
+    this.mouse.on('intro-note', () => this.clockIn());
 
-    const body: readonly [string, Style][] = [
-      ['', {}],
-      ['Regular trading is done. After-hours is for', {}],
-      ['people with more money than sleep.', {}],
-      ['', {}],
-      ["The warehouse doesn't keep market hours.", {}],
-      ["Crates don't care what the tape is doing.", {}],
-      ['There is work there whenever you are.', {}],
-    ];
+    // No flavor, no pitch, and no "stay". This is the first thing the game says about the
+    // second job, and it used to spend seven lines selling it — a wall of prose about
+    // crates before the player knew there were any. It now says what happened and stops;
+    // the warehouse is the pitch, and it is better at being one than this card is.
+    const body: readonly string[] = ['', 'Normal trading hours are over.', 'Come back tomorrow.'];
     let by = y + 1;
-    for (const [line, st] of body) {
-      t.strFit(x + 2, by, line, cardW - 4, { fg: C.black, bg: C.grey, ...st });
+    for (const line of body) {
+      t.strFit(x + 2, by, line, cardW - 4, { fg: C.black, bg: C.grey });
       by++;
     }
 
-    t.strFit(
-      x + 2,
-      by,
-      'ENTER  CLOCK IN — THE WAREHOUSE    ESC  STAY AT THE DESK',
-      cardW - 4,
-      { fg: C.black, bg: C.yellow },
-    );
+    t.strFit(x + 2, by, 'ENTER  CLOCK IN', cardW - 4, { fg: C.black, bg: C.yellow });
+  }
+
+  /**
+   * Retire the close note and clock the player in. Every exit routes here — keys, the
+   * click, and the card's only prompt — so there is no path that dismisses the news
+   * without acting on it.
+   */
+  private clockIn(): void {
+    this.introFor = null;
+    if (this.leaving) return;
+    this.leaving = true;
+    // Switch the monitor off, THEN hand over. The dispatch has to come after the
+    // animation, not before: Angular swaps the terminal out the moment the phase changes,
+    // so an effect that watches for trading→warehouse would be collapsing the WAREHOUSE
+    // instead of the desk that just ended — and `forwards` would leave it invisible.
+    this.host.nativeElement.classList.add('crt-collapse');
+    this.crtOff.emit();
+    setTimeout(() => {
+      this.note(this.engine.dispatch({ type: 'goToWarehouse' }), 'CLOCKING IN.');
+    }, CRT_OFF_MS);
   }
 
   /**
@@ -1972,9 +1997,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (sess === 'after-hours') {
       const g = this.engine.engine.afterHours;
       if (!g.unlocked) {
-        return g.threshold <= 0
-          ? 'AFTER HOURS  BUYS UNLOCK WITH SAVINGS'
-          : `AFTER HOURS  BUYS UNLOCK AT $${g.threshold.toLocaleString()} SAVINGS`;
+        // Name the LEVEL, not the dollar figure — matching the broker's own refusal
+        // (`unlockCopy`: "after-hours trading unlocks at level 2"), which already said it
+        // this way while the banner beside it said "unlocks with savings". "With savings"
+        // was also unactionable, and "$X SAVINGS" put a second price tag on screen next to
+        // the desk's prices. Same ladder source, `LV.` shorthand as the chrome's `LV. n`.
+        const lv = levelFor(g.threshold);
+        return lv === null
+          ? `AFTER HOURS  UNLOCKS AT $${g.threshold.toLocaleString()} SAVINGS`
+          : `AFTER HOURS  UNLOCKS LV. ${lv}`;
       }
       return `AFTER HOURS  ORDERS CAPPED AT $${AFTER_HOURS_MAX_NOTIONAL.toLocaleString()}`;
     }

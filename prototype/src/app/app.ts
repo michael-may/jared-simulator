@@ -13,6 +13,9 @@ import { MenuDosComponent } from './dos/menu-dos.component';
 import { StartupComponent } from './dos/startup.component';
 import { DebugComponent } from './debug/debug.component';
 
+/** Length of the scanline overlay. Keep in sync with `crt-line` in app.scss. */
+const CRT_FLASH_MS = 620;
+
 @Component({
   selector: 'app-root',
   imports: [
@@ -40,6 +43,18 @@ export class App {
 
   /** v0 transition treatment (T02): brief fade covering trading↔warehouse swaps */
   protected readonly fading = signal(false);
+
+  /**
+   * DOS-view-only screen transition, for the ARRIVING screen: `on` expands the terminal in
+   * when clocking back into the desk. The departing screen is not handled here — by the
+   * time a phase effect runs the desk is already unmounted, so the power-off collapse is
+   * played by TradingDosComponent before it dispatches. The modern view keeps the plain
+   * fade; it has no monitor to switch off.
+   */
+  protected readonly crtAnim = signal<'on' | null>(null);
+
+  /** Bright scanline overlay while the desk switches off (see TradingDosComponent.crtOff). */
+  protected readonly crtFlash = signal(false);
 
   /** The DOS boot sequence plays once per page load, in place of the menu (view-level,
    *  not an engine phase — a reload replays it; see startup.component.ts). */
@@ -110,9 +125,25 @@ export class App {
         (phase === 'warehouse' && prev === 'trading');
       prev = phase;
       if (!crossing) return;
+
+      // Only the ARRIVAL gets a CRT gesture here. Leaving the desk is animated by
+      // TradingDosComponent itself, before the phase changes (see clockIn).
+      if (this.dosView()) {
+        if (phase === 'trading') {
+          this.crtAnim.set('on');
+          setTimeout(() => this.crtAnim.set(null), 640);
+        }
+        return;
+      }
       this.fading.set(true);
       setTimeout(() => this.fading.set(false), 550);
     });
+  }
+
+  /** Called by the DOS desk when it starts its power-off collapse. */
+  onDeskCrtOff(): void {
+    this.crtFlash.set(true);
+    setTimeout(() => this.crtFlash.set(false), CRT_FLASH_MS);
   }
 
   saveNow(): void {

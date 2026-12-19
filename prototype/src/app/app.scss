@@ -49,6 +49,8 @@
 .content {
   flex: 1;
   min-height: 0;
+  // The DOS toast anchors to this box so it lands on the screen, not the window.
+  position: relative;
 }
 
 .toast {
@@ -73,6 +75,48 @@
   }
 }
 
+/*
+  The DOS view used to render no toast at all — every engine message was swallowed by the
+  terminal that drew over it. That is how the margin call and the forced liquidation went
+  missing: the engine said them out loud and nothing on screen repeated it, so a breached
+  account just silently emptied. The DOS variant is drawn as terminal text (green on black,
+  square, VGA font) rather than the modern card so it belongs on the screen.
+*/
+.toast-dos {
+  position: absolute;
+  bottom: 30px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  background: #000;
+  border: 2px solid #54fc54;
+  border-radius: 0;
+  color: #54fc54;
+  font-family:
+    'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono',
+    monospace;
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  padding: 8px 16px;
+  max-width: 76ch;
+  text-align: center;
+}
+
+@keyframes toast-dos-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+
+.toast-dos {
+  animation: toast-dos-in 0.15s ease-out;
+}
+
 .pause-overlay {
   position: fixed;
   inset: 0;
@@ -91,6 +135,126 @@
   }
 }
 // T02 v0 transition: brief black fade covering trading<->warehouse phase swaps
+/*
+  Leaving the desk switches the monitor off instead of fading the screen. The image
+  collapses to a bright scanline, the scanline shrinks to a dot, and the dot goes out —
+  the CRT power-off gesture, faked in CSS so it costs nothing per frame. `crt-on` is the
+  same in reverse for clocking back in, which matters because the two directions read
+  differently: off means "that's finished", on means "it's starting".
+
+  transform-origin is the middle of the screen because a real collapse is symmetric about
+  the beam, and brightness ramps up as the image compresses — a squeezed line of light is
+  brighter than the picture it came from.
+*/
+.crt-collapse,
+.crt-expand {
+  transform-origin: 50% 50%;
+  will-change: transform, filter, opacity;
+}
+
+.crt-collapse {
+  animation: crt-off 0.62s cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+
+@keyframes crt-off {
+  0% {
+    transform: scale(1, 1);
+    filter: brightness(1);
+    opacity: 1;
+  }
+  40% {
+    transform: scale(1, 0.006);
+    filter: brightness(2.6) saturate(0.4);
+    opacity: 1;
+  }
+  62% {
+    transform: scale(0.06, 0.006);
+    filter: brightness(3.4);
+    opacity: 1;
+  }
+  78% {
+    transform: scale(0.008, 0.004);
+    filter: brightness(4);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(0, 0);
+    filter: brightness(5);
+    opacity: 0;
+  }
+}
+
+.crt-expand {
+  animation: crt-on 0.64s cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
+}
+
+/* The beam's afterglow. Compressing dark text vertically makes it FAINTER, not brighter,
+   so the "bright line" of a real power-off has to be drawn rather than derived — and it
+   has to live outside the element being scaled or the scale crushes it too. */
+.crt-flash {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  background: #eafff2;
+  border-radius: 2px;
+  box-shadow:
+    0 0 22px 6px rgba(200, 255, 224, 0.85),
+    0 0 60px 18px rgba(140, 255, 190, 0.35);
+  pointer-events: none;
+  z-index: 5;
+  animation: crt-line 0.62s cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+
+@keyframes crt-line {
+  0%,
+  26% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+  40% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  70% {
+    opacity: 1;
+    transform: scaleX(0.05);
+  }
+  86% {
+    opacity: 0.85;
+    transform: scaleX(0.012);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+}
+
+@keyframes crt-on {
+  0% {
+    transform: scale(0.01, 0.004);
+    filter: brightness(5);
+    opacity: 0;
+  }
+  22% {
+    transform: scale(0.5, 0.005);
+    filter: brightness(3.4);
+    opacity: 1;
+  }
+  55% {
+    transform: scale(1, 0.01);
+    filter: brightness(2);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1, 1);
+    filter: brightness(1);
+    opacity: 1;
+  }
+}
+
 .fade-overlay {
   position: fixed;
   inset: 0;
