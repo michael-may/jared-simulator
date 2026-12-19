@@ -43,6 +43,33 @@ import {
 type DosApp = DosScreen;
 
 /**
+ * What the three persistent bottom rows say (T27). One job per row, and nothing else:
+ *   22 — identity + state (accent), accounts right-aligned. **Never keys.**
+ *   23 — keys left, ambient system flags right-aligned.
+ *   24 — the message line.
+ *
+ * `keys` is a list rather than a string on purpose. T24 established that a footer must never
+ * advertise a key the engine will refuse (the picker replaces the desk's, a closed market drops
+ * B and S, locked after-hours drops B). Modelling hints as a filtered list makes that rule
+ * structural — each app lists what is live — instead of a convention every new branch has to
+ * remember to honour.
+ */
+interface BarModel {
+  /** App identity, e.g. `' DESK  ORDER '` — padded so the label reads as a chip. */
+  label: string;
+  /** Contextual noun-phrase about the screen, never a key. Empty is allowed. */
+  state: string;
+  /** Live `KEY VERB` pairs, in descending order of importance. */
+  keys: string[];
+  /** Ambient system state (`· MARKET CLOSED`), right-aligned so it cannot crowd the keys. */
+  flags?: string[];
+  /** Row 22 right end. DESK only — the inbox does not need a balance to read it. */
+  accounts?: string;
+  /** Row 24 background; undefined leaves it transparent. HELP paints it black. */
+  msgBarBg?: number;
+}
+
+/**
  * MS-DOS text-mode approximation of the trading interface (T13).
  *
  * This is an *alternate* view, not a replacement — `app.html` swaps between it and
@@ -89,6 +116,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   /** 80×25 is IBM PC mode 3 — the classic "full colour text" resolution. */
   private static readonly W = 80;
   private static readonly H = 25;
+  /**
+   * Row 22's state column (T27). Fixed rather than derived from the label so every screen
+   * lines up with every other screen, and wide enough for the longest label (` DESK  ORDER `,
+   * 13 cols) plus a gap — at col 11 that label ran straight into the order quote.
+   */
+  private static readonly BAR_STATE_COL = 15;
 
   /** close-price history per symbol, newest last (see the note above) */
   private readonly closes = new Map<string, number[]>();
@@ -422,18 +455,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private appOpen(app: DosApp): boolean {
     return app === 'mail' || this.engine.engine.seedClaimed;
-  }
-
-  /**
-   * The F2/F3 part of the status-bar hints, or nothing while those apps are shut. The
-   * footer must not advertise a key that refuses — and both apps unlock on the same
-   * condition, so one check covers the pair.
-   */
-  private appNavHint(): string {
-    const [, finance, desk] = APP_KEYS;
-    return this.appOpen('finance')
-      ? `  ${finance.key} ${finance.label}  ${desk.key} ${desk.label}`
-      : '';
   }
 
   private setApp(app: DosApp): void {
@@ -922,7 +943,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(3, 20, 'HELP IS TOO LONG FOR THIS SCREEN.', W - 6, { fg: C.red });
     }
 
-    t.strFit(0, 23, `ESC BACK  ${HELP_KEY} CLOSE${this.appNavHint()}`, W, { fg: C.dgrey });
+    t.strFit(
+      0,
+      23,
+      ['ESC BACK', `${HELP_KEY} CLOSE`, ...this.navKeys()].join('  '),
+      W,
+      { fg: C.dgrey },
+    );
   }
 
   private drawDesk(t: Term, s: GameState): void {
@@ -1745,10 +1772,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // bar advertises B BUY / S SELL / ESC EXIT, none of which are live on this screen,
     // and a footer that names dead keys is the same lie as a dead button.
     if (this.app === 'help') {
-      t.strRight(0, 22, ` ${topicTitle(this.helpFrom)} `, W, { fg: C.white, bg: C.blue });
-      t.str(1, 22, ' HELP ', { fg: C.white, bg: C.blue });
-      t.bar(24, C.black, C.white);
-      t.strFit(0, 24, `> `, W, { fg: C.white });
+      // Help draws its own footer and must not inherit the app underneath it: the desk
+      // bar advertises B BUY / S SELL / ESC EXIT, none of which are live on this screen,
+      // and a footer that names dead keys is the same lie as a dead button. It goes through
+      // the same renderer as everyone else now, with no keys — row 23 stays blank rather
+      // than being recycled for something else, which is how it became a junk drawer.
+      this.drawBarRows(
+        t,
+        { label: ' HELP ', state: topicTitle(this.helpFrom), keys: [], flags: [], msgBarBg: C.black },
+        C.blue,
+        C.white,
+      );
       return;
     }
 
@@ -1772,102 +1806,131 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // monochrome-white when it is red, rather than by dimming one half of it.
     const accent = closed ? C.white : C.yellow;
     t.bar(22, barBg, C.white);
+    this.drawBarRows(t, this.barModel(s, closed, buysLocked), barBg, accent);
+  }
 
+  /**
+   * Paint rows 22–24 against the T27 column contract. Row 22: label at col 1, state from the
+   * fixed state column truncated to leave room for accounts, accounts right-aligned. Row 23:
+   * keys from col 1 truncated to leave room for flags, flags right-aligned. Both are skipped
+   * when empty, so a screen with nothing to say does not draw a row of spaces.
+   */
+  private drawBarRows(t: Term, m: BarModel, barBg: number, accent: number): void {
+    const W = TradingDosComponent.W;
+    const right = m.accounts ? ` ${m.accounts} ` : '';
+
+    t.str(1, 22, m.label, { fg: C.white, bg: barBg });
+    if (m.state) {
+      t.strFit(
+        TradingDosComponent.BAR_STATE_COL,
+        22,
+        m.state,
+        W - TradingDosComponent.BAR_STATE_COL - right.length,
+        { fg: accent, bg: barBg },
+      );
+    }
+    if (right) t.strRight(0, 22, right, W, { fg: C.white, bg: barBg });
+
+    // Flags get the right end and keys are truncated around them: a long key list and a
+    // long flag (`· BUYS LOCKED OUT OF HOURS`) used to concatenate into one dim string
+    // that read as a single undifferentiated sentence.
+    const flags = m.flags?.length ? `  ${m.flags.join('  ')}` : '';
+    const keys = m.keys.join('  ');
+    if (keys || flags) {
+      t.strFit(0, 23, keys, W - flags.length, { fg: C.dgrey });
+      if (flags) t.strRight(0, 23, flags, W, { fg: C.dgrey });
+    }
+
+    if (m.msgBarBg !== undefined) t.bar(24, m.msgBarBg, C.white);
+    t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
+  }
+
+  /**
+   * What each app says on the bottom three rows. One switch, no hand-placed columns: the
+   * geometry lives in `drawBarRows()` so every screen lines up with every other screen.
+   */
+  private barModel(s: GameState, closed: boolean, buysLocked: boolean): BarModel {
     if (this.app === 'mail') {
       if (s.openEmailId === null) {
         const mail = this.inbox(s);
         const m = mail[this.mailSel];
-        t.str(1, 22, ' MAIL ', { fg: C.white, bg: barBg });
-        t.str(7, 22, m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY', {
-          fg: accent,
-          bg: barBg,
-        });
-        t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
-          fg: C.white,
-          bg: barBg,
-        });
-        t.strFit(0, 23, `TAB CYCLE  UP/DN SELECT  ENTER OPEN  ESC BACK${this.appNavHint()}`, W, {
-          fg: C.dgrey,
-        });
-      } else {
-        const right = ` CASH $${s.accounts.brokerage.toFixed(2)} `;
-        t.str(1, 22, ' READING ', { fg: C.white, bg: barBg });
-        // LEFT/RIGHT only moves a cursor that exists. A letter with no links has nothing to
-        // select, so naming the key is the same lie as a dead button — the hint follows the
-        // letter, the way the desk footer follows the market's state (T24).
-        t.strFit(
-          11,
-          22,
-          `UP/DOWN SCROLL${this.mailActionCount(s) > 0 ? '  LEFT/RIGHT ACTION' : ''}  ENTER GO  ESC BACK`,
-          W - right.length,
-          { fg: accent, bg: barBg },
-        );
-        t.strRight(0, 22, right, W, {
-          fg: C.white,
-          bg: barBg,
-        });
-        t.strFit(0, 23, this.appNavHint() || 'READ THE MAIL', W, { fg: C.dgrey });
+        return {
+          label: ' MAIL ',
+          state: m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY',
+          keys: ['TAB CYCLE', 'UP/DN SELECT', 'ENTER OPEN', 'ESC BACK', ...this.navKeys()],
+        };
       }
-    } else if (this.app === 'finance') {
-      t.str(1, 22, ' FINANCE ', { fg: C.white, bg: barBg });
-      t.str(11, 22, `BILL $${s.billAmount.toFixed(2)}  D ${this.dueString()}`, {
-        fg: accent,
-        bg: barBg,
-      });
-      t.strRight(0, 22, ` EQUITY $${this.engine.engine.equity().toFixed(2)} `, W, {
-        fg: C.white,
-        bg: barBg,
-      });
-      // The defer hint follows canDeferBill(): during the back-rent grace there is no bill
-      // to defer, and advertising a key that refuses is the same lie as a dead button.
-      t.strFit(
-        0,
-        23,
-        `${this.engine.engine.canDeferBill() ? 'D DEFER BILL  ' : ''}UP/DN ROUTE  ,/. AMOUNT  ENTER SEND  ${this.appNavHint()}`,
-        W,
-        { fg: C.dgrey },
-      );
-    } else {
-      const sym = this.selectedSymbol(s) ?? '---';
-      const cost = this.priceOf(sym) * this.qty;
-      t.str(1, 22, ' DESK  ORDER ', { fg: C.white, bg: barBg });
-      // Quoting a buy price the engine will refuse is the same lie as a live button on a
-      // dead screen, so the centre segment names the state instead.
-      t.str(
-        17,
-        22,
-        this.deskOrderLabel(closed, sess, sym, cost),
-        { fg: accent, bg: barBg },
-      );
-      t.strRight(
-        0,
-        22,
-        `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)} `,
-        W,
-        { fg: C.white, bg: barBg },
-      );
-      // The picker's keys replace the desk's while it is up: a footer that names L LIST
-      // after L stopped doing anything is the same lie as a dead button. Same rule for a
-      // closed market — B and S are refused by the engine, so they come out of the footer
-      // rather than sitting there advertising an order that cannot be sent (T24). A locked
-      // after-hours refuses B only: selling to reduce risk still works, so S stays (T26).
-      t.strFit(
-        0,
-        23,
-        this.picker
-          ? 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL'
-          : closed
-            ? 'UP/DN MOVE  ENTER LIST  W WATCH  ,/. QTY  ESC EXIT  ·  MARKET CLOSED'
-            : buysLocked
-              ? 'UP/DN MOVE  ENTER LIST  S SELL  W WATCH  ,/. QTY  ESC EXIT  ·  BUYS LOCKED OUT OF HOURS'
-              : 'UP/DN MOVE  ENTER LIST  B BUY  S SELL  W WATCH  ,/. QTY  ESC EXIT',
-        W,
-        { fg: C.dgrey },
-      );
+      const mail = this.inbox(s);
+      return {
+        label: ' READING ',
+        state: `MESSAGE ${s.openEmailId} OF ${mail.length}`,
+        // LEFT/RIGHT only moves a cursor that exists: a letter with no link-actions has
+        // nothing to select, so naming the key would be the same lie as a dead button.
+        keys: [
+          'UP/DOWN SCROLL',
+          ...(this.mailActionCount(s) > 0 ? ['LEFT/RIGHT ACTION'] : []),
+          'ENTER GO',
+          'ESC BACK',
+          ...this.navKeys(),
+        ],
+      };
     }
 
-    t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
+    if (this.app === 'finance') {
+      // The defer hint follows canDeferBill(): during the back-rent grace there is no bill
+      // to defer, and advertising a key that refuses is the same lie as a dead button.
+      return {
+        label: ' FINANCE ',
+        state: `BILL $${s.billAmount.toFixed(2)}  D ${this.dueString()}`,
+        keys: [
+          ...(this.engine.engine.canDeferBill() ? ['D DEFER BILL'] : []),
+          'UP/DN ROUTE',
+          ',/. AMOUNT',
+          'ENTER SEND',
+          ...this.navKeys(),
+        ],
+      };
+    }
+
+    const sym = this.selectedSymbol(s) ?? '---';
+    const cost = this.priceOf(sym) * this.qty;
+    // Quoting a buy price the engine will refuse is the same lie as a live button on a
+    // dead screen, so the state segment names the situation instead (T24).
+    // The picker's keys replace the desk's while it is up: L LIST stopped doing anything
+    // the moment the picker opened. A closed market refuses B *and* S; a locked after-hours
+    // refuses B only, because selling to reduce risk still works (T26).
+    return {
+      label: ' DESK  ORDER ',
+      state: this.deskOrderLabel(closed, this.engine.engine.session(), sym, cost),
+      keys: this.picker
+        ? ['UP/DN CHOOSE', 'ENTER LIST', 'ESC CANCEL']
+        : [
+            'UP/DN MOVE',
+            'ENTER LIST',
+            ...(closed || buysLocked ? [] : ['B BUY']),
+            ...(closed ? [] : ['S SELL']),
+            'W WATCH',
+            ',/. QTY',
+            'ESC EXIT',
+          ],
+      // The red bar already carries "you cannot trade", but colour alone is not a signal —
+      // so the desk still says it in words, in the reserved flag column (T27).
+      flags: this.picker ? [] : closed ? ['· MARKET CLOSED'] : buysLocked ? ['· BUYS LOCKED OUT OF HOURS'] : [],
+      accounts: `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)}`,
+    };
   }
+
+  /**
+   * App-switch keys that are actually open, as row-23 `F3 FINANCE` entries. Navigation is a
+   * key like any other, so it belongs in the key list rather than concatenated onto the end
+   * of it; the current app is excluded because it is not somewhere you can go.
+   */
+  private navKeys(): string[] {
+    return APP_KEYS.filter((a) => a.id !== this.app && this.appOpen(a.id)).map(
+      (a) => `${a.key} ${a.label}`,
+    );
+  }
+
 
   /**
    * What the desk's middle banner segment says about ordering right now (T24/T26).

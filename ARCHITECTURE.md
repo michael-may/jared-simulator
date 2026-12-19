@@ -312,6 +312,21 @@ screens included.
 - **Escape nests**: message → inbox → app → exit-to-warehouse. Mail and finance deliberately do
   _not_ exit at their top level — one keystroke must never yank the player out of what they are
   doing. Only the desk's Escape emits `exitView`.
+- **Settled: the bottom three rows have one job each (T27).** Rows 22–24 used to be filled
+  differently by every app's branch of `drawStatusBar()`: the mail reader put its *key hints* in the
+  inverse-video bar (the loudest row on screen), row 23 concatenated key hints, app navigation and
+  system status into one dim sentence, `READ THE MAIL` sat in the hint row while `> READY.` owned the
+  message row below it, and accounts were labelled `CASH` / `CASH EQ` / `EQUITY` depending on which
+  screen you were on. Now `drawStatusBar()` computes a `BarModel`
+  (`{ label, state, keys[], flags?, accounts?, msgBarBg? }`) from one switch per app and a single
+  renderer paints it: **22 = identity + state, never keys** (state at a fixed col 15 so the longest
+  label, ` DESK  ORDER `, cannot run into it), **23 = keys left + ambient flags right-aligned**,
+  **24 = message**. Accounts are desk-only. The reason `keys` is a *list* and not a string: T24
+  established that a footer must never advertise a key the engine will refuse (the picker replaces
+  the desk's keys, a closed market drops `B` and `S`, locked after-hours drops `B` only). Modelling
+  hints as a filtered list makes that structural — each app lists what is live — instead of a
+  convention every new branch has to remember. Navigation (`F3 FINANCE`) stays in the key list,
+  because it *is* a key; `navKeys()` drops the current app, since that is not somewhere you can go.
 - **The always-visible bars carry player state, not dev state.** Two corrections from a playtest, both
   the same mistake: the top-right readout showed `x1` (the debug time-scale) where it now shows
   `LV. n` from `levelOf(savings)`, and the mail reader's footer read `LEFT/RIGHT ACTION` when the
