@@ -495,7 +495,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   private onKey = (e: KeyboardEvent): void => {
-    if (!this.locked()) return;
+    // While the lock is dropped the gate owns the keyboard, and its prompt promises ENTER —
+    // so ENTER has to answer it (T24: never advertise a key the engine will refuse).
+    // Same path as the click, which is what keeps the two from drifting apart.
+    if (!this.locked()) {
+      if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) this.onCanvasClick();
+      return;
+    }
     if (this.photo()) {
       if (e.code === 'KeyF' || e.code === 'Space') this.capturePhoto();
       return;
@@ -597,6 +603,8 @@ function gatePaused(): string {
   t.fill(0, 0, W, H, ' ', GATE_INK);
   t.box(0, 0, W, H, GATE_EDGE, ' SYSTEM ');
   t.strCenter(2, 2, '[ PAUSED ]', W - 4, GATE_INK);
-  t.strFit(2, H - 2, 'CLICK TO RESUME', W - 4, GATE_PROMPT);
+  // ENTER, though the click is still the other way in: the desk's cards name one key and
+  // take the click silently, and this one is reached by fumbling for a key, not by reading.
+  t.strFit(2, H - 2, 'ENTER  RESUME', W - 4, GATE_PROMPT);
   return t.toHTML();
 }
