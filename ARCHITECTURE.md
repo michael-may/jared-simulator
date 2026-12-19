@@ -792,6 +792,18 @@ migration test that called `engine.save.load(11)` and then asserted on `engine.s
 
 ## 5. Project & Tooling (proposals)
 
+- **The test browser's settings are part of the test environment — control for them before
+  believing a perf result.** A warehouse frame-rate question came down to **Safari's
+  "prefer updates near 60 Hz" setting, on by default**: with it on, rAF is pinned to ~60 no
+  matter what the page does; off, the same WebGL scene runs at 120 on a ProMotion panel.
+  Nothing about the page could fix or detect it from inside — there is no API that requests a
+  refresh rate, and no media query reports one. A throwaway idle-rAF probe (`public/hz.html`,
+  since removed) measured 60 and could not distinguish "the browser is capped" from "the probe
+  was too idle to earn a higher rate"; the answer was found in Safari's own preferences. The
+  durable rules: **a browser-config cause is not a code cause, so check the config before
+  instrumenting**, and **state the setting when reporting a frame rate** — 60 and 120 are both
+  "correct" depending on it. Consequence for tuning: at 120 Hz the frame budget is 8.3 ms, not
+  16.7, so a scene that is comfortable at 60 is not automatically comfortable at 120.
 - **`npx ng build` greps differently from `ng serve`.** Angular prints failures as
   `✘ [ERROR] TS2345: …`, so `grep "error TS"` matches **nothing** and a broken build reads as a
   clean one. Grep for `ERROR` (and `-a`, the output is ANSI-coloured). This bit once: a type
