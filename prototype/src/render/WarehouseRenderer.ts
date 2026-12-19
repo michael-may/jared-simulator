@@ -84,6 +84,10 @@ interface DoorLeaf {
   inBoxes: boolean;
   /** room name each side: axis 'z' is [north, south], axis 'x' is [west, east] */
   names: [string, string];
+  /** Stable key for content: the two rooms this doorway joins, sorted so the key does not
+   *  depend on which side the player stood on. Derived from `names` (which come from
+   *  `roomAt()`), not hand-typed, so it cannot drift from the map. */
+  key: string;
 }
 
 const DOOR_SWING = Math.PI * 0.55; // a touch past square, so it reads as open
@@ -744,6 +748,7 @@ export class WarehouseRenderer {
           box,
           inBoxes: false,
           names,
+          key: [...names].sort().join('|'),
         });
       }
     }
@@ -861,6 +866,15 @@ export class WarehouseRenderer {
       if (lock && (!worst || lock.missing < worst.missing)) worst = lock;
     }
     return worst;
+  }
+
+  /**
+   * The content key for a doorway — `"Main Work Room|Office"`. This is what rules.json names
+   * a door by, so a door-triggered mechanic does not have to know that a doorway happens to
+   * live on wall `z-2` at `10`. Sorted, so opening it from either side raises the same key.
+   */
+  doorKey(id: string): string {
+    return this.doors.find((d) => d.id === id)?.key ?? '';
   }
 
   /** The ladder's grip on a doorway by id, for the HUD prompt and the refusal message. */
@@ -1043,6 +1057,7 @@ export class WarehouseRenderer {
       const across = along === 'x' ? 'z' : 'x';
       return {
         id: d.id,
+        key: d.key,
         open: d.open,
         t: d.t,
         axis: d.axis,

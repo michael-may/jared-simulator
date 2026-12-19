@@ -24,7 +24,7 @@ await page.waitForTimeout(6000);
 // Pointer lock cannot be granted in headless chrome, so the gate is stubbed — the HUD
 // only draws while the player is looking, and without this the suite measures nothing.
 // The logic under test (nearness, the verb chain) is left alone.
-await page.evaluate(() => { window.__warehouseHud.locked = () => true; });
+await page.evaluate(() => { window.__warehouseHud.locked.set(true); });
 await page.waitForTimeout(500);
 
 const prompt = () => page.evaluate(() => (document.querySelector('.hud-prompt')?.textContent ?? '').trim());

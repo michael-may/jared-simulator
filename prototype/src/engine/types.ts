@@ -208,6 +208,12 @@ export interface GameState {
    */
   lastLiquidation: { reason: string; atMs: number; realized: number } | null;
   /**
+   * A modal the rules raised (`effect: modal`), by content id. Engine state rather than a
+   * component signal because it is *raised by content* and has to survive the tick that
+   * raised it; the view owns only how an id is drawn. `null` when nothing is up.
+   */
+  modal: { id: string } | null;
+  /**
    * Debug-only: a sustained trend armed over the market. The price model is a pure random
    * walk with no momentum, so there is no bull market to find — a debug tool has to create
    * the trend, not nudge it. `untilMs` is in sim milliseconds (see `debugMarketRegime`),
@@ -337,8 +343,15 @@ export type Command =
   | { type: 'debugJumpToClose'; minutes?: number }
   /** Arm (or clear) a debug trend over the whole market for `minutes` market minutes. */
   | { type: 'debugMarketRegime'; kind: 'bull' | 'crash' | 'off'; minutes?: number }
-  /** Latch a progression flag from the UI. Idempotent; fires `flagSet` like a rule effect. */
-  | { type: 'markSeen'; flag: string };
+  /**
+   * The player swung a doorway open. `door` is the renderer's content key — the sorted pair
+   * of rooms it joins, e.g. `"Main Work Room|Office"` — so content names a door without
+   * knowing which wall it is on. Raises the `doorOpened` trigger; this is how a tutorial
+   * modal or a mechanic unlock gets hung off a door.
+   */
+  | { type: 'doorOpened'; door: string }
+  /** Take a rules-raised modal down. The view calls this when the player dismisses it. */
+  | { type: 'closeModal' };
 
 /** a calendar event definition (src/assets/game/events.json) — see DESIGN.md §4.3.2 */
 export interface CalendarEventDef {

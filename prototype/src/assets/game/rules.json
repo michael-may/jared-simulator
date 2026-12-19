@@ -81,5 +81,21 @@
       }
     ],
     "once": true
+  },
+  {
+    "id": "warehouse-intro-on-first-door",
+    "when": [
+      {
+        "trigger": "doorOpened",
+        "door": "Main Work Room|Office"
+      }
+    ],
+    "then": [
+      {
+        "effect": "modal",
+        "id": "warehouse-intro"
+      }
+    ],
+    "once": true
   }
 ]

@@ -1,7 +1,14 @@
 <div class="warehouse" [class.dos-hud]="dos">
   <canvas id="warehouse-canvas"></canvas>
 
-  @if (!locked()) {
+  <!-- Two overlays that must never both be up. A rules-raised modal can arrive mid-play, so
+       it takes the screen and the pointer-lock gate stands down behind it; dismissing takes
+       the lock straight back. -->
+  @if (s().modal; as modal) {
+    <div class="click-to-play" (click)="onCanvasClick()">
+      <pre class="gate-card" [innerHTML]="modalCard(modal.id)"></pre>
+    </div>
+  } @else if (!locked()) {
     <div class="click-to-play" (click)="onCanvasClick()">
       <pre class="gate-card" [innerHTML]="gateCard()"></pre>
     </div>

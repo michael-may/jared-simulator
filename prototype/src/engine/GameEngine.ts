@@ -195,6 +195,7 @@ function freshState(slot: number): GameState {
     marginCall: false,
     lastLiquidation: null,
     marketRegime: null,
+    modal: null,
     emails: [],
     pendingMail: [],
     openEmailId: null,
@@ -826,6 +827,18 @@ export class GameEngine {
       case 'setFlag':
         this.setFlag(str(effect['flag']));
         return;
+      case 'modal': {
+        // Raise a view-owned card by content id. The engine says *something is up*; the view
+        // decides what an id looks like. One at a time on purpose: two stacked tutorial cards
+        // is a bug no player can read past, and nothing in the design asks for it yet.
+        const id = str(effect['id']);
+        if (id === '') {
+          console.warn('[jared-sim] rules: modal effect with no id');
+          return;
+        }
+        this.state.modal = { id };
+        return;
+      }
       case 'toast':
         // `tag` is optional routing for views; see GameEngine.toast(). Content can mark a
         // message as belonging to a screen that will say it diegetically instead.
@@ -913,6 +926,9 @@ export class GameEngine {
           marginCall: loaded.marginCall ?? false,
           lastLiquidation: loaded.lastLiquidation ?? null,
           marketRegime: loaded.marketRegime ?? null,
+          // A modal is never restored: a card raised before the reload would come back with
+          // no idea how the player got there, and `once` rules will not raise it again.
+          modal: null,
           scheduled: loaded.scheduled ?? [],
           lastSettledDay: loaded.lastSettledDay ?? '',
           packages: loaded.packages ?? [],
@@ -1340,12 +1356,15 @@ export class GameEngine {
         if (s.phase === 'trading') s.phase = 'warehouse';
         return { ok: true };
       }
-      case 'markSeen': {
-        // A one-shot card the UI owns the timing of but the engine owns the memory of: the
-        // flag lives in GameState, so a reload does not re-show it. Routed through the
-        // command bus rather than written to `state.flags` from the component, because
-        // `setFlag` also raises `flagSet` and a flag nothing can react to is still a flag.
-        this.setFlag(cmd.flag);
+      case 'doorOpened': {
+        // Nothing to mutate: the fact *is* the event. Rules hang modals and unlocks off it,
+        // and `once: true` on the rule is what makes "first" work — the fire state is
+        // persisted, so a reload cannot re-raise a beat that already played.
+        this.rules.raise({ trigger: 'doorOpened', door: cmd.door });
+        return { ok: true };
+      }
+      case 'closeModal': {
+        this.state.modal = null;
         return { ok: true };
       }
       case 'debugJumpToClose': {

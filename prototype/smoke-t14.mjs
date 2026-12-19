@@ -67,7 +67,7 @@ await page.waitForTimeout(1500);
 
 // The gate, not the logic: see the header.
 await page.evaluate(() => {
-  window.__warehouseHud.locked = () => true;
+  window.__warehouseHud.locked.set(true);
   window.__toasts = [];
   // EventBus.on takes ONE handler for every event, not (type, cb). Passing a type string
   // here registers a string as a handler and throws inside emit() — which looks exactly

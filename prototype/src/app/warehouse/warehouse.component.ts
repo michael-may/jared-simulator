@@ -44,6 +44,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private mouse!: DosMouse;
 
   readonly locked = signal(false);
+  /** Whether the lock has ever been granted this session. Tells "click to start" apart from
+   *  "[PAUSED]" — arriving is not the same fact as having stopped. */
+  private everLocked = false;
   /**
    * The gate card over the live 3D view: the warehouse onboarding, once, and a plain
    * [PAUSED] card after that. Drawn with `term.ts` rather than dressed in CSS because the
@@ -93,6 +96,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.sync(this.engine.state);
     this.renderer.onLockChange = (locked) => {
       this.locked.set(locked);
+      if (locked) this.everLocked = true;
       this.drawGate();
       if (locked) this.onState();
     };
@@ -149,19 +153,45 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   // public: bound from the template (the click-to-play overlay sits above the canvas)
   onCanvasClick = (): void => {
-    if (this.locked()) return;
-    // Latched on the click, not on the paint: the card is the whole first-time briefing, and
-    // a click that fails to grab the lock should not have spent it.
-    if (!this.s().flags[WAREHOUSE_INTRO]) {
-      this.engine.dispatch({ type: 'markSeen', flag: WAREHOUSE_INTRO });
+    // A modal is in front, so the click belongs to it.
+    if (this.s().modal) {
+      this.dismissModal();
+      return;
     }
+    if (this.locked()) return;
     this.drawGate();
     this.renderer.requestLock();
   };
 
-  /** First time in the warehouse: what the job is. After that: nothing but [PAUSED]. */
+  /**
+   * The gate only ever says whether the machine is waiting for you. The warehouse briefing is
+   * NOT here any more — it is a modal the rules raise on the first door open, so it can arrive
+   * mid-play instead of only at the lock gate.
+   */
   private drawGate(): void {
-    this.gateCard.set(this.s().flags[WAREHOUSE_INTRO] ? gatePaused() : gateWelcome());
+    this.gateCard.set(this.everLocked ? gatePaused() : gateStart());
+  }
+
+  /**
+   * A rules-raised modal owns the screen: it is drawn over the live view, the gate stands down
+   * behind it, and the pointer lock is released so the card can be clicked as well as keyed.
+   * Dismissing takes the lock straight back, so one interaction returns you to playing.
+   */
+  private dismissModal(): void {
+    this.run(() => this.engine.dispatch({ type: 'closeModal' }));
+    this.drawGate();
+    this.renderer.requestLock();
+  }
+
+  /** Card HTML for a modal id. Unknown ids still get a dismissable card — a modal the player
+   *  cannot close is a soft lock, and a content typo should not be able to cause one. */
+  protected modalCard(id: string): string {
+    const build = MODAL_CARDS[id];
+    if (!build) {
+      console.warn(`[jared-sim] modal "${id}" has no card; the rules raised something un drawn`);
+      return gateUnknown(id);
+    }
+    return build();
   }
 
   returnToTrading(): void {
@@ -419,8 +449,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         this.run(() => this.engine.dispatch({ type: 'sleepAtCot' }));
         break;
       case 'door': {
-        // Doors are renderer-local: no rule reads them, so this is not an engine command.
-        // If door state ever gates something, it moves behind dispatch().
+        // Door state itself stays renderer-local — the leaf swings here and nowhere else.
+        // What is *not* renderer-local is the moment it swings: an open raises `doorOpened`
+        // below, so content can hang a thing off a doorway without the engine ever holding
+        // a door. State would have to be persisted to answer "is it open right now"; an
+        // event answers "when did it open", which is what rules actually want.
         const lock = this.renderer.doorLock(target.id);
         if (lock) {
           // A blocked keypress still answers. The prompt already shows the rung; the toast
@@ -435,7 +468,23 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
           });
           break;
         }
-        this.renderer.toggleDoor();
+        // Doors are shut until the player opens them (see applyRoomLocks), so an open is a
+        // moment worth telling the engine about: rules hang tutorial modals and mechanic
+        // unlocks off `doorOpened`. Only the OPEN direction raises — closing is not news.
+        const hit = this.renderer.doorTarget();
+        const wasOpen = hit ? this.renderer.doorOpen(hit.door.id) : false;
+        const room = this.renderer.toggleDoor();
+        if (hit && room && !wasOpen) {
+          this.run(() =>
+            this.engine.dispatch({
+              type: 'doorOpened',
+              door: this.renderer.doorKey(hit.door.id),
+            }),
+          );
+          // A raised modal needs the mouse back: the lock would swallow the click that is
+          // meant to close it. The gate stays down behind the card either way.
+          if (this.engine.engine.state.modal) document.exitPointerLock();
+        }
         break;
       }
       default:
@@ -495,11 +544,18 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   private onKey = (e: KeyboardEvent): void => {
+    const enter = (e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat;
+    // A rules-raised modal is first in line: it can arrive while the game is running, so it
+    // outranks both the gate and the warehouse's own keys.
+    if (this.s().modal) {
+      if (enter) this.dismissModal();
+      return;
+    }
     // While the lock is dropped the gate owns the keyboard, and its prompt promises ENTER —
     // so ENTER has to answer it (T24: never advertise a key the engine will refuse).
     // Same path as the click, which is what keeps the two from drifting apart.
     if (!this.locked()) {
-      if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat) this.onCanvasClick();
+      if (enter) this.onCanvasClick();
       return;
     }
     if (this.photo()) {
@@ -541,12 +597,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   };
 }
 
-/** The one-shot onboarding flag. An engine flag, not component state: it has to survive a
- *  reload, and "have I briefed this player yet" is a fact about the run. */
-const WAREHOUSE_INTRO = 'warehouseIntro';
-
 /**
- * Card metrics shared by both gate cards. The desk's modals are 46–62 columns; the
+ * Card metrics shared by every card here. The desk's modals are 46–62 columns; the
  * warehouse overlay is not on an 80-column grid, so these are chosen for the copy and
  * the panel shrink-wraps whatever it draws.
  */
@@ -554,17 +606,27 @@ const GATE_INK = { fg: C.black, bg: C.grey };
 const GATE_EDGE = { fg: C.black, bg: C.white };
 const GATE_PROMPT = { fg: C.black, bg: C.yellow };
 
-/**
- * The first-time briefing: the job, as a numbered list.
+/** Every card is drawn the same way: grey field, black ink, title cut into the border. */
+function card(W: number, H: number, title: string, prompt: string): { t: Term; body: number } {
+  const t = new Term(W, H);
+  t.fill(0, 0, W, H, ' ', GATE_INK);
+  t.box(0, 0, W, H, GATE_EDGE, title);
+  t.strFit(2, H - 2, prompt, W - 4, GATE_PROMPT);
+  // first body row, so callers do not have to know the border eats row 0
+  return { t, body: 1 };
+}
+
+/** The warehouse briefing. Raised by content on the first door open, not by the gate —
+ *  see `warehouse-intro-on-first-door` in rules.json.
  *
- * Steps 2 and 3 are **redacted, not omitted**. The player has not unlocked the clean room or
- * the photo station, and T24 forbids advertising a key the engine would refuse — but a
- * briefing that quietly left two steps out would be a lie about the job, one the player
- * discovers later as "there was more?". Black bars say *there is more here and you have not
- * earned it yet*, which is the same promise the locked desk slots make. When those rooms do
- * open, this is the copy to rewrite: the bars stand in for real instructions.
+ *  Steps 2 and 3 are **redacted, not omitted**. The player has not unlocked the clean room or
+ *  the photo station, and T24 forbids advertising a key the engine would refuse — but a
+ *  briefing that quietly left two steps out would be a lie about the job, one the player
+ *  discovers later as "there was more?". Black bars say *there is more here and you have not
+ *  earned it yet*, which is the same promise the locked desk slots make. When those rooms do
+ *  open, this is the copy to rewrite: the bars stand in for real instructions.
  */
-function gateWelcome(): string {
+function modalWarehouseIntro(): string {
   const W = 58;
   // CP437 full block — the same code page as the box-drawing set the borders use.
   const REDACT = '█';
@@ -585,26 +647,42 @@ function gateWelcome(): string {
   ];
   // title + body + prompt + bottom border
   const H = body.length + 3;
-  const t = new Term(W, H);
-  t.fill(0, 0, W, H, ' ', GATE_INK);
-  t.box(0, 0, W, H, GATE_EDGE, ' WELCOME TO THE WAREHOUSE ');
-  body.forEach((line, i) => t.strFit(2, i + 1, line.text, W - 4, line.st ?? GATE_INK));
+  const { t, body: y } = card(W, H, ' WELCOME TO THE WAREHOUSE ', 'ENTER  CONTINUE');
+  body.forEach((line, i) => t.strFit(2, y + i, line.text, W - 4, line.st ?? GATE_INK));
   // No key list. The HUD's own bottom bar carries the keys, and the grid sits above this
   // overlay — a second copy here would be the one that goes stale.
-  t.strFit(2, H - 2, 'CLICK  START', W - 4, GATE_PROMPT);
   return t.toHTML();
 }
 
-/** Every later appearance: the lock dropped, so the machine stopped. Nothing to teach. */
+/** Arriving is not the same fact as having stopped: the lock has never been granted. */
+function gateStart(): string {
+  const W = 34;
+  const H = 6;
+  const { t, body: y } = card(W, H, ' SYSTEM ', 'ENTER  START');
+  t.strCenter(2, y + 1, '[ READY ]', W - 4, GATE_INK);
+  return t.toHTML();
+}
+
+/** The lock dropped, so the machine stopped. Nothing to teach. */
 function gatePaused(): string {
   const W = 34;
   const H = 6;
-  const t = new Term(W, H);
-  t.fill(0, 0, W, H, ' ', GATE_INK);
-  t.box(0, 0, W, H, GATE_EDGE, ' SYSTEM ');
-  t.strCenter(2, 2, '[ PAUSED ]', W - 4, GATE_INK);
-  // ENTER, though the click is still the other way in: the desk's cards name one key and
-  // take the click silently, and this one is reached by fumbling for a key, not by reading.
-  t.strFit(2, H - 2, 'ENTER  RESUME', W - 4, GATE_PROMPT);
+  const { t, body: y } = card(W, H, ' SYSTEM ', 'ENTER  RESUME');
+  t.strCenter(2, y + 1, '[ PAUSED ]', W - 4, GATE_INK);
   return t.toHTML();
 }
+
+/** A rules typo must not be able to soft-lock the player, so an unknown id still gets a
+ *  card — with the id on it, because that is the bug report. */
+function gateUnknown(id: string): string {
+  const W = 34;
+  const H = 6;
+  const { t, body: y } = card(W, H, ` ${id} `, 'ENTER  CONTINUE');
+  t.strCenter(2, y + 1, '[ NO CARD ]', W - 4, GATE_INK);
+  return t.toHTML();
+}
+
+/** Modal id → card. The engine raises an id; this is the only place that knows what it is. */
+const MODAL_CARDS: Record<string, () => string> = {
+  'warehouse-intro': modalWarehouseIntro,
+};

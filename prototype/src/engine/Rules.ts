@@ -30,6 +30,8 @@ export interface TriggerSpec {
   id?: number;
   /** `raise` — the raised trigger name */
   name?: string;
+  /** `doorOpened` — the door's content key. Omitted, a bare `doorOpened` matches any door. */
+  door?: string;
 }
 
 /** A read-only predicate. Failing one drops the rule silently — normal, not an error. */
@@ -69,7 +71,14 @@ export interface TriggerState {
   fired: boolean;
 }
 
-export const KNOWN_TRIGGERS = new Set(['command', 'flagSet', 'emailOpened', 'emailClosed', 'raise']);
+export const KNOWN_TRIGGERS = new Set([
+  'command',
+  'flagSet',
+  'emailOpened',
+  'emailClosed',
+  'raise',
+  'doorOpened',
+]);
 export const KNOWN_CONDITIONS = new Set([
   'flag',
   'flagNot',
@@ -89,6 +98,7 @@ export const KNOWN_EFFECTS = new Set([
   'priceShock',
   'schedule',
   'raise',
+  'modal',
 ]);
 
 /** per-trigger required payload — anything missing is a content bug, not a runtime surprise */
@@ -123,6 +133,7 @@ function triggerMatches(sub: TriggerSpec, raised: TriggerSpec): boolean {
   if (sub.name !== undefined && sub.name !== raised.name) return false;
   if (sub.tag !== undefined && sub.tag !== raised.tag) return false;
   if (sub.id !== undefined && sub.id !== raised.id) return false;
+  if (sub.door !== undefined && sub.door !== raised.door) return false;
   return true;
 }
 

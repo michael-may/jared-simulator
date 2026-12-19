@@ -48,7 +48,7 @@ for (let i = 0; i < 40 && pkgs.length === 0; i++) {
 }
 check('the daily delivery arrived', pkgs.length > 0, `${pkgs.length} crates`);
 await page.evaluate(() => {
-  window['__warehouseHud'].locked = () => true; // stub the pointer-lock gate only
+  window['__warehouseHud'].locked.set(true); // stub the pointer-lock gate only
 });
 
 const setup = await page.evaluate(() => {

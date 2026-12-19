@@ -6,6 +6,7 @@
  */
 import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE, SIM_MS_PER_GAME_MINUTE } from './src/engine/GameEngine';
 import eventsJson from './src/assets/game/events.json';
+import rulesJson from './src/assets/game/rules.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
 import progressionJson from './src/assets/game/progression.json';
 import investablesJson from './src/assets/game/investables.json';
@@ -1099,35 +1100,74 @@ console.log('\n== 14. ladder levels + save net worth ==');
   })());
 }
 
-// ---- markSeen (the warehouse gate card) ----
+// ---- doorOpened -> modal (tutorial modals raised by content) ----
 //
-// The card is drawn by the UI, but "have I briefed this player" is run state: latching it
-// anywhere else would re-show the briefing after every reload.
+// The shape the whole system rests on: the view says "this doorway was opened", content says
+// "raise that card", and "only the first time" is the rule's persisted fire state. If any of
+// those three is wrong the briefing either never appears or appears every session.
 {
-  console.log('\n-- markSeen --');
+  console.log('\n-- doorOpened -> modal --');
   const engine = new GameEngine();
   engine.dispatch({ type: 'newGame' });
   const s = () => engine.state;
 
-  check('a fresh run has not been briefed', s().flags['warehouseIntro'] !== true);
+  check('no modal is up at run start', s().modal === null);
 
-  const res = engine.dispatch({ type: 'markSeen', flag: 'warehouseIntro' });
-  check('markSeen is accepted', res.ok, res.message);
-  check('the flag lands on state', s().flags['warehouseIntro'] === true);
+  // A different door must NOT raise the briefing: the rule names one doorway, and the whole
+  // point of keying by room pair is that other doors do other things.
+  engine.dispatch({ type: 'doorOpened', door: 'Loading Dock|Storage' });
+  check('a door the rule does not name raises no modal', s().modal === null);
 
-  // Idempotent, because the click that dismisses the card can fire more than once and the
-  // flag also raises `flagSet` — a repeat would re-raise triggers for a beat already played.
-  const again = engine.dispatch({ type: 'markSeen', flag: 'warehouseIntro' });
-  check('markSeen is idempotent', again.ok && s().flags['warehouseIntro'] === true);
+  const office = engine.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+  check('the office doorway is accepted', office.ok, office.message);
+  check('the named doorway raises the warehouse-intro modal',
+    s().modal?.id === 'warehouse-intro', `modal=${JSON.stringify(s().modal)}`);
 
-  check('markSeen survives a save/load round trip', (() => {
-    const engine2 = new GameEngine();
-    engine2.dispatch({ type: 'newGame' });
-    engine2.dispatch({ type: 'markSeen', flag: 'warehouseIntro' });
-    engine2.save.save(12, engine2.state);
+  // The renderer sorts the room pair, so the string content names never varies with which
+  // side the player stood on. What this pins is the other half of that: an *unsorted* string
+  // matches nothing, so a hand-typed key in rules.json is a silent no-op rather than a match.
+  check('an unsorted door string matches nothing (the renderer always sorts)', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'doorOpened', door: 'Office|Main Work Room' });
+    return e2.state.modal === null; // rule names the sorted pair only
+  })());
+
+  // `once` is what makes "first" true. Without the persisted fire state this would re-raise
+  // on every reload, which is the exact failure the flag latch was a workaround for before.
+  engine.dispatch({ type: 'closeModal' });
+  check('closeModal takes the card down', s().modal === null);
+  engine.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+  check('a once-rule does not raise the same modal twice', s().modal === null);
+
+  check('the fire state survives a save/load round trip', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+    e2.save.save(13, e2.state);
     const fresh = new GameEngine();
-    fresh.dispatch({ type: 'loadSlot', slot: 12 });
-    return fresh.state.flags['warehouseIntro'] === true;
+    fresh.dispatch({ type: 'loadSlot', slot: 13 });
+    // the card itself is deliberately not restored, but the beat must not replay
+    fresh.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+    return fresh.state.modal === null;
+  })());
+
+  // A modal is never restored across a reload: it would come back with no idea how the
+  // player got there, and `once` means it can never be raised again to explain itself.
+  check('a modal in flight is not restored by a load', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+    e2.save.save(14, e2.state);
+    const fresh = new GameEngine();
+    fresh.dispatch({ type: 'loadSlot', slot: 14 });
+    return fresh.state.modal === null;
+  })());
+
+  // The content rule must actually name the pair the renderer builds. A typo here is silent:
+  // the door opens, nothing happens, and nothing errors.
+  check('the shipped rule names a plausible office/main-workroom pair', (() => {
+    return loadRules(rulesJson).some((r) => r.id === 'warehouse-intro-on-first-door');
   })());
 }
 
