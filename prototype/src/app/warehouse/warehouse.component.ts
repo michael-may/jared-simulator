@@ -548,26 +548,39 @@ const GATE_INK = { fg: C.black, bg: C.grey };
 const GATE_EDGE = { fg: C.black, bg: C.white };
 const GATE_PROMPT = { fg: C.black, bg: C.yellow };
 
-/** The first-time briefing: the job is unpack, clean, photograph, stage. */
+/**
+ * The first-time briefing: the job, as a numbered list.
+ *
+ * Steps 2 and 3 are **redacted, not omitted**. The player has not unlocked the clean room or
+ * the photo station, and T24 forbids advertising a key the engine would refuse — but a
+ * briefing that quietly left two steps out would be a lie about the job, one the player
+ * discovers later as "there was more?". Black bars say *there is more here and you have not
+ * earned it yet*, which is the same promise the locked desk slots make. When those rooms do
+ * open, this is the copy to rewrite: the bars stand in for real instructions.
+ */
 function gateWelcome(): string {
-  const W = 56;
-  const body = [
-    '',
-    'The guns you buy arrive in crates.',
-    'They will not sell that way.',
-    '',
-    'Open the crates. Clean the rust off.',
-    'Take photos. Then stage what you have',
-    'on the outgoing floor. Everything',
-    'staged there sells at the close of business.',
-    '',
+  const W = 58;
+  // CP437 full block — the same code page as the box-drawing set the borders use.
+  const REDACT = '█';
+  const body: readonly { text: string; st?: { fg: number; bg: number } }[] = [
+    { text: '' },
+    { text: 'The guns you buy arrive in crates. They will not' },
+    { text: 'sell that way. To sell one:' },
+    { text: '' },
+    { text: '  1.  OPEN THE CRATE' },
+    { text: `  2.  ${REDACT.repeat(24)}`, st: { fg: C.black, bg: C.grey } },
+    { text: `  3.  ${REDACT.repeat(15)}`, st: { fg: C.black, bg: C.grey } },
+    { text: '  4.  STAGE IT ON THE OUTGOING FLOOR' },
+    { text: '' },
+    { text: 'Everything staged sells at the close of business.' },
+    { text: '' },
   ];
   // title + body + prompt + bottom border
   const H = body.length + 3;
   const t = new Term(W, H);
   t.fill(0, 0, W, H, ' ', GATE_INK);
   t.box(0, 0, W, H, GATE_EDGE, ' WELCOME TO THE WAREHOUSE ');
-  body.forEach((line, i) => t.strFit(2, i + 1, line, W - 4, GATE_INK));
+  body.forEach((line, i) => t.strFit(2, i + 1, line.text, W - 4, line.st ?? GATE_INK));
   // No key list. The HUD's own bottom bar carries the keys, and the grid sits above this
   // overlay — a second copy here would be the one that goes stale.
   t.strFit(2, H - 2, 'CLICK  START', W - 4, GATE_PROMPT);

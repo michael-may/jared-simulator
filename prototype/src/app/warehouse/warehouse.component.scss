@@ -39,10 +39,15 @@
 
 // A term.ts buffer: the cell metrics are what make the box characters line up, so the card
 // takes the HUD's font and line height rather than a proportional face.
+//
+// `position: relative` lives HERE and not in the scanline rule below. Same trap as the HUD
+// panels: the scanline rule is more specific, so a `position` there would win and un-anchor
+// the card's own overlay.
 .gate-card {
   margin: 0;
   white-space: pre;
   width: max-content;
+  position: relative;
   font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
   font-size: min(1.9vw, 3.3vh);
   line-height: 1.12;
@@ -445,8 +450,12 @@
   // not a display, so it doesn't get the tube's artifacts. Panels carry their own now.
   //
   // Deliberately no `position` in this rule, so it can never undo the anchoring above.
+  // The gate card is inside `.click-to-play`, not `.dos-hud-grid`, so it is listed here by
+  // name — it is still on the glass, and without this it rendered as clean flat grey while
+  // every panel around it was striped.
   .hud-panel::after,
-  .hud-bar::after {
+  .hud-bar::after,
+  .gate-card::after {
     content: '';
     position: absolute;
     inset: 0;
