@@ -655,8 +655,8 @@ function modalWarehouseIntro(): string {
   const REDACT = '█';
   const body: readonly { text: string; st?: { fg: number; bg: number } }[] = [
     { text: '' },
-    { text: "There's a big pile of guns in the back. Sort it out." },
-    { text: 'More are showing up all the time.' },
+    { text: "There's a big pile of guns in the back." },
+    { text: 'More are showing up all the time. Sort it out.' },
     { text: '' },
     { text: "Here's what you've got to do:" },
     { text: '' },
