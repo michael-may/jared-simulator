@@ -48,6 +48,12 @@
   white-space: pre;
   width: max-content;
   position: relative;
+  // Above the DOS HUD grid (z-index 10). `.click-to-play` is `position: absolute` with
+  // `z-index: auto`, so it does NOT establish a stacking context — a z-index here escapes to
+  // the root and the card wins. It has to: the overlay is under the grid so HUD hit regions
+  // still take clicks, and the first taller card simply slid its title under the STATUS
+  // panel, which read as the card having no title at all.
+  z-index: 20;
   font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
   font-size: min(1.9vw, 3.3vh);
   line-height: 1.12;

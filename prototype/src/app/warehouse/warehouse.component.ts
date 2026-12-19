@@ -564,8 +564,10 @@ function gateWelcome(): string {
   const REDACT = '█';
   const body: readonly { text: string; st?: { fg: number; bg: number } }[] = [
     { text: '' },
-    { text: 'The guns you buy arrive in crates. They will not' },
-    { text: 'sell that way. To sell one:' },
+    { text: "There's a big pile of guns in the back. Sort it out." },
+    { text: 'More are showing up all the time.' },
+    { text: '' },
+    { text: "Here's what you've got to do:" },
     { text: '' },
     { text: '  1.  OPEN THE CRATE' },
     { text: `  2.  ${REDACT.repeat(24)}`, st: { fg: C.black, bg: C.grey } },
