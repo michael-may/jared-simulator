@@ -1,0 +1,76 @@
+<!doctype html>
+<!--
+  Refresh-rate probe (prototype tooling, not product).
+
+  Answers one question with a number instead of an argument: is this browser running at
+  the display's rate, or is it capped at 60? Open it in two browsers on the same display
+  and compare. It measures an IDLE rAF loop — nothing is drawn — so what it reports is the
+  interval the browser is handing us, not the cost of our scene. If this says 120 here but
+  the warehouse still feels like 60, the cap is our frame cost (SSAO + the composer at
+  RES_SCALE), not Safari.
+
+  No build step: `ng serve` picks this up at /hz.html.
+-->
+<meta charset="utf-8" />
+<title>refresh probe</title>
+<style>
+  body {
+    background: #111;
+    color: #9fe8b0;
+    font: 14px/1.6 ui-monospace, Menlo, monospace;
+    margin: 0;
+    padding: 24px;
+  }
+  button {
+    font: inherit;
+    padding: 6px 14px;
+    margin-bottom: 16px;
+  }
+  #out {
+    white-space: pre;
+  }
+  .dim {
+    color: #6b7484;
+  }
+</style>
+<button id="go">Measure</button>
+<div id="out">Press Measure. Keep this window focused and untouched for two seconds.</div>
+<div id="hint" class="dim"></div>
+<script>
+  const out = document.getElementById('out');
+  document.getElementById('go').onclick = () => {
+    const deltas = [];
+    let prev = 0;
+    const t0 = performance.now();
+    const tick = (t) => {
+      if (prev) deltas.push(t - prev);
+      prev = t;
+      // Two seconds of frames, then the median. Median rather than mean: one stutter from
+      // the tab losing focus would otherwise drag an honest 120Hz reading down to 60.
+      if (t - t0 < 2000) return requestAnimationFrame(tick);
+      const s = deltas.slice(2).sort((a, b) => a - b); // drop the first two: warm-up
+      const med = s[s.length >> 1];
+      const hz = 1000 / med;
+      const verdict =
+        hz > 100
+          ? 'HIGH REFRESH — this browser is running at the display rate.'
+          : hz > 70
+            ? 'ambiguous — between 60 and 120; likely adaptive.'
+            : 'CAPPED AT ~60 — either the display is 60Hz or this browser will not go higher.';
+      // textContent, not innerHTML: the numbers are the output and a markup string here
+      // prints as literal tags (it did, on the first pass).
+      out.textContent =
+        `median frame   ${med.toFixed(2)} ms\n` +
+        `refresh        ${hz.toFixed(1)} Hz\n` +
+        `frames         ${s.length}\n` +
+        `fastest/slowest ${s[0].toFixed(2)} / ${s[s.length - 1].toFixed(2)} ms\n\n` +
+        `${verdict}\n\n` +
+        `devicePixelRatio  ${window.devicePixelRatio}\n` +
+        `screen            ${screen.width}x${screen.height} @ ${screen.colorDepth}bit`;
+      document.getElementById('hint').textContent =
+        'Compare against the warehouse perf overlay (` in game): if this says 120\n' +
+        'and the game says 60, the cap is frame cost, not the browser.';
+    };
+    requestAnimationFrame(tick);
+  };
+</script>
