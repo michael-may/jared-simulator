@@ -1522,6 +1522,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (id !== null) this.engine.dispatch({ type: 'closeEmail', id });
   }
 
+  /** How many link-actions the letter currently open carries (0 = nothing to select). */
+  private mailActionCount(s: GameState): number {
+    const m = s.emails.find((e) => e.id === s.openEmailId);
+    return m ? this.segments(m).filter((g) => g.kind === 'action').length : 0;
+  }
+
   private activateAction(): void {
     const m = this.state.emails.find((e) => e.id === this.state.openEmailId);
     if (!m) return;
@@ -1784,12 +1790,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           fg: C.dgrey,
         });
       } else {
+        const right = ` CASH $${s.accounts.brokerage.toFixed(2)} `;
         t.str(1, 22, ' READING ', { fg: C.white, bg: barBg });
-        t.str(11, 22, 'UP/DOWN SCROLL  ENTER GO  ESC BACK', {
-          fg: accent,
-          bg: barBg,
-        });
-        t.strRight(0, 22, ` CASH $${s.accounts.brokerage.toFixed(2)} `, W, {
+        // LEFT/RIGHT only moves a cursor that exists. A letter with no links has nothing to
+        // select, so naming the key is the same lie as a dead button — the hint follows the
+        // letter, the way the desk footer follows the market's state (T24).
+        t.strFit(
+          11,
+          22,
+          `UP/DOWN SCROLL${this.mailActionCount(s) > 0 ? '  LEFT/RIGHT ACTION' : ''}  ENTER GO  ESC BACK`,
+          W - right.length,
+          { fg: accent, bg: barBg },
+        );
+        t.strRight(0, 22, right, W, {
           fg: C.white,
           bg: barBg,
         });
