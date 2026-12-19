@@ -488,6 +488,19 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
   check('no slot purchase was charged', !s().transactions.some(t => t.kind === 'expense'),
     s().transactions.map(t => `${t.kind}:${t.label}`).join(', '));
 
+  // The whole ladder draws, earned and locked alike, so the desk reads as fixed *slots*
+  // rather than a log that has not been written yet. Locked cells carry the countdown.
+  const ladder = engine.slotLadder;
+  check('the ladder preloads every rung, not just the earned ones', ladder.length === 2,
+    JSON.stringify(ladder));
+  check('rung 1 is earned and rung 2 is not',
+    ladder[0]?.earned === true && ladder[1]?.earned === false, JSON.stringify(ladder));
+  check('a locked rung carries what is missing',
+    ladder[1]?.missing === STARTING_DEBT && ladder[1]?.threshold === 0,
+    JSON.stringify(ladder[1]));
+  check('an earned rung has nothing left to missing', ladder[0]?.missing === 0,
+    JSON.stringify(ladder[0]));
+
   // The next rung is visible with a figure attached, not a button: this is the readout.
   const rung = engine.nextSlot;
   check('the next rung is visible', rung !== null && rung.threshold === 0, JSON.stringify(rung));
@@ -508,6 +521,8 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
   check('savings sits exactly on the rung', s().accounts.savings === 0, `savings=${s().accounts.savings}`);
   check('the ladder is spent when the last rung is reached', engine.nextSlot === null,
     JSON.stringify(engine.nextSlot));
+  check('every rung reads earned once the ladder is spent',
+    engine.slotLadder.every((r) => r.earned), JSON.stringify(engine.slotLadder));
 
   // Banking more must not keep minting slots off a null rung.
   engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 10_000 });

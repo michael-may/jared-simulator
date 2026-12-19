@@ -1108,12 +1108,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // what is on the desk first, then how to read the rows under it. Rows start at the
     // same y as before (the swap is within the two header rows).
     let y = 2;
-    header(y, 'INVENTORY', `${this.listedSymbols(s).length} LISTED`);
+    const ladder = this.engine.engine.slotLadder;
+    header(y, 'INVENTORY', `${this.listedSymbols(s).length}/${ladder.length} SLOTS`);
     y++;
     t.str(X, y, 'SYM', { fg: C.dgrey });
     t.strRight(X, y, 'PRICE', PRICE_W, { fg: C.dgrey });
     t.strRight(X, y, 'CHG%', CHG_W, { fg: C.dgrey });
     y++;
+    // A rule between every cell. The ladder is short — two rungs — so the rows alone used to
+    // read as a log that had not been written yet; drawing the *cells* is what makes it read
+    // as slots, and the empty ones are the point rather than an omission.
+    const rule = (): void => {
+      if (y > 20) return;
+      t.str(X, y, '─'.repeat(W), { fg: C.dgrey });
+      y++;
+    };
     if (s.slots.length === 0) {
       // Cannot happen on a live ladder — slot 1's rung is the balance a new run starts
       // on, so the desk always has one. Kept because content could empty the rung list,
@@ -1121,7 +1130,29 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(X, y, 'NO SLOTS — BANK MORE', W, { fg: C.dgrey });
       y++;
     }
-    for (let i = 0; i < s.slots.length && y <= 20; i++) {
+    rule();
+    for (let i = 0; i < ladder.length && y <= 20; i++) {
+      const rung = ladder[i];
+      if (!rung.earned) {
+        // Locked rungs are drawn, greyed, in the same cell as an earned one (T14: hiding a
+        // locked slot hides the ladder). The rung the player is actually climbing toward
+        // carries the money; rungs beyond it just name the level they will open at.
+        t.strFit(X, y, `${i + 1} LOCKED`, W, { fg: C.dgrey });
+        y++;
+        if (y <= 20) {
+          const lv = rung.threshold === null ? null : levelFor(rung.threshold);
+          const note =
+            rung.missing > 0
+              ? `${money(rung.missing)} TO GO`
+              : lv === null
+                ? 'EARNED BY BANKING'
+                : `LV ${lv} — BANK MORE`;
+          t.strFit(X + 2, y, note, W - 2, { fg: C.dgrey });
+          y++;
+        }
+        rule();
+        continue;
+      }
       const sym = s.slots[i];
       const on = i === this.sel.desk;
       if (!sym) {
@@ -1132,27 +1163,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         const st = on ? { fg: C.black, bg: C.lcyan } : { fg: C.dgrey };
         t.strFit(X, y, `${i + 1} PRESS ENTER`, W, st);
         y++;
+        rule();
         continue;
       }
       assetRow(y, `${i + 1} ${sym}`, sym, on, true, s.watchlist.includes(sym));
       y++;
-    }
-    // The next rung, as a readout rather than a button. Slots are earned by banking, so
-    // there is nothing to click: the row answers "what am I working toward?" and stays
-    // visible, because hiding locked slots hides the ladder (T14).
-    const rung = this.engine.engine.nextSlot;
-    if (rung !== null && y <= 20) {
-      // Two short lines, not one long one: the desk column is ~20 chars wide, and
-      // "LEVEL 1 UNLOCKS SLOT 2 AT $0.00" truncated to "…UNLOCKS SLO…". The level
-      // names the rung; the money line below is the concrete goal.
-      t.strFit(X, y, `LV ${levelFor(rung.threshold)} UNLOCKS SLOT ${s.slots.length + 1}`, W, {
-        fg: C.grey,
-      });
-      y++;
-      if (rung.missing > 0 && y <= 20) {
-        t.strFit(X + 2, y, `${money(rung.missing)} TO GO`, W - 2, { fg: C.dgrey });
-        y++;
-      }
+      rule();
     }
 
   }

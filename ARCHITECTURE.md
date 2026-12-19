@@ -338,6 +338,17 @@ screens included.
   trap, and the adjacent erase card already taught the screen that Escape means "never mind". Note both
   doors to a new game (`start()` on Enter and the row's `act-` click region) route through `askName()`;
   adding a third caller of `newGame()` would walk straight past the card.
+- **A ladder is drawn as a fixed set of cells, not as a list of what you have earned.** The desk's
+  `INVENTORY` panel used to draw only `state.slots.length` rows and then trail a floating
+  "LV 1 UNLOCKS SLOT 2 / $2,000 TO GO" line under them, which read as a log nobody had written yet —
+  one row, then prose, then eleven empty rows. `GameEngine.slotLadder` now returns **every** rung,
+  earned and locked alike (`{ threshold, earned, missing }`, `threshold: null` for a slot the rule
+  system gifted outside the ladder, which is why the length is the wider of the two), and the view
+  draws a `─` rule between every cell with locked ones greyed in the same cell an earned one gets.
+  The header counts `1/2 SLOTS` rather than `1 LISTED`. This is T14's "hiding locked slots hides the
+  ladder" taken to its conclusion: the empty cells *are* the ladder. **The caveat worth remembering:
+  `slotThresholds` is only two rungs long**, so no amount of rendering fills that panel — the lever
+  for "it looks empty" is content, not layout.
 - **The always-visible bars carry player state, not dev state.** Two corrections from a playtest, both
   the same mistake: the top-right readout showed `x1` (the debug time-scale) where it now shows
   `LV. n` from `levelOf(savings)`, and the mail reader's footer read `LEFT/RIGHT ACTION` when the

@@ -527,6 +527,31 @@ export class GameEngine {
    * `nextSlotThreshold()` plus arithmetic in the view, because three clients draw this
    * and the "to go" figure has to mean the same thing in all of them.
    */
+  /**
+   * The whole desk ladder — earned slots and locked rungs alike, in order. Every client draws
+   * all of them rather than only the earned ones: a list that grows downward reads as a log,
+   * while a fixed set of cells reads as *slots*, and the empty ones are the thing the player
+   * is climbing toward. `missing` is only meaningful for the rung the player is working on.
+   *
+   * `threshold` is null for a slot the rule system gifted outside the ladder, which makes the
+   * length the wider of the two rather than the ladder's — a gifted slot must still draw.
+   */
+  get slotLadder(): { threshold: number | null; earned: boolean; missing: number }[] {
+    const thresholds = (progressionJson as { slotThresholds?: number[] }).slotThresholds ?? [];
+    const n = Math.max(thresholds.length, this.state.slots.length);
+    const have = this.state.accounts.savings;
+    const out: { threshold: number | null; earned: boolean; missing: number }[] = [];
+    for (let i = 0; i < n; i++) {
+      const threshold = thresholds[i] ?? null;
+      out.push({
+        threshold,
+        earned: i < this.state.slots.length,
+        missing: threshold === null ? 0 : Math.max(0, threshold - have),
+      });
+    }
+    return out;
+  }
+
   get nextSlot(): { threshold: number; have: number; missing: number } | null {
     const threshold = this.nextSlotThreshold();
     if (threshold === null) return null;
