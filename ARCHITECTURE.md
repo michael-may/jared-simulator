@@ -327,6 +327,15 @@ screens included.
   hints as a filtered list makes that structural — each app lists what is live — instead of a
   convention every new branch has to remember. Navigation (`F3 FINANCE`) stays in the key list,
   because it *is* a key; `navKeys()` drops the current app, since that is not somewhere you can go.
+- **Clicking a save slot acts on it, it does not merely select it.** The DOS menu drew two regions per
+  row on the theory that clicking the row selects and clicking the printed hint acts, so that "load"
+  and "new game" would not become the same gesture. That was wrong in practice: the obvious gesture —
+  click the thing you want — did half of what the keyboard did, and finishing the job meant finding a
+  small hint at the right edge. Both regions now go through `start()`, so a click is exactly ENTER:
+  a filled slot opens, an empty one raises the name card. **Acting on a single click is safe here
+  because neither outcome is destructive** — loading is free, and an empty slot opens a card that
+  Escape leaves. The two regions still exist separately (they are different pixel targets) but no
+  longer re-derive "load or new game"; `start()` reads `this.sel`, so a click sets it first.
 - **A gag modal is deliberately *not* engine state.** The new-game name card (`MenuDosComponent`) writes
   `JARED` whatever the player types, and the name is never stored or read again — so there is no
   `GameState` field, no save migration and nothing to keep in sync. It reuses the erase-confirm's

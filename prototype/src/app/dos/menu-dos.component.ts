@@ -288,17 +288,24 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     this.slots.forEach((meta, i) => {
       const y = 10 + i;
       const on = i === this.sel;
-      // Two regions per row, not one: clicking the row *selects* it and clicking the
-      // printed hint *acts*. One region would make "load" and "new game" the same
-      // gesture, and the row's own text says which key does what.
-      t.hit(4, y, 46, 1, `slot-${i}`);
-      this.mouse.on(`slot-${i}`, () => (this.sel = i));
-      t.hit(52, y, W - 57, 1, `act-${i}`);
-      this.mouse.on(`act-${i}`, () => {
+      // Clicking a slot **acts** on it, exactly as ENTER does — clicking a filled slot opens
+      // it, clicking an empty one raises the name card. The row used to only *select*, which
+      // meant the obvious gesture (click the thing you want) did half of what the keyboard's
+      // did and the player had to find the small printed hint to finish. Acting is safe to
+      // put on a single click: loading is non-destructive, and an empty slot opens a card
+      // that Escape leaves.
+      //
+      // Both regions do the same thing now, so they both go through `start()` rather than
+      // each re-deriving "load or new game" — one verb, one place. `start()` reads `this.sel`,
+      // so the click has to set it first.
+      const click = (): void => {
         this.sel = i;
-        if (meta) this.load();
-        else this.askName();
-      });
+        this.start();
+      };
+      t.hit(4, y, 46, 1, `slot-${i}`);
+      this.mouse.on(`slot-${i}`, click);
+      t.hit(52, y, W - 57, 1, `act-${i}`);
+      this.mouse.on(`act-${i}`, click);
       const st = on ? { fg: C.black, bg: C.yellow } : { fg: C.grey, bg: C.black };
       // Full-width rows so the selection reads as inverse video across the screen, the
       // way a text-mode list cursor does — not a highlight box floating in whitespace.
