@@ -16,7 +16,7 @@ import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 import { AFTER_HOURS_MAX_NOTIONAL } from '../../engine/GameEngine';
-import { levelFor } from '../../engine/ladder';
+import { levelFor, levelOf } from '../../engine/ladder';
 import { isPnl } from '../ledger';
 import {
   APP_KEYS,
@@ -148,8 +148,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   // mail client state
   private mailSel = 0;
-  /** null = inbox list; otherwise the id of the message being read */
-  private openMailId: number | null = null;
+  // Which letter is open is `state.openEmailId`, not a field here. It used to be local,
+  // and a reload (or a warehouse round-trip) tore the view down before `closeEmail` could
+  // be dispatched — stranding the intro on Larry's letter, since Uncle Ray's rule is
+  // `once: true` and waits on that close. Engine state comes back with the save.
   private mailScroll = 0;
   private actionSel = 0;
 
@@ -470,7 +472,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private onMailKey(e: KeyboardEvent): void {
     const mail = this.inbox(this.state);
-    if (this.openMailId === null) {
+    if (this.state.openEmailId === null) {
       switch (e.key) {
         case 'ArrowDown':
           this.mailSel = Math.min(this.mailSel + 1, Math.max(0, mail.length - 1));
@@ -508,7 +510,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           return;
       }
     } else {
-      const open = this.state.emails.find((m) => m.id === this.openMailId);
+      const open = this.state.emails.find((m) => m.id === this.state.openEmailId);
       const actions = open ? this.segments(open).filter((g) => g.kind === 'action').length : 0;
       switch (e.key) {
         case 'ArrowDown':
@@ -987,7 +989,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       x += text.length + 1;
     }
 
-    t.strRight(0, 0, ` DAY ${day}  ${clock}  x${s.timeScale} `, W, { fg: C.black, bg: C.grey });
+    // Top-right carries the player's ladder level, not the debug time-scale: the time-scale
+    // is a playtest knob (and lives in the debug panel), while the level is the run's
+    // headline progression and belongs on the always-visible bar.
+    t.strRight(0, 0, ` DAY ${day}  ${clock}  LV. ${levelOf(s.accounts.savings)} `, W, {
+      fg: C.black,
+      bg: C.grey,
+    });
   }
 
   private clockString(now: Date): string {
@@ -1352,7 +1360,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const mail = this.inbox(s);
     this.mailSel = Math.min(this.mailSel, Math.max(0, mail.length - 1));
 
-    if (this.openMailId !== null) {
+    // `openEmailId` can name a letter that isn't there (a save loaded from another run);
+    // require the message itself, or the reader draws nothing and the inbox is unreachable.
+    if (s.openEmailId !== null && mail.some((m) => m.id === s.openEmailId)) {
       this.drawMailReader(t, s);
       return;
     }
@@ -1402,9 +1412,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private drawMailReader(t: Term, s: GameState): void {
     const W = TradingDosComponent.W;
-    const m = s.emails.find((e) => e.id === this.openMailId);
+    const m = s.emails.find((e) => e.id === s.openEmailId);
     if (!m) {
-      this.openMailId = null;
+      // The letter went away underneath us (loaded into another run, say). Nothing to
+      // report closed, so just fall back to the list.
       return;
     }
 
@@ -1494,7 +1505,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const m = this.inbox(this.state)[index];
     if (!m) return;
     this.mailSel = index;
-    this.openMailId = m.id;
     this.mailScroll = 0;
     this.actionSel = 0;
     this.engine.dispatch({ type: 'readEmail', id: m.id });
@@ -1502,18 +1512,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   /**
    * Dismiss the open message. One method, because the close is an *event*: Uncle Ray's
-   * letter is queued off `emailClosed`, so clearing `openMailId` locally and forgetting
-   * to report it would strand the intro on the landlord's letter.
+   * letter is queued off `emailClosed`, so forgetting to report it would strand the intro
+   * on the landlord's letter. The engine clears `openEmailId` as part of the command —
+   * there is no local copy to fall out of sync with.
    */
   private closeOpenMail(): void {
-    const id = this.openMailId;
-    this.openMailId = null;
+    const id = this.state.openEmailId;
     this.mailScroll = 0;
     if (id !== null) this.engine.dispatch({ type: 'closeEmail', id });
   }
 
   private activateAction(): void {
-    const m = this.state.emails.find((e) => e.id === this.openMailId);
+    const m = this.state.emails.find((e) => e.id === this.state.openEmailId);
     if (!m) return;
     const actions = this.segments(m).filter((g) => g.kind === 'action');
     const a = actions[this.actionSel];
@@ -1758,7 +1768,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.bar(22, barBg, C.white);
 
     if (this.app === 'mail') {
-      if (this.openMailId === null) {
+      if (s.openEmailId === null) {
         const mail = this.inbox(s);
         const m = mail[this.mailSel];
         t.str(1, 22, ' MAIL ', { fg: C.white, bg: barBg });
@@ -1775,7 +1785,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         });
       } else {
         t.str(1, 22, ' READING ', { fg: C.white, bg: barBg });
-        t.str(11, 22, 'LEFT/RIGHT ACTION  ENTER GO  ESC BACK', {
+        t.str(11, 22, 'UP/DOWN SCROLL  ENTER GO  ESC BACK', {
           fg: accent,
           bg: barBg,
         });

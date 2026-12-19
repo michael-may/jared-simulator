@@ -134,6 +134,20 @@ GameState {
   `persist()` guard as `dispatch()`; mail is a handful of letters a run, so there is no rate to
   protect. The general form: **anything that changes what the player would resume into reaches the
   file without waiting for the next command** — commands were the first case, not the only one.
+- **Settled: which letter is open is engine state, not view state.** Uncle Ray's letter is queued off
+  `emailClosed{landlord-back-rent}`, and the only thing that raised that trigger was the DOS mail
+  reader's Escape handler. The reader held `openMailId` in a component field, so a **page reload
+  with the letter open** (or any teardown — a warehouse round-trip destroys the trading component)
+  discarded it without ever dispatching the close. The letter stayed read-but-never-closed, the rule
+  is `once: true`, and the seed offer became **permanently unreachable** — reported as "reload with
+  the first email open and the second never triggers". `pendingMail` already had this protection and
+  `openEmailId` did not, which is the tell: the queue survived a reload but the *gesture that
+  advances the chain* did not. `GameState.openEmailId` is now written by `readEmail`, cleared by
+  `closeEmail`, restored by `loadSlot` (defaulting to null), and read by the view, which no longer
+  keeps a copy. **The rule: a piece of UI state that a rule downstream depends on belongs in
+  `GameState`** — if the engine has to react to it, the view cannot be its owner. Note this does
+  *not* move the hinge from close to read (that's a settled design beat, DESIGN.md §4.9); it makes
+  the close survivable, so the reader is still on screen when the run comes back.
 - **A save file describes somewhere to resume to, so the write is guarded on the state's phase.**
   `RUNNING_PHASES` (`trading`, `warehouse`) — not a list of commands to skip. Persisting a
   `menu`/`gameover` state writes a file that loads back onto the same dead-end screen, which
@@ -288,7 +302,7 @@ screens included.
   keys do nothing there.
 
 - **Three applications, not one screen.** A row-0 menu bar (`F1 HELP  F2 MAIL  F3 FINANCE  F4 DESK`,
-  inverse-video on the active app, unread-mail count, `DAY n  HH:MM  xN` right-aligned) sits above
+  inverse-video on the active app, unread-mail count, `DAY n  HH:MM  LV. n` right-aligned) sits above
   whichever app is drawn, with a status line below. `desk` (market, positions, chart, ledger,
   order entry), `mail` (inbox + reader with link-action buttons), `finance` (accounts, margin
   debt, next bill, defer, transaction ledger). The shell exists because a single-screen terminal
@@ -298,6 +312,16 @@ screens included.
 - **Escape nests**: message → inbox → app → exit-to-warehouse. Mail and finance deliberately do
   _not_ exit at their top level — one keystroke must never yank the player out of what they are
   doing. Only the desk's Escape emits `exitView`.
+- **The always-visible bars carry player state, not dev state.** Two corrections from a playtest, both
+  the same mistake: the top-right readout showed `x1` (the debug time-scale) where it now shows
+  `LV. n` from `levelOf(savings)`, and the mail reader's footer read `LEFT/RIGHT ACTION` when the
+  reader's dominant gesture is `UP/DOWN` scrolling a letter that overflows the box. Time scale is a
+  playtest knob and already lives in the debug panel; the ladder level is the run's headline
+  progression and belongs on the bar that is never hidden. **A persistent chrome slot is expensive
+  real estate — spend it on what the player tracks, not on what the developer toggles.** The reader
+  footer now reads `UP/DOWN SCROLL  ENTER GO  ESC BACK`; left/right still move the action cursor for
+  a letter that _has_ links, which the hint no longer advertises (flagged as a follow-up, not
+  silently accepted).
 
 - **Framework-free terminal buffer** (`dos/term.ts`): a `Term` is just `chars: string[]` of
   length `w*h`, drawn with `px/str/bar/box/meter/area`, and `toHTML()` emits

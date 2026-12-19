@@ -213,6 +213,15 @@ export interface GameState {
    * soft-lock, not a missed beat.
    */
   pendingMail: PendingMail[];
+  /**
+   * The letter the player is currently reading, or null. Engine-owned for the same reason
+   * `pendingMail` is: Uncle Ray's letter is keyed on `emailClosed`, and the view that
+   * reports that close is torn down by a page reload (or a warehouse round-trip). While
+   * this lived only in the component it died with the component, the close was never
+   * dispatched, and — because the rule is `once: true` — the seed offer became permanently
+   * unreachable. Persisted state means the reader is still open when the run comes back.
+   */
+  openEmailId: number | null;
   /** finance ledger: settled rows + the pending bill */
   transactions: Transaction[];
   /** debug options (persisted; see DebugOptions) */

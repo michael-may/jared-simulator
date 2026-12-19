@@ -180,6 +180,7 @@ function freshState(slot: number): GameState {
     marginCall: false,
     emails: [],
     pendingMail: [],
+    openEmailId: null,
     transactions: [],
     debug: { pauseOnBlur: true },
     flags: {},
@@ -872,6 +873,7 @@ export class GameEngine {
           lastDeliveryDay: loaded.lastDeliveryDay ?? '',
           emails: loaded.emails ?? [],
           pendingMail: Array.isArray(loaded.pendingMail) ? loaded.pendingMail : [],
+          openEmailId: typeof loaded.openEmailId === 'number' ? loaded.openEmailId : null,
           transactions: loaded.transactions ?? [],
           // defaults first (inside a spread — TS2783), saved options win
           debug: { ...{ pauseOnBlur: true }, ...(loaded.debug ?? {}) },
@@ -1352,6 +1354,10 @@ export class GameEngine {
         if (!m) return fail('No such email');
         const firstRead = !m.read;
         m.read = true;
+        // Reading *is* the reader being open. Kept in state so a reload or a warehouse
+        // round-trip restores the letter still on screen — the `emailClosed` beat that
+        // follows it is otherwise stranded if the view is torn down first.
+        s.openEmailId = cmd.id;
         // emailOpened fires on *first* read only — re-opening an already-read message
         // isn't an event. (Any client that displays it marks it read, regardless of tier.)
         if (firstRead) {
@@ -1362,6 +1368,7 @@ export class GameEngine {
       case 'closeEmail': {
         const m = s.emails.find(e => e.id === cmd.id);
         if (!m) return fail('No such email');
+        s.openEmailId = null;
         // Closing writes nothing itself. It exists so the *client* can report that the
         // player is done reading, and rules may react by writing — which they are only
         // allowed to do from here, since a component calling raise() would be a second

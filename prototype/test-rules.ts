@@ -166,6 +166,10 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   // reading alone must not start the second delay.
   engine.dispatch({ type: 'readEmail', id: landlord!.id });
   check('reading marks it read', landlord!.read === true);
+  // The reader is engine state, not view state: a reload or a warehouse round-trip tears
+  // the view down, and the `emailClosed` beat below is stranded if the close never happens.
+  check('reading opens the letter in engine state', s().openEmailId === landlord!.id,
+    `openEmailId=${s().openEmailId}`);
   check('reading alone does NOT deliver the uncle letter',
     s().emails.every(e => e.tag !== 'uncle-seed'), `emails=${s().emails.length}`);
   check('the next letter is not queued yet',
@@ -174,6 +178,8 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   // Closing it is what queues Ray's letter, 1 s out.
   const closed = engine.dispatch({ type: 'closeEmail', id: landlord!.id });
   check('close succeeds', closed.ok, closed.message);
+  check('closing clears the open letter', s().openEmailId === null,
+    `openEmailId=${s().openEmailId}`);
   check('closing queues the uncle letter',
     s().pendingMail.some(e => e.tag === 'uncle-seed'), `pending=${s().pendingMail.length}`);
   check('it is queued 1 s out',
