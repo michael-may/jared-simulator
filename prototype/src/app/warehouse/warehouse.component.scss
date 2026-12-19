@@ -35,6 +35,13 @@
   justify-content: center;
   background: rgba(10, 12, 16, 0.6);
   cursor: pointer;
+
+  // The arrival case: the lock was granted, so there is no card, and a dimmed screen with no
+  // card on it reads as "something is still loading". The overlay is still here because the
+  // click that re-requests the lock has to land somewhere — it just stops saying anything.
+  &.bare {
+    background: none;
+  }
 }
 
 // A term.ts buffer: the cell metrics are what make the box characters line up, so the card

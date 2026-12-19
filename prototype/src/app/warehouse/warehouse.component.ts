@@ -47,6 +47,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Whether the lock has ever been granted this session. Tells "click to start" apart from
    *  "[PAUSED]" — arriving is not the same fact as having stopped. */
   private everLocked = false;
+  /** The arrival lock request was refused, so the player needs to click. False on the normal
+   *  path, which is the point: the card is a recovery affordance, not a threshold. */
+  private gateArmed = false;
+  private gateGrace?: ReturnType<typeof setTimeout>;
   /**
    * The gate card over the live 3D view: the warehouse onboarding, once, and a plain
    * [PAUSED] card after that. Drawn with `term.ts` rather than dressed in CSS because the
@@ -122,6 +126,18 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.roomLockProvider = (room) => this.engine.engine.roomLock(room);
     this.room.set(this.renderer.room);
     this.renderer.start();
+    // Drop in. Every route into the warehouse is a click or an ENTER on another screen, so
+    // transient activation is usually still live and this is granted — the player walks in and
+    // is standing. If it is refused (unfocused document, a browser that says no) the scene is
+    // already up and playable apart from mouse-look, so after a grace period the card appears
+    // to say what to do. Requesting here rather than on a click is what removes the card.
+    this.renderer.requestLock();
+    this.gateGrace = setTimeout(() => {
+      if (!this.locked()) {
+        this.gateArmed = true;
+        this.drawGate();
+      }
+    }, LOCK_GRACE_MS);
     window.addEventListener('keydown', this.onKey);
     this.mouse = new DosMouse(this.host.nativeElement);
     this.drawGate();
@@ -135,6 +151,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    clearTimeout(this.gateGrace);
     this.mouse?.destroy();
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('keydown', this.onKey);
@@ -164,12 +181,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   };
 
   /**
-   * The gate only ever says whether the machine is waiting for you. The warehouse briefing is
-   * NOT here any more — it is a modal the rules raise on the first door open, so it can arrive
-   * mid-play instead of only at the lock gate.
+   * Arrival drops the player straight in — no card. The lock is requested on mount, and the
+   * card exists only for the case where that request did not land (`gateArmed`). The warehouse
+   * briefing is not here at all: it is a modal the rules raise on the first door open.
    */
   private drawGate(): void {
-    this.gateCard.set(this.everLocked ? gatePaused() : gateStart());
+    this.gateCard.set(this.everLocked ? gatePaused() : this.gateArmed ? gateStart() : '');
   }
 
   /**
@@ -360,7 +377,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                             ? 'SLEEP AT'
                             : target.kind === 'door'
                               ? this.doorVerb(target.id, money)
-                              : 'COLLECT';
+                              : target.kind === 'outside'
+                                ? 'EXIT'
+                                : 'COLLECT';
       const line =
         held && eTarget
           ? ` [E] DROP ${(this.carrying()?.name ?? 'the crate').toUpperCase()} `
@@ -605,6 +624,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 const GATE_INK = { fg: C.black, bg: C.grey };
 const GATE_EDGE = { fg: C.black, bg: C.white };
 const GATE_PROMPT = { fg: C.black, bg: C.yellow };
+/** How long the arrival lock request gets before the game admits it failed and puts up the
+ *  start card. `pointerlockchange` is asynchronous, so this is not a race — it is only long
+ *  enough that a granted lock never flashes a card first. */
+const LOCK_GRACE_MS = 500;
 
 /** Every card is drawn the same way: grey field, black ink, title cut into the border. */
 function card(W: number, H: number, title: string, prompt: string): { t: Term; body: number } {

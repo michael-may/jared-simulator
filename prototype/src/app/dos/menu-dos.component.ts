@@ -214,7 +214,7 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     }
     if (k === 'Enter') {
       if (this.nameTyped < full) {
-        this.note = 'FINISH THE NAME FIRST.';
+        this.note = 'ENTER YOUR NAME.';
         this.refresh();
         return;
       }

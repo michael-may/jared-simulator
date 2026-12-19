@@ -168,6 +168,13 @@ const MOVE_SPEED = 5; // units/sec
 const SPRINT_MULT = 1.75; // Shift = sprint
 const CROUCH_SPEED = 0.5; // C = crouch
 const EYE_CROUCH = 0.95; // crouched eye height vs PLAYER_HEIGHT
+// Eye-height ease while standing up from the desk. The crouch ease (dt*12) is a snap and is
+// right for tapping C; run at that rate the arrival rise reads as a camera glitch rather than
+// a person standing up, so the rise gets its own, slower constant and hands the fast one back
+// once it is done. See WarehouseComponent: the player spawns crouched at the trading monitor
+// they just walked away from.
+const EYE_RISE_RATE = 3.2;
+const EYE_EASE_RATE = 12;
 const INTERACT_RANGE = 2.5;
 
 /**
@@ -496,7 +503,10 @@ export class WarehouseRenderer {
   private yaw = 0;
   private pitch = 0;
   // public: the component reads it for position-parameterized commands (open/drop packages)
-  pos = new THREE.Vector3(SPAWN[0], PLAYER_HEIGHT, SPAWN[1]);
+  // Arrives crouched: the player is standing up from the desk they were just at. The ease in
+  // the frame loop takes it the rest of the way to PLAYER_HEIGHT.
+  pos = new THREE.Vector3(SPAWN[0], EYE_CROUCH, SPAWN[1]);
+  private standingUp = true;
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
   private hemi!: THREE.HemisphereLight;
@@ -643,7 +653,10 @@ export class WarehouseRenderer {
       // Crouch eye height eases toward target (works even standing still).
       // The physics capsule doesn't shrink while crouched — fine for a prototype.
       const targetEye = this.keys.has('KeyC') ? EYE_CROUCH : PLAYER_HEIGHT;
-      this.pos.y += (targetEye - this.pos.y) * Math.min(dt * 12, 1);
+      this.pos.y += (targetEye - this.pos.y) * Math.min(dt * (this.standingUp ? EYE_RISE_RATE : EYE_EASE_RATE), 1);
+      // Exponential never lands, so the rise is declared over on proximity. Without this the
+      // slow constant would keep applying to the crouch key for the life of the visit.
+      if (this.standingUp && Math.abs(targetEye - this.pos.y) < 0.01) this.standingUp = false;
       if (this.planView) {
         // Plan view: whole footprint in one frame. Layout is checked from above, not by
         // walking every room and hoping nothing is welded to a wall.
@@ -1219,7 +1232,10 @@ export class WarehouseRenderer {
     // the front door always wins when you're at it (T06)
     const doorD = this.distXZ(DOOR_INTERACT[0], DOOR_INTERACT[1]);
     if (doorD < INTERACT_RANGE) {
-      return { kind: 'outside', id: 'front-door', label: 'the door to Outside Place' };
+      // Label reads as the tail of the prompt: verb EXIT + "TO THE OUTSIDE PLACE", so the
+      // line is `[F] EXIT TO THE OUTSIDE PLACE`. Was COLLECT + "the door to Outside Place",
+      // which promised to pick up a door.
+      return { kind: 'outside', id: 'front-door', label: 'to the Outside Place' };
     }
     const cotD = this.distXZ(COT_INTERACT[0], COT_INTERACT[1]);
     if (cotD < INTERACT_RANGE) {
