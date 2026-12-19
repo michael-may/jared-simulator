@@ -87,6 +87,16 @@ export class DebugComponent {
   }
 
 
+  /**
+   * Park the clock `minutes` game-minutes before the next regular close. 1 game-minute is
+   * 1 real second at INGAME_SPEED 60, so the 16:00 beat arrives about a second later —
+   * fast enough to reach the close note without playing the session out.
+   */
+  jumpToClose(minutes: number): void {
+    const res = this.engine.dispatch({ type: 'debugJumpToClose', minutes });
+    if (!res.ok) this.soundCheck.set(res.message ?? 'JUMP REFUSED.');
+  }
+
   unlockWarehouse(): void {
     this.engine.dispatch({ type: 'debugUnlockWarehouse' });
     this.open.set(false); // closing the menu after unlocking is the common flow

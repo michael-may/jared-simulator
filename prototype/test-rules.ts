@@ -972,5 +972,65 @@ console.log('\n== 14. ladder levels + save net worth ==');
     Number.isFinite(oldNw), `nw=${oldNw}`);
 }
 
+// ---- the broker's liquidation notice, and the debug clock jump ----
+//
+// Both exist because of one playtest report: "I just lose my position and don't get an
+// explanation." The notice is the explanation, and it has to survive a reload (a toast
+// would not); the jump is how the 16:00 beat gets tested without playing the day out.
+{
+  console.log('\n-- liquidation notice + debug jump --');
+  const engine = new GameEngine();
+  engine.dispatch({ type: 'newGame' });
+  const s = () => engine.state;
+
+  check('a fresh run has no broker notice', s().lastLiquidation === null);
+
+  // A save from before `lastLiquidation` existed must load null, not undefined.
+  const old = JSON.parse(JSON.stringify(s())) as { lastLiquidation?: unknown };
+  delete old.lastLiquidation;
+  localStorage.setItem('jared-sim-slot-9', JSON.stringify({ savedAt: Date.now(), state: old }));
+  engine.save.load(9);
+  check('a pre-notice save loads with lastLiquidation defaulted to null',
+    s().lastLiquidation === null);
+
+  // The debug jump lands one game-minute before the REGULAR close (16:00), derived from
+  // the calendar rather than a hardcoded offset from the epoch.
+  engine.dispatch({ type: 'newGame' });
+  const res = engine.dispatch({ type: 'debugJumpToClose', minutes: 1 });
+  check('the jump is accepted', res.ok, res.message);
+  const at = new Date(BASE_GAME_EPOCH_MS + s().elapsedMs * INGAME_SPEED);
+  check('the clock lands at 15:59, one game-minute before the close',
+    at.getHours() === 15 && at.getMinutes() === 59,
+    `landed ${at.getHours()}:${at.getMinutes()}`);
+  check('one game-minute is still inside the regular session', engine.session() === 'regular');
+  check('the jump has not set the close flag yet — it fires on the crossing, not the jump',
+    s().flags['firstRegularClose'] !== true);
+
+  // The realized figure is the P&L the liquidation itself booked, not the running total.
+  const e2 = new GameEngine();
+  e2.dispatch({ type: 'newGame' });
+  const g = e2.state;
+  g.deskOpen = true;
+  e2.dispatch({ type: 'listAsset', symbol: g.assets[0].symbol });
+  const sym = g.assets[0].symbol;
+  const price = g.assets[0].price;
+  g.positions = [{ symbol: sym, qty: 10, avgCost: price * 0.5 }];
+  g.accounts.brokerage = 0;
+  g.marginDebt = 0;
+  const before = g.realizedPnl;
+  // Reach in rather than waiting for a price move: the notice is about what the broker
+  // booked, and forcing a breach through the market would make this a pricing test.
+  (e2 as unknown as { forceLiquidate(r: string): void }).forceLiquidate('maintenance breach');
+  const notice = g.lastLiquidation;
+  check('a liquidation records a notice', notice !== null);
+  check('the notice names the reason', notice?.reason === 'maintenance breach');
+  check('the notice books the liquidation\'s own realized P&L, not the running total',
+    notice !== null && Math.abs(notice.realized - (g.realizedPnl - before)) < 1e-9,
+    `realized=${notice?.realized} delta=${g.realizedPnl - before}`);
+  check('the notice records the game time it happened at', notice?.atMs === g.elapsedMs);
+  check('the book is actually empty — the notice explains a vanished position',
+    g.positions.length === 0);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

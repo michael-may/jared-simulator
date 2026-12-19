@@ -18,13 +18,20 @@ export class EngineService implements OnDestroy {
   readonly paused = signal(false);
   readonly toast = signal<string | null>(null);
 
+  /**
+   * Routing hint from the engine, kept alongside the message. `'margin'` toasts are the
+   * broker's risk warnings, which the DOS desk draws in its own chrome instead — so the
+   * shell shows them only where nothing else will say it.
+   */
+  readonly toastTag = signal<string | null>(null);
+
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly unsub = this.engine.bus.on((e) => {
     if (e.type === 'state') {
       this.version.update((v) => v + 1);
     } else if (e.type === 'toast') {
-      this.showToast(e.message);
+      this.showToast(e.message, e.tag);
     } else if (e.type === 'email' && e.delivery === 'normal') {
       // `silent` mail is the bill, and the bill already gets a toast — beeping on
       // top of that would be two announcements for one event. Same gate as the
@@ -92,9 +99,13 @@ export class EngineService implements OnDestroy {
     }
   };
 
-  private showToast(message: string): void {
+  private showToast(message: string, tag?: string): void {
     this.toast.set(message);
+    this.toastTag.set(tag ?? null);
     if (this.toastTimer) clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => this.toast.set(null), 4000);
+    this.toastTimer = setTimeout(() => {
+      this.toast.set(null);
+      this.toastTag.set(null);
+    }, 4000);
   }
 }

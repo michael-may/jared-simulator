@@ -81,7 +81,11 @@
            the terminal is opaque, so anything earlier in the DOM paints underneath it and
            silently vanishes. Hidden during the power-off — a monitor switching off does not
            keep a notification hovering outside the picture. -->
-      @if (!crtFlash()) {
+      <!-- Tagged messages are hidden here on purpose: the desk says them diegetically in
+           its own chrome, and a floating box over a screen that already has the context to
+           explain it is worse than the box. Untagged toasts still land, because nothing
+           else carries them (the set lives in app.ts next to where it is explained). -->
+      @if (!crtFlash() && !dosHandledTags.has(engine.toastTag() ?? '')) {
         <div class="toast toast-dos">{{ message }}</div>
       }
     }

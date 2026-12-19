@@ -178,6 +178,7 @@ function freshState(slot: number): GameState {
     timeScale: 1,
     marginDebt: 0,
     marginCall: false,
+    lastLiquidation: null,
     emails: [],
     pendingMail: [],
     openEmailId: null,
@@ -810,7 +811,10 @@ export class GameEngine {
         this.setFlag(str(effect['flag']));
         return;
       case 'toast':
-        this.toast(str(effect['message']));
+        // `tag` is optional routing for views; see GameEngine.toast(). Content can mark a
+        // message as belonging to a screen that will say it diegetically instead.
+        const tag = str(effect['tag']);
+        this.toast(str(effect['message']), tag === '' ? undefined : tag);
         return;
       case 'raise':
         this.rules.raise({ trigger: 'raise', name: str(effect['name']) });
@@ -891,6 +895,7 @@ export class GameEngine {
           version: loaded.version + 1,
           marginDebt: loaded.marginDebt ?? 0,
           marginCall: loaded.marginCall ?? false,
+          lastLiquidation: loaded.lastLiquidation ?? null,
           scheduled: loaded.scheduled ?? [],
           lastSettledDay: loaded.lastSettledDay ?? '',
           packages: loaded.packages ?? [],
@@ -1318,6 +1323,23 @@ export class GameEngine {
         if (s.phase === 'trading') s.phase = 'warehouse';
         return { ok: true };
       }
+      case 'debugJumpToClose': {
+        // Land the clock `minutes` game-minutes before the next REGULAR close, so the
+        // 16:00 beat (the close note, the after-hours gate, the business-account reveal)
+        // can be tested without playing the session out. Derived from the calendar rather
+        // than a hardcoded offset, because the epoch is a Monday morning and a run can be
+        // any number of days in — on a weekend the next close is the following Monday.
+        //
+        // Side effect, not a bug: the bill scheduler sees the elapsed time jump and fires
+        // anything that came due in between, with its usual escalation. That is what the
+        // clock actually does; it is why this button is not the way to test bills.
+        const lead = Math.max(0, cmd.minutes ?? 1);
+        const target = this.nextRegularClose();
+        if (target === null) return { ok: false, message: 'NO MARKET CALENDAR.' };
+        const leadElapsed = (lead * 60_000) / INGAME_SPEED;
+        s.elapsedMs = Math.max(0, (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED - leadElapsed);
+        return { ok: true, message: `JUMPED TO ${lead} GAME-MIN BEFORE CLOSE.` };
+      }
       case 'buySlot': {
         // Slots are earned by banking, not bought, so there is nothing to buy — and a
         // command that says "bought" while charging nothing is worse than no command.
@@ -1471,6 +1493,23 @@ export class GameEngine {
     return marketSession(this.inGameNow());
   }
 
+  /**
+   * The next moment the regular session closes at 16:00, searching forward by day. Used
+   * by the debug clock jump; returns null only if the calendar somehow has no business day
+   * ahead, which should not happen and is reported rather than guessed at.
+   */
+  private nextRegularClose(): Date | null {
+    const start = this.inGameNow();
+    for (let day = 0; day < 400; day++) {
+      const probe = new Date(start.getTime());
+      probe.setDate(probe.getDate() + day);
+      if (!isBusinessDay(probe)) continue;
+      const close = new Date(probe.getFullYear(), probe.getMonth(), probe.getDate(), 16, 0, 0, 0);
+      if (close.getTime() > start.getTime()) return close;
+    }
+    return null;
+  }
+
   /** net account equity: cash − margin debt + net position market value */
   equity(): number {
     const s = this.state;
@@ -1509,12 +1548,15 @@ export class GameEngine {
         this.forceLiquidate('maintenance breach');
       } else if (!s.marginCall) {
         s.marginCall = true;
-        this.toast('⚠️ MARGIN CALL — below the liquidation line. The broker will close you out at the next market open. Deposit funds now.');
+        this.toast(
+          '⚠️ MARGIN CALL — below the liquidation line. The broker will close you out at the next market open. Deposit funds now.',
+          'margin',
+        );
       }
     } else if (eq < MARGIN_MAINT_RATIO * gross) {
       if (!s.marginCall) {
         s.marginCall = true;
-        this.toast('⚠️ MARGIN CALL — equity too low. Deposit funds or your positions get liquidated.');
+        this.toast('⚠️ MARGIN CALL — equity too low. Deposit funds or your positions get liquidated.', 'margin');
       }
     } else {
       s.marginCall = false;
@@ -1524,18 +1566,27 @@ export class GameEngine {
   /** broker closes everything at market; proceeds settle against margin debt */
   private forceLiquidate(reason: string): void {
     const s = this.state;
+    const before = s.realizedPnl;
     for (const pos of s.positions) {
       const price = this.assetPrice(pos.symbol);
       // signed: longs collect proceeds, shorts pay buy-back cost
       s.realizedPnl += (price - pos.avgCost) * pos.qty;
       s.accounts.brokerage += price * pos.qty;
     }
+    // The notice the desk draws in place of the positions that just went away: what
+    // happened, why, and what it cost. Recorded on state so a reload does not erase the
+    // only explanation of an empty book.
+    s.lastLiquidation = {
+      reason,
+      atMs: s.elapsedMs,
+      realized: s.realizedPnl - before,
+    };
     s.positions = [];
     const repay = Math.min(s.marginDebt, Math.max(0, s.accounts.brokerage));
     s.marginDebt -= repay;
     s.accounts.brokerage -= repay;
     s.marginCall = false;
-    this.toast(`🔨 FORCED LIQUIDATION (${reason}) — all positions closed at market.`);
+    this.toast(`🔨 FORCED LIQUIDATION (${reason}) — all positions closed at market.`, 'margin');
     this.checkKick();
   }
 
@@ -1755,8 +1806,14 @@ export class GameEngine {
     }
   }
 
-  private toast(message: string): void {
-    this.bus.emit({ type: 'toast', message });
+  /**
+   * @param tag optional routing hint for views. `'margin'` marks the broker's risk
+   *   warnings, which the DOS desk draws diegetically instead (see `lastLiquidation` /
+   *   `marginCall`) — a floating notice over a screen that already has the context to
+   *   explain it is worse than the notice itself.
+   */
+  private toast(message: string, tag?: string): void {
+    this.bus.emit(tag ? { type: 'toast', message, tag } : { type: 'toast', message });
   }
 
   // ---- unified notifications & finance ledger (DESIGN.md §4.3.3) ----

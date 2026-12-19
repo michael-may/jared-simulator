@@ -26,6 +26,21 @@
     </div>
 
     <div class="row">
+      <button
+        (click)="jumpToClose(1)"
+        title="Land the clock one game-minute (one real second) before the next 16:00 close, so the close note and the after-hours gate can be tested. Bills that came due in between will fire."
+      >
+        ⏩ 1 min to close
+      </button>
+      <button
+        (click)="jumpToClose(30)"
+        title="Same, but 30 game-minutes (half a real minute) out — use this if the 16:00 beat passes before you can react."
+      >
+        ⏩ 30 min
+      </button>
+    </div>
+
+    <div class="row">
       <label
         class="check-row"
         title="Uncheck to let the sim keep running while the window loses focus (saved with the game)"

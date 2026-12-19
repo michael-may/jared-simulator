@@ -70,6 +70,12 @@ interface BarModel {
   accounts?: string;
   /** Row 24 background; undefined leaves it transparent. HELP paints it black. */
   msgBarBg?: number;
+  /**
+   * A live broker warning, drawn at the right end of row 23 in red. Red rather than a flag
+   * because it is the one ambient state that costs money every second it is ignored, and
+   * because a dim `·`-prefixed line is the same colour as `· MARKET CLOSED`.
+   */
+  alert?: string;
 }
 
 /**
@@ -1409,6 +1415,31 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const W = 19; // inner width (outer border at x=79)
     let y = 2;
 
+    // The broker's notice, in the panel that went empty. A forced liquidation is the most
+    // confusing thing that can happen to the player — the book just vanished — and the
+    // explanation belongs where they are already looking, not in a box over the screen.
+    const notice = this.liquidationNotice(s);
+    if (notice) {
+      const red: Style = { fg: C.lred };
+      t.strFit(X, y, '⚠ BROKER NOTICE', W, red);
+      y++;
+      t.strFit(X, y, 'FORCED LIQUIDATION', W, red);
+      y++;
+      t.strFit(X, y, notice.reason, W, { fg: C.grey });
+      y += 2;
+      for (const line of notice.body) {
+        t.strFit(X, y, line, W, { fg: C.dgrey });
+        y++;
+      }
+      y++;
+      const r = notice.realized;
+      t.strFit(X, y, 'REALIZED', 10, { fg: C.grey });
+      t.strRight(X, y, `${r >= 0 ? '+' : '-'}$${Math.abs(r).toFixed(2)}`, W, {
+        fg: r >= 0 ? C.lgreen : C.lred,
+      });
+      y += 2;
+    }
+
     if (s.positions.length === 0) {
       t.strFit(X, y, 'FLAT — NO POSITIONS', W, { fg: C.dgrey });
       y += 2;
@@ -1426,6 +1457,35 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       });
       y++;
     }
+  }
+
+  /**
+   * Today's broker notice, or null. Scoped to the day it happened on rather than a timer:
+   * "the broker closed you out" is news about that session, and a countdown would have the
+   * explanation disappearing while the player is still trying to understand it.
+   */
+  private liquidationNotice(
+    s: GameState,
+  ): { reason: string; realized: number; body: string[] } | null {
+    const l = s.lastLiquidation;
+    if (!l) return null;
+    const at = new Date(BASE_GAME_EPOCH_MS + l.atMs * INGAME_SPEED);
+    const now = this.engine.engine.inGameNow();
+    if (
+      at.getFullYear() !== now.getFullYear() ||
+      at.getMonth() !== now.getMonth() ||
+      at.getDate() !== now.getDate()
+    ) {
+      return null;
+    }
+    const margin = s.marginDebt > 0;
+    return {
+      reason: l.reason,
+      realized: l.realized,
+      body: margin
+        ? ['Positions closed', 'at market to cover', 'the margin loan.']
+        : ['All positions were', 'closed at market.'],
+    };
   }
 
   // ---- mail client (F1) ----
@@ -1887,12 +1947,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Flags get the right end and keys are truncated around them: a long key list and a
     // long flag (`· BUYS LOCKED OUT OF HOURS`) used to concatenate into one dim string
     // that read as a single undifferentiated sentence.
-    const flags = m.flags?.length ? `  ${m.flags.join('  ')}` : '';
+    // An alert supersedes the ambient flags rather than sitting beside them: two right-hand
+    // lines is one too many, and `· MARKET CLOSED` next to `MARGIN CALL` reads as a list of
+    // equal trivia when only one of them is costing money.
+    const flags = m.alert ? '' : m.flags?.length ? `  ${m.flags.join('  ')}` : '';
     const keys = m.keys.join('  ');
     if (keys || flags) {
       t.strFit(0, 23, keys, W - flags.length, { fg: C.dgrey });
       if (flags) t.strRight(0, 23, flags, W, { fg: C.dgrey });
     }
+    if (m.alert) t.strRight(0, 23, `  ${m.alert}  `, W, { fg: C.lred });
 
     if (m.msgBarBg !== undefined) t.bar(24, m.msgBarBg, C.white);
     t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
@@ -1902,7 +1966,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * What each app says on the bottom three rows. One switch, no hand-placed columns: the
    * geometry lives in `drawBarRows()` so every screen lines up with every other screen.
    */
+  /**
+   * The bar model with the broker warning stamped on. Applied in one place rather than in
+   * each app's branch: a margin call is a fact about the account, not about whichever
+   * screen happens to be open, and a branch that forgot it would be the only way to hide
+   * it. The desk additionally explains it in the POSITIONS panel (see `drawRight`).
+   */
   private barModel(s: GameState, closed: boolean, buysLocked: boolean): BarModel {
+    const m = this.barModelFor(s, closed, buysLocked);
+    if (s.marginCall) m.alert = '⚠ MARGIN CALL — DEPOSIT FUNDS';
+    return m;
+  }
+
+  private barModelFor(s: GameState, closed: boolean, buysLocked: boolean): BarModel {
     if (this.app === 'mail') {
       if (s.openEmailId === null) {
         const mail = this.inbox(s);

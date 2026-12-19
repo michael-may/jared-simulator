@@ -198,6 +198,15 @@ export interface GameState {
   marginDebt: number;
   /** true while a margin call warning is active */
   marginCall: boolean;
+  /**
+   * The broker's notice that it closed the player out, if it has.
+   *
+   * On state rather than in a toast because a forced liquidation is the single most
+   * confusing thing that can happen to the player — their positions vanish — and a
+   * transient notification is exactly the wrong shape for it. The desk reads this and
+   * explains the empty POSITIONS panel in place, for the rest of the day it happened on.
+   */
+  lastLiquidation: { reason: string; atMs: number; realized: number } | null;
   /** business account/UI revealed after the first warehouse kick */
   warehouseUnlocked: boolean;
   /** in-game date string of the last auction settlement (one per business day, 18:00) */
@@ -315,7 +324,9 @@ export type Command =
   | { type: 'debugBillNow' }
   | { type: 'debugUnlockWarehouse' }
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
-  | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean };
+  | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }
+  /** Land the clock `minutes` game-minutes before the next regular close (default 1). */
+  | { type: 'debugJumpToClose'; minutes?: number };
 
 /** a calendar event definition (src/assets/game/events.json) — see DESIGN.md §4.3.2 */
 export interface CalendarEventDef {
@@ -349,7 +360,7 @@ export interface CommandResult {
 
 export type EngineEvent =
   | { type: 'state' }
-  | { type: 'toast'; message: string }
+  | { type: 'toast'; message: string; tag?: string }
   /**
    * Mail landed in the inbox. Carries the delivery mode so presentation can tell
    * the two kinds apart: the bill email is `silent` on purpose and must stay
