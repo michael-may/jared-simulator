@@ -293,6 +293,21 @@ export interface GameState {
    * can still be listed.
    */
   watchlist: string[];
+  /**
+   * Player position in the warehouse, radians-free metres (T46).
+   *
+   * ⚠ These live in the ENGINE STATE because the save serialises the state — the
+   * WarehouseRenderer owns `pos` and mutates it every frame from input, so before this a
+   * load always dropped the player back at `SPAWN`, which is the trading desk in the
+   * Office. Loading a save from the middle of the Loading Dock teleported you to the desk
+   * while still carrying whatever you were holding.
+   *
+   * Optional, not initialised by `newGame`: the dock coordinates are the renderer's, and
+   * the engine has no business knowing them. The renderer falls back to its own SPAWN when
+   * absent, and writes these every frame.
+   */
+  playerX?: number;
+  playerZ?: number;
 }
 
 export type Command =

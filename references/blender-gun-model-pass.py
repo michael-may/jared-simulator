@@ -430,28 +430,37 @@ def build_mossberg500():
     add_cube('MB_Receiver', (0.000, 0, 0.100), (0.200, 0.040, 0.055), M['blued'], parts=p)
     add_cube('MB_Port', (0.030, 0, 0.078), (0.070, 0.030, 0.014), M['grip'], parts=p)
     # barrel + perforated heat shield
-    add_cyl('MB_Barrel', (0.390, 0, 0.118), 0.011, 0.560, M['blued'], parts=p)
+    # ⚠ The barrel used to span 0.110..0.670 while the receiver ends at 0.100 — a 10 mm
+    # void with nothing in it above the mag tube, so the barrel read as detached from the
+    # body. An X-interval sweep did NOT catch this (the mag tube bridges 0.100..0.620), and
+    # neither did a 3D AABB union-find (the forend bridges further forward). The check that
+    # works is asking whether the barrel's REAR FACE meets the receiver's FRONT FACE.
+    # Now buried 40 mm into the receiver.
+    add_cyl('MB_Barrel', (0.365, 0, 0.118), 0.011, 0.610, M['blued'], parts=p)
     add_cube('MB_Shield', (0.390, 0, 0.138), (0.520, 0.032, 0.026), M['blued'], parts=p)
     for i in range(7):  # holes read as a row of dark plates along the top
         add_cube('MB_Hole%d' % i, (0.170 + i * 0.070, 0, 0.152), (0.028, 0.020, 0.004),
                  M['grip'], parts=p)
-    # magazine tube + cap + bead
-    add_cyl('MB_MagTube', (0.360, 0, 0.092), 0.009, 0.520, M['gunmetal'], parts=p)
+    # magazine tube + cap + bead — also buried into the receiver, same reason
+    add_cyl('MB_MagTube', (0.340, 0, 0.092), 0.009, 0.560, M['gunmetal'], parts=p)
     add_cyl('MB_Cap', (0.628, 0, 0.092), 0.013, 0.030, M['blued'], parts=p)
     # Was at x 0.660 / z 0.152 — 10 mm PAST the heat shield's front edge (0.650), so the
     # bead floated in empty air off the muzzle. Now it sits on the barrel, which spans
     # 0.110..0.670 with its top at 0.129; the bead buries 4 mm into it.
     add_cube('MB_Bead', (0.656, 0, 0.130), (0.006, 0.006, 0.010), M['brass'], parts=p)
-    # ribbed pump forend
-    add_cube('MB_Forend', (0.300, 0, 0.086), (0.140, 0.040, 0.048), M['polymer'], parts=p)
+    # ribbed pump forend — WOOD furniture (T46 playtest: the synthetic stock and polymer
+    # forend made it read as a modern tactical gun, not the field 500 it is meant to be)
+    add_cube('MB_Forend', (0.300, 0, 0.086), (0.140, 0.040, 0.048), M['wood'], parts=p)
     for i in range(4):
         add_cube('MB_Ridge%d' % i, (0.250 + i * 0.033, 0, 0.086), (0.010, 0.043, 0.052),
-                 M['grip'], parts=p)
+                 M['darkwood'], parts=p)
     # trigger group
     add_torus('MB_TriggerGuard', (-0.060, 0, 0.074), 0.016, 0.0035, M['blued'], parts=p, sq=0.9)
     add_cube('MB_Trigger', (-0.062, 0, 0.080), (0.004, 0.006, 0.014), M['gunmetal'], parts=p)
-    # straight-comb synthetic stock, butt dropping away
-    add_cube('MB_Stock', (-0.240, 0, 0.062), (0.280, 0.036, 0.088), M['polymer'], parts=p)
+    # straight-comb WOOD stock, butt dropping away. Runs 30 mm into the receiver: it used
+    # to stop exactly at x -0.100 where the receiver begins, so the joint was a touching
+    # face rather than an overlap (AGENTS.md: a corner clip is not a joint).
+    add_cube('MB_Stock', (-0.225, 0, 0.062), (0.310, 0.036, 0.088), M['wood'], parts=p)
     add_cube('MB_ButtPlate', (-0.388, 0, 0.058), (0.020, 0.038, 0.092), M['grip'], parts=p)
     obj = join_export('MB_', 'Mossberg_500', (-0.060, 0, 0.0), fname='mossberg_500')
     return obj, render_check(obj, 'mossberg500', views=(('left', (0, 1, 0.05)), ('rear', (-0.8, -0.55, 0.2))))

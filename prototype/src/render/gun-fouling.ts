@@ -17,8 +17,17 @@
 /** Three visible stages, per DESIGN §4.2: clean → soiled → ruined. */
 export type FoulingStage = 0 | 1 | 2;
 
-/** Stage boundaries on the 0..1 fouling value. */
-export const FOUL_STAGE_BREAKS = [0.34, 0.67] as const;
+/**
+ * Stage boundaries on the 0..1 fouling value.
+ *
+ * ⚠ These MUST straddle `CLEAN_CAP_BASELINE` (0.25, GameEngine). The old [0.34, 0.67] put
+ * that floor *below* the first break, so a gun cleaned with the free water-and-paper-towels
+ * rendered spotless while `gunValue` still charged it 23.75% — a discount the player could
+ * see no reason for. With [0.12, 0.5] the baseline floor lands inside stage 1: a baseline
+ * wipe leaves it *lightly soiled*, and only the solvent tier (§4.4.1) reaches spotless.
+ * If `CLEAN_CAP_BASELINE` ever moves, re-check that it sits strictly between these two.
+ */
+export const FOUL_STAGE_BREAKS = [0.12, 0.5] as const;
 
 export function foulingStage(rust: number): FoulingStage {
   if (rust < FOUL_STAGE_BREAKS[0]) return 0;

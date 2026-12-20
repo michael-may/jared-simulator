@@ -144,23 +144,19 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
   rifle: [0.445, 0.03, 0.1],
 };
 
-/** Playtest note: real-world GLB sizes read small on the floor — props render at 1.3x. */
-const GUN_SCALE = 1.3;
-
 /**
- * Longest dimension a CARRIED gun may occupy, in camera units (T46).
+ * Scale for every gun prop in the world AND in hand (T46 playtest).
  *
- * The viewmodel hangs off the camera at z = -0.55, so at a flat 1.2x a 1.24 m Mosin is
- * 1.48 m of gun about half a metre from the eye and runs clean off both edges of the
- * frame. Capping the longest axis keeps every gun readable in hand. Pistols never reach
- * the cap, so they are unchanged.
+ * Real-world GLB sizes read small on a warehouse floor — a Mosin-Nagant is 1.24 m of very
+ * thin object. Raised 1.3 -> 1.6 so the pile reads as guns rather than matchsticks.
+ * ⚠ Deliberately provisional: the user asked for "a bit bigger" and expects this to be
+ * revisited after a playtest, not treated as settled.
  *
- * NOTE: this is a framing fix, NOT a near-plane fix. Measured in camera space the whole
- * gun sits between z = -0.69 and -0.33 even uncapped, comfortably past the 0.1 near
- * plane — so a carried gun appearing in pieces is NOT explained by clipping and should
- * not be "fixed" here. Re-measure before believing any other story about it.
+ * One constant for both the floor and the hand. The carried gun used to be shrunk to fit
+ * the frame (VIEWMODEL_MAX), which made long guns feel tiny and awkward in hand; it now
+ * matches the prop you just picked up, and long guns running off screen is accepted.
  */
-const VIEWMODEL_MAX = 0.62;
+const GUN_SCALE = 1.6;
 /** Holster pickups hang at hip height (T37). The GLB's origin sits 0.18 m above its
  *  toe, so this puts the shell roughly where a worn holster would be and the grip
  *  poking out above it — they are not on a rack, which is the gag (DESIGN §1.1). */
@@ -575,6 +571,8 @@ export class WarehouseRenderer {
   private physWorld: RAPIER.World | null = null;
   private physReady = false;
   private lastState: GameState | null = null;
+  /** the saved position has been applied to `pos`; see the restore in sync() */
+  private posRestored = false;
   private bodies = new Map<string, RAPIER.RigidBody>();
   private playerBody: RAPIER.RigidBody | null = null;
 
@@ -692,6 +690,13 @@ export class WarehouseRenderer {
       this.animateDoors(dt);
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
+      // Persist the player position through the engine state so a load returns you where
+      // you were standing (T46). Two number writes per frame; the alternative is the save
+      // having no idea where the player is, because `pos` lives here and not in GameState.
+      if (this.lastState) {
+        this.lastState.playerX = this.pos.x;
+        this.lastState.playerZ = this.pos.z;
+      }
       this.checkRoom();
       this.checkNearby();
       this.applyRoomLocks();
@@ -1178,6 +1183,13 @@ export class WarehouseRenderer {
   /** Sync meshes to authoritative engine state. */
   sync(state: GameState): void {
     // remembered so the async physics init can re-sync itself (see initPhysics)
+    // Restore the saved position ONCE. Guarded by a flag rather than `playerX !== undefined`
+    // so that walking away and re-syncing cannot teleport the player back to the door.
+    if (!this.posRestored && typeof state.playerX === 'number' && typeof state.playerZ === 'number') {
+      this.pos.x = state.playerX;
+      this.pos.z = state.playerZ;
+      this.posRestored = true;
+    }
     this.lastState = state;
     for (const gun of state.guns) {
       let group = this.gunMeshes.get(gun.id);
@@ -1815,10 +1827,10 @@ export class WarehouseRenderer {
         const clone = glb.clone(true);
         // clone the materials so the fouling tint never leaks into the shared GLB
         this.cloneGunMaterials(clone);
-        // Fit the viewmodel so no part crosses the near plane (see VIEWMODEL_MAX).
-        const dim = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
-        const maxDim = Math.max(dim.x, dim.y, dim.z) || 1;
-        clone.scale.setScalar(Math.min(1.2, VIEWMODEL_MAX / maxDim));
+        // Same scale as the prop on the floor (T46). This used to shrink the gun to fit
+        // the frame, which made a Mosin feel tiny and awkward in hand; the user would
+        // rather a long gun run off screen than be miniature.
+        clone.scale.setScalar(GUN_SCALE);
         this.carriedMesh = clone;
       } else {
         this.carriedMesh = new THREE.Mesh(
@@ -2186,6 +2198,12 @@ export class WarehouseRenderer {
       // thrown away; leaving them would let a rebuilt gun inherit the old gun's sizes.
       this.gunColliders.clear();
       this.foulingStageOf.clear();
+      // Rebuild immediately. Without this the props just vanish and wait for the next
+      // state event to come back, and — worse — the carried viewmodel keeps its grey
+      // fallback box indefinitely, because `syncCarried` only re-resolves when sync() runs
+      // and nothing guarantees that. Loading a save while holding a gun showed a grey slab
+      // in hand with glbsReady already true (T46).
+      if (this.lastState) this.sync(this.lastState);
     };
     for (const [model, url] of files) {
       // Prefer the scene the boot's loading screen preloaded into the cache; the

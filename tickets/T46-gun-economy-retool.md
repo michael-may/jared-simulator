@@ -361,3 +361,58 @@ This matters for the "auto-clean the rest once they have the tools" ask: the mec
 **in the spec** as the cleaning-supply ladder, not as a room unlock, and §4.4.1 explicitly
 settles that upgrades buy *better consumables, not the ability to clean*. Wiring it to the
 $3,000 room instead would contradict that.
+
+### Mossberg barrel gap, wood furniture, and the load-position bug
+
+**I was wrong that the Mossberg was solid.** Having ruled out the model earlier, I checked
+again and the barrel *was* detached: `MB_Barrel` starts at x 0.110 while `MB_Receiver` ends
+at x 0.100 — a 10 mm void above the magazine tube. My earlier evidence was invalid: I read
+"all five primitives overlap along X" as continuity, but **a primitive's bounding box is the
+union of its disjoint parts**, so overlapping ranges prove nothing.
+
+Two automated passes also missed it, which is worth recording:
+
+1. An X-interval sweep reported "no gap" — the **mag tube** spans 0.100..0.620 and bridges
+   the interval even though the barrel above it does not.
+2. A 3D AABB union-find also reported 1 component — the **forend** (0.230..0.370) overlaps
+   both barrel and mag tube and ties them together.
+
+The check that works is asking whether the **barrel's rear face meets the receiver's front
+face**. `references/gun-joint-audit.py` is now the durable version of this, with that
+limitation written into its header so the next person does not trust a "1 comp" result.
+
+Fixed by burying the barrel 40 mm into the receiver (0.060..0.670), the mag tube likewise,
+and running the stock 30 mm *into* the receiver instead of stopping at its face — the old
+joint was a touching plane, which is the "a corner clip is not a joint" trap.
+
+**Wood furniture:** stock and forend moved `polymer` → `wood`, pump ridges → `darkwood`. The
+synthetic stock read as a modern tactical gun rather than the field 500.
+
+**Loading a save dropped you in the office holding a grey slab.** Two independent causes:
+
+- `pos` is renderer-owned (`SPAWN` derives from `DESK_INTERACT`, the trading desk) and was
+  **never in `GameState`**, so the save had no idea where the player was. Now `playerX` /
+  `playerZ` are optional state fields the renderer writes each frame and restores once on
+  sync. Optional rather than initialised by `newGame` because the dock coordinates belong to
+  the renderer and the engine has no business knowing them.
+- `loadGunGlbs`'s `done()` cleared `gunMeshes` but never re-synced, so the carried viewmodel
+  kept its grey fallback box indefinitely — `syncCarried` only re-resolves when `sync()`
+  runs, and nothing guarantees that. Confirmed: `glbsReady: true` with a 1-mesh unnamed
+  grey box still in hand. `done()` now re-syncs, which also closes the pre-existing "props
+  vanish and wait for the next state event" pop.
+
+Verified round-trip: save holding a Mossberg in the warehouse → reload → position restored
+exactly, carried mesh `Gun_Blued`, 6 meshes, scale 1.6.
+
+**Bigger guns (provisional):** `GUN_SCALE` 1.3 → 1.6, and the carried gun now uses that same
+scale instead of being shrunk to fit the frame (`VIEWMODEL_MAX` deleted). Long guns running
+off screen in hand is accepted deliberately. Physics re-checked at the new collider sizes:
+34 bodies, nothing launched, y span 0..0.35 over 12 s.
+
+### ⚠ Open from the joint audit — not fixed
+
+`references/gun-joint-audit.py` flags isolated parts on five guns: **MN_BoltKnob** (Mosin),
+**HS_Mouth** (holster), **SK_WireFront/Rear** (Skorpion), **AK_Selector**, and a part named
+**P90_RearSight inside `build_makarov`** — which looks like a copy-paste leftover and is
+suspicious on its own. Some may be legitimate (a wire stock need not touch), but each needs
+looking at rather than assumed.
