@@ -86,6 +86,7 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   (`fn_p90`), so drop is only offered for ids content actually knows — the holster and the three
   placeholders are display-only.
 - 3D assets: build via `references/blender-asset-builders.py` (Blender 5.3.1 + mcp-for-blender, socket port 9876); verify every geometry change with `get_viewport_screenshot` (first attempt can time out — retry); screenshots catch floating/detached parts that code review misses.
+- **For floating gun parts, run `python3 references/gun-joint-audit-glb.py` — not `gun-joint-audit.py`.** The older one scrapes the builder's source and its regex silently drops every call whose name is a concatenation (`'HS_Col%d' % i`) or whose dimension is computed (`top - 0.040`); all four of its "isolated" findings were wrong and the P90/PS90 were never audited. The GLB tool reads what actually ships, reports every component that is not the largest one (not just singletons), and catches a slab gap along a single axis. Run it from the repo root; it is pure stdlib. **A clean result is necessary, not sufficient** — it cannot see a part nested inside a neighbour's box, nor the Mossberg-class hole at an interpenetrating junction.
 
 ## Environment
 

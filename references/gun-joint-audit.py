@@ -1,5 +1,24 @@
 # gun-joint-audit.py — find gun parts that do not physically touch the rest.
 #
+# ⛔ SUPERSEDED — USE `gun-joint-audit-glb.py` INSTEAD. Kept only for its history and its
+# one bespoke check (barrel-rear-meets-body-front, at the bottom), which the GLB tool does
+# not generalise. Its "isolated" column produced four findings and ALL FOUR were wrong
+# (verified against the exported GLBs, 2026-12-20): HS_Mouth, SK_WireFront/SK_WireRear and
+# P90_RearSight are parsing artifacts, and AK_Selector is measured without its `rot`.
+# The P90 and PS90 were never audited at all.
+#
+# And it missed the one real gap in the set — the Glock 19's slide floating 1 mm over its
+# frame — for two independent reasons, both worth keeping:
+#   1. It DID report glock19 as `2 comps`, and named nothing, because `iso` filters to
+#      SINGLETON components. A detached group of two or more islands is silent.
+#   2. Its near-miss test requires all three axes to come within 30 mm, so a SLAB gap —
+#      1 mm along Z between two boxes that are 170 mm apart along X — fails the test and is
+#      never listed. Measured: per-axis separation [0, 0, 1] mm, test result `False`.
+# The GLB tool reports the maximum per-axis separation instead, which catches a crack on any
+# single axis, and reports every component that is not the largest one.
+# Read the rest of this header as a record of why source-scraping a builder is the wrong
+# place to look for geometry faults.
+#
 # WHAT: parses the add_cube/add_cyl/add_torus calls in blender-gun-model-pass.py, builds an
 # axis-aligned box per part, and reports the connected components per gun (union-find over
 # overlapping boxes). Any gun with more than one component has a piece floating free.

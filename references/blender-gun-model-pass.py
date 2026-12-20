@@ -972,7 +972,12 @@ def build_glock19():
     M = MAT
 
     add_cube('GL_Slide', (0.005, 0, 0.118), (0.188, 0.026, 0.030), M['polymer'], parts=p)
-    add_cube('GL_Frame', (0.008, 0, 0.092), (0.150, 0.026, 0.020), M['polymer'], parts=p)
+    # Grown 2 mm upward so its top (0.104) buries 1 mm INSIDE the slide (bottom 0.103).
+    # At 0.020 the two touched at best and in practice left a 1 mm air gap under the
+    # slide — found by references/gun-joint-audit-glb.py, which reports a component that
+    # is not the largest one. The source audit could not: its regex cannot read
+    # `GL_Serr%d`, and its 30 mm near-miss list is truncated to the first three alphabetically.
+    add_cube('GL_Frame', (0.008, 0, 0.093), (0.150, 0.026, 0.022), M['polymer'], parts=p)
     add_cube('GL_DustCover', (0.060, 0, 0.080), (0.050, 0.022, 0.010), M['polymer'], parts=p)
     # Slide serrations at the rear.
     for i in range(4):

@@ -588,6 +588,16 @@ screens included.
   **twice** and returns it to where it started, so there was never a conflict — and the guard made
   the panel unreachable in exactly the view it is most useful in. A guard that looks like it
   resolves a key conflict is worth testing by pressing the key twice before believing it.
+- **A geometry tool's first assertion is that its own part count matches the exporter's.** Two
+  bugs in the new GLB joint audit each produced a *confident green*: `'indices' in attrs` —
+  `indices` is a **sibling** of `attributes`, so the test is always false and the fallback
+  walked the vertex list as if it were an index list, reporting 468 "triangles" for a part with
+  264; and `COMP = 5` used as a divisor, so `round(x / 5)` bucketed every vertex into a
+  5-metre cell, welded the whole gun into one island, and reported nothing loose. Both looked
+  entirely plausible in the output — 3–6 islands per gun instead of 15–27 is not obviously
+  wrong unless you know what to compare it against. The builder already prints
+  `EXPORTED … tris N`; that line is the free oracle, and neither bug survives comparing to it.
+  **When you write a checker, its first test is against a count you already know independently.**
 - **Debug switches that are not game state live in `DebugFlags` (`src/app/debug-flags.ts`), not
   in the component that draws them.** The coords overlay was a private signal on the warehouse
   component, so the debug panel — a sibling under `app.html` — could not reach it; a per-component
