@@ -68,12 +68,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Compass bearing, refreshed with the room — see WarehouseRenderer.heading. */
   readonly heading = signal({ deg: 0, card: 'N' });
   /**
-   * On-screen debug coords (G). Bug reports of the form "I see X from over HERE" are
-   * useless without the position and bearing, and the DOS HUD only refreshes on a state
-   * tick — so this is painted from its own rAF loop straight into the DOM node, which
-   * keeps it per-frame without dragging change detection into the render path.
+   * On-screen debug coords, toggled with G. **ON BY DEFAULT, deliberately, and it should
+   * be flipped back to false once the front-door colour bug is closed.** It defaults on
+   * because the whole point is a player reporting "I see X from over HERE" being able to
+   * capture the numbers without first finding a key binding — and G was reported as
+   * "not working" when in fact it was working and nobody had pressed it.
+   *
+   * There is no second route on purpose. The debug panel's double-backquote is guarded by
+   * `phase === 'warehouse'` in app.ts (single ` is the warehouse's perf-overlay key), so
+   * wiring the overlay to the panel would have been dead code that can never fire.
    */
-  readonly coords = signal(false);
+  readonly coords = signal(true);
   readonly carrying = signal<Gun | null>(null);
   readonly carryingPkg = signal<Package | null>(null);
 
@@ -151,6 +156,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.mouse = new DosMouse(this.host.nativeElement);
     this.drawGate();
     this.onState();
+    this.syncCoords();
     // dev hook for Playwright smoke tests (prototype-only)
     (window as unknown as Record<string, unknown>)['__warehouse'] = this.renderer;
     // Same idea for the HUD: `locked` and `nearby` are public signals, so a smoke test
@@ -571,19 +577,25 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return !!this.carrying() && this.nearby()?.kind === 'stage';
   }
 
+  /**
+   * Attach or detach the coords painter. The renderer owns the painting (see
+   * WarehouseRenderer.debugEl) so the numbers are per-frame and current with the
+   * escalation colours; the component only owns whether a node is attached.
+   */
+  private syncCoords(): void {
+    if (!this.renderer) return;
+    const on = this.coords();
+    this.renderer.debugEl = on ? (this.dbgCoords?.nativeElement ?? null) : null;
+    this.renderer.debugRoom = this.room();
+  }
+
   private onKey = (e: KeyboardEvent): void => {
     const enter = (e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat;
     // G — debug coords overlay. Registered before the lock gate on purpose: a screenshot
     // taken to report a rendering bug has to be toggleable from the paused/gated state too.
     if (e.code === 'KeyG' && !e.repeat && !this.photo()) {
-      const on = !this.coords();
-      this.coords.set(on);
-      // The renderer paints it (see WarehouseRenderer.debugEl); the component only owns
-      // whether a node is attached.
-      if (this.renderer) {
-        this.renderer.debugEl = on ? (this.dbgCoords?.nativeElement ?? null) : null;
-        this.renderer.debugRoom = this.room();
-      }
+      this.coords.update((v) => !v);
+      this.syncCoords();
       return;
     }
     // A rules-raised modal is first in line: it can arrive while the game is running, so it
