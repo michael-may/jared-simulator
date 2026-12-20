@@ -80,7 +80,7 @@ smartphone unlock, reachable at `?modern=1`.
 | T45 | [FN Five-seven in FDE](T45-fde-five-seven.md)                                     | —            | ✅ done — first non-black polymer in the set |
 | T46 | [Gun economy retool](T46-gun-economy-retool.md)                                         | —            | ✅ done — economy, filthy opening, real models, fouling visuals |
 | T47 | [Fouling that reads as dirty](T47-fouling-reads-as-dirty.md)                             | —            | ✅ done — rust nodules, stink layer, SSAO compositing fix |
-| T48 | [Stink motes: smaller squares, wider cull](T48-stink-mote-tuning.md)                     | T47          | 🔲 open — motes vanish in plain sight; 6 m cull is unvalidated |
+| T48 | [Stink motes: smaller squares, wider cull](T48-stink-mote-tuning.md)                     | T47          | ✅ done — motes 0.045 m, cull 10 m, and the cloud was rising 1.3 m off a Mosin |
 | T49 | [Place a gun model into the world; the joint audit](T49-debug-place-a-gun.md)             | —            | 🔨 half — drop action built; the audit parser is still broken |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.

@@ -178,6 +178,38 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
  * matches the prop you just picked up, and long guns running off screen is accepted.
  */
 const GUN_SCALE = 1.6;
+/**
+ * How far a stink cloud may be and still be drawn (T48). Was a bare `6` inline, which the
+ * ticket called an unvalidated number rather than a tuned one — a filthy rifle is obviously
+ * filthy at 10 m and its cloud simply was not there, which reads as a bug.
+ *
+ * The reason a cull exists at all is ADDITIVE ACCUMULATION: the opening pile starts 34 guns
+ * at rust 1.0, and every cloud adds light, so the dock used to wash into unreadable green
+ * fog. That argues for a limit, not for a small one — the motes are now much smaller, so
+ * more of them can be on screen before the pile blows out. Re-check the pile shot at this
+ * radius before lowering it again.
+ */
+const STINK_CULL_M = 10;
+/**
+ * Stink mote edge length in WORLD metres (T48). Was `clamp(span * 0.1, 0.05, 0.11)`.
+ * 0.045 m is ~10 px at the 2.4 m a player stands to inspect a rifle and ~4 px across the
+ * room, which is the difference between "a mote" and "a floating tile".
+ */
+const STINK_MOTE_M = 0.045;
+/**
+ * How high the motes climb above the gun, in gun-root-local metres (× GUN_SCALE to get
+ * world). Deliberately almost independent of the gun's LENGTH.
+ *
+ * It used to be `span * 0.55 + height`, where `span` is the longest horizontal axis — so a
+ * 2 m Mosin threw motes 1.31 m into the air and an FG 42 1.33 m, over a gun lying flat on
+ * the floor. That was the larger half of the "confetti across the room" read: the squares
+ * were not just big, they were scattered over a volume several times the gun's own height.
+ * A stink rises a short way off whatever it is coming off; how long the gun is does not
+ * change that. Height contributes a little, so a bulky receiver still gets a slightly
+ * deeper cloud than a pistol.
+ */
+const STINK_CLIMB_BASE = 0.12;
+const STINK_CLIMB_HEIGHT = 0.5;
 /** Holster pickups hang at hip height (T37). The GLB's origin sits 0.18 m above its
  *  toe, so this puts the shell roughly where a worn holster would be and the grip
  *  poking out above it — they are not on a rack, which is the gag (DESIGN §1.1). */
@@ -2887,10 +2919,19 @@ export class WarehouseRenderer {
       // is the whole point: hard-edged lo-fi pixels rather than soft round blobs. The old
       // radial texture made them read as smoke, and smoke is the one thing this warehouse
       // has no vocabulary for.
-      // Sized off a CLAMPED span, not the raw one. Tying mote size to the gun's length
-      // gave a 2 m Mosin 40 cm pixels and a pistol 5 cm ones, so the pile read as two
-      // different effects. A stink mote is a mote: it should look the same on everything.
-      color: new THREE.Color(r, g, b), size: THREE.MathUtils.clamp(span * 0.1, 0.05, 0.11),
+      //
+      // A CONSTANT, not `clamp(span * 0.1, 0.05, 0.11)` (T48). Two things were wrong with
+      // the clamped version. It was still keyed to the gun's length, which is what the clamp
+      // was supposed to neutralise — with a 0.06 ceiling everything over ~0.5 m of span hits
+      // the ceiling, so it was a constant with extra steps, exactly the failure the ticket
+      // warned about. And the ceiling was far too high: 0.11 m is a 24 px square at the 2.4 m
+      // you stand to look at a rifle, which reads as confetti.
+      //
+      // ⚠ `PointsMaterial.size` is a uniform in the point shader and is NOT multiplied by the
+      // parent's transform, while the mote POSITIONS are — the gun root carries GUN_SCALE 1.6.
+      // So this number is already in world metres and must not be pre-divided by the scale.
+      // Multiplying it by 1.6 "to match" would make every mote 60% bigger again.
+      color: new THREE.Color(r, g, b), size: STINK_MOTE_M,
       vertexColors: true, transparent: true, opacity: 0.62,
       blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
     }));
@@ -2907,8 +2948,9 @@ export class WarehouseRenderer {
    * Per-frame stink animation, plus a distance cull. The cull matters more than it looks:
    * every gun in the opening pile starts at rust 1.0, and additive clouds ACCUMULATE, so
    * the whole dock at once washed the pile into an unreadable green fog — you could not see
-   * the guns you were meant to be sorting. 6 m keeps the stink on the guns you are actually
-   * standing over and lets the far pile read as dirty rust instead of glowing sludge.
+   * the guns you were meant to be sorting. The radius lives in STINK_CULL_M and is now
+   * 10 m; what survives any retune is that the cull is a budget for ADDITIVE light, not a
+   * designed behaviour, so it is a number to re-measure rather than a rule to defend.
    */
   private animateFouling(t: number, camPos: THREE.Vector3): void {
     for (const d of this.dressings.values()) {
@@ -2920,7 +2962,7 @@ export class WarehouseRenderer {
       if (!d.stink) continue;
       d.root.updateWorldMatrix(true, false);
       const world = TMP_V3.setFromMatrixPosition(d.root.matrixWorld);
-      const far = world.distanceTo(camPos) > 6;
+      const far = world.distanceTo(camPos) > STINK_CULL_M;
       // visible = ALLOWED and NEAR. Both terms, or a cleaned gun keeps glowing at you.
       const want = d.stinkWanted && !far;
       if (d.stink.visible !== want) d.stink.visible = want;
@@ -2957,7 +2999,11 @@ export class WarehouseRenderer {
       const pos = pts.geometry.getAttribute('position') as THREE.BufferAttribute;
       const col = pts.geometry.getAttribute('color') as THREE.BufferAttribute;
       const lo = d.bounds.min.y;
-      const climb = span * 0.55 + Math.max(d.bounds.max.y - d.bounds.min.y, 0.05);
+      // NOT `span * 0.55 + height` — see STINK_CLIMB_BASE. Driving the rise off the gun's
+      // longest horizontal axis put a 1.3 m column of squares over a Mosin lying flat on
+      // the floor, and that scattered read was bigger than the mote size itself.
+      const climb = STINK_CLIMB_BASE
+        + Math.max(d.bounds.max.y - d.bounds.min.y, 0.05) * STINK_CLIMB_HEIGHT;
       // Per-axis, and CENTRED. Two bugs lived here: `s.x * span * 0.4` with s.x in [0,1)
       // put every mote on the +x half of the gun, and a long rifle's tiny z-extent meant
       // the cloud was a flat sheet across its length. hashUnit gives [0,1), so a spread

@@ -588,6 +588,21 @@ screens included.
   **twice** and returns it to where it started, so there was never a conflict — and the guard made
   the panel unreachable in exactly the view it is most useful in. A guard that looks like it
   resolves a key conflict is worth testing by pressing the key twice before believing it.
+- **`PointsMaterial.size` is NOT scaled by the parent's transform; positions are.** It is a
+  uniform in the point shader (`gl_PointSize = size * scale / -mvPosition.z`), so with a parent
+  carrying `GUN_SCALE = 1.6` the mote positions move 1.6× and the mote size does not. `size` is
+  therefore already in world metres — pre-dividing or post-multiplying it "to match" moves every
+  mote by 60%. Same asymmetry will bite anywhere a scaled group holds particles.
+- **An effect's volume should not be derived from an axis that has nothing to do with it.** The
+  stink cloud's rise was `span * 0.55 + height`, where `span` is the gun's longest *horizontal*
+  axis, so a 2 m Mosin lying flat on the floor threw motes 1.31 m into the air and a pistol 0.31
+  m. The squares being too big was the smaller half of "confetti across the room"; the column
+  was the larger half. Ask what the effect physically does before choosing which dimension to
+  scale it by.
+- **A pixel diff cannot compare two frames of an animated scene.** An aura A/B measured 53% of
+  the frame "changed" and I read it as a huge wash — it was the animated motes plus the lens
+  grain, both different every frame. Zeroing the grain removed half the confound and not the
+  other half. Freeze the animation, or look at the picture.
 - **A geometry tool's first assertion is that its own part count matches the exporter's.** Two
   bugs in the new GLB joint audit each produced a *confident green*: `'indices' in attrs` —
   `indices` is a **sibling** of `attributes`, so the test is always false and the fallback
