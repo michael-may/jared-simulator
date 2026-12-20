@@ -718,12 +718,27 @@ Prototype gotchas that must survive into the proper build:
  player stood at the door looking out of it. Every exterior material now carries `fog: false`. The
  general rule: an exterior built as flat unlit geometry is still inside the scene's fog, so any
  global atmospheric effect has to be opted out of deliberately.
- **(iv) A finite backdrop needs its edge tested against the widest sight line, not the central
- one.** The sky was 46 x 20 at x 32.5 with a comment claiming "the doorway never frames its
- edge"; that was only true head-on. It is now 140 x 44 at x 45 with the lawn widened to match.
- The cheap way to test this is to force `setClearColor(0xff00ff)` and stub out the escalation —
- any magenta pixel through the glass is a hole in the backdrop. (That test returned zero in eight
- poses, which is how the reported "mauve band" turned out *not* to be a hole.)
+ **(iv) A FLAT backdrop cannot cover an oblique sight line — the sky had to become a sphere.**
+ The exterior sky was a plane, with a comment claiming "the doorway never frames its edge". That
+ was true head-on and false at a slant: a plane's projected area shrinks to nothing as the view
+ goes grazing, so standing 1.4 m from the door and looking mostly north (heading 014°) sent the
+ ray out past the plane's edge onto the clear colour — which the escalation has just painted
+ `#421417`. **That red is the bug**, reported across three review rounds as "the red is still
+ there". Enlarging the plane (46x20 -> 140x44) did not fix it; it only moved the edge out. The
+ sky is now `SphereGeometry(55)` with `side: BackSide`, centred (20, 0, 4): a closed surface
+ covers every direction instead of a cone of them. Radius and centre are bounded two ways — the
+ far inner surface must stay inside the camera's 100 m far plane from the worst corner of the room
+ (40.4 + 55 = 95.4), and the sphere must *enclose* the room or the camera ends up outside it
+ looking at a BackSide-invisible exterior.
+ **(v) Test a backdrop hole at the pose the reporter is actually in, not at poses aimed at the
+ subject.** The magenta test — force `setClearColor(0xff00ff)` and stub out the escalation, then
+ count magenta pixels — returned ZERO across eight poses, and I wrote into a commit that the
+ backdrop had no holes. Every one of those poses *aimed at the door*; the reported pose looks
+ mostly north while standing beside it. Re-run at the reporter's exact `x/z/yaw/pitch` and the
+ same test returns 457. **A debug readout of the reporter's own pose is worth more than eight
+ poses of my guessing** — which is what the G overlay is for.
+ A sphere also costs nothing to check for leaks: the room's ceiling, walls and floor all enclose
+ the camera, so it cannot appear indoors anywhere except through the doorway.
  Two gotchas hit earlier in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
 - **The warehouse renders at half resolution, upscaled nearest-neighbor — crunchy on purpose
   (`RES_SCALE` in `WarehouseRenderer.ts`).** The scene, SSAO and the post chain all draw at this

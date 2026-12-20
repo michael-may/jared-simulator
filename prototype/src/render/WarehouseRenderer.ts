@@ -1969,12 +1969,26 @@ export class WarehouseRenderer {
     const flat = (w: number, h: number, color: number): THREE.Mesh =>
       new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, fog: false }));
 
-    // Sky. Sized so no sight line through a 1.8 m doorway can miss it from anywhere in
-    // the work room. The first version was 46 x 20 at x 32.5: fine head-on, but the far
-    // corner of the room looks out at a slant and would eventually clear its edge.
-    const sky = flat(140, 44, 0x93bcd8);
-    sky.rotation.y = -Math.PI / 2; // plane normal +Z, turned to face back at the building
-    sky.position.set(45, 12, 4);
+    // Sky is a SPHERE, not a plane — and this is the whole fix for the red seen through
+    // the door at oblique angles.
+    //
+    // A flat backdrop cannot cover a slanted sight line. Its projected area shrinks to
+    // nothing as the view goes grazing, so standing 1.4 m from the door and looking mostly
+    // north (heading 014°) sends the ray out past the plane's edge and onto the clear
+    // colour — which applyDoorEscalation has just painted #421417. Enlarging the plane
+    // (46x20 -> 140x44) did not help; it only moved the edge further out. Verified: at
+    // that pose, forcing the clear colour to magenta lights up 457 sampled pixels.
+    //
+    // A closed surface covers every direction instead of a cone of them. Radius and centre
+    // are bounded by the camera's 100 m far plane and by the need to ENCLOSE the room:
+    // the far inner surface must stay inside the far plane from the worst corner, and a
+    // camera outside the sphere would be looking at its (BackSide-invisible) exterior.
+    // Worst corner (-17, -12) is 40.4 m from the centre, so 40.4 + 55 = 95.4 < 100.
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(55, 24, 16),
+      new THREE.MeshBasicMaterial({ color: 0x93bcd8, fog: false, side: THREE.BackSide })
+    );
+    sky.position.set(20, 0, 4);
     this.scene.add(sky);
 
     // Greenscape. The first version put two grey blocks on the horizon for depth; they read

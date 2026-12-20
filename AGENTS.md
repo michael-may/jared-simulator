@@ -62,9 +62,22 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - **A stale `ng serve` silently invalidates every probe you run.** The 4321 dev server stopped picking up file changes at some point and kept serving the old bundle. Nothing errors: the page loads, the probes run, and they report values the current code cannot produce (`pos.y = -20.61` when the only writers are an ease toward 1.7 and a `debugPose` that preserves y). I read that as a product bug and spent a long while instrumenting before checking the thing being served. **When a probe returns a number the code cannot produce, check `curl -s localhost:4321/main.js | grep -c <a-string-you-just-added>` before believing the app.** If it is 0, restart the server. Same trap as `public/`: the running server snapshots at startup.
 - **`window.__warehouseHud` is the _component_, not a HUD object — so `__warehouseHud.locked = () => true` deletes the signal.** It is call-compatible with a signal, which is why the old assignment worked: the template's `locked()` still returned true. But it leaves `this.locked.set(...)` a `TypeError` for the rest of the page's life, so the first suite to also drive a real lock change crashes inside `onLockChange`. Use `.set(true)`. More generally: **a stub that happens to be shaped like the thing it replaces is worse than a stub that fails loudly** — check the real object's API before assigning over a field.
 - **Doors are opened with `F`, not `E`.** `E` is the pick-up/drop-down toggle; `F` is interact, and the door prompt is an interact. A probe that presses E at a doorway gets silence, not an error, and reads as "the door is broken".
-- Debug menu: **double `` ` ``** in any view. The top bar's 🛠 button only exists in the **modern** view
-  (`?modern=1`) — the baseline DOS view has no topbar at all, so the shortcut is the only route there
-  (see the gotcha above). Controls: time-scale up to 20×, bill-due-now, unlock warehouse, add funds.
+- Debug menu: **double `` ` ``** — but **NOT in the warehouse.** `app.ts` guards the gesture with
+  `if (this.s().phase === 'warehouse') return;`, because a *single* `` ` `` is the warehouse's
+  perf-overlay key and the double must not steal it. So the warehouse is the one view where the
+  shortcut cannot work, which is the opposite of "in any view" (verified 2026-12-20 while wiring a
+  debug overlay to the panel and finding the branch could never fire). The top bar's 🛠 button only
+  exists in the **modern** view (`?modern=1`) — the baseline DOS view has no topbar at all, so the
+  shortcut is the only route there (see the gotcha above). Controls: time-scale up to 20×,
+  bill-due-now, unlock warehouse, add funds.
+- In the warehouse, the on-screen **coords overlay is on by default** (room, x/y/z, yaw/pitch,
+  heading, distance to the front door + escalation tier, and the live `fog`/`clear` hex).
+  `G` toggles it off. It exists because bug reports of the form "I see X from over HERE" are
+  useless without the position, and the DOS HUD only refreshes on a state tick (`notify()` fires
+  on dispatch), so the heading goes stale while walking. It paints from the **renderer's** frame
+  loop, not an Angular one — a component rAF was observed to stall after its first write. It
+  defaults ON only while the front-door colour bug is open; flip `coords` back to `signal(false)`
+  in `warehouse.component.ts` when that closes.
 - 3D assets: build via `references/blender-asset-builders.py` (Blender 5.3.1 + mcp-for-blender, socket port 9876); verify every geometry change with `get_viewport_screenshot` (first attempt can time out — retry); screenshots catch floating/detached parts that code review misses.
 
 ## Environment
