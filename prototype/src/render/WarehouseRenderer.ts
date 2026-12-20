@@ -265,18 +265,19 @@ const LensGrainShader = {
     tDiffuse: { value: null as unknown as THREE.Texture },
     /** Base chromatic aberration, in UV. Scaled by (0.25 + 2w), so the centre is nearly
      *  CA-free and a corner gets ~2.25x this. */
-    caStrength: { value: 0.0022 },
+    caStrength: { value: 0.0035 },
     /** Barrel amount, as a fraction of the corner's radius. 0.05 pulls a corner's sample
      *  5% toward centre — light enough that the room still reads as a room, strong enough
      *  to see a doorframe bow. */
     fisheye: { value: 0.05 },
-    /** Luminance grain, in display units. 0.06 is the first pass; measured mean |delta|
-     *  against grain=0 is ~0.005 (1.3/255), which is about where film grain sits. The
-     *  first value tried was 0.035 and it measured below the threshold of seeing it. */
-    grain: { value: 0.06 },
+    /** Luminance grain, in display units. Raised from 0.06, which read as too subtle in a
+     *  large flat white room — the worst case for grain, since there is no mid-tone texture
+     *  for it to sit on. 0.12 is a mean |delta| of ~2.6/255: clearly present on a wall,
+     *  still not speckle on the guns. */
+    grain: { value: 0.12 },
     /** Per-channel residual grain — the "coloured" half. Kept well under the luminance
      *  term: full-strength independent noise per channel is rainbow speckle, not film. */
-    grainChroma: { value: 0.022 },
+    grainChroma: { value: 0.05 },
     /** Grain cell size, in buffer pixels. 1 = one cell per buffer pixel, which at
      *  RES_SCALE 0.5 is already two screen pixels: chunky, and deliberately so. */
     grainScale: { value: 1.0 },
