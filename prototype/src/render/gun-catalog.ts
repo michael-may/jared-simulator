@@ -129,7 +129,7 @@ export const GUN_ARCHETYPES: readonly GunArchetype[] = [
   },
   {
     id: 'bcm_recce16',
-    label: 'BCM Recce 16',
+    label: 'AR-15',
     url: '/models/guns/bcm_recce16.glb',
     family: 'rifle',
     tell: 'A2 carry handle over a quad rail, vertical grip, brake',

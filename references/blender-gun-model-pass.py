@@ -480,11 +480,15 @@ def build_recce16():
     add_cube('RC_Upper', (0.060, 0, 0.135), (0.240, 0.032, 0.038), M['arbk'], parts=p)
     add_cube('RC_Rail', (0.090, 0, 0.158), (0.300, 0.028, 0.008), M['arbk'], parts=p)
     add_cube('RC_RearSight', (-0.045, 0, 0.170), (0.020, 0.020, 0.018), M['arbk'], parts=p)
-    # slim rail handguard with slot notches
-    add_cube('RC_Handguard', (0.320, 0, 0.135), (0.260, 0.036, 0.040), M['arbk'], parts=p)
-    for i in range(4):
+    # Slim rail handguard with slot notches. The rear face was at 0.190 and the upper's
+    # front face at 0.180 — a 10 mm hole through the middle of the gun, which the top rail
+    # (running to 0.240) covered only ABOVE, so it read as a lit slot under the rail line.
+    # Rear face now 0.170, burying 10 mm into the upper. Five slots re-spaced to cover the
+    # extra length instead of leaving a blank stretch behind the first one.
+    add_cube('RC_Handguard', (0.310, 0, 0.135), (0.280, 0.036, 0.040), M['arbk'], parts=p)
+    for i in range(5):
         for side in (-1, 1):
-            add_cube('RC_Slot%d_%d' % (i, side), (0.230 + i * 0.058, side * 0.018, 0.135),
+            add_cube('RC_Slot%d_%d' % (i, side), (0.200 + i * 0.055, side * 0.018, 0.135),
                      (0.034, 0.003, 0.012), M['grip'], parts=p)
     # 16" barrel, low-profile gas block, muzzle device
     add_cyl('RC_Barrel', (0.480, 0, 0.135), 0.009, 0.130, M['gunmetal'], parts=p)
@@ -506,7 +510,19 @@ def build_recce16():
     # (-0.080) over 5 mm and, at z 0.128 vs the lower's 0.125 top, missed it in z as well.
     # Now 65 mm of x overlap and it reaches under the upper (which starts at -0.060).
     add_cyl('RC_Tube', (-0.140, 0, 0.122), 0.013, 0.250, M['arbk'], parts=p)   # -0.265..-0.015
-    add_cube('RC_Stock', (-0.245, 0, 0.118), (0.110, 0.032, 0.056), M['arbk'], parts=p)
+    # The stock was ONE box 110 x 32 x 56 mm sitting on the tube, which is a brick on a
+    # stick: every edge parallel, top and bottom level, no feature that says "shoulder".
+    # The two things that make a box read as a carbine stock are a BUTT PAD TALLER THAN
+    # THE BODY at the rear and a HEEL that drops below the body line. Three boxes, no
+    # rotation needed. The tube stays buried 26 mm inside the body and shows 109 mm of
+    # itself between the stock and the lower receiver, which is the collapsible-carbine
+    # silhouette that was already right.
+    add_cube('RC_Stock', (-0.234, 0, 0.118), (0.090, 0.030, 0.038), M['arbk'], parts=p)
+    add_cube('RC_StockHeel', (-0.268, 0, 0.098), (0.056, 0.028, 0.030), M['arbk'], parts=p)
+    # The pad has to reach the BODY, not just the heel. At -0.306..-0.286 it cleared the
+    # body's rear face (-0.279) by 7 mm and was held on only by the heel below, so above
+    # the heel line an open slot ran between pad and body — a lit gap through the stock.
+    add_cube('RC_ButtPad', (-0.283, 0, 0.106), (0.024, 0.034, 0.086), M['grip'], parts=p)
     obj = join_export('RC_', 'BCM_Recce16', (-0.060, 0, 0.0), fname='bcm_recce16')
     return obj, render_check(obj, 'recce16')
 
