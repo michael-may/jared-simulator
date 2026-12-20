@@ -329,3 +329,35 @@ Open questions before building:
 - Should nodules be **removed in order** (visible progress per scrub) or fade by count?
 - Cost: ~10 pieces × 34 opening guns ≈ 340 extra meshes in the dock. Needs a perf check
   before committing; instancing may be required.
+
+### ⚠ The fouling stage breaks and the cleaning cap do not compose (found while speccing T47)
+
+Answers to the three T47 questions turned up a conflict that has to settle first.
+
+`FOUL_STAGE_BREAKS = [0.34, 0.67]` and `CLEAN_CAP_BASELINE = 0.25`. **The baseline cleaning
+floor sits *below* the first stage break.** So a gun cleaned with the free water-and-paper-
+towels lands at 0.25 fouling = **stage 0 = visually spotless**, while `gunValue` still
+charges it `0.25 × 0.95 = 23.75%` off. The player sees a clean gun and gets paid 76% with
+nothing on screen explaining why.
+
+That is precisely the illegibility the nodules are meant to fix, reintroduced by the numbers.
+It also contradicts DESIGN.md §4.4.1: *"a baseline water-and-paper-towel wipe can only get
+so deep; professional solvents reach near-full clean."* With the current breaks, baseline
+reaches *fully* clean and better tools would change **nothing visible at all** — 0.25 → 0 is
+stage 0 either way.
+
+**Proposed fix:** move the breaks so the baseline floor lands inside stage 1 — e.g.
+`[0.12, 0.5]`. Then a baseline-cleaned gun reads *lightly soiled* with a few nodules still
+on it, and only the solvent tier reaches spotless. That composes with the spec's intent
+instead of arguing with it. One-line change, but it moves a settled-looking number.
+
+**Correction to an earlier claim of mine.** I previously recorded that "the $3,000
+Cleaning/Mod rung lifts the cap". **It does not — that was never implemented.**
+`cleanGun` uses `CLEAN_CAP_BASELINE` unconditionally; `roomThresholds["Cleaning / Mod"]`
+gates the *door*, not cleaning capability. So there is currently no tool tier in code at all
+— only tier 1, always available. The consumable ladder is spec (§4.4.1) but unbuilt.
+
+This matters for the "auto-clean the rest once they have the tools" ask: the mechanic exists
+**in the spec** as the cleaning-supply ladder, not as a room unlock, and §4.4.1 explicitly
+settles that upgrades buy *better consumables, not the ability to clean*. Wiring it to the
+$3,000 room instead would contradict that.
