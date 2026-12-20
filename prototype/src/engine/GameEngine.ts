@@ -1479,6 +1479,26 @@ export class GameEngine {
         this.tick(0); // process the bill immediately
         return { ok: true };
       }
+      case 'debugDropGun': {
+        // The gun viewer's "drop" button. Everything else that puts a gun in the world
+        // rolls one (rollGun) or unpacks a crate, so there was no way to look at a
+        // specific model in situ — the FG 42 in particular has never been seen because it
+        // drops at 0.19% per gun. Ids are time-stamped so repeated drops do not collide.
+        const s = this.state;
+        const c = gunContentById(cmd.contentId);
+        if (!c) return fail(`Unknown gun '${cmd.contentId}'`);
+        // The renderer owns the player's position and writes it into state every frame;
+        // the engine deliberately does not know where the spawn is (see types.ts on
+        // playerX). So if the player has never been to the warehouse there is nowhere to
+        // put the gun, and guessing a coordinate would drop it inside a wall.
+        if (s.playerX === undefined || s.playerZ === undefined) {
+          return fail('Visit the warehouse first — the player has no position yet.');
+        }
+        const foul = Math.max(0, Math.min(1, cmd.fouling ?? 0));
+        const id = `dbg-${Date.now()}-${s.guns.length}`;
+        s.guns.push(makeGun(id, { content: c, variant: null }, s.playerX, s.playerZ, false, foul));
+        return { ok: true, message: `Dropped ${c.label} at your feet (fouling ${(foul * 100).toFixed(0)}%)` };
+      }
       case 'debugLevelUp': {
         // Level IS savings (`levelOf` in ladder.ts) — there is no stored level to bump,
         // and adding one would create the second source of truth ladder.ts exists to

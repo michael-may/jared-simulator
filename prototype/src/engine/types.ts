@@ -370,6 +370,10 @@ export type Command =
    * is also what opens the slot and the room riding that rung.
    */
   | { type: 'debugLevelUp' }
+  /** Put a specific catalog gun into the world at the player's feet. `contentId` is a
+   *  guns.json id; `fouling` is the rust number, 0..1. Debug only — the game itself only
+   *  ever creates guns by rolling or by opening a crate. */
+  | { type: 'debugDropGun'; contentId: string; fouling?: number }
   | { type: 'debugUnlockWarehouse' }
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
   | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }

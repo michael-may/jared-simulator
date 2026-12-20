@@ -15,6 +15,26 @@
   >
     ⇋ {{ facing() }}
   </button>
+  <button
+    class="gv-spin"
+    (click)="cycleFoul()"
+    title="Fouling the next dropped model will get. Stage 1 hangs rust nodules at the part joints; stage 2 also adds the stink motes."
+  >
+    🦀 {{ FOUL_PRESETS[foulIdx()].label }}
+  </button>
+</div>
+
+<div class="gv-drop">
+  <button
+    class="gv-dropbtn"
+    (click)="drop()"
+    [class.unavailable]="selected.contentId === null"
+    [title]="selected.contentId === null
+      ? 'This model has no guns.json entry, so it is display-only.'
+      : 'Put this model on the floor at your feet in the warehouse, at the fouling shown above.'"
+  >
+    ⤓ Drop {{ selected.label }} at my feet
+  </button>
 </div>
 
 <canvas #stage class="gv-stage"></canvas>

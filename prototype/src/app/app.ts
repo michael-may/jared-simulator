@@ -89,7 +89,11 @@ export class App {
   @HostListener('window:keydown', ['$event'])
   onGlobalKey(e: KeyboardEvent): void {
     if (e.code !== 'Backquote' || e.repeat) return;
-    if (this.s().phase === 'warehouse') return;
+    // The warehouse used to be excluded here, on the grounds that single-` is its perf-
+    // overlay key. That made the panel unreachable in exactly the view it is most needed
+    // in. Excluding it was also the wrong fix for the conflict: a DOUBLE press toggles the
+    // perf overlay twice, so it ends up back where it started, and the panel opens. Single
+    // press is untouched and still means perf overlay.
     const now = performance.now();
     if (now - this.lastBackquote < 450) {
       this.debugOpen.update((v) => !v);

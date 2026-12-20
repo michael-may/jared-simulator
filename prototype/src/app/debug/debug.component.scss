@@ -38,7 +38,17 @@
     color: #d9a441;
   }
 
-  .row {
+  .check-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+
+  input { accent-color: #4ade80; }
+}
+
+.row {
     display: flex;
     align-items: center;
     gap: 8px;

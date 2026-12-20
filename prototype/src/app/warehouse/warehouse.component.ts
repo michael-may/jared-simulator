@@ -1,7 +1,8 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal, WritableSignal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
+import { DebugFlags } from '../debug-flags';
 import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { MoneyPipe } from '../money.pipe';
@@ -68,17 +69,19 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Compass bearing, refreshed with the room — see WarehouseRenderer.heading. */
   readonly heading = signal({ deg: 0, card: 'N' });
   /**
-   * On-screen debug coords, toggled with G. **ON BY DEFAULT, deliberately, and it should
-   * be flipped back to false once the front-door colour bug is closed.** It defaults on
-   * because the whole point is a player reporting "I see X from over HERE" being able to
-   * capture the numbers without first finding a key binding — and G was reported as
-   * "not working" when in fact it was working and nobody had pressed it.
+   * On-screen debug coords: room, x/y/z, yaw/pitch, heading, distance to the front door
+   * with its escalation tier, and the live fog/clear hex. Off by default; G and the debug
+   * panel's Coords row both toggle it.
    *
-   * There is no second route on purpose. The debug panel's double-backquote is guarded by
-   * `phase === 'warehouse'` in app.ts (single ` is the warehouse's perf-overlay key), so
-   * wiring the overlay to the panel would have been dead code that can never fire.
+   * It exists because a report of "I see X from over HERE" is useless without the position,
+   * and the DOS HUD only refreshes on a state tick (`notify()` fires on dispatch), so the
+   * heading goes stale while walking. It was the readout that finally localised the
+   * front-door red — see ARCHITECTURE (iv)/(v).
+   *
+   * Owned by DebugFlags rather than here so the debug panel can reach it: the panel and
+   * the warehouse are siblings under app.html.
    */
-  readonly coords = signal(true);
+  readonly coords: WritableSignal<boolean>;
   readonly carrying = signal<Gun | null>(null);
   readonly carryingPkg = signal<Package | null>(null);
 
@@ -96,7 +99,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     private readonly host: ElementRef<HTMLElement>,
     private readonly volume: AudioVolume,
     private readonly shared: SharedAudio,
+    private readonly flags: DebugFlags,
   ) {
+    this.coords = this.flags.coords;
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
     });

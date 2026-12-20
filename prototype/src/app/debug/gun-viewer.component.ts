@@ -10,6 +10,8 @@ import { CommonModule } from '@angular/common';
 import * as THREE from 'three';
 import { preloadGlb } from '../../render/glb-cache';
 import { GUN_ARCHETYPES, PLACEHOLDER_MODELS } from '../../render/gun-catalog';
+import { GUN_CONTENT } from '../../engine/gun-content';
+import { EngineService } from '../engine.service';
 
 /** One row the viewer can put on the turntable: a catalog entry or a placeholder. */
 interface ViewerItem {
@@ -18,6 +20,17 @@ interface ViewerItem {
   url: string;
   /** The silhouette note, or null for a placeholder. */
   tell: string | null;
+  /**
+   * The `guns.json` entry this model can be dropped AS, or null if it has none.
+   *
+   * The two catalogs do not have the same keys: content ids are `fn_p90`/`fn_ps90` while
+   * archetype ids are `p90`/`ps90`, and the archetypes also carry three placeholders
+   * (`pistol`/`shotgun`/`ar15`) and the holster that content never issues. The warehouse
+   * resolves a prop through `GUN_CONTENT` (`catalogStem()`), so a drop can only be
+   * honoured for ids content actually knows — matching by name or stem would silently
+   * produce the wrong gun.
+   */
+  contentId: string | null;
 }
 
 /**
@@ -41,8 +54,20 @@ interface ViewerItem {
 })
 export class GunViewerComponent implements AfterViewInit, OnDestroy {
   readonly items: ViewerItem[] = [
-    ...GUN_ARCHETYPES.map((a) => ({ id: a.id, label: a.label, url: a.url, tell: a.tell })),
-    ...PLACEHOLDER_MODELS.map((p) => ({ id: p.id, label: p.label, url: p.url, tell: null })),
+    ...GUN_ARCHETYPES.map((a) => ({
+      id: a.id,
+      label: a.label,
+      url: a.url,
+      tell: a.tell,
+      contentId: GUN_CONTENT.some((c) => c.id === a.id) ? a.id : null,
+    })),
+    ...PLACEHOLDER_MODELS.map((p) => ({
+      id: p.id,
+      label: p.label,
+      url: p.url,
+      tell: null,
+      contentId: null,
+    })),
   ];
 
   readonly selectedId = signal<string>(GUN_ARCHETYPES[0].id);
@@ -55,6 +80,17 @@ export class GunViewerComponent implements AfterViewInit, OnDestroy {
   /** Which flank the camera is on, in GLB axis terms. See `flip()` for why this exists. */
   readonly facing = signal<'right' | 'left'>('right');
   readonly status = signal<string>('loading…');
+  /**
+   * Fouling for a dropped model. `debugDropGun` takes any value, and the stages are what
+   * the rust nodules and the stink motes hang off, so being able to drop one straight at
+   * stage 2 is the fastest way to look at the T47 dressing in the room it will be seen in.
+   */
+  readonly FOUL_PRESETS = [
+    { label: 'clean', v: 0 },
+    { label: 'stage 1', v: 0.3 },
+    { label: 'stage 2', v: 0.85 },
+  ];
+  readonly foulIdx = signal(0);
 
   @ViewChild('stage', { static: true }) stage!: ElementRef<HTMLCanvasElement>;
 
@@ -66,6 +102,8 @@ export class GunViewerComponent implements AfterViewInit, OnDestroy {
   private frame = 0;
   private drag: { x: number; y: number } | null = null;
   /** Everything above the flank line in the readout; see `writeStatus`. */
+  constructor(private readonly engine: EngineService) {}
+
   private baseStatus = '';
   private disposed = false;
   private ro: ResizeObserver | null = null;
@@ -78,6 +116,35 @@ export class GunViewerComponent implements AfterViewInit, OnDestroy {
     if (this.selectedId() === id) return;
     this.selectedId.set(id);
     void this.show(id);
+  }
+
+  /** Cycle the fouling preset a drop will use. */
+  cycleFoul(): void {
+    this.foulIdx.update((i) => (i + 1) % this.FOUL_PRESETS.length);
+  }
+
+  /**
+   * Put the selected model on the floor at the player's feet, for real — not on the
+   * turntable. This is the route for looking at a gun in the room it will actually be
+   * seen in, under the warehouse's own light, at the scale `GUN_SCALE` gives it, with
+   * fouling dressing attached.
+   *
+   * The engine command refuses rather than guessing a position: `GameState.playerX` is
+   * only set once the warehouse is entered, and dropping "somewhere" would be worse than
+   * saying why it could not.
+   */
+  drop(): void {
+    const item = this.selected;
+    if (item.contentId === null) {
+      this.status.set(
+        `${item.label} has no guns.json entry (the archetype ids and the content ids are not ` +
+          `the same keys), so it cannot be dropped — only displayed.`,
+      );
+      return;
+    }
+    const foul = this.FOUL_PRESETS[this.foulIdx()].v;
+    const r = this.engine.dispatch({ type: 'debugDropGun', contentId: item.contentId, fouling: foul });
+    this.status.set(r.ok ? `${item.label} dropped at your feet, fouling ${foul}.` : `${r.message}`);
   }
 
   ngAfterViewInit(): void {

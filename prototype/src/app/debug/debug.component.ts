@@ -7,6 +7,7 @@ import { SIM_MS_PER_GAME_MINUTE } from '../../engine/GameEngine';
 import { EngineService } from '../engine.service';
 import { AudioVolume } from '../audio-volume';
 import { TelemetryService, TrackedView } from '../telemetry.service';
+import { DebugFlags } from '../debug-flags';
 
 const SPEEDS = [0.5, 1, 2, 5, 20];
 
@@ -21,6 +22,8 @@ export class DebugComponent {
    *  entry points to one panel. If each held its own flag, opening one would leave the
    *  other showing a stale 🛠 that closes nothing. */
   readonly open = model(false);
+  /** Coords overlay in the warehouse (the warehouse also toggles it with G). */
+  readonly flags: DebugFlags;
   readonly speeds = SPEEDS;
   readonly views: TrackedView[] = ['email', 'finance', 'trade', 'positions'];
 
@@ -45,7 +48,10 @@ export class DebugComponent {
     protected readonly telemetry: TelemetryService,
     protected readonly volume: AudioVolume,
     protected readonly tune: TitleMusic,
-  ) {}
+    flags: DebugFlags,
+  ) {
+    this.flags = flags;
+  }
 
   /**
    * Plays a raw 440 Hz test tone straight to the output (bypassing the tune and

@@ -102,6 +102,20 @@
     </div>
 
     <div class="row">
+      <label
+        class="check-row"
+        title="Position, heading and the live fog/clear hex over the 3D view. The warehouse toggles the same thing with G. Needed because a report of 'I see X from over HERE' is useless without the position, and the DOS HUD only refreshes on a state tick."
+      >
+        <input
+          type="checkbox"
+          [checked]="flags.coords()"
+          (change)="flags.coords.set($any($event.target).checked)"
+        />
+        📍 Coords overlay
+      </label>
+    </div>
+
+    <div class="row">
       <button (click)="runSoundCheck()">🔊 Sound check</button>
     </div>
     @if (soundCheck(); as d) {
