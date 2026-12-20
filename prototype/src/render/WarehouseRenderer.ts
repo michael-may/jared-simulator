@@ -1956,13 +1956,18 @@ export class WarehouseRenderer {
     // A low hedge just outside, so the nearest thing past the glass has height.
     foliage(1.1, 0.75, 9.0, 0x47702f, 18.9, 0.375, 4);
 
-    // Two trees, offset in depth and z so they do not line up into one shape.
+    // Two trees. The canopy has to come DOWN over the trunk, not sit on top of it: with the
+    // canopy starting at 2.5 m there was 1.75 m of bare trunk, and two bare verticals
+    // flanking the view read as RED COLUMNS rather than as trees. Bushier and lower, the
+    // trunk is mostly hidden and the tree reads as a tree.
     for (const [tx, tz, s1, s2] of [[21.2, 2.9, 1.0, 0.85], [24.2, 6.1, 1.3, 1.1]] as const) {
-      // Darker and thicker than it looks like it should be: through 0.34-opacity glass a
-      // mid brown renders as a pale pole, which read as scaffolding rather than a tree.
-      foliage(0.44 * s1, 2.1 * s1, 0.44 * s1, 0x46342a, tx, 1.05 * s1, tz);
-      foliage(1.9 * s1, 1.5 * s1, 1.9 * s1, 0x4f7d38, tx, 2.5 * s1, tz);
-      foliage(1.25 * s2, 1.0 * s2, 1.25 * s2, 0x5f9040, tx + 0.25, 3.5 * s1, tz - 0.2);
+      // 1.1 m of trunk showing is a stub; 1.75 m was a column. The canopy came down far
+      // enough to kill the columns and then some, which filled the doorway with green blocks
+      // and lost the sky -- so it is trimmed back to the smallest mass that still hides the
+      // bare trunk.
+      foliage(0.34 * s1, 2.4 * s1, 0.34 * s1, 0x3a2c22, tx, 1.2 * s1, tz);
+      foliage(1.8 * s1, 1.7 * s1, 1.8 * s1, 0x4f7d38, tx, 1.95 * s1, tz);
+      foliage(1.15 * s2, 1.0 * s2, 1.15 * s2, 0x5f9040, tx + 0.32, 3.05 * s1, tz - 0.28);
     }
 
     // Rolling hills. The honest box answer to "rolling" is a run of boxes with different
@@ -1973,7 +1978,19 @@ export class WarehouseRenderer {
       for (const [zc, zw, h] of runs) foliage(1.6, h, zw, color, x, h / 2, zc);
     };
     hillRow(26.0, 0x3e6a2f, [[-6, 8, 1.2], [1, 6, 2.4], [6, 5, 1.5], [11, 7, 2.9], [17, 8, 1.4]]);
+    const haze1 = flat(30, 9, 0xa9c3c6);
+    haze1.rotation.y = -Math.PI / 2;
+    haze1.position.set(27.0, 2.6, 4);
+    (haze1.material as THREE.MeshBasicMaterial).transparent = true;
+    (haze1.material as THREE.MeshBasicMaterial).opacity = 0.45;
+    this.scene.add(haze1);
     hillRow(28.0, 0x4c7c39, [[-5, 9, 2.1], [3, 8, 3.3], [10, 9, 2.6], [17, 9, 3.8]]);
+    const haze2 = flat(30, 9, 0xb6cbcd);
+    haze2.rotation.y = -Math.PI / 2;
+    haze2.position.set(29.0, 2.6, 4);
+    (haze2.material as THREE.MeshBasicMaterial).transparent = true;
+    (haze2.material as THREE.MeshBasicMaterial).opacity = 0.5;
+    this.scene.add(haze2);
     hillRow(30.0, 0x5d8b4e, [[-4, 10, 3.0], [5, 10, 4.5], [14, 10, 3.5]]);
 
     // Shrubs low and near, so there is something to parallax against when the player walks
