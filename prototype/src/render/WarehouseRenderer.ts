@@ -1861,8 +1861,11 @@ export class WarehouseRenderer {
     // render target per frame, and this sits at the head of an SSAO composer chain that
     // does not need the cost. A faint blue-grey tint plus low roughness is most of the read.
     const glass = new THREE.MeshStandardMaterial({
-      color: 0xc0ccd0, roughness: 0.09, metalness: 0.0,
-      transparent: true, opacity: 0.34,
+      // 0.55, and a tint that is deliberately NOT neutral. The brief is "not super clear
+      // what is outside": you should read that there is green out there and no more than
+      // that. A pale tint at this opacity still handed back the tree silhouettes whole.
+      color: 0x8e9b9f, roughness: 0.09, metalness: 0.0,
+      transparent: true, opacity: 0.55,
     });
     // Frosted safety manifestation — the band real glazed doors carry so people do not walk
     // into them. It is also the single cheapest cue that the pane is glass and not a mirror.
@@ -1925,9 +1928,9 @@ export class WarehouseRenderer {
       new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color }));
 
     // Sky. Sits far enough back that the doorway never frames its edge.
-    const sky = flat(34, 16, 0x93bcd8);
+    const sky = flat(46, 20, 0x93bcd8);
     sky.rotation.y = -Math.PI / 2; // plane normal +Z, turned to face back at the building
-    sky.position.set(27, 6, 4);
+    sky.position.set(32.5, 7, 4);
     this.scene.add(sky);
 
     // Greenscape. The first version put two grey blocks on the horizon for depth; they read
@@ -1945,9 +1948,9 @@ export class WarehouseRenderer {
     };
 
     // Grass, right out to the sky plane so the horizon is green meeting blue with no seam.
-    const lawn = flat(10.4, 30, 0x5d8a43);
+    const lawn = flat(15.4, 34, 0x5d8a43);
     lawn.rotation.x = -Math.PI / 2;
-    lawn.position.set(22.2, 0.001, 4);
+    lawn.position.set(24.7, 0.001, 4);
     this.scene.add(lawn);
 
     // A low hedge just outside, so the nearest thing past the glass has height.
@@ -1961,6 +1964,17 @@ export class WarehouseRenderer {
       foliage(1.9 * s1, 1.5 * s1, 1.9 * s1, 0x4f7d38, tx, 2.5 * s1, tz);
       foliage(1.25 * s2, 1.0 * s2, 1.25 * s2, 0x5f9040, tx + 0.25, 3.5 * s1, tz - 0.2);
     }
+
+    // Rolling hills. The honest box answer to "rolling" is a run of boxes with different
+    // widths and different tops, which reads as an uneven skyline instead of a wall. Two
+    // things do the work: the tops must NOT line up (equal tops read as a fence), and the
+    // further rows go lighter and bluer, so distance reads as haze rather than as more green.
+    const hillRow = (x: number, color: number, runs: readonly (readonly [number, number, number])[]): void => {
+      for (const [zc, zw, h] of runs) foliage(1.6, h, zw, color, x, h / 2, zc);
+    };
+    hillRow(26.0, 0x3e6a2f, [[-6, 8, 1.2], [1, 6, 2.4], [6, 5, 1.5], [11, 7, 2.9], [17, 8, 1.4]]);
+    hillRow(28.0, 0x4c7c39, [[-5, 9, 2.1], [3, 8, 3.3], [10, 9, 2.6], [17, 9, 3.8]]);
+    hillRow(30.0, 0x5d8b4e, [[-4, 10, 3.0], [5, 10, 4.5], [14, 10, 3.5]]);
 
     // Shrubs low and near, so there is something to parallax against when the player walks
     // along the wall. Without these the view is three flat planes.
