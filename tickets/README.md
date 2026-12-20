@@ -79,6 +79,8 @@ smartphone unlock, reachable at `?modern=1`.
 | T44 | [FN P90 and FN PS90](T44-p90-ps90.md)                                              | —            | ✅ done — one builder, two barrel lengths; catalog now 18 |
 | T45 | [FN Five-seven in FDE](T45-fde-five-seven.md)                                     | —            | ✅ done — first non-black polymer in the set |
 | T46 | [Gun economy retool](T46-gun-economy-retool.md)                                         | —            | ✅ done — economy, filthy opening, real models, fouling visuals |
+| T47 | [Fouling that reads as dirty](T47-fouling-reads-as-dirty.md)                             | —            | ✅ done — rust nodules, stink layer, SSAO compositing fix |
+| T48 | [Stink motes: smaller squares, wider cull](T48-stink-mote-tuning.md)                     | T47          | 🔲 open — motes vanish in plain sight; 6 m cull is unvalidated |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a
@@ -165,4 +167,4 @@ Filed here rather than in tickets because each one blocks its own ticket:
 | T16's reach question — does the engine check distance, or trust its caller? | any client but the renderer | DESIGN §4.2        |
 | Is the back-rent crossing a beat, or is a toast enough?                     | T15                         | T15                |
 | How is the smartphone granted, and what does the ladder cost?               | the modern view's purpose   | DESIGN §4.3        |
-| T47 — fouling that reads as dirty                                  | rust nodules + stink, SSAO  | T47               |
+| T47 — does "cleaning sheds nodules from the tail" _read_ as cleaning? | the cleaning payoff beat  | T47               |
