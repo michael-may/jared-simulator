@@ -274,15 +274,21 @@ const LensGrainShader = {
     fisheye: { value: 0.09 },
     /** Luminance grain, in display units. 0.06 read as too subtle in a large flat white
      *  room; 0.12 read as present but not uneasy. Measured mid-tone sd against grain=0:
-     *  0.0067 baseline, 0.0139 at 0.12, 0.0218 at 0.20 — so it scales roughly linearly and
-     *  0.19 is ~1.5x what 0.12 gave. */
-    grain: { value: 0.19 },
+     *  0.0067 baseline, 0.0139 at 0.12, 0.0218 at 0.20 — so it scales roughly linearly.
+     *  AMPLITUDE is the only strength lever this shader has: grainScale was measured to not
+     *  move sd at all. Over a dark carpet 0.19 gives sd 6.3/255, which reads as present but
+     *  not uneasy; 0.26 is ~8.7/255. */
+    grain: { value: 0.26 },
     /** Per-channel residual grain — the "coloured" half. Kept well under the luminance
      *  term: full-strength independent noise per channel is rainbow speckle, not film. */
     grainChroma: { value: 0.08 },
     /** Unused by the shader itself; the cell size comes from the `res` uniform, which is
      *  the CSS size divided by GRAIN_CELL_CSS. */
-    grainScale: { value: 1.0 },
+    /** Grain cell size. Tried as a way to boost visibility and it does NOT do that: sd over
+     *  a flat carpet measures 0.0248 at scale 1.0, 0.0248 at 0.6 and 0.0248 at 0.4 — cell
+     *  size changes the CHARACTER of the grain, never its amplitude. It is set to 0.6 because
+     *  coarser cells read as more present at equal strength, not because they are stronger. */
+    grainScale: { value: 0.6 },
     res: { value: new THREE.Vector2(1, 1) },
     time: { value: 0 },
   },
