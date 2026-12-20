@@ -272,14 +272,14 @@ const LensGrainShader = {
     /** Barrel amount, as a fraction of the corner's radius. 0.09 pulls a corner's sample 9%
      *  toward centre: a doorframe bows visibly, a wall corner still reads as a corner. */
     fisheye: { value: 0.09 },
-    /** Luminance grain, in display units. Raised from 0.06, which read as too subtle in a
-     *  large flat white room — the worst case for grain, since there is no mid-tone texture
-     *  for it to sit on. 0.12 is a mean |delta| of ~2.6/255: clearly present on a wall,
-     *  still not speckle on the guns. */
-    grain: { value: 0.12 },
+    /** Luminance grain, in display units. 0.06 read as too subtle in a large flat white
+     *  room; 0.12 read as present but not uneasy. Measured mid-tone sd against grain=0:
+     *  0.0067 baseline, 0.0139 at 0.12, 0.0218 at 0.20 — so it scales roughly linearly and
+     *  0.19 is ~1.5x what 0.12 gave. */
+    grain: { value: 0.19 },
     /** Per-channel residual grain — the "coloured" half. Kept well under the luminance
      *  term: full-strength independent noise per channel is rainbow speckle, not film. */
-    grainChroma: { value: 0.05 },
+    grainChroma: { value: 0.08 },
     /** Unused by the shader itself; the cell size comes from the `res` uniform, which is
      *  the CSS size divided by GRAIN_CELL_CSS. */
     grainScale: { value: 1.0 },
@@ -353,14 +353,17 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
         texture2D(tDiffuse, d - off).b
       );
 
-      vec2 gp = vUv * res * grainScale;
-      float nL = gauss(gp + time);
+      // time is WRAPPED, not raw. The hash input is gp + time, and gp already reaches
+      // ~640; letting time climb for a long session eats the float32 fraction the hash
+      // depends on and the noise turns patchy. mod() keeps the input small forever.
+      vec2 gp = vUv * res * grainScale + vec2(mod(time, 512.0));
+      float nL = gauss(gp);
       // Chroma is the RESIDUAL against the luminance grain, so the shared part stays
       // neutral and only the difference tints.
       vec3 chroma = vec3(
-        gauss(gp + time + 31.7) - nL,
-        gauss(gp + time + 53.1) - nL,
-        gauss(gp + time + 79.3) - nL
+        gauss(gp + 31.7) - nL,
+        gauss(gp + 53.1) - nL,
+        gauss(gp + 79.3) - nL
       );
       col += nL * grain + chroma * grainChroma;
 
