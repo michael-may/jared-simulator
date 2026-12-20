@@ -517,12 +517,17 @@ def build_recce16():
     # rotation needed. The tube stays buried 26 mm inside the body and shows 109 mm of
     # itself between the stock and the lower receiver, which is the collapsible-carbine
     # silhouette that was already right.
-    add_cube('RC_Stock', (-0.234, 0, 0.118), (0.090, 0.030, 0.038), M['arbk'], parts=p)
-    add_cube('RC_StockHeel', (-0.268, 0, 0.098), (0.056, 0.028, 0.030), M['arbk'], parts=p)
+    # Sized up again after a second playtest pass called it "still a bit small": the
+    # body is now 130 x 56 mm against the receiver's 50 mm lower, so the stock is the
+    # tallest thing behind the grip the way a real collapsible is, and the pad is 104 mm.
+    # The pad's top (0.156) stays under the rear sight (0.179) so it still does not set
+    # the overall height, and its bottom (0.052) stays above the magazine (-0.005).
+    add_cube('RC_Stock', (-0.226, 0, 0.114), (0.130, 0.032, 0.056), M['arbk'], parts=p)
+    add_cube('RC_StockHeel', (-0.258, 0, 0.090), (0.070, 0.030, 0.040), M['arbk'], parts=p)
     # The pad has to reach the BODY, not just the heel. At -0.306..-0.286 it cleared the
     # body's rear face (-0.279) by 7 mm and was held on only by the heel below, so above
     # the heel line an open slot ran between pad and body — a lit gap through the stock.
-    add_cube('RC_ButtPad', (-0.283, 0, 0.106), (0.024, 0.034, 0.086), M['grip'], parts=p)
+    add_cube('RC_ButtPad', (-0.288, 0, 0.104), (0.028, 0.036, 0.104), M['grip'], parts=p)
     obj = join_export('RC_', 'BCM_Recce16', (-0.060, 0, 0.0), fname='bcm_recce16')
     return obj, render_check(obj, 'recce16')
 

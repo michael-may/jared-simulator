@@ -4,7 +4,7 @@ import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
 import rulesJson from '../assets/game/rules.json';
 import progressionJson from '../assets/game/progression.json';
-import { GUN_CONTENT, GunSpawn, gunContentById, rollGun } from './gun-content';
+import { GUN_CONTENT, GunSpawn, gunContentById, isKnownGunLabel, rollGun } from './gun-content';
 import {
   ConditionSpec,
   EffectSpec,
@@ -1057,11 +1057,18 @@ export class GameEngine {
           // whose family matches the placeholder they were drawn with — NOT randomly, so
           // reloading the same old save twice gives the same guns. An unmigrated gun would
           // otherwise read as "the model failed to load" rather than "this save is old".
-          guns: (loaded.guns ?? []).map((g: Gun & { contentId?: string }) =>
-            g.contentId !== undefined
-              ? g
-              : { ...g, contentId: (GUN_CONTENT.find(c => c.family === g.model) ?? GUN_CONTENT[0]).id }
-          ),
+          guns: (loaded.guns ?? []).map((g: Gun & { contentId?: string }) => {
+            const contentId = g.contentId
+              ?? (GUN_CONTENT.find(c => c.family === g.model) ?? GUN_CONTENT[0]).id;
+            // `name` is persisted, so renaming a gun in the catalog does nothing to a save
+            // that already has one — the run keeps showing the old brand. Re-resolve any
+            // name the catalog can no longer produce. Names that ARE still valid are kept:
+            // they may be variant labels (see KNOWN_LABELS), and clobbering those would
+            // erase the FG 42's repro/original split from every existing save.
+            const entry = gunContentById(contentId);
+            if (entry && !isKnownGunLabel(g.name)) return { ...g, contentId, name: entry.label };
+            return { ...g, contentId };
+          }),
           trash: loaded.trash ?? [],
           lastDeliveryDay: loaded.lastDeliveryDay ?? '',
           emails: loaded.emails ?? [],

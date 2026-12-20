@@ -56,6 +56,31 @@ const RAW = gunsJson as unknown as { grades: GradeDef[]; guns: GunContent[] };
 /** The catalog, in file order. */
 export const GUN_CONTENT: readonly GunContent[] = RAW.guns;
 
+/**
+ * Every name the catalog can currently produce — each gun's label plus each variant's.
+ *
+ * The save migration needs this to tell two cases apart. A persisted gun whose name is
+ * NOT in this set predates a rename and should be re-resolved ("BCM Recce 16" is one).
+ * A name that IS still valid must be left alone, because it may be a VARIANT label: the
+ * FG 42 rolls repro vs original at spawn and `makeGun` stores the variant's label as the
+ * gun's name, so overwriting every name with the catalog label would silently flatten
+ * both variants to "FG 42" and the $14k/$110k distinction would vanish from old saves.
+ */
+const KNOWN_LABELS: ReadonlySet<string> = (() => {
+  const set = new Set<string>();
+  for (const c of RAW.guns) {
+    set.add(c.label);
+    for (const v of c.variants ?? []) set.add(v.label);
+  }
+  return set;
+})();
+
+/** True if `name` is a label the current catalog can still produce. */
+export function isKnownGunLabel(name: string): boolean {
+  return KNOWN_LABELS.has(name);
+}
+
+
 const GRADE_WEIGHT = new Map<number, number>(RAW.grades.map(g => [g.grade, g.dropWeight]));
 
 export function gradeName(grade: number): string {
