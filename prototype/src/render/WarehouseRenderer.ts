@@ -179,17 +179,31 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
  */
 const GUN_SCALE = 1.6;
 /**
- * How far a stink cloud may be and still be drawn (T48). Was a bare `6` inline, which the
- * ticket called an unvalidated number rather than a tuned one — a filthy rifle is obviously
- * filthy at 10 m and its cloud simply was not there, which reads as a bug.
+ * Where the stink cloud starts and finishes fading with camera distance (T48).
  *
- * The reason a cull exists at all is ADDITIVE ACCUMULATION: the opening pile starts 34 guns
- * at rust 1.0, and every cloud adds light, so the dock used to wash into unreadable green
- * fog. That argues for a limit, not for a small one — the motes are now much smaller, so
- * more of them can be on screen before the pile blows out. Re-check the pile shot at this
- * radius before lowering it again.
+ * This REPLACED a hard cull, and the reason is that a hard cull is only invisible if it
+ * fires where the effect is already invisible — and at 10 m it was not. A 0.045 m mote is
+ * still ~2.3 px there, and a cluster of 18 of them blinking out at once is exactly as
+ * obvious as the old green fog was, just in a different way.
+ *
+ * So distance now drives SIZE and OPACITY continuously, and the only hard stop left is at
+ * the far end of the ramp, where there is nothing left to see. The pop is gone not because
+ * the radius grew but because the switch happens at zero.
+ *
+ * This also disposes of the accumulation worry that the old cull existed for. Additive light
+ * goes as the square of a sprite's size, and `sizeAttenuation` already shrinks a mote as
+ * 1/d, so a distant cloud contributes ~1/d² all by itself: 34 guns at 12 m put out about a
+ * twelfth of what 34 at 3 m do. The taper only has to finish the job perspective started.
  */
-const STINK_CULL_M = 10;
+const STINK_FADE_NEAR = 6;
+const STINK_FADE_FAR = 18;
+/**
+ * How much of the mote's own size survives the taper, as a fraction of STINK_MOTE_M at the
+ * far end. NOT `* fade` outright: perspective has already taken a factor of three out of the
+ * size across this band, so a second linear taper on top would be a factor of nine and the
+ * cloud would read as gone from 8 m regardless of the ramp. This is the gentle extra.
+ */
+const STINK_FADE_SIZE_FLOOR = 0.4;
 /**
  * Stink mote edge length in WORLD metres (T48). Was `clamp(span * 0.1, 0.05, 0.11)`.
  * 0.045 m is ~10 px at the 2.4 m a player stands to inspect a rifle and ~4 px across the
@@ -2948,9 +2962,13 @@ export class WarehouseRenderer {
    * Per-frame stink animation, plus a distance cull. The cull matters more than it looks:
    * every gun in the opening pile starts at rust 1.0, and additive clouds ACCUMULATE, so
    * the whole dock at once washed the pile into an unreadable green fog — you could not see
-   * the guns you were meant to be sorting. The radius lives in STINK_CULL_M and is now
-   * 10 m; what survives any retune is that the cull is a budget for ADDITIVE light, not a
-   * designed behaviour, so it is a number to re-measure rather than a rule to defend.
+   * the guns you were meant to be sorting.
+   *
+   * Distance drives SIZE and OPACITY continuously (STINK_FADE_NEAR / STINK_FADE_FAR) instead
+   * of switching, because a hard on/off only reads as clean if it fires where the effect is
+   * already invisible — and at the old 10 m stop a 0.045 m mote was still ~2.3 px, so the pop
+   * was just the old green fog wearing a different hat. The one hard stop left is at the far
+   * end of the ramp, where there is nothing left to see.
    */
   private animateFouling(t: number, camPos: THREE.Vector3): void {
     for (const d of this.dressings.values()) {
@@ -2962,13 +2980,28 @@ export class WarehouseRenderer {
       if (!d.stink) continue;
       d.root.updateWorldMatrix(true, false);
       const world = TMP_V3.setFromMatrixPosition(d.root.matrixWorld);
-      const far = world.distanceTo(camPos) > STINK_CULL_M;
-      // visible = ALLOWED and NEAR. Both terms, or a cleaned gun keeps glowing at you.
-      const want = d.stinkWanted && !far;
+      const eye = world.distanceTo(camPos);
+      // Named `range`, NOT `fade` — a per-mote `fade` already owns that name 20 lines down
+      // for the rise-and-die lifecycle, and shadowing it here would be unreadable.
+      const range = THREE.MathUtils.clamp((STINK_FADE_FAR - eye) / (STINK_FADE_FAR - STINK_FADE_NEAR), 0, 1);
+      // visible = ALLOWED and still on the ramp. Both terms, or a cleaned gun keeps glowing.
+      const want = d.stinkWanted && range > 0;
       if (d.stink.visible !== want) d.stink.visible = want;
       if (!want) continue;
       const pts = d.stink.getObjectByName('motes') as THREE.Points | undefined;
       const aura = d.stink.getObjectByName('aura') as THREE.Sprite | undefined;
+      // Size is the primary taper. It is also the physically right lever: additive light goes
+      // as a sprite's AREA, so this drops the contribution quadratically while the eye only
+      // loses the dot. `sizeAttenuation` already took 1/d over this band, so the extra here
+      // is deliberately shallow — see STINK_FADE_SIZE_FLOOR.
+      const sizeFade = STINK_FADE_SIZE_FLOOR + (1 - STINK_FADE_SIZE_FLOOR) * range;
+      if (pts) {
+        const m = pts.material as THREE.PointsMaterial;
+        m.size = STINK_MOTE_M * sizeFade;
+        // Opacity is what actually removes it. Size alone bottoms out at sub-pixel and the
+        // rasteriser still paints a dot.
+        m.opacity = 0.62 * range;
+      }
       const span = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.z - d.bounds.min.z, 0.2);
       if (aura) {
         // Slide the haze BEHIND the gun by its bounding-sphere radius. Toward the camera
@@ -2993,7 +3026,12 @@ export class WarehouseRenderer {
         }
         const p = 1 + Math.sin(t * 1.6) * 0.09;
         aura.scale.set(span * 1.15 * p, span * 0.7 * p, 1);
-        (aura.material as THREE.SpriteMaterial).opacity = 0.13 + Math.sin(t * 1.6) * 0.04;
+        // Fades with the motes rather than switching at the same distance. It is the single
+        // largest additive quad on a filthy gun, so leaving it lit out to the stop would make
+        // it the loudest pop in the room — and unlike a mote, a sprite this size has visible
+        // area all the way out.
+        (aura.material as THREE.SpriteMaterial).opacity =
+          (0.13 + Math.sin(t * 1.6) * 0.04) * range;
       }
       if (!pts) continue;
       const pos = pts.geometry.getAttribute('position') as THREE.BufferAttribute;

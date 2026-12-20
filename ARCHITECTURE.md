@@ -593,6 +593,21 @@ screens included.
   carrying `GUN_SCALE = 1.6` the mote positions move 1.6× and the mote size does not. `size` is
   therefore already in world metres — pre-dividing or post-multiplying it "to match" moves every
   mote by 60%. Same asymmetry will bite anywhere a scaled group holds particles.
+- **A hard distance switch on an effect is only invisible if it fires where the effect is already
+  invisible — and it rarely does.** The stink cloud's 10 m cull was widened to 10 m from 6 m and
+  the pop got no better: at 10 m a 0.045 m mote is still ~2.3 px, and a cluster of 18 blinking out
+  at once is just as visible as the additive fog the cull existed to prevent. Widening a radius
+  *moves* the pop; fading it *removes* it. Distance now drives mote size and opacity continuously
+  (`STINK_FADE_NEAR/FAR`) and the only remaining switch is at zero. Two things to carry forward:
+  taper **opacity** as well as size, because a sub-pixel point still rasterises a dot; and keep the
+  size taper shallow when `sizeAttenuation` is already on, since perspective has taken 1/d out of
+  the size and a second full taper compounds (additive light goes as area, so it compounds again).
+- **Absolute pixel metrics are useless in a tinted frame; prefer a differential or a direct read.**
+  Measuring "how much green is in the shot" to detect the stink cloud failed twice: `drawImage`
+  off a WebGL canvas without `preserveDrawingBuffer` is blank (read as "not rendering"), and once
+  cropped past the DOS HUD the metric was still dominated by the CRT phosphor tint, with stink
+  ON vs OFF differing by 4%. What worked was reading the property under test directly — the
+  opacity of each cloud in the frame before it dropped out — which needs no threshold at all.
 - **An effect's volume should not be derived from an axis that has nothing to do with it.** The
   stink cloud's rise was `span * 0.55 + height`, where `span` is the gun's longest *horizontal*
   axis, so a 2 m Mosin lying flat on the floor threw motes 1.31 m into the air and a pistol 0.31

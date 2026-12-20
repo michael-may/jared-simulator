@@ -153,3 +153,64 @@ demoted it to backing haze on purpose when the motes became the main read, so it
   `stinking&visible` counts are already logged by the harness).
 - The thing that must not regress: **walking back toward the pile re-shows the clouds.**
   That was a real bug, not a hypothetical.
+
+---
+
+## 6. Follow-up: the cull was still visible, so it is gone
+
+Report after §1–§5: *"particles are still culling quite visibly. maybe we should reduce the
+particle size based on camera distance so it just falls off naturally."*
+
+That was right, and the reason the wider radius did not fix it is worth writing down. **A hard
+distance switch is only invisible if it fires where the effect is already invisible.** At the old
+10 m stop a 0.045 m mote is still ~2.3 px, and 18 of them in a cluster blinking out at once is as
+obvious as the green fog was — just a different artefact. Widening the radius moved the pop; it did
+not remove it.
+
+So distance now drives size and opacity continuously:
+
+- `STINK_FADE_NEAR = 6` (full strength inside), `STINK_FADE_FAR = 18` (zero outside).
+- Mote `size = STINK_MOTE_M * (0.4 + 0.6 * range)`. **Not `* range` outright**: `sizeAttenuation`
+  already took a factor of three out across the band, so a second full linear taper would be a
+  factor of nine and the cloud would read as gone from 8 m regardless of the ramp. The floor is the
+  gentle extra.
+- Mote `opacity = 0.62 * range`. This is what actually *removes* it — size bottoms out at
+  sub-pixel and the rasteriser still paints a dot.
+- The aura opacity fades with the same factor. It is the largest additive quad on a filthy gun and,
+  unlike a mote, a sprite that size has visible area all the way out, so leaving it lit to the stop
+  would make it the loudest pop in the room.
+- The one hard stop left is `range > 0` at 18 m, where there is nothing left to see. `stinkWanted`
+  and `visible` stay separate, so the walk-back-in regression still holds.
+
+Size is the right primary lever for more than the brief asked: additive light goes as a sprite's
+**area**, so tapering size ramps the contribution down quadratically while the eye only loses the
+dot. `sizeAttenuation` is already 1/d, so a distant cloud was contributing ~1/d² on its own — which
+is why the accumulation worry the old cull existed for is largely handled by perspective now, and
+the taper only finishes the job.
+
+### Measured, not asserted
+
+A fine sweep (0.5 m steps, receding from the opening pile) recording the opacity of each cloud in
+the frame **before** it disappeared:
+
+| | brightest opacity at dropout | size at dropout |
+|---|---|---|
+| old hard 10 m cull | 0.554 (89% of full) | 0.042 m |
+| new taper | **0.026 (4% of full)** | 0.019 m |
+
+34 clouds pop out across the whole sweep, none brighter than 4%. Inside the Loading Dock the far
+cloud is ~15 m, so **nothing culls in the room the player actually works in any more**.
+
+T48 §1's regression re-checked: pile 34/34 visible, walked out and back 34/34.
+
+### Two measurement failures on the way, both worth keeping
+
+- **`drawImage` off a WebGL canvas without `preserveDrawingBuffer` gives a blank image.** My first
+  pixel probe read zero green at every distance and looked like "the stink isn't rendering". It
+  wasn't the stink; it was a blank canvas. Screenshot + decode instead.
+- **The DOS HUD is green-on-black text and outshines every mote in the frame.** An uncropped
+  green-excess metric reported a near-identical ~2.17M at every distance because it was measuring
+  the status box. Cropping the HUD out still left the metric dominated by the CRT phosphor tint:
+  stink ON vs OFF differed by only 4%. **The lesson is to prefer a differential or a direct read of
+  the property under test over an absolute pixel metric in a tinted frame** — the pop test above
+  reads the opacity at dropout directly and needs no threshold tuning at all.
