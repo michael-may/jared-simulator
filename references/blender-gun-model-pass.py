@@ -437,9 +437,14 @@ def build_mossberg500():
     # works is asking whether the barrel's REAR FACE meets the receiver's FRONT FACE.
     # Now buried 40 mm into the receiver.
     add_cyl('MB_Barrel', (0.365, 0, 0.118), 0.011, 0.610, M['blued'], parts=p)
-    add_cube('MB_Shield', (0.390, 0, 0.138), (0.520, 0.032, 0.026), M['blued'], parts=p)
-    for i in range(7):  # holes read as a row of dark plates along the top
-        add_cube('MB_Hole%d' % i, (0.170 + i * 0.070, 0, 0.152), (0.028, 0.020, 0.004),
+    # Ventilated heat shield. Was 26 mm tall at z 0.138 — a slab sitting mostly ABOVE the
+    # barrel (top 0.129) with the vent plates perched on top of it at 0.152, so it read as
+    # a thick comb-like rail rather than a shroud. The real part is a thin strip hugging
+    # the barrel with slots cut along it. Now 13 mm, buried 3.5 mm into the barrel and
+    # rising ~9 mm, with the slots proud by only 1 mm so they read as vents in the strip.
+    add_cube('MB_Shield', (0.390, 0, 0.132), (0.520, 0.030, 0.013), M['blued'], parts=p)
+    for i in range(11):  # denser than the old 7: the reference is a continuous slot row
+        add_cube('MB_Hole%d' % i, (0.170 + i * 0.045, 0, 0.138), (0.026, 0.019, 0.003),
                  M['grip'], parts=p)
     # magazine tube + cap + bead — also buried into the receiver, same reason
     add_cyl('MB_MagTube', (0.340, 0, 0.092), 0.009, 0.560, M['gunmetal'], parts=p)
