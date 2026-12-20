@@ -153,5 +153,5 @@ Two follow-ons found the same way, both by measuring rather than reasoning:
   on the **cleaning-supply ladder**, which does not exist in code yet (only
   `CLEAN_CAP_BASELINE = 0.25` and `CLEAN_STEP = 0.06`, always available). Per DESIGN
   §4.4.1 upgrades should buy better *consumables*, not the ability to clean.
-- The stink tuning (aura opacity, mote size, 6 m cull) is the first pass at it and is
+- `GUN_SCALE = 1.6` is now signed off (was provisional); the stink tuning (aura opacity,
   explicitly provisional.
