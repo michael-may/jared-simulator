@@ -241,9 +241,48 @@ const MAP_BOUNDS = (() => {
 // player at z >= -10.35, and this clears them with the CRT straight ahead at yaw 0.
 const SPAWN: [number, number] = [DESK_INTERACT[0], DESK_INTERACT[1] + 0.6];
 
-/** Subtle radial chromatic aberration — reads as a lens, not a glitch effect. */
-const CAShader = {
-  uniforms: { tDiffuse: { value: null as unknown as THREE.Texture }, strength: { value: 0.0022 } },
+/**
+ * The lens: barrel bend at the frame edges, chromatic aberration that rides the SAME
+ * weight curve, and animated coloured grain over the whole thing.
+ *
+ * All three live in ONE pass on purpose. CA has to be weighted by the distortion or it
+ * stops reading as a lens — a uniform CA is the same colour fringe in the middle of the
+ * frame as at the corner, which is a glitch, not glass. Sharing `w` makes the fringe
+ * appear exactly where the geometry is bending.
+ *
+ * Sits AFTER OutputPass, so grain is added in DISPLAY space — tone-mapped and sRGB
+ * encoded, i.e. over the top of the finished image.
+ *
+ * The first version ran before OutputPass, which is where grain physically belongs (it
+ * is in the exposure, not on the print) and it was wrong for this: a fixed linear delta
+ * is CLIPPED at both ends. Blacks could only take the positive half of the swing and
+ * whites could only take the negative, so the grain vanished from the dark corners and
+ * the fluorescent panels and survived only in mid-tones. Grain has to be added where the
+ * tonal range is perceptually even, or "uniform grain" is not uniform.
+ */
+const LensGrainShader = {
+  uniforms: {
+    tDiffuse: { value: null as unknown as THREE.Texture },
+    /** Base chromatic aberration, in UV. Scaled by (0.25 + 2w), so the centre is nearly
+     *  CA-free and a corner gets ~2.25x this. */
+    caStrength: { value: 0.0022 },
+    /** Barrel amount, as a fraction of the corner's radius. 0.05 pulls a corner's sample
+     *  5% toward centre — light enough that the room still reads as a room, strong enough
+     *  to see a doorframe bow. */
+    fisheye: { value: 0.05 },
+    /** Luminance grain, in display units. 0.06 is the first pass; measured mean |delta|
+     *  against grain=0 is ~0.005 (1.3/255), which is about where film grain sits. The
+     *  first value tried was 0.035 and it measured below the threshold of seeing it. */
+    grain: { value: 0.06 },
+    /** Per-channel residual grain — the "coloured" half. Kept well under the luminance
+     *  term: full-strength independent noise per channel is rainbow speckle, not film. */
+    grainChroma: { value: 0.022 },
+    /** Grain cell size, in buffer pixels. 1 = one cell per buffer pixel, which at
+     *  RES_SCALE 0.5 is already two screen pixels: chunky, and deliberately so. */
+    grainScale: { value: 1.0 },
+    res: { value: new THREE.Vector2(1, 1) },
+    time: { value: 0 },
+  },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() {
@@ -252,14 +291,65 @@ const CAShader = {
     }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float strength;
+    uniform float caStrength;
+    uniform float fisheye;
+    uniform float grain;
+    uniform float grainChroma;
+    uniform float grainScale;
+    uniform vec2 res;
+    uniform float time;
     varying vec2 vUv;
+
+    float hash12(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+
+    /**
+     * Bell-shaped noise in [-0.5, 0.5]. A sum of three uniforms (Irwin-Hall n=3) is the
+     * cheap honest answer to "gaussian": it is genuinely peaked, it needs no transcendental
+     * functions, and unlike a single uniform it has no hard edges in the distribution.
+     */
+    float gauss(vec2 p) {
+      return (hash12(p) + hash12(p + 7.13) + hash12(p + 19.71)) * 0.3333333 - 0.5;
+    }
+
     void main() {
-      vec2 d = (vUv - 0.5) * strength;
-      float r = texture2D(tDiffuse, vUv + d).r;
-      vec4 g = texture2D(tDiffuse, vUv);
-      float b = texture2D(tDiffuse, vUv - d).b;
-      gl_FragColor = vec4(r, g.g, b, g.a);
+      vec2 c = vUv - 0.5;
+      // dot(c,c) is 0.5 at a corner, so r2*r2 is 0.25 there — x4 normalises w to sweep
+      // exactly 0 (centre) to 1 (corner). The first version of this line said x16 and
+      // claimed 0..1; it actually reached 4, which made the corner bend 24% instead of
+      // 6% and pushed CA to ~23 px. The comment was wrong about its own arithmetic.
+      // r^4 rather than r^2 is what keeps this "around the edges": at half-radius w is
+      // already down to 0.06, so the middle of the frame is geometrically untouched.
+      float r2 = dot(c, c);
+      float w = r2 * r2 * 4.0;
+
+      // Barrel: sample nearer the centre as w grows, which bows straight lines outward.
+      vec2 d = c * (1.0 - fisheye * w);
+
+      // CA on the same weight — the fringe grows exactly where the lens bends.
+      vec2 off = c * caStrength * (0.25 + w * 2.0);
+      vec4 mid = texture2D(tDiffuse, d);
+      vec3 col = vec3(
+        texture2D(tDiffuse, d + off).r,
+        mid.g,
+        texture2D(tDiffuse, d - off).b
+      );
+
+      vec2 gp = vUv * res * grainScale;
+      float nL = gauss(gp + time);
+      // Chroma is the RESIDUAL against the luminance grain, so the shared part stays
+      // neutral and only the difference tints.
+      vec3 chroma = vec3(
+        gauss(gp + time + 31.7) - nL,
+        gauss(gp + time + 53.1) - nL,
+        gauss(gp + time + 79.3) - nL
+      );
+      col += nL * grain + chroma * grainChroma;
+
+      gl_FragColor = vec4(col, mid.a);
     }`,
 };
 
@@ -734,8 +824,10 @@ export class WarehouseRenderer {
     overlay.clear = false;
     overlay.clearDepth = false;
     this.composer.addPass(overlay);
-    this.composer.addPass(new ShaderPass(CAShader));
-    this.composer.addPass(new OutputPass()); // tone mapping + sRGB happen last
+    this.composer.addPass(new OutputPass()); // tone mapping + sRGB
+    // Last, so grain lands on the finished image rather than inside the exposure.
+    this.lensPass = new ShaderPass(LensGrainShader);
+    this.composer.addPass(this.lensPass);
     void this.initPhysics();
     this.resize();
     window.addEventListener('resize', this.resize);
@@ -772,6 +864,8 @@ export class WarehouseRenderer {
       this.stepPhysics(dt);
       // `t` is performance.now() in MILLISECONDS; the stink cycles are in seconds
       this.animateFouling(t / 1000, this.pos);
+      // Grain has to re-roll every frame or it is a static texture, not film
+      this.lensPass.uniforms['time'].value = t / 1000;
       // Persist the player position through the engine state so a load returns you where
       // you were standing (T46). Two number writes per frame; the alternative is the save
       // having no idea where the player is, because `pos` lives here and not in GameState.
@@ -1843,6 +1937,8 @@ export class WarehouseRenderer {
   private carriedMesh: THREE.Object3D | null = null;
   private carriedGunId: string | null = null;
   private composer!: EffectComposer;
+  /** Barrel + edge-weighted CA + grain. Handles are kept so resize/time can reach in. */
+  private lensPass!: ShaderPass;
   /** Renders LAYER_OVERLAY after SSAO; rides the main camera as its child. */
   private overlayCam!: THREE.PerspectiveCamera;
 
@@ -2946,6 +3042,9 @@ export class WarehouseRenderer {
     this.overlayCam.near = this.camera.near;
     this.overlayCam.far = this.camera.far;
     this.overlayCam.updateProjectionMatrix();
+    // Grain cells are sized in BUFFER pixels, so the pass needs the drawing-buffer size,
+    // not the CSS size — RES_SCALE changes one without changing the other.
+    this.lensPass.uniforms['res'].value.set(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio());
   };
 
   /** Live internal-resolution tuning (console aid: `__warehouse.setResScale(x)`).
