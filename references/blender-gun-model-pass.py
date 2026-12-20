@@ -563,10 +563,14 @@ def build_mosin():
             rot=(math.radians(90), 0, 0))
     add_cyl('MN_BoltKnob', (0.060, -0.058, 0.108), 0.009, 0.016, M['gunmetal'], parts=p,
             rot=(math.radians(90), 0, 0))
-    # and the bolt sleeve/cocking piece on the same side, so the flank reads as a bolt
-    # rather than a stub
-    add_cyl('MN_BoltSleeve', (0.020, -0.024, 0.104), 0.008, 0.070, M['gunmetal'], parts=p,
-            rot=(math.radians(90), 0, 0))
+    # Bolt sleeve / cocking piece. ⚠ This used rot=(90°,0,0), which lays the axis along Y —
+    # ACROSS the gun — so it was an 18 mm cylinder poking 41 mm out of the receiver's right
+    # flank (receiver is only ±0.018 in Y) to y=-0.059, nearly as far as the bolt knob at
+    # -0.066. The flank read as TWO bolt handles. A bolt body runs fore-and-aft, so it wants
+    # the DEFAULT rot (axis along X) and y=0, sitting inside the receiver; it now protrudes
+    # 8 mm past the receiver's rear face as the cocking piece and nothing else sticks out
+    # on the right but the single arm-and-knob handle.
+    add_cyl('MN_BoltSleeve', (-0.004, 0, 0.104), 0.008, 0.108, M['gunmetal'], parts=p)
     # barrel band ~3/4 of the way forward + floorplate belly + bayonet lug
     add_cube('MN_Band', (0.400, 0, 0.088), (0.020, 0.050, 0.052), M['gunmetal'], parts=p)
     add_cube('MN_Floorplate', (-0.030, 0, 0.056), (0.110, 0.034, 0.020), M['gunmetal'], parts=p)
