@@ -25,6 +25,9 @@ import {
  *  `antialias: true` cost a multisampled default framebuffer for zero visible effect.
  *  Tune live from the console: `__warehouse.setResScale(0.7)`. */
 const RES_SCALE = 0.5;
+/** Grain cell size in CSS pixels. The lens pass composites at native resolution, so this is
+ *  deliberately NOT tied to the drawing buffer — see resize(). */
+const GRAIN_CELL_CSS = 2;
 
 /**
  * Layer 1 holds things that must NOT take part in SSAO: the carried viewmodel and the
@@ -264,12 +267,11 @@ const LensGrainShader = {
   uniforms: {
     tDiffuse: { value: null as unknown as THREE.Texture },
     /** Base chromatic aberration, in UV. Scaled by (0.25 + 2w), so the centre is nearly
-     *  CA-free and a corner gets ~2.25x this. */
-    caStrength: { value: 0.0035 },
-    /** Barrel amount, as a fraction of the corner's radius. 0.05 pulls a corner's sample
-     *  5% toward centre — light enough that the room still reads as a room, strong enough
-     *  to see a doorframe bow. */
-    fisheye: { value: 0.05 },
+     *  CA-free and a corner gets 2.25x this. */
+    caStrength: { value: 0.006 },
+    /** Barrel amount, as a fraction of the corner's radius. 0.09 pulls a corner's sample 9%
+     *  toward centre: a doorframe bows visibly, a wall corner still reads as a corner. */
+    fisheye: { value: 0.09 },
     /** Luminance grain, in display units. Raised from 0.06, which read as too subtle in a
      *  large flat white room — the worst case for grain, since there is no mid-tone texture
      *  for it to sit on. 0.12 is a mean |delta| of ~2.6/255: clearly present on a wall,
@@ -278,8 +280,8 @@ const LensGrainShader = {
     /** Per-channel residual grain — the "coloured" half. Kept well under the luminance
      *  term: full-strength independent noise per channel is rainbow speckle, not film. */
     grainChroma: { value: 0.05 },
-    /** Grain cell size, in buffer pixels. 1 = one cell per buffer pixel, which at
-     *  RES_SCALE 0.5 is already two screen pixels: chunky, and deliberately so. */
+    /** Unused by the shader itself; the cell size comes from the `res` uniform, which is
+     *  the CSS size divided by GRAIN_CELL_CSS. */
     grainScale: { value: 1.0 },
     res: { value: new THREE.Vector2(1, 1) },
     time: { value: 0 },
@@ -765,8 +767,10 @@ export class WarehouseRenderer {
 
   init(): void {
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
-    // Crunchy low-res render (see RES_SCALE); the composer picks this ratio up at construction.
-    this.renderer.setPixelRatio(RES_SCALE);
+    // The CANVAS is native; the SCENE inside it is not (see RES_SCALE). Grain and CA are
+    // per-pixel effects, and a 2x bilinear upscale is exactly what turns film grain into
+    // mush, so the two ratios are set separately here and never again together.
+    this.renderer.setPixelRatio(this.nativeRatio());
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // filmic highlight rolloff — keeps fluorescents and sheen from clipping to white
@@ -818,6 +822,9 @@ export class WarehouseRenderer {
     // gets the overlay layer enabled alongside its default one.
     this.scene.traverse(o => { if ((o as THREE.Light).isLight) o.layers.enable(LAYER_OVERLAY); });
     this.composer = new EffectComposer(this.renderer);
+    // Explicit, because the composer would otherwise inherit the canvas ratio it just read
+    // off the renderer — which is native, not RES_SCALE.
+    this.composer.setPixelRatio(RES_SCALE);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const ssao = new SSAOPass(this.scene, this.camera);
     ssao.kernelRadius = 0.4; // world units: room-scale contact shadows
@@ -3044,6 +3051,9 @@ export class WarehouseRenderer {
   private resize = (): void => {
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
+    // Re-asserted every resize: a devicePixelRatio change (screen dragged between monitors)
+    // does not fire setSize on its own.
+    this.renderer.setPixelRatio(this.nativeRatio());
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
@@ -3055,19 +3065,25 @@ export class WarehouseRenderer {
     this.overlayCam.near = this.camera.near;
     this.overlayCam.far = this.camera.far;
     this.overlayCam.updateProjectionMatrix();
-    // Grain cells are sized in BUFFER pixels, so the pass needs the drawing-buffer size,
-    // not the CSS size — RES_SCALE changes one without changing the other.
-    this.lensPass.uniforms['res'].value.set(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio());
+    // Grain cells are sized in CSS pixels on purpose. The pass now runs at NATIVE, so keying
+    // it to the drawing buffer would make grain finer on a retina display than on a 1x one —
+    // an aesthetic effect should not change size when you move screens.
+    this.lensPass.uniforms['res'].value.set(w / GRAIN_CELL_CSS, h / GRAIN_CELL_CSS);
   };
 
   /** Live internal-resolution tuning (console aid: `__warehouse.setResScale(x)`).
-   *  Lower = crunchier and faster. Keeps the composer's ratio in sync so SSAO and the
-   *  post chain follow the scene down, then re-runs the resize. */
+   *  Lowers the SCENE only — the canvas stays native, so the grain and CA stay crisp while
+   *  the geometry goes crunchier. 1 = the scene matches the canvas; below 1 is the lo-fi look. */
   setResScale(scale: number): void {
     const s = Math.max(0.15, Math.min(2, scale));
-    this.renderer.setPixelRatio(s);
     this.composer.setPixelRatio(s);
     this.resize();
+  }
+
+  /** Canvas backing-store ratio. Capped at 2 so a 3x phone does not push the lens pass
+   *  (three texture fetches plus a dozen hashes) past a comfortable frame time. */
+  private nativeRatio(): number {
+    return Math.min(window.devicePixelRatio || 1, 2);
   }
 
   private onPointerLockChange = (): void => {
