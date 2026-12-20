@@ -1644,9 +1644,13 @@ export class WarehouseRenderer {
     this.addWall('z', 19, -5, 17, []); // south, annex outer wall
     this.addWall('x', -17, -12, 12, []); // west
     this.addWall('x', -5, 12, 19, []); // west, annex
-    this.addWall('x', 17, -12, 19, []); // east — runs through the annex, carries the front door
+    // East — runs through the annex and carries the front door. Built by addFrontWall()
+    // rather than addWall(): the opening must NOT get a swinging leaf and two room signs,
+    // and addWall() derives both from its doors list.
+    this.addFrontWall();
 
     this.buildFrontDoorFrame();
+    this.buildExterior();
     this.buildDesk();
     this.buildStations();
 
@@ -1813,32 +1817,131 @@ export class WarehouseRenderer {
   }
 
   /**
-   * Placeholder front door (T06 wires the mechanics): frame on the EAST wall,
-   * facing back into the work room.
+   * The east perimeter wall with the front-door opening cut, WITHOUT registering a swinging
+   * leaf. addWall() would hand the gap a wooden door and two room-name signs — exactly wrong
+   * for the exit, which is glazed and has its own assembly.
+   */
+  private addFrontWall(): void {
+    const gap0 = DOOR_POS[1] - DOOR_W / 2;
+    const gap1 = DOOR_POS[1] + DOOR_W / 2;
+    this.wallBox('x', 17, -12, gap0, 0, WALL_H);
+    this.wallBox('x', 17, gap1, 19, 0, WALL_H);
+    this.wallBox('x', 17, gap0, gap1, DOOR_H, WALL_H); // lintel; wallBox only collides at y0 0
+
+    // The opening is deliberately NOT walkable. Leaving the building is an interaction
+    // (`exitOutside`, T06), and an un-collided gap here would let the player walk out past
+    // x 17 into the void — the room containment stops at ROOMS.x1, not at this wall.
+    // This collider is invisible on purpose: the glass IS the barrier.
+    this.wallBoxes.push({ x0: 16.7, x1: 17.1, z0: gap0, z1: gap1 });
+  }
+
+  /**
+   * The "Outside Place" front door (T06 wires the mechanics): a glazed commercial PUSH door
+   * on the east wall, facing back into the work room.
    *
-   * The wall runs along z here, so the posts straddle DOOR_POS[1] and the beam
-   * spans z — the same doorway as before, rotated a quarter turn.
+   * Everything is a box — the standing rule for this pass. The read comes from four things
+   * a solid slab cannot give you: a visible frame around a transparent pane, a stainless
+   * kick plate, a manifestation band across the glass at eye height, and a vertical push bar
+   * standing off the leaf. The last one is what says "push", and it is the only piece of
+   * hardware a glass door actually needs.
    */
   private buildFrontDoorFrame(): void {
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e323c, roughness: 0.6, metalness: 0.4 });
-    const x = 17 - WALL_T / 2 - 0.05;
     const z = DOOR_POS[1];
+    const gap0 = z - DOOR_W / 2;
+    const gap1 = z + DOOR_W / 2;
+
+    // METALNESS IS CAPPED AT 0.35 ACROSS THIS DOOR. The scene has no environment map, and a
+    // metal with nothing to reflect renders nearly black — the first pass used 0.85 on the
+    // push bar and it came out as a dark grey stick, i.e. the opposite of stainless. Low
+    // metalness plus a light base colour is the honest fake for brushed steel here.
+    const alu = new THREE.MeshStandardMaterial({ color: 0x4a525e, roughness: 0.42, metalness: 0.35 });
+    const jamb = new THREE.MeshStandardMaterial({ color: 0x454b56, roughness: 0.55, metalness: 0.3 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0xc8ced6, roughness: 0.34, metalness: 0.35 });
+    // Low opacity, not transmission: MeshPhysicalMaterial's transmission needs its own
+    // render target per frame, and this sits at the head of an SSAO composer chain that
+    // does not need the cost. A faint blue-grey tint plus low roughness is most of the read.
+    const glass = new THREE.MeshStandardMaterial({
+      color: 0x9fb9c4, roughness: 0.07, metalness: 0.0,
+      transparent: true, opacity: 0.17,
+    });
+    // Frosted safety manifestation — the band real glazed doors carry so people do not walk
+    // into them. It is also the single cheapest cue that the pane is glass and not a mirror.
+    const frost = new THREE.MeshStandardMaterial({
+      color: 0xd3dade, roughness: 0.85, metalness: 0.0,
+      transparent: true, opacity: 0.45,
+    });
+
+    const add = (geo: THREE.BoxGeometry, mat: THREE.Material, x: number, y: number, zz: number): void => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, zz);
+      m.castShadow = true;
+      this.scene.add(m);
+    };
+
+    // Jamb: posts and head, standing proud of the wall on the room side.
     const post = new THREE.BoxGeometry(0.3, DOOR_H + 0.15, 0.15);
-    for (const pz of [z - DOOR_W / 2, z + DOOR_W / 2]) {
-      const p = new THREE.Mesh(post, frameMat);
-      p.position.set(x, (DOOR_H + 0.15) / 2, pz);
-      p.castShadow = true;
-      this.scene.add(p);
+    for (const pz of [gap0, gap1]) add(post, jamb, 16.85, (DOOR_H + 0.15) / 2, pz);
+    add(new THREE.BoxGeometry(0.3, 0.2, DOOR_W + 0.3), jamb, 16.85, DOOR_H + 0.25, z);
+
+    // Leaf. Sits just inside the jamb so the frame reads as the frame and the leaf as the
+    // thing that moves, even though nothing about it moves.
+    const lx = 16.84;
+    const inner = DOOR_W - 0.15; // clear glass width between the stiles
+    const stile = new THREE.BoxGeometry(0.055, DOOR_H, 0.075);
+    add(stile, alu, lx, DOOR_H / 2, gap0 + 0.0375);
+    add(stile, alu, lx, DOOR_H / 2, gap1 - 0.0375);
+    add(new THREE.BoxGeometry(0.055, 0.09, inner), alu, lx, DOOR_H - 0.045, z); // head rail
+    add(new THREE.BoxGeometry(0.055, 0.09, inner), alu, lx, 0.045, z); // bottom rail
+
+    add(new THREE.BoxGeometry(0.016, DOOR_H - 0.18, inner), glass, lx, DOOR_H / 2, z);
+    add(new THREE.BoxGeometry(0.019, 0.5, inner), frost, lx, 1.25, z); // manifestation band
+
+    // Kick plate: stainless, proud of both faces. Hides shoe scuffs and gives the bottom of
+    // the door a weight the glass alone does not have.
+    add(new THREE.BoxGeometry(0.032, 0.42, inner), steel, 16.855, 0.21, z);
+
+    // Push bar — vertical, standing off the leaf on two standoffs.
+    const barZ = gap1 - 0.30;
+    add(new THREE.BoxGeometry(0.045, 1.15, 0.055), steel, 16.765, 1.40, barZ);
+    for (const sy of [0.95, 1.85]) {
+      add(new THREE.BoxGeometry(0.05, 0.05, 0.05), steel, 16.81, sy, barZ);
     }
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, DOOR_W + 0.3), frameMat);
-    beam.position.set(x, DOOR_H + 0.25, z);
-    this.scene.add(beam);
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, DOOR_H, DOOR_W),
-      new THREE.MeshStandardMaterial({ color: 0x555e6e, roughness: 0.7 })
-    );
-    slab.position.set(x, DOOR_H / 2, z);
-    this.scene.add(slab);
+  }
+
+  /**
+   * What you see THROUGH the front door's glass.
+   *
+   * Unlit (MeshBasicMaterial) on purpose. Every light in this building is a fluorescent that
+   * stops at the wall, so lighting the exterior from the interior would put indoor light on
+   * the pavement and the whole thing would read as a painted flat. There is a sun in the
+   * scene for the ceiling's shadow, but driving the exterior off it would couple the exit to
+   * a light that exists to keep daylight OUT.
+   *
+   * It is also why the wall had to be opened: glass in front of sheetrock reads as a panel ON
+   * a wall, which is a different object from a door OUT of one.
+   */
+  private buildExterior(): void {
+    const flat = (w: number, h: number, color: number): THREE.Mesh =>
+      new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color }));
+
+    // Sky. Sits far enough back that the doorway never frames its edge.
+    const sky = flat(34, 16, 0x8ea7bd);
+    sky.rotation.y = -Math.PI / 2; // plane normal +Z, turned to face back at the building
+    sky.position.set(27, 6, 4);
+    this.scene.add(sky);
+
+    // Pavement, from just outside the wall out to the sky.
+    const ground = flat(10, 26, 0x6d6f72);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(22.1, 0.001, 4);
+    this.scene.add(ground);
+
+    // Two distant blocks, so the view has depth instead of a flat horizon.
+    for (const [bx, bz, bw, bh] of [[24.5, -1.5, 7, 7.5], [25.5, 9.5, 6, 5]] as const) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, bh, bw), new THREE.MeshBasicMaterial({ color: 0x5a6470 }));
+      b.position.set(bx, bh / 2, bz);
+      this.scene.add(b);
+    }
   }
 
   /** Cleaning bench (work room) + photo station (photo room) — T03 pipeline anchors. */
