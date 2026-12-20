@@ -34,13 +34,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Panels share the desk's character metrics but are positioned by CSS, not by grid
    *  coordinates, so each pins to the edge it belongs to on any window shape. */
   protected readonly keyLegend =
-    ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   ` PERF ';
+    ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   G COORDS   ` PERF ';
 
   @ViewChild('hudStatus') private hudStatus?: ElementRef<HTMLElement>;
   @ViewChild('hudCarry') private hudCarry?: ElementRef<HTMLElement>;
   @ViewChild('hudPrompt') private hudPrompt?: ElementRef<HTMLElement>;
   @ViewChild('hudShift') private hudShift?: ElementRef<HTMLElement>;
   @ViewChild('hudDone') private hudDone?: ElementRef<HTMLElement>;
+  @ViewChild('dbgCoords') private dbgCoords?: ElementRef<HTMLElement>;
   private mouse!: DosMouse;
 
   readonly locked = signal(false);
@@ -66,6 +67,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   readonly room = signal('');
   /** Compass bearing, refreshed with the room — see WarehouseRenderer.heading. */
   readonly heading = signal({ deg: 0, card: 'N' });
+  /**
+   * On-screen debug coords (G). Bug reports of the form "I see X from over HERE" are
+   * useless without the position and bearing, and the DOS HUD only refreshes on a state
+   * tick — so this is painted from its own rAF loop straight into the DOM node, which
+   * keeps it per-frame without dragging change detection into the render path.
+   */
+  readonly coords = signal(false);
   readonly carrying = signal<Gun | null>(null);
   readonly carryingPkg = signal<Package | null>(null);
 
@@ -110,6 +118,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // the door you just walked through.
     this.renderer.onRoomChange = (room) => {
       this.room.set(room);
+      this.renderer.debugRoom = room;
       this.drawDosHud();
     };
     // The renderer owns the player's position, so it is the renderer that knows when the
@@ -564,6 +573,19 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   private onKey = (e: KeyboardEvent): void => {
     const enter = (e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat;
+    // G — debug coords overlay. Registered before the lock gate on purpose: a screenshot
+    // taken to report a rendering bug has to be toggleable from the paused/gated state too.
+    if (e.code === 'KeyG' && !e.repeat && !this.photo()) {
+      const on = !this.coords();
+      this.coords.set(on);
+      // The renderer paints it (see WarehouseRenderer.debugEl); the component only owns
+      // whether a node is attached.
+      if (this.renderer) {
+        this.renderer.debugEl = on ? (this.dbgCoords?.nativeElement ?? null) : null;
+        this.renderer.debugRoom = this.room();
+      }
+      return;
+    }
     // A rules-raised modal is first in line: it can arrive while the game is running, so it
     // outranks both the gate and the warehouse's own keys.
     if (this.s().modal) {

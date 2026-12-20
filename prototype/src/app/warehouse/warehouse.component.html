@@ -1,6 +1,10 @@
 <div class="warehouse" [class.dos-hud]="dos">
   <canvas id="warehouse-canvas"></canvas>
 
+  <!-- Debug coords (G). Always in the DOM so the ViewChild never has to be re-found across
+       a lock change; visibility is a class. Painted per frame by coordsTick(). -->
+  <pre class="dbg-coords" #dbgCoords [class.on]="coords()" aria-hidden="true"></pre>
+
   <!-- Two overlays that must never both be up. A rules-raised modal can arrive mid-play, so
        it takes the screen and the pointer-lock gate stands down behind it; dismissing takes
        the lock straight back. -->

@@ -890,6 +890,10 @@ export class WarehouseRenderer {
       }
       this.animateDoors(dt);
       this.applyDoorEscalation(dt);
+      if (this.debugEl) {
+        const body = this.debugReadout();
+        this.debugEl.textContent = this.debugRoom ? `${this.debugRoom}\n${body}` : body;
+      }
       this.stepPhysics(dt);
       // `t` is performance.now() in MILLISECONDS; the stink cycles are in seconds
       this.animateFouling(t / 1000, this.pos);
@@ -1231,6 +1235,38 @@ export class WarehouseRenderer {
     this.pitch = pitch;
     const overlay = document.querySelector('.click-to-play') as HTMLElement | null;
     if (overlay) overlay.style.display = 'none';
+  }
+
+  private dbgCol = new THREE.Color();
+  /**
+   * When set, the frame loop paints debugReadout() into this node every frame. Painted
+   * from HERE rather than from a rAF loop in the component on purpose: the component's
+   * loop was observed to stall after its first write, while this one is the loop that
+   * renders the scene and cannot be behind. Also means the colours on the readout are
+   * read AFTER applyDoorEscalation has run this frame, so they are the ones on screen.
+   */
+  debugEl: HTMLElement | null = null;
+  debugRoom = '';
+
+  /**
+   * Debug fixture for bug reports that are all "I see X from over HERE": where the
+   * player is, which way they are looking, and the two renderer colours that tint
+   * everything. The door escalation repaints BOTH the clear colour and scene.fog toward
+   * a sickly red within 5.5 m of the front door, so a colour complaint cannot be
+   * diagnosed without knowing which tier the reporter was standing in. The warehouse
+   * component draws this on screen behind G; it is also reachable from a console.
+   */
+  debugReadout(): string {
+    const d = this.distXZ(DOOR_POS[0], DOOR_POS[1]);
+    const tier = d < DOOR_TIER_3 ? 3 : d < DOOR_TIER_2 ? 2 : d < DOOR_TIER_1 ? 1 : 0;
+    this.renderer.getClearColor(this.dbgCol);
+    const hdg = this.heading;
+    return [
+      `x ${this.pos.x.toFixed(2)}  z ${this.pos.z.toFixed(2)}  y ${this.pos.y.toFixed(2)}`,
+      `yaw ${((-this.yaw * 180) / Math.PI).toFixed(1)}  pitch ${((this.pitch * 180) / Math.PI).toFixed(1)}`,
+      `hdg ${String(hdg.deg).padStart(3, '0')}${hdg.card}  front door ${d.toFixed(2)} m  tier ${tier}`,
+      `fog ${this.scene.fog ? '#' + this.scene.fog.color.getHexString() : 'none'}  clear #${this.dbgCol.getHexString()}`,
+    ].join('\n');
   }
 
   /** Debug fixture: would the player collide at this spot?
