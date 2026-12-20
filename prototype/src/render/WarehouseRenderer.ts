@@ -327,7 +327,19 @@ const LensGrainShader = {
       float w = r2 * r2 * 4.0;
 
       // Barrel: sample nearer the centre as w grows, which bows straight lines outward.
-      vec2 d = c * (1.0 - fisheye * w);
+      //
+      // The "+ 0.5" IS THE WHOLE POINT OF THIS LINE. c is centred on the frame, so
+      // c * k lives in [-0.5, 0.5] and is NOT a UV. Sampling it directly reads only the
+      // bottom-left quadrant of the render target, and CLAMP_TO_EDGE smears the other
+      // three quarters out of that quadrant's edges — the entire screen showed one
+      // quadrant. The pass this replaced sampled at vUv + d; rewriting it as an absolute
+      // sample position dropped the offset back on and nothing errored, because the
+      // shader still compiled and still produced a plausible-looking (wrong) image.
+      //
+      // NOTE: this comment deliberately contains no GRAVE ACCENTS. It lives inside a
+      // GLSL template literal, and one stray accent character closes the string three
+      // lines early — which cost three build cycles to spot.
+vec2 d = c * (1.0 - fisheye * w) + 0.5;
 
       // CA on the same weight — the fringe grows exactly where the lens bends.
       vec2 off = c * caStrength * (0.25 + w * 2.0);
