@@ -1924,13 +1924,21 @@ export class WarehouseRenderer {
    * a wall, which is a different object from a door OUT of one.
    */
   private buildExterior(): void {
+    // Every exterior material is fog-exempt. The door escalation (applyDoorEscalation)
+    // repaints scene.fog AND the clear colour toward a sickly red once the player is
+    // within 5.5 m of this door, and fog applies to MeshBasicMaterial too -- so without
+    // this the greenscape gets tinted red at exactly the moment the player is standing
+    // at the door looking out of it. The escalation is an interior mood effect; it must
+    // not reach outside.
     const flat = (w: number, h: number, color: number): THREE.Mesh =>
-      new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color }));
+      new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, fog: false }));
 
-    // Sky. Sits far enough back that the doorway never frames its edge.
-    const sky = flat(46, 20, 0x93bcd8);
+    // Sky. Sized so no sight line through a 1.8 m doorway can miss it from anywhere in
+    // the work room. The first version was 46 x 20 at x 32.5: fine head-on, but the far
+    // corner of the room looks out at a slant and would eventually clear its edge.
+    const sky = flat(140, 44, 0x93bcd8);
     sky.rotation.y = -Math.PI / 2; // plane normal +Z, turned to face back at the building
-    sky.position.set(32.5, 7, 4);
+    sky.position.set(45, 12, 4);
     this.scene.add(sky);
 
     // Greenscape. The first version put two grey blocks on the horizon for depth; they read
@@ -1941,33 +1949,104 @@ export class WarehouseRenderer {
     const foliage = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): void => {
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshBasicMaterial({ color })
+        new THREE.MeshBasicMaterial({ color, fog: false })
       );
       m.position.set(x, y, z);
       this.scene.add(m);
     };
 
     // Grass, right out to the sky plane so the horizon is green meeting blue with no seam.
-    const lawn = flat(15.4, 34, 0x5d8a43);
+    const lawn = flat(27, 140, 0x5d8a43);
     lawn.rotation.x = -Math.PI / 2;
-    lawn.position.set(24.7, 0.001, 4);
+    lawn.position.set(30.5, 0.001, 4);
     this.scene.add(lawn);
 
     // A low hedge just outside, so the nearest thing past the glass has height.
     foliage(1.1, 0.75, 9.0, 0x47702f, 18.9, 0.375, 4);
 
-    // Two trees. The canopy has to come DOWN over the trunk, not sit on top of it: with the
-    // canopy starting at 2.5 m there was 1.75 m of bare trunk, and two bare verticals
-    // flanking the view read as RED COLUMNS rather than as trees. Bushier and lower, the
-    // trunk is mostly hidden and the tree reads as a tree.
-    for (const [tx, tz, s1, s2] of [[21.2, 2.9, 1.0, 0.85], [24.2, 6.1, 1.3, 1.1]] as const) {
-      // 1.1 m of trunk showing is a stub; 1.75 m was a column. The canopy came down far
-      // enough to kill the columns and then some, which filled the doorway with green blocks
-      // and lost the sky -- so it is trimmed back to the smallest mass that still hides the
-      // bare trunk.
-      foliage(0.34 * s1, 2.4 * s1, 0.34 * s1, 0x3a2c22, tx, 1.2 * s1, tz);
-      foliage(1.8 * s1, 1.7 * s1, 1.8 * s1, 0x4f7d38, tx, 1.95 * s1, tz);
-      foliage(1.15 * s2, 1.0 * s2, 1.15 * s2, 0x5f9040, tx + 0.32, 3.05 * s1, tz - 0.28);
+    // Trees. Two silhouettes, both boxes-only (cones are banned): a broadleaf whose
+    // crown is three overlapping canopy boxes, so the mass reads as irregular rather
+    // than as one block, and a pine whose crown is four boxes stepping narrower as they
+    // rise -- the honest box answer to a conifer.
+    //
+    // Each is built ONCE and cloned. Mesh.clone() shares geometry and material, so the
+    // whole grove costs a few dozen transforms and no extra GPU buffers.
+    const bark = new THREE.MeshBasicMaterial({ color: 0x3a2c22, fog: false });
+    const leaf = [0x4f7d38, 0x5f9040, 0x47702f].map(
+      (c) => new THREE.MeshBasicMaterial({ color: c, fog: false })
+    );
+    const pineMat = [0x35612c, 0x407634].map(
+      (c) => new THREE.MeshBasicMaterial({ color: c, fog: false })
+    );
+    const blk = (
+      w: number, h: number, d: number, mat: THREE.Material, y: number, x = 0, z = 0
+    ): THREE.Mesh => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z);
+      return m;
+    };
+
+    const broadleaf = (): THREE.Group => {
+      const g = new THREE.Group();
+      // The crown has to come DOWN over the trunk. With it starting at 2.5 m there was
+      // 1.75 m of bare trunk, and two bare verticals flanking the doorway read as RED
+      // COLUMNS rather than as trees.
+      g.add(blk(0.34, 2.4, 0.34, bark, 1.2));
+      g.add(blk(1.95, 1.6, 1.95, leaf[0], 2.1));
+      g.add(blk(1.3, 1.15, 1.3, leaf[1], 3.0, 0.46, -0.3));
+      g.add(blk(1.0, 0.9, 1.0, leaf[2], 2.75, -0.42, 0.44));
+      return g;
+    };
+
+    const conifer = (): THREE.Group => {
+      const g = new THREE.Group();
+      g.add(blk(0.26, 1.6, 0.26, bark, 0.8));
+      // Consecutive steps overlap by about 38% of their height, so the silhouette steps
+      // instead of reading as four separate floating slabs.
+      const steps: readonly (readonly [number, number])[] = [
+        [2.1, 1.0], [1.7, 0.95], [1.25, 0.9], [0.75, 0.85]
+      ];
+      let y = 1.45;
+      for (let i = 0; i < steps.length; i++) {
+        const [w, h] = steps[i];
+        g.add(blk(w, h, w, pineMat[i % 2], y + h / 2));
+        y += h * 0.62;
+      }
+      return g;
+    };
+
+    const leafProto = broadleaf();
+    const pineProto = conifer();
+    const plant = (proto: THREE.Group, x: number, z: number, s: number, rot: number): void => {
+      const c = proto.clone();
+      c.position.set(x, 0, z);
+      c.scale.setScalar(s);
+      c.rotation.y = rot;
+      this.scene.add(c);
+    };
+
+    // The near band stays sparse on purpose. From an eye ~2.3 m behind the leaf a 1.8 m
+    // opening frames only ~5 m of exterior at 4 m out, so more than a handful of trees
+    // here fills the glass with green blocks and loses the sky. These three frame the
+    // view instead of blocking it.
+    plant(leafProto, 21.2, 2.2, 1.0, 0.3);
+    plant(pineProto, 22.4, 6.9, 1.05, 0.8);
+    plant(leafProto, 24.8, 5.2, 1.25, 1.9);
+
+    // Off to the sides and into the background. From most positions these sit outside
+    // the doorway's framed cone, so they work as depth and parallax rather than as
+    // subjects -- which is the point. A greenscape that is three trees in a row looks
+    // like a set the moment the player moves.
+    const spread: readonly (readonly [number, number, number, number, number])[] = [
+      [19.6, -1.6, 0.9, 0.2, 1], [20.4, 9.8, 1.1, 1.1, 0], [19.9, 13.2, 1.0, 2.0, 1],
+      [21.6, -5.2, 1.2, 0.6, 0], [23.2, 12.4, 0.95, 1.7, 1], [18.8, 16.5, 1.15, 0.9, 0],
+      [25.5, -9.0, 1.1, 2.4, 1], [27.0, 8.5, 1.25, 0.4, 0], [26.4, 17.5, 1.0, 1.4, 1],
+      [29.5, -3.5, 1.3, 2.8, 0], [31.0, 12.0, 1.15, 0.7, 1], [33.0, 3.0, 1.4, 1.6, 0],
+      [35.5, -11.0, 1.2, 2.2, 1], [36.0, 16.0, 1.3, 0.5, 0], [38.5, 6.0, 1.5, 1.2, 1],
+      [24.0, -14.0, 1.2, 0.9, 0], [30.5, -16.5, 1.35, 1.8, 1], [34.0, -19.0, 1.25, 2.6, 0]
+    ];
+    for (const [x, z, s, rot, kind] of spread) {
+      plant(kind === 1 ? pineProto : leafProto, x, z, s, rot);
     }
 
     // Rolling hills. The honest box answer to "rolling" is a run of boxes with different

@@ -701,6 +701,16 @@ Prototype gotchas that must survive into the proper build:
  is Irwin-Hall n=3 scaled to [-0.5, 0.5], so its sd is 0.167 — **`grain` x 0.167 x 255 predicts
  the measured sd in /255**, which is a cheap way to pick a value instead of guessing (0.26 ->
  8.8/255, measured 8.8).
+ Two scene-side gotchas worth keeping, both found on the front door: **(i) `metalness` with
+ no environment map renders nearly black.** The scene has no envMap, so the push bar at
+ metalness 0.85 came out as a dark grey stick — the opposite of stainless. Capped at 0.35 with
+ a light base colour; anything "metal" in this warehouse is a fake and should be lit like one.
+ **(ii) Glass in front of a wall reads as a panel ON a wall**, not as a door OUT of one, so
+ glazing an exterior door means cutting the wall and building an exterior. The east wall is now
+ split by `addFrontWall()` instead of `addWall()`, because `addWall()` derives a swinging leaf
+ and two room signs from its doors list and the exit wants neither. `addFrontWall()` pushes an
+ _invisible_ collider for the gap — leaving the building stays an interaction (`exitOutside`,
+ T06), and room containment stops at `ROOMS.x1`, not at the wall.
  Two gotchas hit earlier in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
 - **The warehouse renders at half resolution, upscaled nearest-neighbor — crunchy on purpose
   (`RES_SCALE` in `WarehouseRenderer.ts`).** The scene, SSAO and the post chain all draw at this
