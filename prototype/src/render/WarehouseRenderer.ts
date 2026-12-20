@@ -10,7 +10,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
 import { OUTGOING_ZONE } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
-import { applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint } from './gun-fouling';
+import {
+  applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
+  noduleColor, noduleSpots, noduleSpacing, NODULE_COUNT, NoduleCandidate, NoduleSpot,
+  STINK_COLOR, STINK_MOTES, stinkMote,
+} from './gun-fouling';
 
 /** Internal render scale: the warehouse draws at this fraction of the CSS resolution and
  *  the canvas upscales it with nearest-neighbor (`image-rendering: pixelated` on
@@ -21,6 +25,20 @@ import { applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, fouli
  *  `antialias: true` cost a multisampled default framebuffer for zero visible effect.
  *  Tune live from the console: `__warehouse.setResScale(0.7)`. */
 const RES_SCALE = 0.5;
+
+/**
+ * Layer 1 holds things that must NOT take part in SSAO: the carried viewmodel and the
+ * stink clouds. They are composited in a second RenderPass AFTER the SSAO pass.
+ *
+ * Two separate artifacts pushed them out here. The stink is additive, and SSAO multiplies
+ * the whole composite by an occlusion term, so a green glow drawn in the scene pass came
+ * out as a grey smudge — measured by toggling the pass off and on (iso-1/all vs iso-3).
+ * The viewmodel is worse: it hangs 0.72 m from the camera against a 0.4 m AO kernel, so
+ * it threw a hard-edged halo across whatever it covered. Neither should be in the AO
+ * depth pass at all — the viewmodel is a HUD element that happens to be a mesh, and a
+ * smell has no surface to occlude.
+ */
+const LAYER_OVERLAY = 1;
 
 export interface NearbyTarget {
   kind:
@@ -511,6 +529,37 @@ interface WallBox {
  * Authoritative state lives in the engine; this renderer syncs meshes to it
  * and moves the first-person camera. No game rules here.
  */
+/**
+ * T47 — the decoration layer that hangs off one gun: rust nodules, and at the worst stage
+ * a stink haze. Built lazily the first time a gun is dirty enough to need it, because at
+ * game start every gun in the pile is at rust 1.0 and most of a session's guns are clean.
+ *
+ * `key` carries the resolved GLB source, not just the gun id: a mesh built before the GLBs
+ * arrive must be allowed to rebuild once they do. Same lesson as the carried-mesh cache.
+ */
+const cornerSet = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
+
+interface FoulingDressing {
+  key: string;
+  root: THREE.Object3D;
+  nodules: THREE.InstancedMesh | null;
+  spots: NoduleSpot[];
+  stink: THREE.Group | null;
+  /**
+   * Whether this gun is ALLOWED to stink at all (stage 2 only), as opposed to whether it
+   * happens to be visible right now. The cull in `animateFouling` has to distinguish the
+   * two: an earlier version used `d.stink.visible` as both the intent and the current
+   * state, so the cull could only ever hide — and the fix for that let it un-hide a cloud
+   * on a gun that had been cleaned. Intent lives here; visibility is derived.
+   */
+  stinkWanted: boolean;
+  /** per-mote animation state, parallel to the Points positions */
+  moteSeeds: Array<{ x: number; z: number; phase: number; rise: number }>;
+  /** the gun's bounds in root-local space, so the stink cloud is sized to the gun
+   *  rather than to a guess */
+  bounds: { min: THREE.Vector3; max: THREE.Vector3 };
+}
+
 export class WarehouseRenderer {
   private renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -615,7 +664,14 @@ export class WarehouseRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
 
-    this.scene.background = new THREE.Color(0x1a1d24);
+    // ⚠ NO scene.background, on purpose. three.js's WebGLBackground sets forceClear =
+    // true whenever the background is a Colour, and forceClear clears on EVERY
+    // renderer.render() call regardless of renderer.autoClear or RenderPass.clear.
+    // That silently defeats the overlay pass below: it wiped the AO'd frame to the
+    // background colour even when it drew nothing (measured — see the LAYER_OVERLAY
+    // note). The clear colour lives on the renderer instead, where the first
+    // RenderPass (clear = true) applies it and the overlay pass (clear = false) does not.
+    this.renderer.setClearColor(0x1a1d24, 1);
     this.scene.fog = new THREE.Fog(0x1a1d24, 30, 90);
 
     this.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
@@ -647,6 +703,11 @@ export class WarehouseRenderer {
     // Perf overlay honesty: info auto-resets per pass, so the composer's final
     // fullscreen quad would mask the scene's real draw/tri counts. Reset per frame.
     this.renderer.info.autoReset = false;
+    // Lights must see LAYER_OVERLAY or the overlay pass renders its objects unlit: the
+    // carried viewmodel came out as a flat black silhouette with a green wash over it,
+    // which is what an unlit MeshStandardMaterial looks like. Every light in the scene
+    // gets the overlay layer enabled alongside its default one.
+    this.scene.traverse(o => { if ((o as THREE.Light).isLight) o.layers.enable(LAYER_OVERLAY); });
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const ssao = new SSAOPass(this.scene, this.camera);
@@ -654,6 +715,19 @@ export class WarehouseRenderer {
     ssao.minDistance = 0.001;
     ssao.maxDistance = 0.1;
     this.composer.addPass(ssao);
+    // Stink + viewmodel, composited over the AO'd image so SSAO never touches them.
+    // A CHILD of the main camera with an identity transform, so it rides along with the
+    // player automatically and only the projection needs syncing (see syncOverlayCam).
+    this.overlayCam = new THREE.PerspectiveCamera();
+    this.overlayCam.layers.set(LAYER_OVERLAY);
+    this.camera.add(this.overlayCam);
+    const overlay = new RenderPass(this.scene, this.overlayCam);
+    // clear=false keeps the AO'd image underneath; clearDepth=false asks to keep the
+    // scene depth so walls still occlude the glow. Whether the depth survives the
+    // composer's buffer swap is renderer-dependent — checked by eye, not assumed.
+    overlay.clear = false;
+    overlay.clearDepth = false;
+    this.composer.addPass(overlay);
     this.composer.addPass(new ShaderPass(CAShader));
     this.composer.addPass(new OutputPass()); // tone mapping + sRGB happen last
     void this.initPhysics();
@@ -690,6 +764,8 @@ export class WarehouseRenderer {
       this.animateDoors(dt);
       this.applyDoorEscalation(dt);
       this.stepPhysics(dt);
+      // `t` is performance.now() in MILLISECONDS; the stink cycles are in seconds
+      this.animateFouling(t / 1000, this.pos);
       // Persist the player position through the engine state so a load returns you where
       // you were standing (T46). Two number writes per frame; the alternative is the save
       // having no idea where the player is, because `pos` lives here and not in GameState.
@@ -1732,7 +1808,7 @@ export class WarehouseRenderer {
     // tier 2+: sickly red shift of background + fog
     const tint = tier >= 2 ? 0.75 : tier === 1 ? 0.12 : 0;
     const bg = new THREE.Color(0x1a1d24).lerp(new THREE.Color(0x4a1010), tint);
-    (this.scene.background as THREE.Color).copy(bg);
+    this.renderer.setClearColor(bg, 1);
     (this.scene.fog as THREE.Fog).color.copy(bg);
 
     // drone rides tiers 2–3
@@ -1761,6 +1837,8 @@ export class WarehouseRenderer {
   private carriedMesh: THREE.Object3D | null = null;
   private carriedGunId: string | null = null;
   private composer!: EffectComposer;
+  /** Renders LAYER_OVERLAY after SSAO; rides the main camera as its child. */
+  private overlayCam!: THREE.PerspectiveCamera;
 
   // ---- placeholder gun models (Blender GLBs; see references/blender-asset-builders.py) ----
   /**
@@ -1773,6 +1851,12 @@ export class WarehouseRenderer {
   private gunColliders = new Map<string, [number, number, number]>();
   /** Per-gun fouling presentation state: base colours, and the stage last applied. */
   private foulingStageOf = new Map<string, number>();
+  /** T47 rust nodules + stink layer, per gun. See `ensureDressing`. */
+  private dressings = new Map<string, FoulingDressing>();
+  /** Shared, built once on first use — never per gun. */
+  private noduleGeo: THREE.IcosahedronGeometry | null = null;
+  private stinkAuraTex: THREE.Texture | null = null;
+  private stinkMoteTex: THREE.Texture | null = null;
   private glbsReady = false;
   /** Storage holster model (T37); null until the GLB lands or if it 404s. */
   private holsterGlb: THREE.Group | null = null;
@@ -1848,11 +1932,16 @@ export class WarehouseRenderer {
       // Tuned against the longest guns; measured, not eyeballed (see /tmp/vmframe.mjs).
       this.carriedMesh.position.set(0.26, -0.36, -0.72);
       this.carriedMesh.rotation.set(0.12, -0.6, 0.22);
+      // out of the SSAO pass — see LAYER_OVERLAY. set() does not cascade, so walk it.
+      this.carriedMesh.traverse(o => o.layers.set(LAYER_OVERLAY));
     }
     this.carriedMesh.visible = true;
     // same per-material fouling as the world props — the carried gun is the one the player
     // stares at for whole shifts, so it must agree with the same gun on the floor.
     this.tintGunFouling(this.carriedMesh, carried);
+    // ...and the same rust nodules and stink. A carried gun with no nodules would be the
+    // one gun in the game that visibly contradicts the tint next to it.
+    this.applyDressing(`${carried.id}@carried`, glbKey ?? 'box', this.carriedMesh, carried);
   }
 
   /**
@@ -2165,6 +2254,292 @@ export class WarehouseRenderer {
     });
   }
 
+  // ---- T47: rust nodules + stink ----
+
+  /**
+   * Candidate rust spots sampled from the gun's REAL vertices, in root-local space.
+   *
+   * Root-local (not world) because the world prop attaches its dressing to a group scaled
+   * by GUN_SCALE while the carried mesh attaches to the clone itself — measuring in world
+   * space would give the two paths different numbers for the same gun, which is exactly
+   * the divergence the tint consolidation just fixed.
+   *
+   * `rank` is how deep inside its own mesh's bounds a vertex sits (0 = outer hull,
+   * 1 = interior detail). Detail is where grime collects: sights, trigger guards, bolts,
+   * the barrel-to-receiver seam. A barrel's mid-span is thin, so it stays near 0 and does
+   * not get crusted along its whole length.
+   */
+  private foulingSurface(root: THREE.Object3D): NoduleCandidate[] {
+    root.updateWorldMatrix(true, true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const out: NoduleCandidate[] = [];
+    const corner = new THREE.Vector3();
+    root.traverse(o => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.geometry) return;
+      const pos = m.geometry.getAttribute('position');
+      if (!pos) return;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const bb = m.geometry.boundingBox!;
+      const toLocal = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      // local-space bounds of THIS mesh, for the depth rank
+      const mn = [Infinity, Infinity, Infinity];
+      const mx = [-Infinity, -Infinity, -Infinity];
+      for (let c = 0; c < 8; c++) {
+        corner.set(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z);
+        corner.applyMatrix4(toLocal);
+        const v = [corner.x, corner.y, corner.z];
+        for (let k = 0; k < 3; k++) { if (v[k] < mn[k]) mn[k] = v[k]; if (v[k] > mx[k]) mx[k] = v[k]; }
+      }
+      const half = [
+        Math.max((mx[0] - mn[0]) / 2, 1e-4),
+        Math.max((mx[1] - mn[1]) / 2, 1e-4),
+        Math.max((mx[2] - mn[2]) / 2, 1e-4),
+      ];
+      // stride: a 600-tri gun is ~900 verts and this runs on every stage change for 34
+      // guns, so take every 3rd. Still hundreds of candidates, well over the cap of 11.
+      const stride = Math.max(1, Math.floor(pos.count / 240));
+      for (let i = 0; i < pos.count; i += stride) {
+        corner.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(toLocal);
+        let depth = Infinity;
+        const v = [corner.x, corner.y, corner.z];
+        for (let k = 0; k < 3; k++) {
+          depth = Math.min(depth, (v[k] - mn[k]) / (mx[k] - mn[k] + 1e-6),
+                                 (mx[k] - v[k]) / (mx[k] - mn[k] + 1e-6));
+        }
+        void half;
+        out.push({
+          x: v[0], y: v[1], z: v[2],
+          rank: Math.max(0, Math.min(1, depth * 2)),
+          mat: (mats[0] as THREE.MeshStandardMaterial)?.name ?? 'Gun_Metal',
+        });
+      }
+    });
+    return out;
+  }
+
+  private noduleGeometry(): THREE.IcosahedronGeometry {
+    if (!this.noduleGeo) {
+      // detail 0 = 20 tris, faceted. A smooth sphere reads as a bead of paint laid on the
+      // joint; the facets are what make it read as a crust growing out of it.
+      this.noduleGeo = new THREE.IcosahedronGeometry(1, 0);
+    }
+    return this.noduleGeo;
+  }
+
+  /** Radial-gradient blob. Built once on first use and shared by every stink cloud. */
+  private radialTex(hard: boolean): THREE.Texture {
+    const cvs = document.createElement('canvas');
+    cvs.width = cvs.height = 64;
+    const ctx = cvs.getContext('2d')!;
+    const g = ctx.createRadialGradient(32, 32, hard ? 5 : 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(hard ? 0.5 : 0.35, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cvs);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private hashId(id: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+
+  /**
+   * The dressing matching `key`, rebuilt if the resolved model changed underneath it.
+   * Returns null for the grey-box fallback: one featureless box has no joints to grow
+   * rust on, and five lumps on a plain box just look like damage.
+   */
+  private ensureDressing(mapKey: string, key: string, root: THREE.Object3D): FoulingDressing | null {
+    const existing = this.dressings.get(mapKey);
+    if (existing && existing.key === key && existing.root === root) return existing;
+    if (existing) this.disposeDressing(mapKey);
+    const cands = this.foulingSurface(root);
+    if (cands.length < 4) return null; // the grey-box fallback: nothing to crust
+    const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (const c of cands) {
+      min.min(cornerSet(c.x, c.y, c.z));
+      max.max(cornerSet(c.x, c.y, c.z));
+    }
+    const d: FoulingDressing = {
+      key, root, nodules: null, spots: [], stink: null, stinkWanted: false, moteSeeds: [],
+      bounds: { min, max },
+    };
+    this.dressings.set(mapKey, d);
+    return d;
+  }
+
+  /** Grow or shed the nodules for this stage, and raise the stink at stage 2. */
+  private applyDressing(mapKey: string, key: string, root: THREE.Object3D, gun: Gun): void {
+    const stage = foulingStage(gun.rust);
+    const d = this.ensureDressing(mapKey, key, root);
+    if (!d) return;
+    if (stage === 0) {
+      d.stinkWanted = false;
+      if (d.nodules) d.nodules.visible = false;
+      if (d.stink) d.stink.visible = false;
+      return;
+    }
+    const cands = this.foulingSurface(root);
+    const size = new THREE.Vector3().subVectors(d.bounds.max, d.bounds.min);
+    d.spots = noduleSpots(cands, this.hashId(key), stage, noduleSpacing(size.x, size.y, size.z));
+    if (!d.nodules) {
+      const mat = new THREE.MeshStandardMaterial({ metalness: 0.1, roughness: 0.95, flatShading: true });
+      // allocated at the stage-2 count so growing rust never reallocates
+      d.nodules = new THREE.InstancedMesh(this.noduleGeometry(), mat, NODULE_COUNT[1]);
+      d.nodules.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      d.nodules.frustumCulled = false;
+      // World props keep layer 0 so their rust is AO'd and occluded like the gun it sits
+      // on. The carried viewmodel's rust does not: it is created AFTER the carried mesh's
+      // layer walk, so without this the lumps on the gun in hand would slip back into the
+      // SSAO pass and re-introduce exactly the halo that pass was moved out to avoid.
+      d.nodules.layers.set(root === this.carriedMesh ? LAYER_OVERLAY : 0);
+      root.add(d.nodules);
+    }
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const axis = new THREE.Vector3(0.3, 1, 0.2).normalize();
+    const pos = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+    const col = new THREE.Color();
+    for (let i = 0; i < d.spots.length; i++) {
+      const s = d.spots[i];
+      pos.set(s.x, s.y, s.z);
+      // squashed along Y so it reads as a crust sitting ON the joint rather than a ball
+      // balanced on it; the yaw varies per spot so they don't all lean the same way
+      scl.set(s.s, s.s * 0.62, s.s);
+      q.setFromAxisAngle(axis, i * 1.7);
+      m4.compose(pos, q, scl);
+      d.nodules.setMatrixAt(i, m4);
+      const c = noduleColor(foulingFamily(s.mat), stage);
+      col.setRGB(c ? c[0] : 0.3, c ? c[1] : 0.2, c ? c[2] : 0.15);
+      d.nodules.setColorAt(i, col);
+    }
+    d.nodules.count = d.spots.length;
+    d.nodules.instanceMatrix.needsUpdate = true;
+    if (d.nodules.instanceColor) d.nodules.instanceColor.needsUpdate = true;
+    d.nodules.visible = true;
+    if (stage === 2) {
+      this.ensureStink(d, mapKey);
+      d.stinkWanted = true;
+      if (d.stink) d.stink.visible = true;
+    } else {
+      // built earlier while the gun was worse; a cleaner gun must not still be stinking
+      d.stinkWanted = false;
+      if (d.stink) d.stink.visible = false;
+    }
+  }
+
+  /** Green haze plus drifting motes — stage 2 only. See STINK_COLOR in gun-fouling. */
+  private ensureStink(d: FoulingDressing, seed: string): void {
+    if (d.stink) return;
+    if (!this.stinkAuraTex) this.stinkAuraTex = this.radialTex(false);
+    if (!this.stinkMoteTex) this.stinkMoteTex = this.radialTex(true);
+    const [r, g, b] = STINK_COLOR;
+    const grp = new THREE.Group();
+    const span = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.z - d.bounds.min.z, 0.2);
+    const center = new THREE.Vector3().addVectors(d.bounds.min, d.bounds.max).multiplyScalar(0.5);
+    const aura = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: this.stinkAuraTex, color: new THREE.Color(r, g, b),
+      transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    aura.scale.set(span * 1.15, span * 0.7, 1);
+    aura.position.copy(center);
+    aura.name = 'aura';
+    aura.layers.set(LAYER_OVERLAY);
+    grp.add(aura);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(STINK_MOTES * 3), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(STINK_MOTES * 3), 3));
+    // vertex colours carry the fade: additive blending means a darker mote simply
+    // contributes less light, which is a per-mote alpha without needing a shader
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({
+      map: this.stinkMoteTex, color: new THREE.Color(r, g, b), size: span * 0.18,
+      vertexColors: true, transparent: true, opacity: 0.5,
+      blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
+    }));
+    pts.frustumCulled = false;
+    pts.name = 'motes';
+    pts.layers.set(LAYER_OVERLAY);
+    grp.add(pts);
+    d.moteSeeds = Array.from({ length: STINK_MOTES }, (_, i) => stinkMote(i, this.hashId(seed)));
+    d.stink = grp;
+    d.root.add(grp);
+  }
+
+  /**
+   * Per-frame stink animation, plus a distance cull. The cull matters more than it looks:
+   * every gun in the opening pile starts at rust 1.0, and additive clouds ACCUMULATE, so
+   * the whole dock at once washed the pile into an unreadable green fog — you could not see
+   * the guns you were meant to be sorting. 6 m keeps the stink on the guns you are actually
+   * standing over and lets the far pile read as dirty rust instead of glowing sludge.
+   */
+  private animateFouling(t: number, camPos: THREE.Vector3): void {
+    for (const d of this.dressings.values()) {
+      // ⚠ Do NOT also test `d.stink.visible` here. The first version of this loop read
+      // `if (!d.stink || !d.stink.visible) continue;`, which made the cull ONE-WAY: the
+      // moment a cloud was hidden by distance it was skipped forever, so walking back
+      // toward the pile left every nearby gun silently unsullied. Guns 2.7 m away stayed
+      // hidden while the carried one glowed. The cull has to be able to un-hide.
+      if (!d.stink) continue;
+      d.root.updateWorldMatrix(true, false);
+      const world = new THREE.Vector3().setFromMatrixPosition(d.root.matrixWorld);
+      const far = world.distanceTo(camPos) > 6;
+      // visible = ALLOWED and NEAR. Both terms, or a cleaned gun keeps glowing at you.
+      const want = d.stinkWanted && !far;
+      if (d.stink.visible !== want) d.stink.visible = want;
+      if (!want) continue;
+      const pts = d.stink.getObjectByName('motes') as THREE.Points | undefined;
+      const aura = d.stink.getObjectByName('aura') as THREE.Sprite | undefined;
+      const span = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.z - d.bounds.min.z, 0.2);
+      if (aura) {
+        const p = 1 + Math.sin(t * 1.6) * 0.09;
+        aura.scale.set(span * 1.15 * p, span * 0.7 * p, 1);
+        (aura.material as THREE.SpriteMaterial).opacity = 0.13 + Math.sin(t * 1.6) * 0.04;
+      }
+      if (!pts) continue;
+      const pos = pts.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const col = pts.geometry.getAttribute('color') as THREE.BufferAttribute;
+      const lo = d.bounds.min.y;
+      const climb = span * 0.55 + Math.max(d.bounds.max.y - d.bounds.min.y, 0.05);
+      for (let i = 0; i < d.moteSeeds.length; i++) {
+        const s = d.moteSeeds[i];
+        const u = ((t * s.rise * 0.22) + s.phase) % 1;
+        const wob = Math.sin(t * 1.9 + s.phase * 6.28) * span * 0.1;
+        pos.setXYZ(i, s.x * span * 0.4 + wob, lo + u * climb, s.z * span * 0.4);
+        const fade = u < 0.15 ? u / 0.15 : 1 - (u - 0.15) / 0.85;
+        col.setXYZ(i, fade, fade, fade);
+      }
+      pos.needsUpdate = true;
+      col.needsUpdate = true;
+    }
+  }
+
+  private disposeDressing(mapKey: string): void {
+    const d = this.dressings.get(mapKey);
+    if (!d) return;
+    if (d.nodules) {
+      d.root.remove(d.nodules);
+      // geometry is the SHARED nodule geo — never dispose it; only the material is ours
+      (d.nodules.material as THREE.Material).dispose();
+    }
+    if (d.stink) {
+      d.root.remove(d.stink);
+      d.stink.traverse(o => {
+        const any = o as { geometry?: THREE.BufferGeometry; material?: THREE.Material };
+        any.geometry?.dispose(); // per-cloud geometry, safe
+        any.material?.dispose(); // textures are shared and disposed with the renderer
+      });
+    }
+    this.dressings.delete(mapKey);
+  }
+
   /**
    * Tint a world gun prop, but only when its fouling STAGE changes — cheap to call on
    * every sync, and the early-out stops it being per-frame churn across a roomful of guns.
@@ -2176,6 +2551,7 @@ export class WarehouseRenderer {
     if (this.foulingStageOf.get(gun.id) === stage) return;
     this.foulingStageOf.set(gun.id, stage);
     this.tintGunFouling(root, gun);
+    this.applyDressing(`${gun.id}@world`, this.catalogStem(gun), root, gun);
   }
 
   /** Load every catalog gun GLB plus the three placeholders, keyed by stem/family.
@@ -2517,6 +2893,13 @@ export class WarehouseRenderer {
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // the overlay camera is a child, so only its PROJECTION needs copying; the
+    // transform comes along for free
+    this.overlayCam.fov = this.camera.fov;
+    this.overlayCam.aspect = this.camera.aspect;
+    this.overlayCam.near = this.camera.near;
+    this.overlayCam.far = this.camera.far;
+    this.overlayCam.updateProjectionMatrix();
   };
 
   /** Live internal-resolution tuning (console aid: `__warehouse.setResScale(x)`).

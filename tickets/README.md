@@ -165,3 +165,4 @@ Filed here rather than in tickets because each one blocks its own ticket:
 | T16's reach question — does the engine check distance, or trust its caller? | any client but the renderer | DESIGN §4.2        |
 | Is the back-rent crossing a beat, or is a toast enough?                     | T15                         | T15                |
 | How is the smartphone granted, and what does the ladder cost?               | the modern view's purpose   | DESIGN §4.3        |
+| T47 — fouling that reads as dirty                                  | rust nodules + stink, SSAO  | T47               |

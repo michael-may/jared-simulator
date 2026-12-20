@@ -250,15 +250,15 @@ export class StartupComponent implements OnInit, OnDestroy {
    *  the renderer's GLB cache) while the player is still at the prompt, and the dot
    *  bar tracks the load instead of a fixed schedule.
    *  Only what the warehouse draws *on arrival* belongs here.
- *
- *  ⚠ STALE — flagged, not changed: this list predates T38, which is now done. The
- *  warehouse draws the 17 catalog models from `guns.json`, so the balance is
- *  backwards: it preloads three PLACEHOLDER guns that almost nothing draws any more
- *  and none of the seventeen the opening pile is made of. Those load on demand in the
- *  warehouse (~500 KB, 3–11 s under swiftshader), which is why the pile can show grey
- *  boxes for a moment after arrival.
- *  TBD: preload the real set and pay ~500 KB at boot, or keep on-demand and accept the
- *  pop. A boot-time cost, not a correctness bug — left alone deliberately.
+   *
+   *  ⚠ STALE — flagged, not changed: this list predates T38, which is now done. The
+   *  warehouse draws the 17 catalog models from `guns.json`, so the balance is
+   *  backwards: it preloads three PLACEHOLDER guns that almost nothing draws any more
+   *  and none of the seventeen the opening pile is made of. Those load on demand in the
+   *  warehouse (~500 KB, 3–11 s under swiftshader), which is why the pile can show grey
+   *  boxes for a moment after arrival.
+   *  TBD: preload the real set and pay ~500 KB at boot, or keep on-demand and accept the
+   *  pop. A boot-time cost, not a correctness bug — left alone deliberately. */
   private static readonly PRELOAD_URLS = [
     '/models/office/cot_placeholder.glb',
     '/models/guns/pistol_placeholder.glb',
