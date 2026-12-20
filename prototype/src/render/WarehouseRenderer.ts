@@ -1861,14 +1861,14 @@ export class WarehouseRenderer {
     // render target per frame, and this sits at the head of an SSAO composer chain that
     // does not need the cost. A faint blue-grey tint plus low roughness is most of the read.
     const glass = new THREE.MeshStandardMaterial({
-      color: 0x9fb9c4, roughness: 0.07, metalness: 0.0,
-      transparent: true, opacity: 0.17,
+      color: 0xc0ccd0, roughness: 0.09, metalness: 0.0,
+      transparent: true, opacity: 0.34,
     });
     // Frosted safety manifestation — the band real glazed doors carry so people do not walk
     // into them. It is also the single cheapest cue that the pane is glass and not a mirror.
     const frost = new THREE.MeshStandardMaterial({
       color: 0xd3dade, roughness: 0.85, metalness: 0.0,
-      transparent: true, opacity: 0.45,
+      transparent: true, opacity: 0.38,
     });
 
     const add = (geo: THREE.BoxGeometry, mat: THREE.Material, x: number, y: number, zz: number): void => {
@@ -1925,22 +1925,47 @@ export class WarehouseRenderer {
       new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color }));
 
     // Sky. Sits far enough back that the doorway never frames its edge.
-    const sky = flat(34, 16, 0x8ea7bd);
+    const sky = flat(34, 16, 0x93bcd8);
     sky.rotation.y = -Math.PI / 2; // plane normal +Z, turned to face back at the building
     sky.position.set(27, 6, 4);
     this.scene.add(sky);
 
-    // Pavement, from just outside the wall out to the sky.
-    const ground = flat(10, 26, 0x6d6f72);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(22.1, 0.001, 4);
-    this.scene.add(ground);
+    // Greenscape. The first version put two grey blocks on the horizon for depth; they read
+    // as a city and worked against the joke — the Outside Place should look like somewhere
+    // you would want to be, not somewhere you are escaping TO. Boxes only, per the standing
+    // rule: a tree here is a trunk plus two offset canopy boxes, which is all the silhouette
+    // a 1.8 x 2.6 m doorway ever shows of it.
+    const foliage = (w: number, h: number, d: number, color: number, x: number, y: number, z: number): void => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshBasicMaterial({ color })
+      );
+      m.position.set(x, y, z);
+      this.scene.add(m);
+    };
 
-    // Two distant blocks, so the view has depth instead of a flat horizon.
-    for (const [bx, bz, bw, bh] of [[24.5, -1.5, 7, 7.5], [25.5, 9.5, 6, 5]] as const) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(1.2, bh, bw), new THREE.MeshBasicMaterial({ color: 0x5a6470 }));
-      b.position.set(bx, bh / 2, bz);
-      this.scene.add(b);
+    // Grass, right out to the sky plane so the horizon is green meeting blue with no seam.
+    const lawn = flat(10.4, 30, 0x5d8a43);
+    lawn.rotation.x = -Math.PI / 2;
+    lawn.position.set(22.2, 0.001, 4);
+    this.scene.add(lawn);
+
+    // A low hedge just outside, so the nearest thing past the glass has height.
+    foliage(1.1, 0.75, 9.0, 0x47702f, 18.9, 0.375, 4);
+
+    // Two trees, offset in depth and z so they do not line up into one shape.
+    for (const [tx, tz, s1, s2] of [[21.2, 2.9, 1.0, 0.85], [24.2, 6.1, 1.3, 1.1]] as const) {
+      // Darker and thicker than it looks like it should be: through 0.34-opacity glass a
+      // mid brown renders as a pale pole, which read as scaffolding rather than a tree.
+      foliage(0.44 * s1, 2.1 * s1, 0.44 * s1, 0x46342a, tx, 1.05 * s1, tz);
+      foliage(1.9 * s1, 1.5 * s1, 1.9 * s1, 0x4f7d38, tx, 2.5 * s1, tz);
+      foliage(1.25 * s2, 1.0 * s2, 1.25 * s2, 0x5f9040, tx + 0.25, 3.5 * s1, tz - 0.2);
+    }
+
+    // Shrubs low and near, so there is something to parallax against when the player walks
+    // along the wall. Without these the view is three flat planes.
+    for (const [bx, bz, bs] of [[18.2, 2.3, 0.55], [18.4, 6.2, 0.7], [19.9, 4.6, 0.5], [22.9, 3.2, 0.85]] as const) {
+      foliage(bs, bs * 0.7, bs, 0x456d2d, bx, bs * 0.35, bz);
     }
   }
 
