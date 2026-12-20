@@ -326,8 +326,10 @@ export function noduleColor(family: FoulingFamily, stage: FoulingStage): [number
 // renderer. These are presentation numbers only — nothing here touches price.
 // ---------------------------------------------------------------------------
 
-/** Motes per stinking gun. Small: this is a cue, not a particle system. */
-export const STINK_MOTES = 14;
+/** Motes per stinking gun. Small: this is a cue, not a particle system. Raised from 14
+ *  when the motes became the MAIN element of the effect and the aura was demoted to a
+ *  backing haze — squares read as fewer, denser things than soft blobs did. */
+export const STINK_MOTES = 18;
 
 /** The stink green. Cool and slightly yellow — a bog, not a radioactive hazard. */
 export const STINK_COLOR: [number, number, number] = [0.34, 0.62, 0.22];

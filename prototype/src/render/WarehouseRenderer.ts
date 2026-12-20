@@ -539,6 +539,12 @@ interface WallBox {
  */
 const cornerSet = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 
+/** Scratch vectors for the per-frame stink pass — 34 guns a frame, no allocation churn. */
+const TMP_V1 = new THREE.Vector3();
+const TMP_V2 = new THREE.Vector3();
+const TMP_V3 = new THREE.Vector3();
+const TMP_V4 = new THREE.Vector3();
+
 interface FoulingDressing {
   key: string;
   root: THREE.Object3D;
@@ -1856,7 +1862,6 @@ export class WarehouseRenderer {
   /** Shared, built once on first use — never per gun. */
   private noduleGeo: THREE.IcosahedronGeometry | null = null;
   private stinkAuraTex: THREE.Texture | null = null;
-  private stinkMoteTex: THREE.Texture | null = null;
   private glbsReady = false;
   /** Storage holster model (T37); null until the GLB lands or if it 404s. */
   private holsterGlb: THREE.Group | null = null;
@@ -2440,11 +2445,16 @@ export class WarehouseRenderer {
   private ensureStink(d: FoulingDressing, seed: string): void {
     if (d.stink) return;
     if (!this.stinkAuraTex) this.stinkAuraTex = this.radialTex(false);
-    if (!this.stinkMoteTex) this.stinkMoteTex = this.radialTex(true);
     const [r, g, b] = STINK_COLOR;
     const grp = new THREE.Group();
     const span = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.z - d.bounds.min.z, 0.2);
     const center = new THREE.Vector3().addVectors(d.bounds.min, d.bounds.max).multiplyScalar(0.5);
+    // NO aura on the carried viewmodel. The camera sits 0.72 m from it and a Mosin's
+    // bounding sphere is ~1 m, so an aura pushed clear of the gun lands behind the
+    // camera — or, at other angles, fills the entire screen at a few centimetres. The
+    // motes are small enough to survive being that close; the haze is not. The world
+    // props carry the signal, and the HUD already reads "CARRYING … FOUL 100%".
+    const isViewmodel = d.root === this.carriedMesh;
     const aura = new THREE.Sprite(new THREE.SpriteMaterial({
       map: this.stinkAuraTex, color: new THREE.Color(r, g, b),
       transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false,
@@ -2453,15 +2463,22 @@ export class WarehouseRenderer {
     aura.position.copy(center);
     aura.name = 'aura';
     aura.layers.set(LAYER_OVERLAY);
-    grp.add(aura);
+    if (!isViewmodel) grp.add(aura); else aura.material.dispose();
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(STINK_MOTES * 3), 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(STINK_MOTES * 3), 3));
     // vertex colours carry the fade: additive blending means a darker mote simply
     // contributes less light, which is a per-mote alpha without needing a shader
     const pts = new THREE.Points(geo, new THREE.PointsMaterial({
-      map: this.stinkMoteTex, color: new THREE.Color(r, g, b), size: span * 0.18,
-      vertexColors: true, transparent: true, opacity: 0.5,
+      // NO map. An unmapped PointsMaterial rasterises each point as a solid square, which
+      // is the whole point: hard-edged lo-fi pixels rather than soft round blobs. The old
+      // radial texture made them read as smoke, and smoke is the one thing this warehouse
+      // has no vocabulary for.
+      // Sized off a CLAMPED span, not the raw one. Tying mote size to the gun's length
+      // gave a 2 m Mosin 40 cm pixels and a pistol 5 cm ones, so the pile read as two
+      // different effects. A stink mote is a mote: it should look the same on everything.
+      color: new THREE.Color(r, g, b), size: THREE.MathUtils.clamp(span * 0.1, 0.05, 0.11),
+      vertexColors: true, transparent: true, opacity: 0.62,
       blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
     }));
     pts.frustumCulled = false;
@@ -2489,7 +2506,7 @@ export class WarehouseRenderer {
       // hidden while the carried one glowed. The cull has to be able to un-hide.
       if (!d.stink) continue;
       d.root.updateWorldMatrix(true, false);
-      const world = new THREE.Vector3().setFromMatrixPosition(d.root.matrixWorld);
+      const world = TMP_V3.setFromMatrixPosition(d.root.matrixWorld);
       const far = world.distanceTo(camPos) > 6;
       // visible = ALLOWED and NEAR. Both terms, or a cleaned gun keeps glowing at you.
       const want = d.stinkWanted && !far;
@@ -2499,6 +2516,26 @@ export class WarehouseRenderer {
       const aura = d.stink.getObjectByName('aura') as THREE.Sprite | undefined;
       const span = Math.max(d.bounds.max.x - d.bounds.min.x, d.bounds.max.z - d.bounds.min.z, 0.2);
       if (aura) {
+        // Slide the haze BEHIND the gun by its bounding-sphere radius. Toward the camera
+        // is the obvious fix for clipping and it is the wrong one: an additive quad in
+        // front of the gun bleaches it to pale grey. Behind it, the gun occludes the
+        // middle of the sprite and you get a green halo around the silhouette instead —
+        // no intersection, no wash-out, and it still reads as "this thing is emitting".
+        const worldCenter = TMP_V1.addVectors(d.bounds.min, d.bounds.max).multiplyScalar(0.5)
+          .applyMatrix4(d.root.matrixWorld);
+        const toCam = TMP_V4.copy(camPos).sub(worldCenter);
+        const dist = toCam.length();
+        if (dist > 0.001) {
+          const scale = d.root.matrixWorld.getMaxScaleOnAxis();
+          const radius = TMP_V2.subVectors(d.bounds.max, d.bounds.min).length() * 0.5 * scale;
+          toCam.divideScalar(dist);
+          // Never push it closer than 0.6 m to the eye: standing on top of a filthy rifle
+          // would otherwise put a 2 m haze quad a few centimetres from the lens.
+          const push = Math.min(radius * 1.02, Math.max(dist - 0.6, 0));
+          TMP_V1.copy(worldCenter).addScaledVector(toCam, -push);
+          d.root.worldToLocal(TMP_V1);
+          aura.position.copy(TMP_V1);
+        }
         const p = 1 + Math.sin(t * 1.6) * 0.09;
         aura.scale.set(span * 1.15 * p, span * 0.7 * p, 1);
         (aura.material as THREE.SpriteMaterial).opacity = 0.13 + Math.sin(t * 1.6) * 0.04;
@@ -2508,11 +2545,20 @@ export class WarehouseRenderer {
       const col = pts.geometry.getAttribute('color') as THREE.BufferAttribute;
       const lo = d.bounds.min.y;
       const climb = span * 0.55 + Math.max(d.bounds.max.y - d.bounds.min.y, 0.05);
+      // Per-axis, and CENTRED. Two bugs lived here: `s.x * span * 0.4` with s.x in [0,1)
+      // put every mote on the +x half of the gun, and a long rifle's tiny z-extent meant
+      // the cloud was a flat sheet across its length. hashUnit gives [0,1), so a spread
+      // needs (s.x - 0.5) * extent or it is one-sided. z gets a floor of 30% of span so a
+      // thin barrel still gets a volume instead of a plane.
+      const ex = Math.max(d.bounds.max.x - d.bounds.min.x, 0.05) * 0.85;
+      const ez = Math.max(d.bounds.max.z - d.bounds.min.z, span * 0.18);
+      const cx = (d.bounds.max.x + d.bounds.min.x) * 0.5;
+      const cz = (d.bounds.max.z + d.bounds.min.z) * 0.5;
       for (let i = 0; i < d.moteSeeds.length; i++) {
         const s = d.moteSeeds[i];
         const u = ((t * s.rise * 0.22) + s.phase) % 1;
-        const wob = Math.sin(t * 1.9 + s.phase * 6.28) * span * 0.1;
-        pos.setXYZ(i, s.x * span * 0.4 + wob, lo + u * climb, s.z * span * 0.4);
+        const wob = Math.sin(t * 1.9 + s.phase * 6.28) * span * 0.05;
+        pos.setXYZ(i, cx + (s.x - 0.5) * ex + wob, lo + u * climb, cz + (s.z - 0.5) * ez);
         const fade = u < 0.15 ? u / 0.15 : 1 - (u - 0.15) / 0.85;
         col.setXYZ(i, fade, fade, fade);
       }
