@@ -711,6 +711,19 @@ Prototype gotchas that must survive into the proper build:
  and two room signs from its doors list and the exit wants neither. `addFrontWall()` pushes an
  _invisible_ collider for the gap — leaving the building stays an interaction (`exitOutside`,
  T06), and room containment stops at `ROOMS.x1`, not at the wall.
+ **(iii) `scene.fog` applies to `MeshBasicMaterial` too, so an interior mood effect leaks onto an
+ unlit exterior.** `applyDoorEscalation()` repaints *both* `scene.fog` and the clear colour toward
+ `0x4a1010` once the player is within 5.5 m of the front door — and "unlit" only means it ignores
+ *lights*, not fog. So the greenscape outside was tinted sickly red at exactly the moment the
+ player stood at the door looking out of it. Every exterior material now carries `fog: false`. The
+ general rule: an exterior built as flat unlit geometry is still inside the scene's fog, so any
+ global atmospheric effect has to be opted out of deliberately.
+ **(iv) A finite backdrop needs its edge tested against the widest sight line, not the central
+ one.** The sky was 46 x 20 at x 32.5 with a comment claiming "the doorway never frames its
+ edge"; that was only true head-on. It is now 140 x 44 at x 45 with the lawn widened to match.
+ The cheap way to test this is to force `setClearColor(0xff00ff)` and stub out the escalation —
+ any magenta pixel through the glass is a hole in the backdrop. (That test returned zero in eight
+ poses, which is how the reported "mauve band" turned out *not* to be a hole.)
  Two gotchas hit earlier in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
 - **The warehouse renders at half resolution, upscaled nearest-neighbor — crunchy on purpose
   (`RES_SCALE` in `WarehouseRenderer.ts`).** The scene, SSAO and the post chain all draw at this
