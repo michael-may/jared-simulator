@@ -28,6 +28,31 @@
 #     Mossberg slipped through twice.
 #   - Run from the repo root: `python3 references/gun-joint-audit.py`.
 #   - `build_p90`/`build_ps90` share one `_p90()` builder behind a flag, so neither is seen.
+#
+# ⚠ WHAT THE "ISOLATED" COLUMN ACTUALLY MEANS (measured 2026-12, T49): the parser SILENTLY
+# DROPS any primitive whose name is a concatenation or whose position/size contains a
+# variable or a nested paren — `add_cube('FS_Serr%d' % i, ...)`, `add_cube('HS_Col%d' % i,
+# (cx, 0, (0.040 + top) / 2), ...)`, `add_cube('SK_WireTop' + nm, (0.000, side, 0.158), ...)`.
+# The regex wants a bare quoted name and a flat tuple, so those calls never match at all.
+# What gets lost is exactly the REPEATED STRUCTURE: serrations, magazine segments, flutes,
+# rail slots, the holster's seven swoop columns, the Skorpion's wire-stock rails. Every
+# builder loses some, so every "comps" count below is computed over an incomplete part list.
+#
+# That makes all four current "isolated" findings suspect, and two are known false:
+#   - HS_Mouth: its body is `HS_Col%d`, which the parser cannot see. It is measured against
+#     a holster with no shell at all.
+#   - SK_WireFront / SK_WireRear: welded to `SK_WireTop`/`SK_WireLeg`, also invisible.
+#   - AK_Selector: has `rot=(0, 0, -22°)`, and this script ignores `rot` entirely, so it
+#     measures an axis-aligned box the gun does not contain. Unproven either way.
+#   - P90_RearSight is NOT in build_makarov. `_p90()` is not a `def build_*():`, so its 94
+#     lines fall inside the region attributed to the preceding builder. And because
+#     build_p90/build_ps90 are 4-line wrappers with zero primitives, **the P90 and PS90 are
+#     never audited at all.**
+#
+# Two more gaps found at the same time: `iso` only reports SINGLETON components, so a
+# two-or-more-part floating subassembly is silent (build_hellion reports 2 comps and names
+# nothing); and `build_mosin`'s MN_BoltArm/MN_BoltKnob are the one finding not explained by
+# the above, but they sit next to an invisible `MN_Mag%d`, so check them by eye first.
 
 import re
 import sys

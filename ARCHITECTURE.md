@@ -581,8 +581,18 @@ screens included.
   decorator. Cheap to hit, confusing to debug from the message alone.
 - **Debug is a `model()` now, not a `signal()`.** The 🛠 button and the terminal's
   double-backquote drive one panel, and two-way binding only works if the state lives in
-  `App`. The global key handler returns early in the warehouse phase, where `` ` `` is already
-  the renderer's perf-overlay key.
+  `App`.
+- **The warehouse is no longer excluded from the debug-panel shortcut, and the exclusion was
+  solving a problem that did not exist.** It was guarded by `phase === 'warehouse'` because a
+  *single* `` ` `` is the renderer's perf-overlay key. But a double press fires the perf overlay
+  **twice** and returns it to where it started, so there was never a conflict — and the guard made
+  the panel unreachable in exactly the view it is most useful in. A guard that looks like it
+  resolves a key conflict is worth testing by pressing the key twice before believing it.
+- **Debug switches that are not game state live in `DebugFlags` (`src/app/debug-flags.ts`), not
+  in the component that draws them.** The coords overlay was a private signal on the warehouse
+  component, so the debug panel — a sibling under `app.html` — could not reach it; a per-component
+  signal only works when one component owns every entry point. `GameState.debug` is the wrong home
+  for these too: it serializes with the save, and a view toggle should not survive a reload.
 
 ### 4.2 WebGL library evaluation: Three.js vs Babylon.js
 
