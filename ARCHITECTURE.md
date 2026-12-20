@@ -694,7 +694,13 @@ Prototype gotchas that must survive into the proper build:
  half-res scene buffer, so geometry stays crunchy and the effects stay sharp. Consequence:
  `setResScale()` now changes the SCENE only, and the grain `res` uniform is keyed to CSS
  pixels (`GRAIN_CELL_CSS`) rather than the drawing buffer, so grain does not change size
- between a 1x and a retina display.
+ between a 1x and a retina display. **(f) `grainScale` is NOT a strength control.** Tried as a
+ way to boost grain without touching the CA; over a flat carpet the sd measured 0.0249 at
+ scale 1.0, 0.0248 at 0.6, 0.0248 at 0.4 — cell size changes the grain's _character_, never
+ its amplitude. Amplitude (`grain`) is the only strength lever the pass has. Related: gauss()
+ is Irwin-Hall n=3 scaled to [-0.5, 0.5], so its sd is 0.167 — **`grain` x 0.167 x 255 predicts
+ the measured sd in /255**, which is a cheap way to pick a value instead of guessing (0.26 ->
+ 8.8/255, measured 8.8).
  Two gotchas hit earlier in the prototype: (1) `SSAOPass` as the _first_ pass alone renders a black screen with no console error — an explicit `RenderPass` at the head is required (cost: the scene draws twice per frame; swap to `GTAOPass` if perf complains). (2) With a composer, `renderer.info` auto-resets per pass, so draw/tri stats read from the last fullscreen quad — set `renderer.info.autoReset = false` and `reset()` once per frame. Debug aid: the `` ` `` (Backquote) key toggles a perf overlay (fps/frame-time + sparkline, phys step EMA, body count, draw/tri counts); `debugPose()` positions the camera for headless screenshots without pointer lock.
 - **The warehouse renders at half resolution, upscaled nearest-neighbor — crunchy on purpose
   (`RES_SCALE` in `WarehouseRenderer.ts`).** The scene, SSAO and the post chain all draw at this
