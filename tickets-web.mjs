@@ -517,6 +517,10 @@ const PAGE = `<!doctype html>
   :root { --bg:#0b0f0c; --fg:#8ef0a0; --dim:#3f7a4d; --warn:#f0d08e; --bad:#f08e8e;
           --line:#1c3323; --card:#0f1710; }
   * { box-sizing:border-box; }
+  /* The hidden attribute is only a UA-stylesheet display:none, which an author
+     display:flex rule overrides. Every pane here toggles it, so it has to win.
+     (No backticks in this comment: PAGE is a template literal.) */
+  [hidden] { display:none !important; }
   body { margin:0; background:var(--bg); color:var(--fg);
          font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
   header { padding:10px 14px; border-bottom:1px solid var(--line); display:flex;
@@ -566,6 +570,13 @@ const PAGE = `<!doctype html>
   #tabs button:hover { color:var(--fg); }
   #tabs button.on { color:var(--bg); background:var(--fg); font-weight:bold; }
   #tabs .spacer { flex:1; }
+  #subtabs { display:flex; gap:2px; padding:5px 10px; background:#0d130f;
+             border-bottom:1px solid var(--line); flex-wrap:wrap; align-items:center; }
+  #subtabs button { background:none; border:1px solid var(--line); color:var(--dim);
+                    padding:3px 9px; cursor:pointer; font:inherit; font-size:11px; border-radius:3px; }
+  #subtabs button:hover { color:var(--fg); border-color:var(--dim); }
+  #subtabs button.on { color:var(--bg); background:var(--fg); border-color:var(--fg); font-weight:bold; }
+  #subtabs .lead { font-size:10px; letter-spacing:1px; color:var(--dim); margin-right:6px; }
   #paneContent { display:flex; gap:10px; padding:10px; align-items:flex-start; }
   #cList { width:230px; flex:none; max-height:82vh; overflow:auto; border:1px solid var(--line); }
   #cList div { padding:5px 9px; cursor:pointer; font-size:12px; border-bottom:1px solid var(--line); }
@@ -586,6 +597,7 @@ const PAGE = `<!doctype html>
   #cHead { font-size:12px; color:var(--dim); margin-bottom:6px; }
 </style>
 <nav id="tabs"></nav>
+<nav id="subtabs" hidden></nav>
 <div id="paneTickets">
 <header>
   <b>TICKETS</b>
@@ -805,24 +817,44 @@ document.addEventListener('keydown', (e) => {
 
 const FILES = ["mail.json", "rules.json", "events.json", "guns.json",
                "investables.json", "progression.json"];
-let cFile = null, cData = null, cSel = -1, cRaw = "", cMtime = null;
+let cFile = null, cData = null, cSel = -1, cRaw = "", cMtime = null, cLoadedFile = null;
+
+// Two levels on purpose: TICKETS / STRINGS on top, the catalogs one row below. Six file
+// names next to one section name read as seven peers, which implies the tickets are just
+// another catalog — they are the work list, and the catalogs are what the work changes.
+const TOP = [['', 'TICKETS'], ['strings', 'STRINGS']];
 
 function tabs() {
   const el = $('#tabs');
-  const items = [['', 'TICKETS']].concat(FILES.map(function (f) { return [f, f]; }));
-  el.innerHTML = items.map(function (it) {
+  const active = cFile === null ? '' : 'strings';
+  el.innerHTML = TOP.map(function (it) {
     const v = it[0], label = it[1];
-    const on = (cFile === null && v === '') || cFile === v;
-    return '<button data-tab="' + v + '" class="' + (on ? 'on' : '') + '">' + label + '</button>';
+    return '<button data-tab="' + v + '" class="' + (active === v ? 'on' : '') + '">' + label + '</button>';
   }).join('') + '<span class="spacer"></span>';
   el.querySelectorAll('button').forEach(function (b) { b.onclick = function () { showTab(b.dataset.tab); }; });
 }
 
+function subtabs() {
+  const el = $('#subtabs');
+  el.hidden = cFile === null;
+  if (cFile === null) { el.innerHTML = ''; return; }
+  el.innerHTML = '<span class="lead">CATALOG</span>' + FILES.map(function (f) {
+    return '<button data-file="' + f + '" class="' + (cFile === f ? 'on' : '') + '">' + f + '</button>';
+  }).join('');
+  el.querySelectorAll('button').forEach(function (b) {
+    b.onclick = function () { showTab(b.dataset.file); };
+  });
+}
+
+// Called with '' for TICKETS, 'strings' for the STRINGS landing, or a file name.
+// STRINGS without a chosen file opens the first catalog rather than showing an empty pane.
 function showTab(f) {
+  if (f === 'strings') f = cFile || FILES[0];
   cFile = f || null;
   $('#paneTickets').hidden = !!cFile;
   $('#paneContent').hidden = !cFile;
   tabs();
+  subtabs();
   if (cFile) loadContent(cFile);
 }
 
@@ -831,6 +863,9 @@ async function loadContent(file, keepSel) {
   if (!r.ok) { say((await r.json()).error, 'err'); return; }
   cData = await r.json();
   cRaw = cData.raw; cMtime = cData.mtime;
+  // A new file gets its first entry selected: entry indices do not carry across catalogs,
+  // so keeping the old index would either point at the wrong row or at nothing at all.
+  if (file !== cLoadedFile) { cLoadedFile = file; cSel = 0; }
   $('#cList').innerHTML = cData.entries.map(function (e, i) {
     return '<div data-i="' + i + '" class="' + (i === cSel ? 'on' : '') + '">' +
       esc(String(e.label)) + '</div>';
