@@ -10,7 +10,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
-import { OUTGOING_ZONE } from '../engine/GameEngine';
+import { OUTGOING_ZONE, SALE_FLOOR } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
@@ -165,7 +165,10 @@ export const ROOMS: Room[] = [
   // nearby() tests this string, so making it a real room is what turns "zone in the
   // work room" into "dedicated room" without touching the interaction code.
   { name: 'Cleaning / Mod', x0: -5, x1: 5, z0: 12, z1: 19, color: 0x3f4a3c },
-  { name: 'Outgoing (sale floor)', x0: 5, x1: 17, z0: 12, z1: 19, color: 0x3d4a54 },
+  // Spread from the engine's SALE_FLOOR, not typed: the staging patch and the 2D stage-slot
+  // grid both derive from that one rect, so a typed copy here is how the grid gets orphaned
+  // from its room (T54 — it has already happened once).
+  { name: 'Outgoing (sale floor)', ...SALE_FLOOR, color: 0x3d4a54 },
 ];
 
 // The staging patch (the green floor) is engine-owned now: the engine's stage-slot

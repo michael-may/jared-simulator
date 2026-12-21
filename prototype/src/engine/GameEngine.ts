@@ -97,7 +97,46 @@ export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half pric
 // stayed on the old "zone in the work room" coordinates, so staging teleported guns
 // into the main work room against the dock wall. Keep the grid derived from the patch
 // so a map edit can't orphan it again.
-export const OUTGOING_ZONE = { x0: 7, x1: 16.4, z0: 13.5, z1: 18.4 };
+/** A world-space rectangle. Renderer and engine both speak this, and neither owns it. */
+export interface WorldRect {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+
+/**
+ * The sale floor room itself. ONE source, shared with `WarehouseRenderer.ROOMS`, which
+ * is why the renderer entry is spread from it rather than typed out.
+ *
+ * ⚠ This is the second half of a drift that already happened once. The first time, the
+ * stage grid was a second typed copy of the patch and a map edit orphaned it, so staging
+ * teleported guns into the work room against the dock wall; that was fixed by deriving the
+ * grid from the patch. This derives the PATCH from the ROOM, which is the level above —
+ * without it, moving the sale floor to another map slot leaves the grid at the old world
+ * coordinates inside whatever room now occupies them, and the player stages auctions in
+ * the wrong room with no error at all (T54).
+ */
+export const SALE_FLOOR: WorldRect = { x0: 5, x1: 17, z0: 12, z1: 19 };
+
+/**
+ * The staging patch inside a sale-floor room. Insets are asymmetric on purpose — the west
+ * side leaves room to walk around the patch — and are written as offsets from the room so
+ * that moving the room carries the patch with it.
+ *
+ * A pure function of the room, not a constant, so that when the layout system lands it is a
+ * one-line change to call this with the sale floor's current bounds instead of the default.
+ */
+export function outgoingZoneIn(room: WorldRect): WorldRect {
+  return {
+    x0: room.x0 + 2,
+    x1: room.x1 - 0.6,
+    z0: room.z0 + 1.5,
+    z1: room.z1 - 0.6,
+  };
+}
+
+export const OUTGOING_ZONE = outgoingZoneIn(SALE_FLOOR);
 // 5 across, rows down, inset inside the green patch. Max half-extent of a scaled gun
 // is ~0.66 (shotgun), so the inset keeps props off the room walls.
 const STAGE_COLS = 5;
