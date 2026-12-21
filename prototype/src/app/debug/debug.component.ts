@@ -121,6 +121,16 @@ export class DebugComponent {
     this.soundCheck.set(res.message ?? (res.ok ? 'BAR +1.' : 'REFUSED.'));
   }
 
+  /**
+   * Back to 1x with an empty bar. The counterpart to `multStep`: stepping one segment at a
+   * time is how you walk the ramp, and this is how you get back down without having to trade
+   * a losing position just to reset it.
+   */
+  multClear(): void {
+    const res = this.engine.dispatch({ type: 'debugMultClear' });
+    this.soundCheck.set(res.message ?? (res.ok ? 'CLEARED.' : 'REFUSED.'));
+  }
+
 
   /**
    * Park the clock `minutes` game-minutes before the next regular close. 1 game-minute is

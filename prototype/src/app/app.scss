@@ -250,6 +250,16 @@
 app-debug.dos-debug {
   position: fixed;
   top: 10px;
-  right: 16px;
+  /* LEFT, not right. The panel hangs off the RIGHT of its toggle by default and grows
+     downward, which in the DOS view put it straight over the right column — including the
+     STATUS box, which is the one thing a developer may want to look at WHILE the panel is
+     open (the mult-bar tiers are set from here). Anchored left, it clears that column. */
+  left: 16px;
   z-index: 60;
+  /* The PANEL's anchor is NOT set here. A parent stylesheet cannot reach into a child
+     component's template under emulated encapsulation — this rule compiles to
+     `app-debug.dos-debug .debug-panel[_ngcontent-<app>]`, and the panel carries the DEBUG
+     component's attribute, so it silently never matched. It lives in debug.component.scss as
+     `:host(.dos-debug)`. Setting it here left the panel on `right: 0` against a toggle that
+     had moved to the left edge, which hung 260px of panel off the side of the screen. */
 }

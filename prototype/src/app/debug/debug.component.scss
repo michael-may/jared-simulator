@@ -11,6 +11,16 @@
   padding: 2px 8px;
 }
 
+/* In the DOS view the host is pinned to the LEFT of the screen (app.scss), so the panel
+   has to hang off the toggle's left edge too. With the default `right: 0` it anchored to a
+   ~30px-wide host at x=16 and its 260px min-width ran off the side of the screen.
+   `:host(.class)` is the only way to reach this from inside the component: a parent sheet
+   cannot style a child's template under emulated encapsulation. */
+:host(.dos-debug) .debug-panel {
+  left: 0;
+  right: auto;
+}
+
 .debug-panel {
   position: absolute;
   top: 110%;

@@ -682,11 +682,22 @@ export class GameEngine {
       return;
     }
     if (gain < 0) {
-      const had = m.level;
-      m.level = 1;
-      m.bar = 0;
+      const had = this.resetMult(s);
       if (had > 1) this.toast(`MULTIPLIER RESET — ${had}x LOST`);
     }
+  }
+
+  /**
+   * Zero the multiplier: back to 1x, bar empty. Returns the level it came FROM — the loss
+   * path has to say what was lost and the debug path has to say what it undid. One
+   * definition of "clear", so a losing close and the debug button cannot drift into meaning
+   * different things by the same word.
+   */
+  private resetMult(s: GameState): number {
+    const had = s.multiplier.level;
+    s.multiplier.level = 1;
+    s.multiplier.bar = 0;
+    return had;
   }
 
   /**
@@ -1859,6 +1870,13 @@ export class GameEngine {
         // and row 24 is one channel, so a second toast would overwrite the good news with the
         // bookkeeping.
         if (!banked) this.toast(msg);
+        return { ok: true, message: msg };
+      }
+      case 'debugMultClear': {
+        const had = this.resetMult(s);
+        const msg = `Multiplier cleared (was ${multLevel(had)}x, bar 0/${MULT_STEPS}).`;
+        // No toast: this is bookkeeping, not game news, and row 24 is one shared channel.
+        // The panel readout and the STATUS row itself both show it happening.
         return { ok: true, message: msg };
       }
       case 'debugAddFunds': {

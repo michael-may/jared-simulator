@@ -419,6 +419,9 @@ export type Command =
    * dead button rather than as the rule.
    */
   | { type: 'debugMultStep' }
+  /** Reset the multiplier to 1x with an empty bar — the same end state a losing close
+   *  produces, minus the toast. Debug only. */
+  | { type: 'debugMultClear' }
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
   | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }
   /** Land the clock `minutes` game-minutes before the next regular close (default 1). */
