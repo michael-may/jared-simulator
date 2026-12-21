@@ -82,7 +82,7 @@ smartphone unlock, reachable at `?modern=1`.
 | T47 | [Fouling that reads as dirty](T47-fouling-reads-as-dirty.md)                             | —            | ✅ done — rust nodules, stink layer, SSAO compositing fix |
 | T48 | [Stink motes: smaller squares, wider cull](T48-stink-mote-tuning.md)                     | T47          | ✅ done — motes 0.045 m, cull 10 m, and the cloud was rising 1.3 m off a Mosin |
 | T49 | [Place a gun model into the world; the joint audit](T49-debug-place-a-gun.md)             | —            | 🔨 half — drop action built; the audit parser is still broken |
-| T50 | [Warehouse HUD cleanup](T50-warehouse-hud-cleanup.md)                                  | —            | ✅ done — top bar, chrome matched to the desk; compass and broker goal now off the DOS HUD |
+| T50 | [Warehouse HUD cleanup](T50-warehouse-hud-cleanup.md)                                  | —            | ✅ done — two-row grey top bar with fixed thirds and a rule, blue bottom bar; compass and broker goal now off the DOS HUD |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a

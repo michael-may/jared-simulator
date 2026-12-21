@@ -40,6 +40,13 @@ The horizontal rule is the one element carried over from the old status box. Two
 text with nothing between them read as one block that had wrapped badly rather than as two
 fields; `C.dgrey` matches the vertical `│` separators, so the bar's rules are all one weight.
 
+The line height is **1**, not the desk's 1.12, which left a lot of air around that divider — the
+bar is 73 px instead of 82 px at 1280x800. **Not lower.** The glyph box of this font is about the
+font size, so below a line height of 1 the glyphs are taller than their own line box and the bar's
+`overflow: hidden` starts eating the tops of them. Measured, the ink sits 4 px below the top of
+the bar at 1.0, 3 px at 0.92 and 2 px at 0.85; the last two are close enough to "touching" that
+the 5 and 10 px of bar height they save are not worth it.
+
 **Two rows, always.** Not because one row would not fit at the opening balance — it would — but
 because **the accounts grow**. Savings starts at -$2,000 and the run's whole arc is that number
 getting longer. A layout that only fits the first balance breaks later, and the failure mode is a
