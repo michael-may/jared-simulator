@@ -9,7 +9,7 @@ import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
 import { levelFor } from '../../engine/ladder';
-import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
+import { WarehouseRenderer, NearbyTarget, ROOMS } from '../../render/WarehouseRenderer';
 import { C, Term } from '../dos/term';
 import { DosMouse } from '../dos/dos-mouse';
 
@@ -33,11 +33,32 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   readonly brokerGoal = BROKER_GOAL;
 
   /** Panels share the desk's character metrics but are positioned by CSS, not by grid
-   *  coordinates, so each pins to the edge it belongs to on any window shape. */
+   *  coordinates, so each pins to the edge it belongs to on any window shape.
+   *
+   *  USER keys only. `` G `` and the double-backquote debug menu used to be listed here,
+   *  which was advertising a developer's toolkit to a player: the legend is a promise about
+   *  what the game expects you to press. Both still work and both are still findable —
+   *  double `` ` `` opens the debug panel, which now has the Coords overlay switch in it. */
   protected readonly keyLegend =
-    ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK   G COORDS   ` PERF ';
+    ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK ';
 
   @ViewChild('hudStatus') private hudStatus?: ElementRef<HTMLElement>;
+  /** The bar WRAPPER, not the `<pre>` inside it. The wrapper is what spans the viewport;
+   *  the buffer is only as wide as its own text, so measuring the buffer would tell us
+   *  nothing about how much room is left. */
+  @ViewChild('hudTopbar') private hudTopbar?: ElementRef<HTMLElement>;
+  /**
+   * Character advance in px, MEASURED, and zero until it is. The top bar has to know how
+   * many columns it has or it will silently clip, and the font's own metrics are the wrong
+   * way to find out — this codebase has already been burned by assuming an advance width
+   * (see the chart probe note). So: paint, measure the painted line against its known
+   * column count, cache. Invalidated on resize, because the font size is viewport-derived.
+   */
+  private charW = 0;
+  /** Columns of the last painted top bar, so charW can be derived from its width. */
+  private topCols = 0;
+  /** Last `top` value pushed onto the carrying line, so the style is only touched on a change. */
+  private carryTop = '';
   @ViewChild('hudCarry') private hudCarry?: ElementRef<HTMLElement>;
   @ViewChild('hudPrompt') private hudPrompt?: ElementRef<HTMLElement>;
   @ViewChild('hudShift') private hudShift?: ElementRef<HTMLElement>;
@@ -158,6 +179,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       }
     }, LOCK_GRACE_MS);
     window.addEventListener('keydown', this.onKey);
+    // The DOS font size is `min(1.9vw, 3.3vh)`, so a resize changes how many columns the
+    // top bar has. Drop the measurement and let the next paint take a new one.
+    window.addEventListener('resize', this.onResize);
     this.mouse = new DosMouse(this.host.nativeElement);
     this.drawGate();
     this.onState();
@@ -175,9 +199,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.mouse?.destroy();
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('keydown', this.onKey);
+    window.removeEventListener('resize', this.onResize);
     this.unsub();
     this.renderer?.dispose();
   }
+
+  private onResize = (): void => {
+    this.charW = 0;
+    this.drawDosHud();
+  };
 
   protected gameClock(): string {
     const d = this.engine.engine.inGameNow();
@@ -296,33 +326,130 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       t.box(0, 0, w, h, { fg: C.green }, title);
     };
 
-    // ---- STATUS, top left. Amber clock matches the desk's status bar. ----
-    // 44 columns, not 34: the room name and the compass bearing share a line and
-    // at 34 the bearing overwrote the tail of "MAIN WORK ROOM".
-    const bw = 44;
-    const a = new Term(bw, 8);
-    panel(a, bw, 8, ' STATUS ');
-    const rows: [string, string][] = [
+    // ---- STATUS, top bar. ----
+    // Was a 44x8 box in the top-left corner: four of those rows were border and rule
+    // around six lines of numbers, and the box sat over the room taking up a quadrant to
+    // say what one line can.
+    //
+    // BLACK ON GREY, uniform — matching the desk's own menu bar, which is
+    // `t.bar(0, C.grey, C.black)` in trading-dos. The first pass of this bar kept the old
+    // box's colour coding (amber clock, cyan room, light-green figures) on a black field,
+    // and that was the part that read as foreign: two bars of different colours framing
+    // the same screen is not a thing a text-mode program does. Uniform ink also removes the
+    // argument about which of the five colours matters most, which the box never settled.
+    //
+    // The bar adapts its shape rather than clipping, because the content does not always
+    // fit: at the narrowest shape this HUD supports the viewport is ~88 columns and the
+    // full line ("MAIN WORK ROOM" plus the date plus three accounts) is ~92. Column count
+    // is ~88 whenever the font is width-governed, and it is width-governed at any window
+    // wider than about 1.7:1, so this is the common case, not an edge case.
+    const clockTxt = this.gameClock();
+    const acctSegs: { t: string; fg: number }[] = [];
+    ([
       ['BUSINESS', money(st.accounts.business)],
       ['BROKERAGE', money(st.accounts.brokerage)],
       ['SAVINGS', money(st.accounts.savings)],
-    ];
-    rows.forEach(([k, v], i) => {
-      a.str(2, i + 1, k, label);
-      a.strRight(2, i + 1, v, bw - 4, val);
+    ] as [string, string][]).forEach(([k, v], i) => {
+      if (i) acctSegs.push({ t: SEP, fg: C.dgrey });
+      acctSegs.push({ t: `${k} `, fg: C.black }, { t: v, fg: C.black });
     });
-    a.hline(1, 4, bw - 2, '─', { fg: C.dgrey });
-    a.str(2, 5, this.gameClock(), { fg: C.yellow });
-    // Heading, on the same line as the room. The map is a grid and the plan view
-    // is north-up, but indoors there is no longer a label to say which way you
-    // came from, so "the office is north-east" needs something to be true against.
-    const hdg = this.renderer.heading;
-    const hdgTxt = `${String(hdg.deg).padStart(3, '0')}° ${hdg.card}`;
-    // Room first, bearing right-aligned in what's left — strFit and strRight over
-    // the same span is what made the two fight before.
-    a.strFit(2, 6, this.room().toUpperCase(), bw - 12, { fg: C.lcyan });
-    a.strRight(2, 6, hdgTxt, bw - 4, { fg: C.dgrey });
-    this.paint(this.hudStatus, a);
+    const len = (ss: { t: string }[]): number => ss.reduce((n, sg) => n + sg.t.length, 0);
+    type Seg = { t: string; fg: number };
+    // `hdg`, `rows` and `roomCap` are the things that give way, in that order: the compass
+    // is the least load-bearing item on the line, a second row costs nothing but height,
+    // and only at the very narrow end does the room name take an ellipsis.
+    const topBar = (hdg: boolean, rows: 1 | 2, room: string, roomCap: number): Term => {
+      const roomTxt =
+        roomCap >= room.length ? room : `${room.slice(0, Math.max(roomCap - 1, 1))}…`;
+      const hd = this.renderer.heading;
+      const line1: Seg[] = [
+        { t: clockTxt, fg: C.black },
+        { t: SEP, fg: C.dgrey },
+        { t: roomTxt, fg: C.black },
+      ];
+      // Dark grey rather than black: on a light field a black rule disappears and the
+      // fields run together, but a black GLYPH would be too heavy next to the text.
+      if (hdg) line1.push({ t: ` ${String(hd.deg).padStart(3, '0')}° ${hd.card}`, fg: C.dgrey });
+      // Separator before the FIRST account too, not only between them. The first version
+      // skipped it and the bearing ran straight into "BUSINESS" as `000° NBUSINESS`.
+      const line2: Seg[] = [{ t: SEP, fg: C.dgrey }, ...acctSegs];
+      const one = len(line1) + len(line2);
+      const w = 1 + (rows === 1 ? one : Math.max(len(line1), len(line2)));
+      const t = new Term(w, rows);
+      // OPAQUE grey field, same reason the panels have one: text straight over a sunlit
+      // warehouse wall is unreadable. The wrapper div carries the rest of the width — a
+      // Term's column count is fixed by its font size, so the buffer can never span the
+      // viewport on its own (same reason the bottom key bar is DOM).
+      t.fill(0, 0, w, rows, ' ', { fg: C.black, bg: C.grey });
+      const put = (row: number, segs: Seg[]): void => {
+        let x = 1;
+        for (const sg of segs) {
+          t.str(x, row, sg.t, { fg: sg.fg, bg: C.grey });
+          x += sg.t.length;
+        }
+      };
+      if (rows === 1) put(0, [...line1, ...line2]);
+      else {
+        put(0, line1);
+        put(1, line2);
+      }
+      return t;
+    };
+
+    const barEl = this.hudTopbar?.nativeElement;
+    const preEl = this.hudStatus?.nativeElement;
+    // `getBoundingClientRect`, not `offsetWidth`: the latter is an integer, and at the
+    // boundary that rounding made the measured advance a hair SMALLER than the real one,
+    // which read one column of capacity that was not there and clipped the last account.
+    if (preEl && this.topCols > 0) {
+      const w = preEl.getBoundingClientRect().width;
+      if (w > 0) this.charW = w / this.topCols;
+    }
+    // MINUS ONE column, deliberately. The advance is a fractional-pixel figure and `floor`
+    // on an exact boundary is a coin toss; a column of black at the right edge is free and
+    // a clipped SAVINGS figure is not.
+    const barW = barEl ? barEl.getBoundingClientRect().width : 0;
+    const cap = this.charW > 0 && barW > 0 ? Math.floor(barW / this.charW) - 1 : Infinity;
+
+    // ONE row is the norm, and the bar's height does not move. What gives way, in order:
+    // the compass, then the room name. A second row exists only for windows narrow enough
+    // that a single row is impossible at any room name — a bar that gained a row on the
+    // walk from OFFICE to MAIN WORK ROOM was a worse artefact than anything below.
+    const acctLen = len(acctSegs);
+    const widest = (hdg: boolean): number =>
+      topBar(hdg, 1, 'X'.repeat(LONGEST_ROOM), Infinity).w;
+    // Compass decided from the LONGEST name so it cannot flicker between rooms.
+    const hdg = widest(true) <= cap;
+    const room = this.room().toUpperCase();
+    // Two rows when even a minimally-ellipsised single row cannot fit: pad + clock + sep
+    // + 4 columns of room + sep + accounts.
+    const oneMin = 1 + clockTxt.length + 1 + 4 + 1 + acctLen;
+    const rows: 1 | 2 = oneMin > cap ? 2 : 1;
+    let top = topBar(hdg, rows, room, Infinity);
+    if (top.w > cap) {
+      // The room takes the ellipsis. Everything else on the line is fixed-width enough to
+      // keep: a date, three account figures, and the separators between them.
+      const fixed = rows === 1 ? clockTxt.length + acctLen + 3 : 1;
+      let roomCap = Math.max(4, cap - fixed);
+      top = topBar(hdg, rows, room, roomCap);
+      while (top.w > cap && roomCap > 4) {
+        roomCap--;
+        top = topBar(hdg, rows, room, roomCap);
+      }
+    }
+    this.topCols = top.w;
+    this.paint(this.hudStatus, top);
+    // The carrying line used to sit at a hardcoded `8 * 1.12em` under the status BOX. The
+    // bar is one row or two depending on the window, so its height is measured and handed
+    // down rather than guessed — a wrong guess puts the carry line inside the bar.
+    const carryEl = this.hudCarry?.nativeElement;
+    if (carryEl && barEl) {
+      const y = `${barEl.offsetHeight}px`;
+      if (this.carryTop !== y) {
+        carryEl.style.top = y;
+        this.carryTop = y;
+      }
+    }
 
     // ---- Carrying, under the status box. One line, truncated rather than wrapped. ----
     // It gets its own buffer at the width it needs: confined to the status box it cut off
@@ -346,22 +473,24 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     }
 
     // ---- Meters, bottom left. Block characters: a text grid has no gradients. ----
+    // Three rows, not five. GOAL came off: the broker goal is a trading-side number and
+    // this is the shift panel — the row is reserved for the delirium bar, so the panel is
+    // sized to what it actually shows rather than padded out to a shape.
+    // 'F scrub · F shoot' came off too. It restated the F key that the bottom bar already
+    // labels USE, and it named the two rooms you have to find anyway.
+    //
+    // FILTH, not DIRT: everything in this warehouse is dirty, so "dirt" was not telling
+    // you which of several things it meant. The meter is a LIMIT, not a score — bright
+    // only once it starts costing something.
     const mw = 30;
-    const s = new Term(mw, 5);
-    panel(s, mw, 5, ' SHIFT ');
-    const goalFrac = Math.min(1, st.brokerEarned / BROKER_GOAL);
-    s.str(2, 1, 'GOAL', label);
-    s.meter(8, 1, mw - 16, goalFrac, {
-      fg: st.brokerEarned >= BROKER_GOAL ? C.lgreen : C.yellow,
-    });
-    s.strRight(2, 1, `${Math.round(goalFrac * 100)}%`, mw - 4, val);
-    // Dirt is a limit, not a score: bright only when it starts costing something.
+    const s = new Term(mw, 3);
+    panel(s, mw, 3, ' SHIFT ');
     const dirt = st.trash.length;
     const dirtFrac = this.dirtPct() / 100;
-    s.str(2, 2, 'DIRT', label);
-    s.meter(8, 2, mw - 16, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
-    s.strRight(2, 2, String(dirt), mw - 4, dirt > 0 ? { fg: C.lred } : val);
-    s.strFit(2, 3, 'F scrub · F shoot', mw - 4, { fg: C.dgrey });
+    // Meter starts at 9, not 8: FILTH is five letters where GOAL and DIRT were four.
+    s.str(2, 1, 'FILTH', label);
+    s.meter(9, 1, mw - 17, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
+    s.strRight(2, 1, String(dirt), mw - 4, dirt > 0 ? { fg: C.lred } : val);
     this.paint(this.hudShift, s);
 
     // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----
@@ -667,6 +796,25 @@ const GATE_PROMPT = { fg: C.black, bg: C.yellow };
  *  start card. `pointerlockchange` is asynchronous, so this is not a race — it is only long
  *  enough that a granted lock never flashes a card first. */
 const LOCK_GRACE_MS = 500;
+
+/**
+ * Status-bar field separator. TIGHT, no padding: ` │ ` is three columns and there are four
+ * of them on the top bar, so the padded form alone cost twelve — more than the compass
+ * costs. Across ~88 available columns that is the difference between one row and two.
+ */
+const SEP = '│';
+/**
+ * Longest room name, uppercased — 21, from 'Outgoing (sale floor)', not the 14 of 'Main
+ * Work Room'. Used to decide whether the COMPASS fits, so that the bearing does not appear
+ * in one room and vanish in the next. Deciding it live meant the bar's contents flickered
+ * as the player walked, which is a worse artefact than the bearing being simply absent.
+ *
+ * ⚠ This is NOT used to decide the bar's HEIGHT. Using it for that pinned the bar to two
+ * rows on every window, because one room out of seven has a parenthetical in its name.
+ * Height is stable for a different reason: one row is the norm and a second row only
+ * appears when a first is arithmetically impossible.
+ */
+const LONGEST_ROOM = ROOMS.reduce((n, r) => Math.max(n, r.name.toUpperCase().length), 0);
 
 /** Every card is drawn the same way: grey field, black ink, title cut into the border. */
 function card(W: number, H: number, title: string, prompt: string): { t: Term; body: number } {

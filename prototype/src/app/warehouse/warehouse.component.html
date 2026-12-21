@@ -33,7 +33,12 @@
          The container takes no pointer events, so only spans carrying a hit region do —
          the canvas still gets every other click for pointer lock. -->
     <div class="dos-hud-grid" aria-hidden="true">
-      <pre class="hud-panel hud-status" #hudStatus></pre>
+      <!-- Status, as a full-width top bar rather than a boxed panel. The wrapper carries
+           the black field across the whole viewport; the buffer inside it is only as wide
+           as its own text, because a Term's column count is fixed by its font size. -->
+      <div class="hud-topbar" #hudTopbar>
+        <pre class="hud-topline" #hudStatus></pre>
+      </div>
       <pre class="hud-panel hud-carry" #hudCarry></pre>
       <div class="hud-bottom">
         <pre class="hud-panel hud-prompt" #hudPrompt></pre>

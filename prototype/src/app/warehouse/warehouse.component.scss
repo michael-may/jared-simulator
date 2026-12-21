@@ -412,16 +412,37 @@
     position: relative;
   }
 
-  .hud-status {
+  // Status, as a top bar. `right: 0` plus a black background is what makes it a BAR: the
+  // Term inside is only as wide as its text, and a buffer can never span the viewport
+  // because its column count is fixed by its font size. Same split as `.hud-bar` below.
+  // GREY, the same light grey the desk's menu bar uses (`t.bar(0, C.grey, C.black)`) and
+  // the same `#aaaaaa` the key bar used to be. Two bars framing one screen only read as a
+  // machine if they are the same machine's chrome.
+  .hud-topbar {
     position: absolute;
     top: 0;
     left: 0;
+    right: 0;
+    background: #a8a8a8;
+    // The room name and the clock are both variable-length; a long room plus a wide
+    // window is the only case that fits, and when it doesn't the tail should be cut
+    // rather than push the bar into a scrollbar.
+    overflow: hidden;
+  }
+
+  .hud-topline {
+    margin: 0;
+    white-space: pre;
+    width: max-content;
   }
 
   .hud-carry {
     position: absolute;
-    // Under the status panel, which is 8 rows at 1.12 line height.
-    top: calc(8 * 1.12em + 0.3em);
+    // `top` is set from the measured height of the status bar by drawDosHud(), because the
+    // bar is one row or two depending on the window. Was a hardcoded `8 * 1.12em` under
+    // the old status box, then `1 *` — both guesses, and either one puts the carrying line
+    // inside whatever the bar happens to be.
+    top: 0;
     left: 0;
   }
 
@@ -450,9 +471,15 @@
 
   // Full-width inverse-video bar. DOM rather than a Term buffer: a buffer's column count
   // is fixed by its font size, so it could never actually span the viewport.
+  //
+  // BLUE with white ink, not the grey the top bar now wears. Grey is the desk's chrome for
+  // a bar that states facts; blue is what the desk uses for the thing that is ACTIVE
+  // (`{ fg: C.white, bg: C.blue }` on the selected menu tab), and the key legend is the
+  // live one — it describes what your hands can do right now. Black ink on this blue would
+  // be unreadable, so the white comes from the same pair the desk's highlight uses.
   .hud-bar {
-    background: #aaaaaa;
-    color: #000000;
+    background: #0000a8;
+    color: #fcfcfc;
     white-space: pre;
     padding-left: 1ch;
     position: relative;
@@ -467,6 +494,7 @@
   // name — it is still on the glass, and without this it rendered as clean flat grey while
   // every panel around it was striped.
   .hud-panel::after,
+  .hud-topbar::after,
   .hud-bar::after,
   .gate-card::after {
     content: '';
