@@ -857,7 +857,38 @@ function ceilingTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTe
 }
 
 /** Interior walls: axis, plane coordinate, run a..b, door centers along the run. */
-const WALLS: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: number[] }[] = [
+/**
+ * ONE wall run. T54 phase 2: the map is this table plus ROOMS, and `buildWalls()` is the only
+ * thing that turns a row into geometry. The wood dado (T52), the door leaves and the room
+ * signs are all DERIVED from these entries, so a layout that rewrites them cannot leave a
+ * doorway signless or a wall accidentally paneled.
+ *
+ * Before this, the interior was a table and the perimeter was seven imperative `addWall()`
+ * calls plus `addFrontWall()` — so "the map" existed in two places and the perimeter was the
+ * half nobody could read. That split is what the earlier door-sign bug fell into.
+ */
+interface WallRun {
+  /** 'x' — the run lies along z, at x = plane. 'z' — along x, at z = plane. */
+  axis: 'x' | 'z';
+  plane: number;
+  /** the run's extent along its own axis */
+  a: number;
+  b: number;
+  /** door centres: a DOOR_W gap, a swinging leaf, and a room sign on EACH face */
+  doors: number[];
+  /** gaps with NO leaf and NO sign — the front door's opening is an interaction, not a door */
+  openings?: number[];
+  /** wood dado on both faces. false where the room behind it reads bare */
+  panel?: boolean;
+  /** an invisible collider across each opening. The glass is the barrier, but the player
+   *  must not be able to WALK out of it — room containment stops at ROOMS.x1, not at a wall */
+  seal?: boolean;
+}
+
+/** The identity fields of a run, as recorded in `wallSpecs` once built. */
+type WallKey = Pick<WallRun, 'axis' | 'plane' | 'a' | 'b' | 'doors'>;
+
+const INTERIOR_WALLS: WallRun[] = [
   // north row dividers (run along z). No doors here: the office and the storage room are
   // reached only through the work room and the dock, so neither can be used to cut across
   // the photo room.
@@ -873,6 +904,44 @@ const WALLS: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: numb
   // from the work room, not through each other — same reasoning as the north row.
   { axis: 'x', plane: 5, a: 12, b: 19, doors: [] }, // Clean/Mod | Outgoing
 ];
+
+/**
+ * The building's skin. Written as data for the same reason as INTERIOR_WALLS — and because a
+ * layout system that moves rooms has to move the skin with them.
+ *
+ * The south side is not one straight run: the dock keeps its own wall, and the work room's
+ * south wall opens into the annex through a door per room.
+ */
+const PERIMETER_WALLS: WallRun[] = [
+  { axis: 'z', plane: -12, a: -17, b: 17, doors: [] }, // north
+  { axis: 'z', plane: 12, a: -17, b: -5, doors: [] }, // south, dock side
+  { axis: 'z', plane: 12, a: -5, b: 17, doors: [0, 12] }, // south, work room: a door into each annex room
+  { axis: 'z', plane: 19, a: -5, b: 17, doors: [] }, // south, annex outer wall
+  // West, split at the storage/dock plane (z = -2) so the dock's section can be bare: it
+  // carries the delivery door, and a finished wood dado there reads as office, not loading bay.
+  { axis: 'x', plane: -17, a: -12, b: -2, doors: [] }, // west, storage
+  { axis: 'x', plane: -17, a: -2, b: 12, doors: [], panel: false }, // west, dock — bare, see buildOverheadDoor
+  { axis: 'x', plane: -5, a: 12, b: 19, doors: [] }, // west, annex
+  // East, in three runs because the paneling does NOT run through: the work room's stretch is
+  // bare (a glazed commercial door with a stainless kick plate does not sit in a wood dado)
+  // while the office and the sale floor keep theirs. Splitting here lands the bare/paneled
+  // transition on the z = -2 and z = 12 corners rather than mid-run.
+  { axis: 'x', plane: 17, a: -12, b: -2, doors: [] }, // east, office
+  {
+    axis: 'x',
+    plane: 17,
+    a: -2,
+    b: 12,
+    doors: [],
+    openings: [DOOR_POS[1]],
+    panel: false,
+    seal: true,
+  }, // east, work room — the Outside Place front door
+  { axis: 'x', plane: 17, a: 12, b: 19, doors: [] }, // east, sale floor
+];
+
+/** How far a sealed opening's invisible collider reaches PAST the slab, toward the room. */
+const SEAL_IN = 0.2;
 
 interface WallBox {
   x0: number;
@@ -964,7 +1033,7 @@ export class WarehouseRenderer {
   private wallBoxes: WallBox[] = [];
   private doors: DoorLeaf[] = [];
   /** every wall as built, doorways included — see addWall() */
-  private wallSpecs: { axis: 'x' | 'z'; plane: number; a: number; b: number; doors: number[] }[] =
+  private wallSpecs: WallKey[] =
     [];
   /** every name plate as built, for asserting which face says what */
   private signSpecs: { id: string; axis: 'x' | 'z'; plane: number; at: number; side: number; text: string }[] =
@@ -1942,26 +2011,9 @@ export class WarehouseRenderer {
     this.buildFluorescents();
     this.buildCouch();
 
-    // Interior walls with door openings
-    for (const w of WALLS) this.addWall(w.axis, w.plane, w.a, w.b, w.doors);
-
-    // Perimeter. The south side is no longer one straight run: the dock keeps its
-    // own wall, and the work room's south wall opens into the annex through a door
-    // per room.
-    this.addWall('z', -12, -17, 17, []); // north
-    this.addWall('z', 12, -17, -5, []); // south, dock side
-    this.addWall('z', 12, -5, 17, [0, 12]); // south, work room side: doors into each annex room
-    this.addWall('z', 19, -5, 17, []); // south, annex outer wall
-    // West — split at the storage/dock plane (z = -2) so the dock's section can be bare.
-    // The dock is the utilitarian end of the building and carries the delivery door; wood
-    // panelling there read as office, not loading bay. Storage keeps its dado.
-    this.addWall('x', -17, -12, -2, []); // west, storage — paneled
-    this.addWall('x', -17, -2, 12, [], false); // west, dock — NO panelling, see buildOverheadDoor
-    this.addWall('x', -5, 12, 19, []); // west, annex
-    // East — runs through the annex and carries the front door. Built by addFrontWall()
-    // rather than addWall(): the opening must NOT get a swinging leaf and two room signs,
-    // and addWall() derives both from its doors list.
-    this.addFrontWall();
+    // Every wall in the building — interior and perimeter alike — is a row in INTERIOR_WALLS
+    // or PERIMETER_WALLS. Nothing here is imperative; those two tables ARE the map's skin.
+    this.buildWalls();
 
     this.buildFrontDoorFrame();
     this.buildOverheadDoor();
@@ -2071,21 +2123,18 @@ export class WarehouseRenderer {
   }
 
   /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
-  private addWall(
-    axis: 'x' | 'z',
-    plane: number,
-    a: number,
-    b: number,
-    doors: number[],
-    panel = true,
-  ): void {
-    // Recorded as built, not read back out of WALLS: the perimeter is a list of addWall()
-    // calls rather than table entries, and the annex doors only exist there. Reading WALLS
-    // alone silently gave those two doorways no leaf and no sign.
+  private buildWalls(): void {
+    for (const run of [...INTERIOR_WALLS, ...PERIMETER_WALLS]) this.addWall(run);
+  }
+
+  private addWall(run: WallRun): void {
+    const { axis, plane, a, b, doors, openings = [], panel = true } = run;
+    // Recorded as built. `doors` only — an `opening` must NOT reach buildDoors(), which would
+    // hand the front door a swinging wooden leaf and two room-name signs.
     this.wallSpecs.push({ axis, plane, a, b, doors });
     const segs: [number, number][] = [];
     let cursor = a;
-    for (const c of [...doors].sort((p, q) => p - q)) {
+    for (const c of [...doors, ...openings].sort((p, q) => p - q)) {
       const d0 = c - DOOR_W / 2;
       const d1 = c + DOOR_W / 2;
       if (d0 > cursor) segs.push([cursor, d0]);
@@ -2094,6 +2143,22 @@ export class WarehouseRenderer {
     }
     if (cursor < b) segs.push([cursor, b]);
     for (const [s0, s1] of segs) this.wallBox(axis, plane, s0, s1, 0, WALL_H, panel);
+
+    // A sealed opening is not walkable: leaving the building is an interaction (exitOutside).
+    // Invisible on purpose — the glass IS the barrier, this just stops the player walking out
+    // past the wall into the void.
+    if (run.seal) {
+      for (const c of openings) {
+        // Written for the one wall that seals, whose interior is at LOWER x. A general version
+        // would have to ask which side of the plane the room is on; there is exactly one case.
+        this.wallBoxes.push({
+          x0: plane - WALL_T / 2 - SEAL_IN,
+          x1: plane + WALL_T / 2,
+          z0: c - DOOR_W / 2,
+          z1: c + DOOR_W / 2,
+        });
+      }
+    }
   }
 
   /**
@@ -2257,35 +2322,10 @@ export class WarehouseRenderer {
     this.scene.add(cot);
   }
 
-  /**
-   * The east perimeter wall with the front-door opening cut, WITHOUT registering a swinging
-   * leaf. addWall() would hand the gap a wooden door and two room-name signs — exactly wrong
-   * for the exit, which is glazed and has its own assembly.
-   */
-  private addFrontWall(): void {
-    const gap0 = DOOR_POS[1] - DOOR_W / 2;
-    const gap1 = DOOR_POS[1] + DOOR_W / 2;
-    // Built as three stretches rather than one wall, because only the WORK ROOM's stretch stays
-    // bare: that is the wall the outside door is in, and a glazed commercial door with a
-    // stainless kick plate does not sit in a wood dado. The office and the sale floor share the
-    // same plane and keep theirs, so those two rooms have paneling on every wall like the rest
-    // of the building.
-    //
-    // This is the reading the ask actually wanted — "the non-main-work-room rooms just have the
-    // paneling on every wall" — and it happens to land the bare/paneled transition on the two
-    // corners where the z=-2 and z=12 dividers meet this plane, rather than mid-run.
-    this.wallBox('x', 17, -12, -2, 0, WALL_H); // office stretch
-    this.wallBox('x', 17, -2, gap0, 0, WALL_H, false); // work room, north of the door
-    this.wallBox('x', 17, gap0, gap1, DOOR_H, WALL_H, false); // lintel; wallBox only collides at y0 0
-    this.wallBox('x', 17, gap1, 12, 0, WALL_H, false); // work room, south of the door
-    this.wallBox('x', 17, 12, 19, 0, WALL_H); // sale floor stretch
-
-    // The opening is deliberately NOT walkable. Leaving the building is an interaction
-    // (`exitOutside`, T06), and an un-collided gap here would let the player walk out past
-    // x 17 into the void — the room containment stops at ROOMS.x1, not at this wall.
-    // This collider is invisible on purpose: the glass IS the barrier.
-    this.wallBoxes.push({ x0: 16.7, x1: 17.1, z0: gap0, z1: gap1 });
-  }
+  // addFrontWall() lived here. T54 phase 2 folded it into PERIMETER_WALLS: the east wall is
+  // three ordinary runs, the middle one carrying `openings: [DOOR_POS[1]]`, `panel: false` and
+  // `seal: true`. It needed no builder of its own once addWall() could cut a gap WITHOUT
+  // registering a leaf — which is all addFrontWall() was doing by hand.
 
   /**
    * The "Outside Place" front door (T06 wires the mechanics): a glazed commercial PUSH door
