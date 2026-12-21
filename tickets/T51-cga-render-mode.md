@@ -408,6 +408,58 @@ What the measurements say about that idea, for whenever it is picked up:
 
 **Do not promote any of this to DESIGN.md until the user lands it.**
 
+## Chroma 2.0, and the wood as a second tone
+
+**Chroma default 1.4 → 2.0.** Measured first, at the user's standing pose. The wall was already
+flat white 15 at 1.0 and 2.0 — the quantiser cannot make a 14-unit surface carry more colour — but
+the floor went from three greys to a red/brown/yellow mix. 2.0 does nothing to the greys and adds
+colour everywhere else, so there is no downside to take.
+
+**Finding that reframed the rest: the paneling was red, not brown.** `#aa5f2d` lands on **light
+red 12** across almost the whole light range, and dimming alone does not fix it — it walks toward
+`RED 4`, still red. The user's read was right, and so was the diagnosis.
+
+Why: the grade `L + (v-L)*(1+k)` **pushes chromatic colours further from the luma**, so a saturated
+albedo amplifies its own hue. To fold to `BROWN 6` at every light level the albedo has to be
+olive-leaning and *desaturated*: `rgb(105,85,20)` holds 6 from light 0.3 to 1.5 at chroma 0, 1.0
+and 2.0. Every brighter, warmer candidate loses red 12 or yellow 14 somewhere in that range.
+
+**So no single wood albedo can be brown under CGA and look like oak in full colour.** Oak is
+`rgb(150,110,70)`; its R-G gap is too small to survive the grade and it folds to grey 8 at most
+light levels — a grey stripe. CGA mode therefore gets **two tones**, swapped on `setCgaMode`
+alongside the quantiser:
+
+| mode | base | what it has to do |
+|---|---|---|
+| shipped | `#aa5f2d` | read as oak under white light |
+| CGA | `#695514` | fold to `BROWN 6` at every light level, at any chroma |
+
+The rail swaps too (`0x7a4020` → `0x554410`). **This is the one part of CGA mode that is not
+post-processing** — quantiser, exposure and chroma are uniform writes, but an albedo is scene data.
+Right trade for a debug presentation mode: a debug-only material costs one texture and one swap,
+while re-toning the world's real wood to satisfy a 16-colour quantiser would change the game for
+every player who never turns CGA on.
+
+**The office computer screen is now OFF** — phosphor `0.9 → 0`, power LED `1.4 → 0`, emissive maps
+retained so it is one number to re-light if the screen ever becomes a game-state object. It was a
+self-lit white rectangle in an otherwise grey frame: exactly the kind of pixel that snaps to
+white 15.
+
+**Verified 12/12** (`/tmp/cga2.mjs`, metal): both wood canvases drawn and different, the map and
+rail swap on CGA mode and revert exactly, the preset carries chroma 2.0 with exposure 2 / points 1
+/ flat lens still in place, the 2.0 reaches the `cgaChroma` uniform, and nothing on the office desk
+glows.
+
+⚠ **Two of the first run's failures were the probe's fault, not the code's**, and both were
+confirmed against the object before any code was touched:
+- the map-swap assertion re-read `panelMat.map` **after** switching CGA back off, so it compared
+  the restored value with itself and reported "no swap" for a swap that worked;
+- the uniform assertion read `cgaChroma` in the same `evaluate()` that set the flag. The renderer
+  is updated by an Angular `effect()`, which runs on a later turn, so the uniform was still 0.
+
+**Unjudged: how the olive-leaning wood looks.** `rgb(105,85,20)` is chosen because of what it folds
+to, and the maths has been right before — but it is a colour, and only the eye settles a colour.
+
 ## To check by eye
 
 - Whether the warehouse's flat walls band badly enough to want the Bayer matrix.
