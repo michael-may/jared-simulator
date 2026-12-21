@@ -1,6 +1,6 @@
 # T58 — Warehouse soundtrack + door sounds
 
-**Status:** ✅ done (2026-12-21) · **Area:** audio
+**Status:** ✅ done (2026-12-21) · **Area:** audio · **Superseded by T60** — the pad below was replaced by a three-layer system with an energy ramp and a corruption path
 
 *"Add a dark-ambient midi-ish backing soundtrack to the warehouse view so it isn't so quiet."*
 *"Add sound effects for the doors opening and closing."*
