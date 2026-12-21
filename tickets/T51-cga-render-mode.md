@@ -192,6 +192,34 @@ colour fringing; with it off, both are straight and the grain speckle is gone.
 cold panel and failed on a reopened one, twice. Minor, and it is a debug panel, but it will bite
 any probe that toggles a second time.
 
+## The proof, found in the user's own screenshot
+
+The flat-lens CGA screenshots (paused, looking down at the main work room carpet) contain a
+tight cluster of `rgb(252,252,114)` — **6932 px in a 255x35 box at x 678-933, y 1083-1118**,
+i.e. one fluorescent pool.
+
+`rgb(252,252,114)` is **palette entry 14, `#fcfc54`**, to within 30/255 on one channel. The same
+carpet mustard, unlit, renders `rgb(69,42,21)` and folds to grey 8 at distance 77.
+
+**Same material, same albedo. Lit, it lands exactly on a chromatic entry; unlit, it lands on
+grey.** The ceiling of this pipeline is therefore at least palette 14, and the thing between the
+scene and the palette is **light quantity, not art and not the quantiser**.
+
+Two supporting numbers:
+
+- The carpet base `rgb(69,42,21)` sits **77** from grey 8 and **83** from black — a 6-unit margin.
+  It is effectively a coin-flip between the two, which is why the floor measures as a 70/30 split
+  rather than one flat colour. Brightening it commits it; nothing else will.
+- The lit cluster is **0.30% of the frame**. One light pool. That is the whole current chromatic
+  budget of the main room.
+
+Caveat worth keeping: these frames were captured **while paused**, and pausing appears to darken
+the scene (70% black here vs 76% grey 8 in the earlier unpaused shot). The palette-14 hit is
+unambiguous regardless, but any *share* measured from a paused frame understates the live one.
+
+**Direction this points at:** raise and even out the light so more of the frame reaches the
+chromatic entries. Not a texture set, not a better distance metric.
+
 ## Direction (stated, unproven)
 
 The goal is to evaluate whether there is a **path to an old CGA-mode game** using the modern
