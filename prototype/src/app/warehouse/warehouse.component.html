@@ -38,6 +38,9 @@
            as its own text, because a Term's column count is fixed by its font size. -->
       <div class="hud-topbar" #hudTopbar>
         <pre class="hud-topline" #hudStatus></pre>
+        <!-- Measuring stick for the character advance. Fixed column count so the bar's own
+             width can never feed back into the measurement of it (see CHAR_PROBE_COLS). -->
+        <span class="hud-charprobe" #hudCharProbe aria-hidden="true">00000000000000000000</span>
       </div>
       <pre class="hud-panel hud-carry" #hudCarry></pre>
       <div class="hud-bottom">

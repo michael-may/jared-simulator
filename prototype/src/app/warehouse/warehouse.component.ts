@@ -9,7 +9,7 @@ import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { BROKER_GOAL } from '../../engine/GameEngine';
 import { levelFor } from '../../engine/ladder';
-import { WarehouseRenderer, NearbyTarget, ROOMS } from '../../render/WarehouseRenderer';
+import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 import { C, Term } from '../dos/term';
 import { DosMouse } from '../dos/dos-mouse';
 
@@ -47,16 +47,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    *  the buffer is only as wide as its own text, so measuring the buffer would tell us
    *  nothing about how much room is left. */
   @ViewChild('hudTopbar') private hudTopbar?: ElementRef<HTMLElement>;
+  /** Fixed-width measuring stick for the character advance. See CHAR_PROBE_COLS. */
+  @ViewChild('hudCharProbe') private hudCharProbe?: ElementRef<HTMLElement>;
   /**
-   * Character advance in px, MEASURED, and zero until it is. The top bar has to know how
-   * many columns it has or it will silently clip, and the font's own metrics are the wrong
-   * way to find out — this codebase has already been burned by assuming an advance width
-   * (see the chart probe note). So: paint, measure the painted line against its known
-   * column count, cache. Invalidated on resize, because the font size is viewport-derived.
+   * Character advance in px, MEASURED off a fixed-width probe, and zero until it is.
+   * Invalidated on resize, because the DOS font size is viewport-derived.
    */
   private charW = 0;
-  /** Columns of the last painted top bar, so charW can be derived from its width. */
-  private topCols = 0;
   /** Last `top` value pushed onto the carrying line, so the style is only touched on a change. */
   private carryTop = '';
   @ViewChild('hudCarry') private hudCarry?: ElementRef<HTMLElement>;
@@ -331,18 +328,18 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // around six lines of numbers, and the box sat over the room taking up a quadrant to
     // say what one line can.
     //
-    // BLACK ON GREY, uniform — matching the desk's own menu bar, which is
-    // `t.bar(0, C.grey, C.black)` in trading-dos. The first pass of this bar kept the old
-    // box's colour coding (amber clock, cyan room, light-green figures) on a black field,
-    // and that was the part that read as foreign: two bars of different colours framing
-    // the same screen is not a thing a text-mode program does. Uniform ink also removes the
-    // argument about which of the five colours matters most, which the box never settled.
+    // TWO ROWS, always: room and clock across the top, the three accounts beneath. Two
+    // rather than one because the accounts GROW. At the opening balance the whole line
+    // fits in ~87 columns, but savings starts at -$2,000 and the run's whole arc is that
+    // number getting longer — a layout that only fits the first balance is a layout that
+    // breaks later, and the failure mode is a clipped figure, which is the one field here
+    // nobody can reconstruct from context.
     //
-    // The bar adapts its shape rather than clipping, because the content does not always
-    // fit: at the narrowest shape this HUD supports the viewport is ~88 columns and the
-    // full line ("MAIN WORK ROOM" plus the date plus three accounts) is ~92. Column count
-    // is ~88 whenever the font is width-governed, and it is width-governed at any window
-    // wider than about 1.7:1, so this is the common case, not an edge case.
+    // BLACK ON GREY, uniform — matching the desk's own menu bar, which is
+    // `t.bar(0, C.grey, C.black)` in trading-dos. The first pass kept the old box's colour
+    // coding (amber clock, cyan room, light-green figures) on a black field, and that was
+    // the part that read as foreign: two bars of different colours framing one screen is
+    // not a thing a text-mode program does.
     const clockTxt = this.gameClock();
     const acctSegs: { t: string; fg: number }[] = [];
     ([
@@ -353,95 +350,62 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (i) acctSegs.push({ t: SEP, fg: C.dgrey });
       acctSegs.push({ t: `${k} `, fg: C.black }, { t: v, fg: C.black });
     });
-    const len = (ss: { t: string }[]): number => ss.reduce((n, sg) => n + sg.t.length, 0);
-    type Seg = { t: string; fg: number };
-    // `hdg`, `rows` and `roomCap` are the things that give way, in that order: the compass
-    // is the least load-bearing item on the line, a second row costs nothing but height,
-    // and only at the very narrow end does the room name take an ellipsis.
-    const topBar = (hdg: boolean, rows: 1 | 2, room: string, roomCap: number): Term => {
-      const roomTxt =
-        roomCap >= room.length ? room : `${room.slice(0, Math.max(roomCap - 1, 1))}…`;
-      const hd = this.renderer.heading;
-      const line1: Seg[] = [
-        { t: clockTxt, fg: C.black },
-        { t: SEP, fg: C.dgrey },
-        { t: roomTxt, fg: C.black },
-      ];
-      // Dark grey rather than black: on a light field a black rule disappears and the
-      // fields run together, but a black GLYPH would be too heavy next to the text.
-      if (hdg) line1.push({ t: ` ${String(hd.deg).padStart(3, '0')}° ${hd.card}`, fg: C.dgrey });
-      // Separator before the FIRST account too, not only between them. The first version
-      // skipped it and the bearing ran straight into "BUSINESS" as `000° NBUSINESS`.
-      const line2: Seg[] = [{ t: SEP, fg: C.dgrey }, ...acctSegs];
-      const one = len(line1) + len(line2);
-      const w = 1 + (rows === 1 ? one : Math.max(len(line1), len(line2)));
-      const t = new Term(w, rows);
-      // OPAQUE grey field, same reason the panels have one: text straight over a sunlit
-      // warehouse wall is unreadable. The wrapper div carries the rest of the width — a
-      // Term's column count is fixed by its font size, so the buffer can never span the
-      // viewport on its own (same reason the bottom key bar is DOM).
-      t.fill(0, 0, w, rows, ' ', { fg: C.black, bg: C.grey });
-      const put = (row: number, segs: Seg[]): void => {
-        let x = 1;
-        for (const sg of segs) {
-          t.str(x, row, sg.t, { fg: sg.fg, bg: C.grey });
-          x += sg.t.length;
-        }
-      };
-      if (rows === 1) put(0, [...line1, ...line2]);
-      else {
-        put(0, line1);
-        put(1, line2);
-      }
-      return t;
-    };
 
+    // Character advance, MEASURED off a fixed-width probe, and only re-measured when it is
+    // missing or the window changed. Two reasons it is a probe and not the painted bar:
+    //
+    //   1. This bar's WIDTH is now its column capacity, because row 1 right-aligns the
+    //      clock to the right edge and that needs a real column count. Measuring the advance
+    //      off the painted line would therefore feed the measurement back into itself —
+    //      capacity -> width -> advance -> capacity, drifting a column per frame.
+    //   2. The font's own metrics are the wrong way to find this out. This codebase has
+    //      already been burned by assuming an advance width (see the chart probe note).
+    const probe = this.hudCharProbe?.nativeElement;
+    if (probe && this.charW <= 0) {
+      // Sub-pixel: `offsetWidth` is an integer, and at the boundary that rounding made the
+      // advance a hair SMALLER than the real one, which read a column of capacity that was
+      // not there and clipped the last account.
+      const w = probe.getBoundingClientRect().width;
+      if (w > 0) this.charW = w / CHAR_PROBE_COLS;
+    }
     const barEl = this.hudTopbar?.nativeElement;
-    const preEl = this.hudStatus?.nativeElement;
-    // `getBoundingClientRect`, not `offsetWidth`: the latter is an integer, and at the
-    // boundary that rounding made the measured advance a hair SMALLER than the real one,
-    // which read one column of capacity that was not there and clipped the last account.
-    if (preEl && this.topCols > 0) {
-      const w = preEl.getBoundingClientRect().width;
-      if (w > 0) this.charW = w / this.topCols;
-    }
-    // MINUS ONE column, deliberately. The advance is a fractional-pixel figure and `floor`
-    // on an exact boundary is a coin toss; a column of black at the right edge is free and
-    // a clipped SAVINGS figure is not.
     const barW = barEl ? barEl.getBoundingClientRect().width : 0;
-    const cap = this.charW > 0 && barW > 0 ? Math.floor(barW / this.charW) - 1 : Infinity;
+    // NO safety column here, and that is a deliberate change. The first version reserved one
+    // against `floor` landing on an exact boundary, which was correct while the advance came
+    // from `offsetWidth` — an integer, whose rounding made the advance read a hair small and
+    // bought a column of capacity that was not really there. Now that the advance is measured
+    // sub-pixel that hazard is gone, and the reserved column was costing a visible gap: the
+    // right-aligned clock sat 25 px short of the right edge of a 1280 px bar.
+    //
+    // `TOPBAR_MIN_COLS` is the first frame, before the probe has been measured. It is a guess
+    // by necessity; every later frame replaces it with the real capacity.
+    const cols =
+      this.charW > 0 && barW > 0
+        ? Math.max(TOPBAR_MIN_COLS, Math.floor(barW / this.charW))
+        : TOPBAR_MIN_COLS;
 
-    // ONE row is the norm, and the bar's height does not move. What gives way, in order:
-    // the compass, then the room name. A second row exists only for windows narrow enough
-    // that a single row is impossible at any room name — a bar that gained a row on the
-    // walk from OFFICE to MAIN WORK ROOM was a worse artefact than anything below.
-    const acctLen = len(acctSegs);
-    const widest = (hdg: boolean): number =>
-      topBar(hdg, 1, 'X'.repeat(LONGEST_ROOM), Infinity).w;
-    // Compass decided from the LONGEST name so it cannot flicker between rooms.
-    const hdg = widest(true) <= cap;
-    const room = this.room().toUpperCase();
-    // Two rows when even a minimally-ellipsised single row cannot fit: pad + clock + sep
-    // + 4 columns of room + sep + accounts.
-    const oneMin = 1 + clockTxt.length + 1 + 4 + 1 + acctLen;
-    const rows: 1 | 2 = oneMin > cap ? 2 : 1;
-    let top = topBar(hdg, rows, room, Infinity);
-    if (top.w > cap) {
-      // The room takes the ellipsis. Everything else on the line is fixed-width enough to
-      // keep: a date, three account figures, and the separators between them.
-      const fixed = rows === 1 ? clockTxt.length + acctLen + 3 : 1;
-      let roomCap = Math.max(4, cap - fixed);
-      top = topBar(hdg, rows, room, roomCap);
-      while (top.w > cap && roomCap > 4) {
-        roomCap--;
-        top = topBar(hdg, rows, room, roomCap);
-      }
+    const ink = { fg: C.black, bg: C.grey };
+    const t = new Term(cols, 2);
+    // OPAQUE grey field, same reason the panels have one: text straight over a sunlit
+    // warehouse wall is unreadable. Sized to `cols`, so it lands flush with the right edge
+    // of the bar rather than a column short of it.
+    t.fill(0, 0, cols, 2, ' ', ink);
+    // Row 1: room at the left, clock at the right. The ROOM is what gets truncated, because
+    // it is the field that varies and the clock is not — `strFit` takes the ellipsis and the
+    // 3 is the guaranteed gap, so a 21-column room name can never touch the date.
+    t.strFit(1, 0, this.room().toUpperCase(), Math.max(4, cols - clockTxt.length - 3), ink);
+    t.strRight(1, 0, clockTxt, cols - 1, ink);
+    // Row 2: the accounts, from the left edge.
+    let ax = 1;
+    for (const sg of acctSegs) {
+      t.str(ax, 1, sg.t, { fg: sg.fg, bg: C.grey });
+      ax += sg.t.length;
     }
-    this.topCols = top.w;
-    this.paint(this.hudStatus, top);
-    // The carrying line used to sit at a hardcoded `8 * 1.12em` under the status BOX. The
-    // bar is one row or two depending on the window, so its height is measured and handed
-    // down rather than guessed — a wrong guess puts the carry line inside the bar.
+    this.paint(this.hudStatus, t);
+    // The carrying line sits under the bar. Its offset is MEASURED, not a hardcoded
+    // `8 * 1.12em` from the old status box or a `1 *` / `2 *` guess at the bar: a wrong
+    // guess puts the carry line inside the bar, and the row count used to change with the
+    // window, so there is no single constant that would be right.
     const carryEl = this.hudCarry?.nativeElement;
     if (carryEl && barEl) {
       const y = `${barEl.offsetHeight}px`;
@@ -803,18 +767,12 @@ const LOCK_GRACE_MS = 500;
  * costs. Across ~88 available columns that is the difference between one row and two.
  */
 const SEP = '│';
+const CHAR_PROBE_COLS = 20;
 /**
- * Longest room name, uppercased — 21, from 'Outgoing (sale floor)', not the 14 of 'Main
- * Work Room'. Used to decide whether the COMPASS fits, so that the bearing does not appear
- * in one room and vanish in the next. Deciding it live meant the bar's contents flickered
- * as the player walked, which is a worse artefact than the bearing being simply absent.
- *
- * ⚠ This is NOT used to decide the bar's HEIGHT. Using it for that pinned the bar to two
- * rows on every window, because one room out of seven has a parenthetical in its name.
- * Height is stable for a different reason: one row is the norm and a second row only
- * appears when a first is arithmetically impossible.
+ * Column count assumed on the very first frame, before the character probe has been
+ * measured. A guess by necessity; every later frame replaces it with the real capacity.
  */
-const LONGEST_ROOM = ROOMS.reduce((n, r) => Math.max(n, r.name.toUpperCase().length), 0);
+const TOPBAR_MIN_COLS = 80;
 
 /** Every card is drawn the same way: grey field, black ink, title cut into the border. */
 function card(W: number, H: number, title: string, prompt: string): { t: Term; body: number } {

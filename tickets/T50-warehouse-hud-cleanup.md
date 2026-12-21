@@ -13,47 +13,60 @@ toolkit to a player; the legend is a promise about what the game expects you to 
 still work and both are still findable — double `` ` `` opens the debug panel, which has the
 Coords overlay switch in it (T49).
 
-### 2. Status box → top bar
+### 2. Status box → top bar, two rows
 
-The 44×8 box in the top-left corner became a full-width bar. Four of those eight rows were
-border and rule around six lines of numbers, and the box sat over the room taking up a
-quadrant to say what one line can.
+The 44×8 box in the top-left corner became a full-width top bar. Four of those eight rows were
+border and rule around six lines of numbers, and the box sat over the room taking up a quadrant
+to say what one line can.
 
-The bar is **DOM-wrapped, Term-painted**: a `Term`'s column count is fixed by its font size,
-so the buffer can never span the viewport on its own. `.hud-topbar` carries the field across
-`right: 0` and the `<pre>` inside it is only as wide as its text. Same split as the bottom
-key bar, which is already plain DOM for the same reason.
+```
+ MAIN WORK ROOM                                     Mon, Jan 5 · 09:30 AM
+ BUSINESS 0.00│BROKERAGE 0.00│SAVINGS -2,000.00
+```
 
-It lays itself out to fit rather than clipping, because the content does not always fit. The
-ladder, in the order things are given up:
+**Two rows, always.** Not because one row would not fit at the opening balance — it would — but
+because **the accounts grow**. Savings starts at -$2,000 and the run's whole arc is that number
+getting longer. A layout that only fits the first balance breaks later, and the failure mode is a
+clipped figure, which is the one field on this screen nobody can reconstruct from context. Row 1
+carries ~45 columns of slack, so the room name and the date grow into that rather than into the
+figures.
 
-1. the compass bearing goes (least load-bearing item on the line);
-2. the room name takes an ellipsis;
-3. a second row appears, but only for windows where a first row is arithmetically impossible
-   at any room name.
+The bar is **DOM-wrapped, Term-painted**: a `Term`'s column count is fixed by its font size, so
+the buffer can never span the viewport on its own. `.hud-topbar` carries the field across
+`right: 0` and the `<pre>` inside it is sized to the bar's column capacity. Same split as the
+bottom key bar, which is already plain DOM for the same reason.
 
-**Height is stable by construction.** An earlier version chose the shape from
-`LONGEST_ROOM`, which pinned the bar to two rows on every window because one room out of seven
-has a parenthetical in its name (`Outgoing (sale floor)`, 21 columns). Before that it chose the
-shape from the *live* room, which made the bar gain and lose a row on the walk from Office to
-Main Work Room. Both are worse than any compromise the ladder exists to make.
+Row 1 right-aligns the clock, so the buffer's width *is* the bar's capacity and the grey lands
+flush with the right edge. The room is the field that gets truncated (`strFit`), because it is the
+field that varies and the clock is not. `LONGEST_ROOM` and the give-way ladder it fed are gone with
+the one-row experiment — a two-row bar has nothing to arbitrate.
 
-### 3. Character advance is measured, never assumed
+### 3. Character advance is measured, and measured off a probe
 
-The bar needs to know how many columns it has. `getBoundingClientRect().width` of the painted
-line, divided by the column count it was painted with, cached and invalidated on resize.
+The bar needs to know how many columns it has. It measures the advance off a **fixed-width hidden
+probe** — a 20-character span, sub-pixel `getBoundingClientRect().width / 20`, cached and
+invalidated on resize — not off the painted bar.
 
-Not the font's metrics — this codebase has already been burned by assuming an advance width
-(see the chart probe note in ARCHITECTURE.md). Two traps found the hard way:
+Two reasons the probe has to be a separate element, both learned the hard way:
 
-- `offsetWidth` is an **integer**, and at the boundary that rounding made the measured advance
-  a hair smaller than the real one, which read a column of capacity that was not there and
-  clipped the last account. Sub-pixel `getBoundingClientRect` fixes it, and the capacity still
-  carries a deliberate one-column margin because a column of grey at the right edge is free
-  and a clipped `SAVINGS` figure is not.
-- The font size is `min(1.9vw, 3.3vh)`, so **whenever the font is width-governed the bar has
-  the same ~87 columns at every window size**. That is not an edge case: it is every window
-  wider than about 1.7:1, i.e. all of them.
+- **Feedback.** Once the bar's width became its capacity, measuring the advance off the painted
+  line closed a loop: capacity → width → advance → capacity, drifting a column per frame.
+- **The font's own metrics are the wrong way to find this out.** This codebase has already been
+  burned by assuming an advance width (see the chart probe note in ARCHITECTURE.md).
+
+And two traps inside the measurement itself:
+
+- `offsetWidth` is an **integer**. Its rounding made the advance read a hair *smaller* than the
+  real one, which bought a column of capacity that was not there and clipped the last account.
+  Sub-pixel rects fix that.
+- The font size is `min(1.9vw, 3.3vh)`, so **whenever the font is width-governed the bar has the
+  same ~87 columns at every window size** — measured 87 at 1280×800, 1024×768 and 1440×900, and 89
+  at 1920×1080. That is not an edge case; it is every window wider than about 1.7:1.
+
+A one-column safety margin used to sit on the capacity, against that integer-rounding hazard. Once
+the measurement went sub-pixel it was pure cost: the right-aligned clock sat 25 px short of the
+right edge of a 1280 px bar. It is gone, and the remaining gap is the unavoidable sub-column
+residue — 8–16 px, never an overshoot.
 
 ### 4. Bottom-left meters
 
@@ -81,15 +94,13 @@ removes the argument about which of five colours matters most, which the box nev
 
 ## Consequences the request did not mention — flagged, not resolved
 
-1. **The compass bearing is gone at 16:10.** It was on the box. With tight separators and the
-   full date, the line with the bearing is 98 columns against ~87 available, so rung 1 of the
-   ladder fires and it is dropped everywhere. It returns on ultrawide. To keep it at 16:10 the
-   clock has to lose the weekday (`Jan 5 · 09:30 AM`, 16 columns) **and** the sale floor has to
-   lose its parenthetical — either one alone is not enough.
-2. **`Outgoing (sale floor)` is the one room that truncates**, to `OUTGOING (SALE …`. The other
-   six fit in full. Renaming it to `Outgoing` would fix that and would also let the compass
-   come back, but the parenthetical is informative and the string is load-bearing — `nearby()`
-   tests it for the stage auction — so it was left alone.
+1. **The compass bearing is gone.** It was on the box, and the one-row layout could not afford it
+   — 98 columns against ~87. The two-row layout can: row 1 uses ~42 of ~87. It is not in the
+   requested layout, so it was not added, but the reason it was dropped has gone away and it now
+   costs nothing. It would sit next to the room.
+2. ~~`Outgoing (sale floor)` truncates.~~ **Fixed by the second row.** It was only a problem while
+   everything shared one line; on row 1 by itself it fits in full with room to spare. The name is
+   load-bearing (`nearby()` tests it for the stage auction) and was not touched.
 3. **The broker goal is no longer in the DOS HUD at all.** It was the `GOAL` meter. The
    modern (`?modern=1`) view still shows it, and the computer's prompt still gates the
    return-to-trading, but a DOS player now has no progress readout for the run's headline
@@ -103,6 +114,10 @@ removes the argument about which of five colours matters most, which the box nev
 - `/tmp/hud-shot.mjs` reads the geometry of every HUD element: the bar spans 1280 px at a
   1280 px viewport, the carrying line sits at the bar's measured height (not a hardcoded
   `8 * 1.12em`), and both room-name cases are printed.
-- `/tmp/hud-why.mjs` exposes `charW` / `topCols` / `cap` off the component instance, which is
-  how the two-row pinning was traced to `LONGEST_ROOM = 21` instead of being guessed at.
-- `/tmp/hud-cap.mjs` sweeps window shapes.
+- `/tmp/hud-flush.mjs` sweeps window shapes and reports the advance, the column count, the
+  bar/buffer width gap and the last glyph on row 1 — which is how the 25 px right-edge gap was
+  found, and how the residue was confirmed never to overshoot.
+- `/tmp/hud-why.mjs` exposes `charW` and capacity off the component instance, which is how the
+  one-row pinning was traced to `LONGEST_ROOM = 21` instead of being guessed at.
+- ⚠ Sweeping several viewports in ONE browser makes the 4th page time out on `glbsReady` —
+  swiftshader resource exhaustion in the probe, not the app. One browser per viewport.
