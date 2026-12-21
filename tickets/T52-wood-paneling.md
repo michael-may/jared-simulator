@@ -1,6 +1,7 @@
 # T52 — half-height wood paneling on the warehouse walls
 
-**Status:** ✅ done, unjudged by eye.
+**Status:** ✅ done, and seen. "it looks good" — the wood tone, the height and the rules all
+accepted in play.
 
 ## The ask
 
@@ -130,20 +131,25 @@ Run under **`--use-angle=metal`**, not swiftshader: the wood texture is one of t
   no discriminating power. The first version of this probe asserted gap-clear and failed for
   exactly that reason; the assertion was wrong, not the code.
 
-## What is NOT verified
+## What was verified by eye, and what never can be
 
-**Nobody has seen the wood.** No local setup produces correct textures *and* correct pixels —
-swiftshader blanks the canvases, Metal renders black. The screenshots confirm placement (band at
-the right height, rail on top, runs the whole wall, stops at the doorways) but the surface reads
-as an untextured dark band in both. **The appearance is unjudged.**
+**The user has seen it and it looks good.** So the wood tone (`#aa5f2d`), the 1.5 m height and the
+per-face rules are all accepted in play — including the two things no probe here could judge.
 
-Also unjudged: whether 1.5 m is the right height. It is half the ceiling because that is what
-"half" said, not because it was tuned. Real wainscot is usually 0.9–1.2 m.
+That is worth stating precisely, because it is the shape of every local claim in this ticket:
+**no local setup produces correct textures *and* correct pixels.** Swiftshader blanks the
+procedural canvases; Metal draws every canvas but renders black. My screenshots confirmed
+*placement* only — band at the right height, rail on top, runs the whole wall, stops at the
+doorways, storage bare — with the surface reading as an untextured dark band in both.
+
+**The appearance was never verifiable locally.** The probes here grade geometry and the rules;
+the eye graded the material. Both were necessary and neither was sufficient.
 
 ## Open
 
 - ~~The exclusion's scope~~ — settled: every wall in every room except storage, and the work
   room's east wall. The office and sale floor keep theirs.
-- The height. 1.5 m is derived from the brief, not chosen.
+- ~~The height~~ — settled at 1.5 m. It is `CEIL_H / 2` because the brief said "half", and real
+  wainscot is usually 0.9–1.2 m, but it reads right. Tuned by eye, not by number.
 - Furniture that sits against a wall is now intersected by 5 cm of paneling. Not chased; invisible
   from first person in every case seen so far.
