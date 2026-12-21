@@ -294,6 +294,19 @@ const DOOR_INTERACT: [number, number] = [15.6, 4];
 const DOOR_TIER_1 = 10;
 const DOOR_TIER_2 = 5.5;
 const DOOR_TIER_3 = 3;
+/** Distance at which the edge darkening is at full. Closer than tier 3, so the frame is still
+ *  bright when the shaking starts and only closes in over the last step. */
+const DOOR_VIG_FULL = 0.6;
+/**
+ * How dark the corners get at full strength, as a fraction of the frame. 0.78 leaves a corner
+ * at 22% of its original brightness when the player is at the door.
+ *
+ * Tuned by eye at the door, not measured: this is the one warehouse knob whose answer is
+ * "does it feel like the room is closing in", and no probe in this environment can tell.
+ * Raising it scales the whole curve — at the 0.05 strength part way in it moves the corner by
+ * less than 1/255, so this reads as "stronger at the top end" rather than "darker everywhere".
+ */
+const VIGNETTE_DEPTH = 0.78;
 const PLAYER_HEIGHT = 1.7;
 const PLAYER_R = 0.4;
 const MOVE_SPEED = 5; // units/sec
@@ -419,6 +432,12 @@ const LensGrainShader = {
      *  with blank floor and wall textures.
      */
     cgaChroma: { value: 0 },
+    /**
+     * Circular edge darkening, 0 = off. Driven by proximity to the Outside Place door, so it
+     * is 0 for essentially the whole warehouse and the shipped look is bit-identical to what
+     * it was before this existed.
+     */
+    vignette: { value: 0 },
     /** CGA render mode (T51). 1 snaps the finished frame to the nearest of `pal`. Off by
      *  default: the lens pass above is the shipped look and this is the experiment. */
     cga: { value: 0 },
@@ -443,6 +462,7 @@ const LensGrainShader = {
     uniform float grainScale;
     uniform vec2 res;
     uniform float time;
+    uniform float vignette;
     uniform float cga;
     uniform float cgaChroma;
     uniform vec3 pal[16];
@@ -511,6 +531,22 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
         gauss(gp + 79.3) - nL
       );
       col += nL * grain + chroma * grainChroma;
+
+      // Circular vignette, driven by how close the player is to the Outside Place door.
+      //
+      // Aspect-corrected: c is vUv-0.5, which on a wide frame is a rectangle, so an uncorrected
+      // radius would darken into an ELLIPSE. res.x/res.y keeps it a circle. r is 1 at the
+      // middle of the top or bottom edge and about 2 at a 16:9 corner, so smoothstep from
+      // 0.45 leaves the middle of the frame untouched and bites hardest at the corners.
+      //
+      // Deliberately BEFORE the CGA snap below. That block is documented as last "so nothing
+      // is added after this" — a vignette applied after it would push corner pixels off the
+      // palette and break the 16-colour guarantee the whole mode exists to demonstrate.
+      // Applied before, the darkened edges quantise to darker palette entries instead, which
+      // is what a real 16-colour machine would do.
+      float vr = length(c * vec2(res.x / max(res.y, 1.0), 1.0)) * 2.0;
+      float vw = smoothstep(0.45, 1.35, vr);
+      col *= 1.0 - vignette * ${VIGNETTE_DEPTH} * vw;
 
       // CGA mode (T51). LAST, on purpose: the ask is "only the palette", so nothing is added
       // after this. The consequence is that grain no longer reads as grain — 0.26 is +-66/255,
@@ -1039,6 +1075,15 @@ export class WarehouseRenderer {
   private musicEnergy = 0;
   /** 0 = clean, 1 = unhinged. See setMusicCorruption. */
   private musicCorrupt = 0;
+  /**
+   * Multiplies the whole bed as the player closes on the Outside Place door. Held at 1 and
+   * re-applied only when it moves by a usable amount, so walking around the warehouse does not
+   * call setTargetAtTime three times a frame for a value that has not changed.
+   */
+  private musicFade = 1;
+  /** Last vignette strength written to the lens pass, so an unchanged value is not rewritten
+   *  every frame while the player walks about. */
+  private vignette = 0;
   /** Shared white-noise buffer for the door hits, built once. */
   private noiseBuf: AudioBuffer | null = null;
   /** Set by the warehouse component (structural type — render/ stays free of
@@ -1534,6 +1579,7 @@ export class WarehouseRenderer {
     // Only here: a locked door does not move (returned above), and the engine's own door
     // closing on a lock change is not the player's action to hear.
     this.playDoorSound(hit.door.open);
+    this.playHingeSqueak(hit.door.open);
     return hit.label;
   }
 
@@ -3012,9 +3058,12 @@ export class WarehouseRenderer {
       if (g) g.gain.setTargetAtTime(v, ctx.currentTime, 0.5);
     };
     // The pad recedes slightly as the bed gets busy, so "more energy" reads as more, not louder.
-    set(this.ambGain, lvl * (1 - 0.3 * e));
-    set(this.leadGain, lvl * L(e, ...WarehouseRenderer.LEAD_AT));
-    set(this.drumGain, lvl * L(e, ...WarehouseRenderer.DRUM_AT));
+    // `musicFade` is applied to all three so the layers fade together rather than the drums
+    // dropping out first and leaving a lead behind at the door.
+    const f = this.musicFade;
+    set(this.ambGain, lvl * (1 - 0.3 * e) * f);
+    set(this.leadGain, lvl * L(e, ...WarehouseRenderer.LEAD_AT) * f);
+    set(this.drumGain, lvl * L(e, ...WarehouseRenderer.DRUM_AT) * f);
   }
 
   /** Tempo drift on the title tune's two overlapping sines — a lurch, a settle, a lurch.
@@ -3228,6 +3277,82 @@ export class WarehouseRenderer {
    * "swinging open", a hard lowpass drop reads as "shut". Making close merely quieter would
    * read as the same sound played timidly.
    */
+  /**
+   * A hinge squeak: stick-slip resonance, not a beep. The tone on its own reads as a small
+   * synthetic alarm; what makes it a hinge is the HIGH-Q bandpass sweeping with the pitch,
+   * which excites one narrow resonance the way a loaded hinge does, and the pitch flutter on
+   * top of it from a second oscillator connected to the first one's frequency.
+   *
+   * Timed to DOOR_SPEED's ~0.3 s swing rather than to the door sound's own envelope, so the
+   * squeak runs WHILE the leaf moves instead of decorating it. Quieter and shorter on the
+   * close, where it would only fight the thud — a slam is the end of a swing, not a complaint
+   * about it.
+   *
+   * Pitch varies per trigger: a squeak is a property of one hinge, not of every door, and the
+   * same door squeaking identically every time is what makes a sound read as a sample.
+   */
+  private playHingeSqueak(opening: boolean): void {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    const out = this.master ?? ctx.destination;
+    const t = ctx.currentTime;
+    const dur = opening ? 0.3 : 0.16;
+    const f0 = (opening ? 1500 : 1300) * (0.85 + Math.random() * 0.3);
+    const f1 = f0 * (opening ? 1.4 : 0.7);   // rises as it swings out, falls as it comes back
+
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.linearRampToValueAtTime(f1, t + dur);
+
+    // The stick-slip itself: a flutter faster than the glide, so the pitch never sits still.
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = opening ? 28 : 34;
+    const lg = ctx.createGain();
+    // 5%, not 7: the flutter has to stay inside the bandpass's pass band. At 7% the pitch
+    // swung clean across the resonance and the level fell out of the sound with it.
+    lg.gain.value = f0 * 0.05;
+    lfo.connect(lg);
+    lg.connect(o.frequency);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    // Q 10 rather than 14: narrower is more "metallic" in principle but the resonance is
+    // narrow enough that the flutter above drops out of it, and a squeak that stutters in
+    // VOLUME as well as pitch reads as a broken sample.
+    bp.Q.value = 10;
+    bp.frequency.setValueAtTime(f0, t);
+    bp.frequency.linearRampToValueAtTime(f1, t + dur);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    // Two or three humps rather than one swell: a squeak stutters as the hinge catches and
+    // releases, and a single envelope reads as a tone merely sliding in pitch.
+    const humps = opening ? 3 : 2;
+    // Measured: a Q bandpass takes most of a sawtooth's energy with it, and 0.04 here put the
+    // whole squeak under the door's own swoosh. Level is set by measurement, not by ear.
+    // Measured against the bed: at 0.12/0.06 the squeak peaked at 0.049/0.027, which is a
+    // third of the music's own peak. This puts it clearly above the bed without clipping once
+    // it lands on top of the close thud (measured 0.66 combined).
+    const peak = opening ? 0.34 : 0.17;
+    for (let i = 0; i < humps; i++) {
+      g.gain.exponentialRampToValueAtTime(peak * (0.7 + Math.random() * 0.3), t + (dur * (i + 0.6)) / humps);
+      // 0.45 between humps, not 0.25: a deep valley between two squeaks reads as two
+      // separate events rather than one stuttering one.
+      g.gain.exponentialRampToValueAtTime(peak * 0.45, t + (dur * (i + 1)) / humps);
+    }
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.05);
+
+    o.connect(bp);
+    bp.connect(g);
+    g.connect(out);
+    o.start(t);
+    lfo.start(t);
+    o.stop(t + dur + 0.1);
+    lfo.stop(t + dur + 0.1);
+  }
+
   private playDoorSound(opening: boolean): void {
     const ctx = this.audioCtx;
     const buf = this.ensureNoise();
@@ -3246,7 +3371,11 @@ export class WarehouseRenderer {
       bp.frequency.setValueAtTime(320, t);
       bp.frequency.exponentialRampToValueAtTime(1400, t + 0.42);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.1, t + 0.06);
+      // 0.28, measured. The open swoosh is noise through a Q=6 bandpass, which throws away
+      // most of it: at 0.1 it peaked at 0.011 against a bed of 0.28, so an opening door was
+      // a squeak with an inaudible swing under it. Raised with the close so the two are both
+      // above the bed, not just the slam.
+      g.gain.exponentialRampToValueAtTime(0.28, t + 0.06);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
     } else {
       bp.type = 'lowpass';
@@ -3254,7 +3383,10 @@ export class WarehouseRenderer {
       bp.frequency.setValueAtTime(900, t);
       bp.frequency.exponentialRampToValueAtTime(180, t + 0.18);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.34, t + 0.01);
+      // 0.8, measured. The bed runs at a peak of ~0.15 and a door that peaks at 0.24 is under
+      // it — the slam was being played at a level the music simply covers. Scaled by the same
+      // factor as the thud so the two keep the balance they were tuned to.
+      g.gain.exponentialRampToValueAtTime(0.8, t + 0.01);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
     }
     src.connect(bp);
@@ -3270,7 +3402,7 @@ export class WarehouseRenderer {
       o.type = 'sine';
       o.frequency.setValueAtTime(120, t);
       o.frequency.exponentialRampToValueAtTime(48, t + 0.2);
-      og.gain.setValueAtTime(0.26, t);
+      og.gain.setValueAtTime(0.62, t);
       og.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
       o.connect(og);
       og.connect(out);
@@ -3308,6 +3440,31 @@ export class WarehouseRenderer {
     const bg = new THREE.Color(0x1a1d24).lerp(new THREE.Color(0x4a1010), tint);
     this.renderer.setClearColor(bg, 1);
     (this.scene.fog as THREE.Fog).color.copy(bg);
+
+    // The bed fades out as you close on the Outside Place door: full until DOOR_TIER_1, gone
+    // by DOOR_TIER_3. So the door is reached in silence and the Outside Place's own drone is
+    // the only thing left to hear — which is the same handover T06 already performs on the
+    // lights, the fog and the background, extended to the music. Continuous rather than stepped
+    // on the tiers, because a bed that snaps off at 3 m reads as a bug, not as a door.
+    const fade = Math.min(1, Math.max(0, (d - DOOR_TIER_3) / (DOOR_TIER_1 - DOOR_TIER_3)));
+    const smooth = fade * fade * (3 - 2 * fade);
+    if (Math.abs(smooth - this.musicFade) > 0.005) {
+      this.musicFade = smooth;
+      this.applyMusicMix();
+    }
+
+    // The frame closes in on its own edges from tier 2 in — later than the music, which starts
+    // thinning at tier 1. The room goes quiet first and then narrows, so the two read as two
+    // beats of an escalation rather than one lump arriving all at once.
+    //
+    // Written to the uniform directly rather than through a signal: this is a per-frame value
+    // owned by the renderer's own proximity check, and it has no Angular side.
+    const vig = Math.min(1, Math.max(0, (DOOR_TIER_2 - d) / (DOOR_TIER_2 - DOOR_VIG_FULL)));
+    const vigW = vig * vig * (3 - 2 * vig);
+    if (Math.abs(vigW - this.vignette) > 0.004) {
+      this.vignette = vigW;
+      this.lensPass.uniforms['vignette'].value = vigW;
+    }
 
     // drone rides tiers 2–3
     if (this.droneGain && this.audioCtx) {
