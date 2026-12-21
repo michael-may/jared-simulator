@@ -2022,7 +2022,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         return {
           label: ' MAIL ',
           state: m ? `${this.mailSel + 1}/${mail.length}  ${this.txt(m).subject}` : 'INBOX EMPTY',
-          keys: ['TAB CYCLE', 'UP/DN SELECT', 'ENTER OPEN', 'ESC BACK', ...this.navKeys()],
+          // No navKeys(), same reason as finance: this row is what you can do in the inbox,
+          // and the menu bar already carries the way out.
+          keys: ['TAB CYCLE', 'UP/DN SELECT', 'ENTER OPEN', 'ESC BACK'],
         };
       }
       const mail = this.inbox(s);
@@ -2036,7 +2038,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           ...(this.mailActionCount(s) > 0 ? ['LEFT/RIGHT ACTION'] : []),
           'ENTER GO',
           'ESC BACK',
-          ...this.navKeys(),
         ],
       };
     }
