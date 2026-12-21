@@ -3094,54 +3094,74 @@ export class WarehouseRenderer {
       g.add(mesh);
     };
 
-    // Monitor -> tower: out of the BACK of the tube (not the side — a cable leaving the
-    // bezel sideways reads as an antenna), down onto the desktop, along the back edge, then
-    // off the corner and down to the tower.
+    // ---- the floor plug, and the two cables coming out of it ----
+    //
+    // A two-slot floor box behind the tower and the desk. Slot one is the tower's power; slot
+    // two is the monitor lead, which runs behind the tower and behind the desk and comes up to
+    // the back of the tube.
+    //
+    // ⚠ Routing, and three ways the previous version was wrong — all found by eye, because the
+    // burial test below only checked the desktop and the legs:
+    //   - the power lead entered through the SIDE of the tower (local x 1.46 is its side face).
+    //     It has to come in the BACK.
+    //   - the monitor lead terminated INSIDE the tower: (1.38, 0.44, -0.16) is within
+    //     x 1.24..1.46, z -0.27..0.17, y 0..0.46. A cable that ends in the middle of the case
+    //     it is plugged into reads as clipping.
+    //   - a third cable ran from under the desktop out to the tower and read as emerging from
+    //     nowhere and stopping at nothing. It is gone.
+    //
+    // Everything here is on the LOCAL -z side, which after the group's yaw is the world's
+    // south: the side the CRT's tube bulges toward, i.e. behind both the computer and the desk.
+    const plugMat = new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.6 });
+    const slotInk = new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 1 });
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.012, 0.14), plugMat);
+    plate.position.set(1.42, 0.006, -0.58);
+    plate.name = 'grommet';
+    g.add(plate);
+    // Two slots, read as dark recesses sitting just proud of the plate. Boxes cannot cut a
+    // hole, so the slot IS the dark box — at this size a recess and a dark inset are the same
+    // mark on the eye.
+    for (const sx of [1.33, 1.51]) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.006, 0.032), slotInk);
+      slot.position.set(sx, 0.0135, -0.58);
+      g.add(slot);
+    }
+
+    // Slot 1: power, into the BACK of the tower. Enters at local z -0.27, the tower's rear
+    // face, well inside its x span — not through the side.
+    cable(
+      'power',
+      [
+        [1.33, 0.016, -0.58],
+        [1.33, 0.14, -0.5],
+        [1.33, 0.26, -0.36],
+        [1.33, 0.3, -0.28],
+      ],
+      [0.01, 0.008, 0.004],
+    );
+
+    // Slot 2: the monitor lead. Along the floor behind the tower, behind the desk, then up the
+    // back of the desk to the tube.
+    //
+    // ⚠ The taper sits at position.z = crtZ - 0.25 = -0.39 with depth 0.14, so it SPANS
+    // z -0.46 .. -0.32 and its REAR face is -0.46, not -0.39. An earlier comment called -0.39
+    // the rear face and routed the cable to -0.41, which is 5 cm inside the box. A centre is not
+    // a face; write the span.
     cable(
       'monitor',
       [
-        [0.14, 0.96, -0.34],
-        [0.28, 0.805, -0.44],
-        [1.05, 0.8, -0.44],
-        [1.2, 0.79, -0.44],
-        [1.34, 0.55, -0.3],
-        [1.38, 0.44, -0.16],
+        [1.51, 0.016, -0.58],
+        [1.3, 0.05, -0.66],
+        [0.8, 0.04, -0.64],
+        [0.38, 0.05, -0.6],
+        [0.2, 0.34, -0.56],
+        [0.16, 0.64, -0.52],
+        [0.15, 0.84, -0.5],
+        [0.14, 0.98, -0.462],
       ],
-      // The run along the back edge carries NO sag: it is lying on the desktop, and a droop
-      // there puts the cable inside the top (which spans y 0.71..0.79). The descent starts
-      // only once x is past the top's 1.1 edge, so nothing sags through solid wood.
-      [0.012, 0, 0, 0.02, 0.02, 0.006],
-    );
-
-    // Under the desk -> tower, routed at z ~0.44, IN FRONT of the right-hand leg. The leg
-    // spans z -0.4..0.4, so at z 0.30 the cable ran straight through its wood; the desktop
-    // only reaches z 0.45, which leaves about 4 cm of margin. Tight, but the alternative is
-    // a cable growing out of solid timber.
-    cable(
-      'underdesk',
-      [
-        [0.4, 0.66, 0.4],
-        [0.85, 0.59, 0.44],
-        [1.18, 0.53, 0.42],
-        [1.34, 0.46, 0.2],
-      ],
-      [0.035, 0.03, 0.012],
-    );
-
-    // Floor feed: up out of the ground and into the tower's lower back.
-    const grommet = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.01, 0.11), slotMat);
-    grommet.position.set(1.62, 0.005, 0.1);
-    grommet.name = 'grommet';
-    g.add(grommet);
-    cable(
-      'feed',
-      [
-        [1.62, 0.012, 0.1],
-        [1.57, 0.03, -0.02],
-        [1.5, 0.1, -0.1],
-        [1.46, 0.2, -0.1],
-      ],
-      [0.008, 0.008, 0.004],
+      // Floor runs droop a little; the climb up the back of the desk does not, or the cable
+      // would bow away from the desk it is meant to be tucked against.
+      [0.012, 0.012, 0.01, 0.006, 0.004, 0.002, 0.002],
     );
 
     this.buildStool(g);

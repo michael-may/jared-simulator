@@ -23,7 +23,7 @@ each end), gas column, seat, low tipped back. The star is the part that says *sw
 pedestal would read as a fixed stool. It is parked 0.32 rad askew rather than square to the
 desk. Boxes only, per the standing lo-fi constraint.
 
-### The cable, three times
+### The cable, four times
 
 First attempt: a riser up out of a floor grommet with a stub at the top and a short jump to the
 monitor. **Rejected on sight — "the cable looks weird" — because every endpoint was in mid-air.**
@@ -107,6 +107,72 @@ buried; both ends of every run land on a real object.
   interior chain vertices hang in mid-air by design, so testing every vertex reported a dozen
   "floating ends" on a cable doing exactly the right thing. Test the ends of a **run**, and test
   **every vertex** for burial.
+
+### Fourth pass: the routing was specified, and the burial test was vacuous
+
+The style was accepted; the **routing** was not. The spec:
+
+> The floor plug should have two slots. One cable runs to the back of the computer, another
+> goes behind the computer and behind the desk and up to the monitor.
+
+Two named faults: the monitor cable **clipped through the tower** on its way down, one cable went
+**through the side of the tower**, and another came out of the **front and randomly ended in front
+of the desk** — a stray.
+
+So the three-run tangle (floor feed + tower→monitor + under-desk) collapsed to **two runs off a
+two-slot floor plate** at local `(1.42, 0.006, -0.58)`, all on the group's local `-z` side, which
+is behind both the tower and the desk once the yaw is applied. Slots are dark inset boxes at x
+1.33 and 1.51: a box cannot cut a hole, so **the slot *is* the dark inset**, and at this size a
+recess and a dark mark are the same thing to the eye.
+
+The interesting part is not the routing. It is that **the test that was supposed to catch the
+tower clip could not fail.**
+
+I built a negative control — deliberately routed the power lead back through the tower's side,
+the exact reported fault — and the burial probe still said "clear". The probe was the bug. It
+built a `DOMMatrixReadOnly` from three's **column-major** `elements` in the wrong order; the
+matrix came out singular, `.inverse()` returned all NaN, and every `Math.abs(NaN - c) < tol` was
+false. **A NaN comparison is never true, so "no vertex is buried" was a tautology.** The probe had
+reported a clean burial check on geometry that ran through the tower.
+
+Three fixes, in the order they mattered:
+
+1. **Invert the rigid transform by hand**: `p_local = R^T (p_world - t)`. No matrix inversion, no
+   DOMMatrix, nothing to get the layout wrong. Verified against a known world point before
+   trusting it.
+2. **Test every solid, not a curated few.** The old obstacle list was the desktop and two legs —
+   which is *why* it passed while the lead went through the tower: the tower was not on the list.
+   A burial test over a hand-picked obstacle set grades the obstacles you happened to remember.
+   Now it traverses the whole `desk` group and collects **22 solid parts** (every mesh whose
+   smallest dimension is ≥ 0.03 m), tower, CRT body and taper included.
+3. **Name the runs.** Already done, and it earned its keep: the cables are found by
+   `name === 'cable'`, not by "near-black and thin", which had matched 19 of 8 meshes.
+
+Two more probe traps found on the way, both of which reported a fault that did not exist:
+
+- **Landing needs thin parts; burial does not.** The floor plug is a 0.012 m plate, below the
+  burial threshold, so a cable correctly ending *in* it read as floating 0.31 m off the nearest
+  solid. Two lists now: `solids` (≥ 0.03 m) for burial, `pads` (≥ 0.005 m) for landing.
+- **`userData.path` is already desk-local.** Pushing it through the world→local transform as well
+   double-transformed it and put every endpoint 10.9 m from anything. Only live geometry buffers
+   need transforming.
+
+And one real geometry bug the fixed probe found immediately:
+
+- **A centre is not a face.** The comment said the monitor lead stopped "at the taper's rear face
+  (local z -0.39)". `-0.39` is the taper's **position** — its centre. With depth 0.14 it spans
+  z **-0.46 .. -0.32**, so the rear face is -0.46 and the cable at -0.41 was **5 cm inside the
+  box**. Rerouted to -0.462 and the comment now writes the span instead of a single number.
+
+**Verified (`/tmp/cable4.mjs`, metal):** two runs, both merged; power 40 pts / max turn 8.4°,
+monitor 192 pts / 13.1°; **zero buried vertices across all 22 solids**; every endpoint within
+10 mm of what it plugs into (power: the tower's rear face at 0.01 m; monitor: the tube taper at
+0.002 m; both starts in a slot box at 0 m). The negative control — the lead through the tower's
+side — now fails with 4 buried vertices and a 35.7° kink, so the test can fail.
+
+⚠ The standing rule this adds: **a negative control is not optional for a test whose whole job is
+to say "nothing is wrong."** The burial probe passed for a full pass on geometry that was inside
+the tower. Nothing about the passing output looked suspicious.
 
 ## The three things that moved with it, and were not asked for
 
