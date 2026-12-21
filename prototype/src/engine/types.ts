@@ -112,6 +112,19 @@ export interface EmailItem {
    * trigger selects by tag). Content-authored, unlike `id`. See docs/event-system.md §7.
    */
   tag?: string;
+  /**
+   * The letter this came from, so the VIEW re-resolves its prose from mail.json instead of
+   * showing a snapshot. Without this, editing a letter only affects letters delivered after
+   * the edit — the strings above are copied at send time and reloaded from the save as-is.
+   * Absent on anything not from the catalog, and on every save made before it existed;
+   * `emailText()` falls back to the stored strings in both cases.
+   */
+  mailKey?: string;
+  /** the token values the letter was sent with ({count}, {amount}, …) */
+  mailValues?: Record<string, string | number>;
+  /** wins over the catalog body when the text came from somewhere else (the rent letter
+   *  takes its body from the calendar event's own `text`) */
+  bodyOverride?: string;
 }
 
 /** how a notification is delivered: toast + inbox, or inbox only */
@@ -129,6 +142,9 @@ export interface PendingMail {
   tag?: string;
   delivery: DeliveryMode;
   remainingMs: number;
+  /** carried forward to the delivered letter so it re-resolves like any other */
+  mailKey?: string;
+  mailValues?: Record<string, string | number>;
 }
 
 /**

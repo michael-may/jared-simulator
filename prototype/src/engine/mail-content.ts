@@ -135,6 +135,48 @@ export function fillMail(def: MailDef, values: Record<string, string | number> =
   return out;
 }
 
+/**
+ * The text a delivered email should SHOW.
+ *
+ * A delivered letter used to be a snapshot: `email()` copied the resolved strings into
+ * `state.emails` and the save reloaded them verbatim, so editing mail.json only changed
+ * letters delivered from then on. That is the wrong shape for content iteration — a typo
+ * fixed in a letter the player already has stays fixed nowhere they can see it, and the
+ * only way to see it is to start a new run.
+ *
+ * So a letter now carries a REFERENCE (`mailKey` + `mailValues`) and resolves here at read
+ * time. The stored strings are kept as a fallback, which is what makes saves from before
+ * this change load unchanged: no key means the snapshot is all there is, and that is fine.
+ *
+ * Never throws. An inbox that crashes because a save predates the catalog is worse than an
+ * inbox showing slightly stale text.
+ */
+export function emailText(e: {
+  from: string;
+  subject: string;
+  body: string;
+  mailKey?: string;
+  mailValues?: Record<string, string | number>;
+  bodyOverride?: string;
+}): { from: string; subject: string; body: string } {
+  const key = e.mailKey;
+  if (!key) return { from: e.from, subject: e.subject, body: e.body };
+  const def = MAIL[key];
+  if (!def) return { from: e.from, subject: e.subject, body: e.body };
+  try {
+    const filled = fillMail(def, e.mailValues ?? {});
+    return {
+      from: filled.from,
+      subject: filled.subject,
+      // A body that did not come from the catalog (the rent letter takes its text from the
+      // calendar event) keeps its own text rather than being overwritten by the default.
+      body: e.bodyOverride ?? filled.body,
+    };
+  } catch {
+    return { from: e.from, subject: e.subject, body: e.body };
+  }
+}
+
 /** Every key, for the debug panel and the content editor. */
 export function mailKeys(): string[] {
   return Object.keys(MAIL);

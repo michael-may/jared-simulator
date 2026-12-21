@@ -17,6 +17,7 @@ import { levelFor } from '../../engine/ladder';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
+import { emailText } from '../../engine/mail-content';
 import { isPnl } from '../ledger';
 
 /**
@@ -467,8 +468,13 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
    * Render an email body as text + link-action buttons. Unknown actions fall back to
    * their raw token as plain text — never a button that does nothing.
    */
+  /** The letter's text resolved from mail.json when it carries a key (see emailText()). */
+  emailText(m: EmailItem): { from: string; subject: string; body: string } {
+    return emailText(m);
+  }
+
   emailSegments(m: EmailItem): EmailSegment[] {
-    return parseEmailBody(m.body).map((seg) =>
+    return parseEmailBody(this.emailText(m).body).map((seg) =>
       seg.kind === 'action' && !this.engine.engine.isKnownLinkAction(seg.action.name)
         ? { kind: 'text' as const, text: seg.action.raw }
         : seg,

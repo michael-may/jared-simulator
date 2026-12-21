@@ -12,6 +12,7 @@ import {
 import { EngineService } from '../engine.service';
 import { AccountId, AccountName, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
+import { emailText } from '../../engine/mail-content';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
@@ -1548,8 +1549,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.str(1, y, on ? '>' : ' ', st);
       // unread marker in bright white so it reads even unselected
       t.str(3, y, m.read ? '  ' : 'NEW', on ? { fg: C.blue, bg: C.cyan } : { fg: C.white });
-      t.strFit(7, y, m.from, 19, st);
-      t.strFit(27, y, m.subject, W - 29, st);
+      const mt = this.txt(m);
+      t.strFit(7, y, mt.from, 19, st);
+      t.strFit(27, y, mt.subject, W - 29, st);
       // The whole row is the target — from-column, subject, marker all open the same
       // letter. Without this the inbox was keyboard-only while every other list in the
       // terminal (menu bar, picker, link actions) answered the mouse.
@@ -1574,8 +1576,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
 
     t.box(0, 1, W, 21, { fg: C.grey }, ` MESSAGE ${m.id} `);
-    t.strFit(2, 2, `FROM:  ${m.from}`, W - 4, { fg: C.yellow });
-    t.strFit(2, 3, `SUBJ:  ${m.subject}`, W - 4, { fg: C.white });
+    const mt = this.txt(m);
+    t.strFit(2, 2, `FROM:  ${mt.from}`, W - 4, { fg: C.yellow });
+    t.strFit(2, 3, `SUBJ:  ${mt.subject}`, W - 4, { fg: C.white });
     t.hline(1, 4, W - 2, '─', { fg: C.dgrey });
 
     const segs = this.segments(m);
@@ -1642,8 +1645,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
   }
 
+  /**
+   * The letter's text as it should read NOW. Resolved from mail.json when the letter
+   * carries a key, so editing a letter updates the ones already in the inbox; otherwise
+   * the stored snapshot. See emailText().
+   */
+  private txt(m: EmailItem): { from: string; subject: string; body: string } {
+    return emailText(m);
+  }
+
   private segments(m: EmailItem): EmailSegment[] {
-    return parseEmailBody(m.body).map((seg) =>
+    return parseEmailBody(this.txt(m).body).map((seg) =>
       seg.kind === 'action' && !this.engine.engine.isKnownLinkAction(seg.action.name)
         ? { kind: 'text' as const, text: seg.action.raw }
         : seg,
@@ -1999,7 +2011,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         const m = mail[this.mailSel];
         return {
           label: ' MAIL ',
-          state: m ? `${this.mailSel + 1}/${mail.length}  ${m.subject}` : 'INBOX EMPTY',
+          state: m ? `${this.mailSel + 1}/${mail.length}  ${this.txt(m).subject}` : 'INBOX EMPTY',
           keys: ['TAB CYCLE', 'UP/DN SELECT', 'ENTER OPEN', 'ESC BACK', ...this.navKeys()],
         };
       }

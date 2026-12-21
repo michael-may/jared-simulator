@@ -974,10 +974,16 @@ export class GameEngine {
         // ("an empty inbox, then Larry") is a pacing decision, not a mechanism.
         const after = num(effect['afterMs']);
         if (after > 0) {
-          this.state.pendingMail.push({ ...mail, remainingMs: after });
+          this.state.pendingMail.push({
+            ...mail, remainingMs: after,
+            ...(key ? { mailKey: key, mailValues: {} as Record<string, string | number> } : {}),
+          });
           this.notify();
         } else {
-          this.email(mail.from, mail.subject, mail.body, mail.delivery, mail.tag);
+          this.email(
+            mail.from, mail.subject, mail.body, mail.delivery, mail.tag,
+            key ? { key, values: {} } : undefined,
+          );
         }
         return;
       }
@@ -1987,7 +1993,9 @@ export class GameEngine {
     // A calendar event's own `text` still wins — it is per-bill content in events.json.
     // mail.json's body is the fallback, so the default letter is editable without touching code.
     const rent = fillMail(mailDef('rent-due'), { amount: `$${s.billAmount.toFixed(2)}` });
-    this.email('Landlord Larry', rent.subject, def.text ?? rent.body, rent.delivery);
+    this.email('Landlord Larry', rent.subject, def.text ?? rent.body, rent.delivery, undefined, {
+      key: 'rent-due', values: { amount: `$${s.billAmount.toFixed(2)}` }, bodyOverride: def.text,
+    });
     if (s.billsPaid === 0) {
       this.toast(`First bill of the month: $${s.billAmount.toFixed(2)} due — it'll keep coming, and getting pricier.`);
     }
@@ -2150,7 +2158,10 @@ export class GameEngine {
     // Queue order, so two letters authored with the same delay still arrive in the
     // order the content was written.
     this.state.pendingMail = q.filter((m) => m.remainingMs > 0);
-    for (const m of due) this.email(m.from, m.subject, m.body, m.delivery, m.tag);
+    for (const m of due) {
+      this.email(m.from, m.subject, m.body, m.delivery, m.tag,
+        m.mailKey ? { key: m.mailKey, values: m.mailValues ?? {} } : undefined);
+    }
     this.notify();
   }
 
@@ -2168,9 +2179,10 @@ export class GameEngine {
   }
 
   /** Send a letter whose prose lives in mail.json. Numbers are passed in, never authored. */
-  private mail(key: string, values: Record<string, string | number> = {}): void {
-    const m = fillMail(mailDef(key), values);
-    this.email(m.from, m.subject, m.body, m.delivery, m.tag);
+  private mail(key: string, values: Record<string, string | number> = {}, bodyOverride?: string): void {
+    const def = mailDef(key);
+    const m = fillMail(def, values);
+    this.email(m.from, m.subject, m.body, m.delivery, m.tag, { key, values, bodyOverride });
   }
 
   private email(
@@ -2179,10 +2191,17 @@ export class GameEngine {
     body: string,
     delivery: DeliveryMode = 'normal',
     tag?: string,
+    /** set when the prose came from mail.json, so the view can re-resolve it later */
+    ref?: { key: string; values: Record<string, string | number>; bodyOverride?: string },
   ): void {
     const s = this.state;
     const id = s.emails.reduce((m, e) => Math.max(m, e.id), 0) + 1;
-    s.emails.push({ id, from, subject, body, atMs: s.elapsedMs, read: false, tag });
+    // The resolved strings are still stored: they are the fallback for an old save, for a
+    // letter whose key vanishes, and for anything that reads the inbox without resolving.
+    s.emails.push({
+      id, from, subject, body, atMs: s.elapsedMs, read: false, tag,
+      ...(ref ? { mailKey: ref.key, mailValues: ref.values, bodyOverride: ref.bodyOverride } : {}),
+    });
     // The engine never makes a sound — it reports that mail arrived and the
     // presentation layer decides what to do with that. `silent` mail announces
     // nothing at all: the bill's own toast carries that moment, so the chime has

@@ -330,8 +330,8 @@
         <div class="email-list">
           @for (m of emails(); track m.id) {
             <div class="email" [class.unread]="!m.read" (click)="openEmail(m.id)">
-              <div class="email-from">{{ m.from }}</div>
-              <div class="email-subject">{{ m.subject }}</div>
+              <div class="email-from">{{ emailText(m).from }}</div>
+              <div class="email-subject">{{ emailText(m).subject }}</div>
               @if (m.read && openEmailId() === m.id) {
                 <div class="email-preview">
                   @for (seg of emailSegments(m); track $index) {
