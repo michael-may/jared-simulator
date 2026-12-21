@@ -374,6 +374,32 @@ will only produce grey more efficiently.
 > produce colour" was too strong, because the chroma grade reaches those entries without any art
 > change at all.
 
+## Captured, not designed: CGA mode as a delirium effect
+
+> "Let's also consider that the 'CGA Mode' may become a delirium effect, but i think we'll still
+> need to tune the style a little."
+
+**Recorded as an open question, not a decision.** Nothing here is settled, so nothing is specced:
+the mode may stay a debug presentation switch, or it may become the visual expression of delirium
+(DESIGN.md §4.8 — sleep debt expresses itself exclusively as delirium, and the delirium bar is
+already expected to take the `GOAL` row T50 freed in the DOS HUD).
+
+What the measurements say about that idea, for whenever it is picked up:
+
+- **The quantiser is the right shape for it.** It is purely post-processing — the last thing in
+  `LensGrainShader`, after `OutputPass`, touching no material, geometry or albedo. Driving it from
+  a delirium value is a uniform write, not a rendering change.
+- **But the settled look is not delirium-shaped yet.** Exposure 2.3 blows 70.9% of the frame to
+  white 15. That reads as *overexposed*, which is arguably right for a drug state and wrong for a
+  palette. "Tune the style a little" is the user's own phrase and it is doing real work here.
+- **It would need a ramp, and the pipeline has no partial state for one.** `cga` is a `> 0.5`
+  branch: the frame is either full 16-colour or untouched. A delirium effect wants to cross-fade —
+  a Bayer/ordered-dither threshold, or a chroma bleed before the snap, would both give a
+  graduated state. `cgaChroma` is already a continuous knob in exactly that spirit and is the
+  obvious place to start.
+
+**Do not promote any of this to DESIGN.md until the user lands it.**
+
 ## To check by eye
 
 - Whether the warehouse's flat walls band badly enough to want the Bayer matrix.

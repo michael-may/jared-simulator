@@ -234,6 +234,27 @@ const CEIL_H = 3.0;
 
 const WALL_H = 5;
 const WALL_T = 0.2;
+
+// ---- T52: half-height wood paneling (wainscot) on the interior walls ----
+//
+// The white walls, the white ceiling and the near-white linoleum were reading as a clinic.
+// A wood dado breaks the tallest plane in the building and hands the CGA mode a chromatic
+// entry to land on instead of grey — the same reason the palette work exists.
+
+/** Panel height. Derived, not invented: half the VISIBLE wall. The ceiling is at CEIL_H;
+ *  WALL_H 5 is an occlusion height nobody ever sees, so "half the wall" means half of 3.0. */
+const PANEL_H = CEIL_H / 2;
+/** How far the panel field stands proud of the wall face. */
+const PANEL_T = 0.05;
+/** The cap rail across the top. This is the piece that says "wainscot" rather than "brown
+ *  stripe" — one continuous proud member catches a highlight along the whole run. */
+const RAIL_H = 0.07;
+const RAIL_T = 0.1; // proud of the field, so it reads as a member and not a paint edge
+/** Real-world width of one plank, metres. UVs are scaled by this per slab so a plank is a
+ *  plank on a 7m run and on a 34m run, instead of stretching to fit. */
+const PANEL_PLANK_M = 0.6;
+/** Planks drawn per texture tile. */
+const PLANKS_PER_TILE = 2;
 const DOOR_W = 1.8;
 const DOOR_H = 2.6;
 // "Outside Place" front door (T06) — EAST wall of the work room, the wall the
@@ -573,6 +594,58 @@ function sheetrockTexture(): { map: THREE.CanvasTexture; normalMap: THREE.Canvas
   return { map, normalMap: normalFromHeight(height, 2.0, 4, 2) };
 }
 
+/** Oak-ish paneling: two vertical planks a tile, a shadowed groove at each seam with a lit
+ *  arris beside it, and long grain running UP the plank.
+ *
+ *  Drawn to fill PANEL_H so the grain never tiles vertically.
+ *
+ *  The base tone is computed, not eyeballed. A natural oak (about rgb(150,110,70)) folds to
+ *  CGA grey 8 at every light level and would read as a grey stripe in CGA mode; rgb(170,95,45)
+ *  folds to brown 6 at normal light levels. Dim light still folds to grey 8 — that is the
+ *  pipeline's known ceiling, not something this texture can fix.
+ */
+function woodPanelTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const map = makeTexture(256, 1, 1, (ctx, s) => {
+    ctx.fillStyle = '#aa5f2d';
+    ctx.fillRect(0, 0, s, s);
+    // grain: vertical streaks only. A horizontal streak on a vertical plank reads as a scratch.
+    for (let i = 0; i < 900; i++) {
+      const d = Math.random() < 0.5 ? -22 : 16;
+      ctx.fillStyle = `rgba(${170 + d}, ${95 + d}, ${45 + Math.round(d * 0.6)}, 0.18)`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 8 + Math.random() * 60);
+    }
+    for (const x of [0, s / 2]) {
+      ctx.fillStyle = '#6b3a1a'; // groove
+      ctx.fillRect(x - 2, 0, 4, s);
+      ctx.fillStyle = '#c07a3e'; // arris catching the light
+      ctx.fillRect(x + 2, 0, 2, s);
+    }
+  });
+  const height = heightCanvas(256, (ctx, s) => {
+    ctx.filter = 'blur(1px)';
+    for (let i = 0; i < 500; i++) {
+      const v = 118 + Math.floor(Math.random() * 20);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 10 + Math.random() * 50);
+    }
+    ctx.filter = 'none';
+    for (const x of [0, s / 2]) {
+      ctx.fillStyle = '#404040'; // the groove is recessed; the arris is not raised again
+      ctx.fillRect(x - 2, 0, 4, s);
+    }
+  });
+  return { map, normalMap: normalFromHeight(height, 1.6, 1, 1) };
+}
+
+/** Scale a BoxGeometry's U by `times`, so one tiled texture keeps a constant physical width
+ *  no matter how long the slab is. V is left alone: every panel field is the same height and
+ *  the texture is drawn to fill exactly that height. */
+function scaleU(g: THREE.BoxGeometry, times: number): void {
+  const uv = g.attributes['uv'] as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * times);
+  uv.needsUpdate = true;
+}
+
 /** 512px spans 2m: four 0.5m linoleum tiles with grout lines and flecks.
  *  Height pass: recessed grout channels + raised flecks for the normal map. */
 function linoleumTexture(repX: number, repY: number): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
@@ -839,6 +912,8 @@ export class WarehouseRenderer {
   private signSpecs: { id: string; axis: 'x' | 'z'; plane: number; at: number; side: number; text: string }[] =
     [];
   private wallMat!: THREE.MeshStandardMaterial;
+  private panelMat!: THREE.MeshStandardMaterial;
+  private railMat!: THREE.MeshStandardMaterial;
 
   private rafId = 0;
   private last = 0;
@@ -1725,6 +1800,17 @@ export class WarehouseRenderer {
       roughness: 0.95,
     });
 
+    // T52 — the wood dado. Rougher and darker than the drywall above it so the material
+    // break carries the read even where the geometry is too shallow to see in shadow.
+    const wood = woodPanelTexture();
+    this.panelMat = new THREE.MeshStandardMaterial({
+      map: wood.map,
+      normalMap: wood.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.62, // satin; the drywall above is 0.95
+    });
+    this.railMat = new THREE.MeshStandardMaterial({ color: 0x7a4020, roughness: 0.55 });
+
     // Floors: patterned carpet in the main work room, linoleum tiles elsewhere
     for (const r of ROOMS) {
       const w = r.x1 - r.x0;
@@ -1928,7 +2014,19 @@ export class WarehouseRenderer {
     for (const [s0, s1] of segs) this.wallBox(axis, plane, s0, s1, 0, WALL_H);
   }
 
-  private wallBox(axis: 'x' | 'z', plane: number, s0: number, s1: number, y0: number, y1: number): void {
+  /**
+   * One wall slab. `panel` is false only for the east perimeter, which carries the front door
+   * — see addFrontWall(). Everything else is paneled, both faces, no exceptions.
+   */
+  private wallBox(
+    axis: 'x' | 'z',
+    plane: number,
+    s0: number,
+    s1: number,
+    y0: number,
+    y1: number,
+    panel = true,
+  ): void {
     const len = s1 - s0;
     const h = y1 - y0;
     const w = axis === 'x' ? WALL_T : len;
@@ -1941,8 +2039,68 @@ export class WarehouseRenderer {
     mesh.receiveShadow = true;
     this.scene.add(mesh);
     if (y0 === 0) {
-      this.wallBoxes.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2 });
+      // The paneling stands off the wall face, so the collider has to move with it. A
+      // crouched camera (EYE_CROUCH 0.95) sits BELOW PANEL_H and would end up inside the wood
+      // otherwise — the camera is a point, so it would see straight through the slab.
+      // Only along the face normal: the run direction is untouched, so a doorway stays a doorway.
+      const along = axis === 'x' ? PANEL_T : 0;
+      const across = axis === 'x' ? 0 : PANEL_T;
+      this.wallBoxes.push({
+        x0: cx - w / 2 - along,
+        x1: cx + w / 2 + along,
+        z0: cz - d / 2 - across,
+        z1: cz + d / 2 + across,
+      });
+      if (panel) this.panelRun(axis, plane, s0, s1);
     }
+  }
+
+  /**
+   * T52 — the wood dado on both faces of one wall run: a field slab to PANEL_H with the cap
+   * rail across its top.
+   *
+   * Both faces, INCLUDING the outward face of a perimeter wall. You can never stand outside
+   * (the front-door gap carries an invisible collider), so the wasted slab costs geometry and
+   * buys a rule with no exception in it.
+   *
+   * The rail is deliberately NOT collided: it sits at 1.50-1.57m, above the crouched camera
+   * and below the standing one, so no eye position can ever be inside it.
+   */
+  private panelRun(axis: 'x' | 'z', plane: number, s0: number, s1: number): void {
+    // U is scaled so a plank is PANEL_PLANK_M wide whatever the run length.
+    const u = (s1 - s0) / (PANEL_PLANK_M * PLANKS_PER_TILE);
+    for (const side of [-1, 1]) {
+      // Offsetting `plane` moves along the wall normal for BOTH axes: for axis 'x' the
+      // thickness runs along X and plane is the x coordinate, for axis 'z' it is the z one.
+      this.slab(axis, plane + side * (WALL_T / 2 + PANEL_T / 2), s0, s1, PANEL_T, 0, PANEL_H, this.panelMat, u);
+      this.slab(axis, plane + side * (WALL_T / 2 + RAIL_T / 2), s0, s1, RAIL_T, PANEL_H, PANEL_H + RAIL_H, this.railMat, 1);
+    }
+  }
+
+  /** A plain box sitting on a wall plane, centred along s0..s1. */
+  private slab(
+    axis: 'x' | 'z',
+    plane: number,
+    s0: number,
+    s1: number,
+    thick: number,
+    y0: number,
+    y1: number,
+    mat: THREE.Material,
+    uScale: number,
+  ): void {
+    const len = s1 - s0;
+    const g = new THREE.BoxGeometry(axis === 'x' ? thick : len, y1 - y0, axis === 'x' ? len : thick);
+    if (uScale !== 1) scaleU(g, uScale);
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.position.set(
+      axis === 'x' ? plane : (s0 + s1) / 2,
+      (y0 + y1) / 2,
+      axis === 'x' ? (s0 + s1) / 2 : plane,
+    );
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
   }
 
   /** the office cot (T07) — real glb prop; stub sleep interaction lives engine-side.
@@ -1984,9 +2142,13 @@ export class WarehouseRenderer {
   private addFrontWall(): void {
     const gap0 = DOOR_POS[1] - DOOR_W / 2;
     const gap1 = DOOR_POS[1] + DOOR_W / 2;
-    this.wallBox('x', 17, -12, gap0, 0, WALL_H);
-    this.wallBox('x', 17, gap1, 19, 0, WALL_H);
-    this.wallBox('x', 17, gap0, gap1, DOOR_H, WALL_H); // lintel; wallBox only collides at y0 0
+    // No paneling on this wall at all — it is the wall the outside door is in, and a glazed
+    // commercial door with a stainless kick plate does not sit in a wood dado. This is the
+    // whole east run (z -12..19), not just the work-room stretch the door is actually cut
+    // into: a dado that stops mid-plane reads as a mistake. One `panel` argument to narrow it.
+    this.wallBox('x', 17, -12, gap0, 0, WALL_H, false);
+    this.wallBox('x', 17, gap1, 19, 0, WALL_H, false);
+    this.wallBox('x', 17, gap0, gap1, DOOR_H, WALL_H, false); // lintel; wallBox only collides at y0 0
 
     // The opening is deliberately NOT walkable. Leaving the building is an interaction
     // (`exitOutside`, T06), and an un-collided gap here would let the player walk out past
