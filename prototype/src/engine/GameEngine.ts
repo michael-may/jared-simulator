@@ -678,17 +678,7 @@ export class GameEngine {
         s.accounts.brokerage += bonus;
         s.realizedPnl += bonus;
       }
-      if (m.level < MULT_LEVELS.length) {
-        m.bar += 1;
-        if (m.bar >= MULT_STEPS) {
-          m.level += 1;
-          m.bar = 0;
-          // Untagged, so the DOS view puts it on row 24 — the same channel every other
-          // piece of engine news uses. A level-up is rare enough not to be noise, and the
-          // per-trade bonus is NOT announced: five of those a minute would be.
-          this.toast(`PERFORMANCE MULTIPLIER ${multLevel(m.level)}x`);
-        }
-      }
+      this.advanceMultBar(s);
       return;
     }
     if (gain < 0) {
@@ -697,6 +687,29 @@ export class GameEngine {
       m.bar = 0;
       if (had > 1) this.toast(`MULTIPLIER RESET — ${had}x LOST`);
     }
+  }
+
+  /**
+   * Add one segment to the multiplier bar, banking a level when it fills. Shared by the close
+   * that earned the segment and by the debug button that fakes one, so the two cannot drift:
+   * a debug path with its own copy of the level-up would never fire the toast, which is the
+   * one thing the button exists to check.
+   *
+   * Returns true if this segment banked a level, so a caller can say which of the two things
+   * just happened. At the cap the bar stops filling entirely — it does not overflow.
+   */
+  private advanceMultBar(s: GameState): boolean {
+    const m = s.multiplier;
+    if (m.level >= MULT_LEVELS.length) return false;
+    m.bar += 1;
+    if (m.bar < MULT_STEPS) return false;
+    m.level += 1;
+    m.bar = 0;
+    // Untagged, so the DOS view puts it on row 24 — the same channel every other piece of
+    // engine news uses. A level-up is rare enough not to be noise, and the per-trade bonus is
+    // NOT announced: five of those a minute would be.
+    this.toast(`PERFORMANCE MULTIPLIER ${multLevel(m.level)}x`);
+    return true;
   }
 
   // ---- investable slots (DESIGN.md §4.8) ----
@@ -1828,6 +1841,25 @@ export class GameEngine {
         this.setFlag('seedClaimed'); // fires flagSet -> onboarding-desk-unlock
         this.toast(`Claimed $${SEED_GRANT.toLocaleString()} from Uncle Ray.`);
         return { ok: true };
+      }
+      case 'debugMultStep': {
+        const m = s.multiplier;
+        if (m.level >= MULT_LEVELS.length) {
+          // multLevel is 1-BASED, so the top rung is length, not length - 1.
+          return fail(`Multiplier is already capped at ${multLevel(MULT_LEVELS.length)}x — the bar stops filling there by design.`);
+        }
+        // One SEGMENT, not one level. The bar is the unbanked half of the multiplier and the
+        // level is the banked half; a debug button that moved both would never show the
+        // level-up arriving, which is the thing this button exists to check.
+        const banked = this.advanceMultBar(s);
+        const msg = banked
+          ? `Banked ${multLevel(s.multiplier.level)}x.`
+          : `Multiplier bar ${s.multiplier.bar}/${MULT_STEPS} at ${multLevel(s.multiplier.level)}x.`;
+        // Only toast when nothing else will: a banking press is announced by advanceMultBar,
+        // and row 24 is one channel, so a second toast would overwrite the good news with the
+        // bookkeeping.
+        if (!banked) this.toast(msg);
+        return { ok: true, message: msg };
       }
       case 'debugAddFunds': {
         s.accounts[cmd.account] += cmd.amount;

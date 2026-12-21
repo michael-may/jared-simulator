@@ -411,6 +411,14 @@ export type Command =
    *  ever creates guns by rolling or by opening a crate. */
   | { type: 'debugDropGun'; contentId: string; fouling?: number }
   | { type: 'debugUnlockWarehouse' }
+  /**
+   * Advance the performance bar by ONE segment without banking a level (T62). The bar and the
+   * level are separate on purpose — a level is banked and only a loss or the calendar takes it
+   * — so the button that steps the bar must not also step the level. Refuses at the cap, where
+   * `settleMultiplier` stops filling the bar at all: a segment that goes nowhere reads as a
+   * dead button rather than as the rule.
+   */
+  | { type: 'debugMultStep' }
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
   | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }
   /** Land the clock `minutes` game-minutes before the next regular close (default 1). */

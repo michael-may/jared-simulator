@@ -19,7 +19,6 @@ import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
-  MULT_LEVELS,
   MULT_STEPS,
   multLevel,
 } from '../../engine/GameEngine';
@@ -69,6 +68,18 @@ const MULT_RAMP = [C.dgrey, C.grey, C.lblue, C.yellow, C.lred];
  * assumed — the terminal font is not guaranteed to carry a shade glyph.
  */
 const MULT_EMPTY = '░';
+
+/**
+ * One row of the STATUS box. A bar is a label, a fill fraction and the level to print beside
+ * it — deliberately not a `GameState` field, because the box shows several unrelated stats and
+ * each one's fill means something different. `level` is pre-rendered text rather than a number
+ * so a bar whose level has no unit can still fill the same 2-column field.
+ */
+interface StatusRow {
+  label: string;
+  level: string;
+  frac: number;
+}
 
 /**
  * What the three persistent bottom rows say (T27). One job per row, and nothing else:
@@ -1545,56 +1556,99 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       });
       y++;
     }
-    this.drawMultiplier(t, s);
+    this.drawStatus(t, s);
   }
 
   /**
-   * The performance bar: the multiplier in the title chip, and a full-width contiguous bar
-   * under it. Styled after the warehouse HUD meters — whole cells, no gradient, because a
-   * text-mode UI has no gradient.
+   * The bars the STATUS box shows, top to bottom.
    *
-   * Each cell carries its own colour from MULT_RAMP, so the bar HEATS UP as it fills rather
-   * than being one flat colour that grows: the ramp is banded across the column, so a short
-   * bar is all cold grey and a full one ends red. The player reads how close a level-up is
-   * from where the colour has got to.
+   * MUL is always there. DEL and DEX are **omitted, not drawn empty**, until their effect is
+   * active — a player who is on nothing should not read three gauges and find one of them is a
+   * dead control. The rows are positional rather than packed (see drawStatus), so the first one
+   * to arrive lands on row 18 and moves nothing.
    *
-   * Whole cells only — `bar` is a float that is constantly falling, and a partial cell would
+   * Neither has a driver yet: `GameState` carries no delirium and no substance read, and this
+   * is the one place that changes when they land. That is a deliberate empty rather than a
+   * stub bar — `activeEffects` returning nothing is the honest picture of the game as it is.
+   */
+  private statusBars(_s: GameState): StatusRow[] {
+    const m = this.engine.engine.state.multiplier;
+    const level = multLevel(m.level);
+    return [
+      {
+        label: 'MUL',
+        level: `x${level}`,
+        // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with
+        // how many cells are drawn. The bar fills the space it is given at whatever resolution
+        // that space has, so the win count can be retuned without redrawing anything.
+        frac: m.bar / MULT_STEPS,
+      },
+      ...this.activeEffects(this.engine.engine.state),
+    ];
+  }
+
+  /**
+   * Effects currently active that show a bar. **Always empty** — nothing in the game sets a
+   * delirium or a DEX read yet, and inventing the mechanic here would be designing the game
+   * from inside the renderer. This is the seam: when the system lands it reads the state field
+   * and returns `{ label: 'DEL', level, frac }` and `{ label: 'DEX', level, frac }`.
+   */
+  private activeEffects(_s: GameState): StatusRow[] {
+    return [];
+  }
+
+  /**
+   * The STATUS box: one row per stat, `MUL ███ x1`, stacked from row 17 down.
+   *
+   * Styled after the warehouse HUD meters — whole cells, no gradient, because a text-mode UI
+   * has no gradient. Each cell carries its own colour from MULT_RAMP, so a bar HEATS UP as it
+   * fills rather than being one flat colour that grows: the ramp is banded across the row, so
+   * a short bar is all cold grey and a full one ends red. The player reads how close a
+   * level-up is from where the colour has got to.
+   *
+   * Whole cells only — a fill is a float that is constantly falling, and a partial cell would
    * need a half-block glyph this font has not proven it has.
    */
-  private drawMultiplier(t: Term, s: GameState): void {
-    const X = 59;
-    const W = 19; // inner width of the right column, same as everything else in it
-    const m = s.multiplier;
-    const level = multLevel(m.level);
-    const capped = m.level >= MULT_LEVELS.length;
+  private drawStatus(t: Term, s: GameState): void {
+    const bars = this.statusBars(s);
+    // Rows are POSITIONAL, not packed: MUL is always row 17 and whatever comes after it takes
+    // the next row down. Packing them would let DEL appearing shove MUL off its row, and a
+    // gauge the player has to go looking for twice is a gauge they stop reading.
+    for (let i = 0; i < bars.length && 17 + i <= 20; i++) {
+      this.drawStatusRow(t, 17 + i, bars[i]);
+    }
+  }
 
-    // A 4-column label field on the left, bar to its right. The box is STATUS and will hold
-    // more than one bar (delirium and a DEX read are both planned; neither mechanic exists
-    // yet), and a bar needs a name of its own once a second one sits beside it. The cost is
-    // four cells of bar; the alternative was a full-width bar under a chip that names the box
-    // rather than the mechanic, which left the level stated nowhere.
-    const LB = 4;
-    const BW = W - LB;
+  /** One `MUL ████ x1` row: label at the left, cells across the middle, level at the right. */
+  private drawStatusRow(t: Term, y: number, b: StatusRow): void {
+    const X = 59; // first inner column of the right panel
+    const PW = 19; // inner width of that panel
+    const LB = 3; // label field
+    const LW = 2; // level field
+    const BW = PW - LB - LW - 2; // 12 cells: 3 + 1 + BW + 1 + 2 = the 19-column panel
 
+    t.str(X, y, b.label, { fg: C.dgrey });
+    // Right-aligned to the panel's LAST column. `strRight(X, y, s, LW)` right-aligns within
+    // width LW starting AT x, so passing the panel origin parks the level at the LEFT — the
+    // row then read `MULx2 ...` with the cells starting after it. The origin is the offset.
     t.strRight(
-      X,
-      17,
-      capped ? 'MAX' : `${level}x`,
-      LB,
-      { fg: capped || level > 1 ? C.yellow : C.dgrey },
+      X + PW - LW,
+      y,
+      b.level,
+      LW,
+      { fg: b.level === 'x1' ? C.dgrey : C.yellow },
     );
 
-    // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with
-    // how many cells are drawn. The bar fills the space it is given at whatever resolution
-    // that space has, so the win count can be retuned (5 today, maybe more) without redrawing
-    // anything.
-    const lit = Math.round(Math.min(1, m.bar / MULT_STEPS) * BW);
+    // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with how
+    // many cells are drawn. The bar fills the space it is given at whatever resolution that
+    // space has, so the win count can be retuned without redrawing anything.
+    const lit = Math.round(Math.min(1, b.frac) * BW);
     for (let i = 0; i < BW; i++) {
       const on = i < lit;
       // The ramp is banded across the whole bar, not stepped per win: a short bar is cold grey
       // and a full one ends red, so how close a level-up is reads from where the colour has
       // got to rather than from counting cells.
-      t.str(X + LB + i, 17, on ? '█' : MULT_EMPTY, {
+      t.str(X + LB + 1 + i, y, on ? '█' : MULT_EMPTY, {
         fg: on ? MULT_RAMP[Math.floor((i * MULT_RAMP.length) / BW)] : C.dgrey,
       });
     }

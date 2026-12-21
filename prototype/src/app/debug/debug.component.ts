@@ -109,6 +109,18 @@ export class DebugComponent {
     this.soundCheck.set(res.message ?? (res.ok ? 'LEVEL UP.' : 'REFUSED.'));
   }
 
+  /**
+   * Step the performance bar by one segment. Named after what it does rather than after what
+   * it is near: `levelUp()` above moves SAVINGS one rung, and a second button called "mult +1"
+   * beside it would read as the same kind of thing. This moves the unbanked bar alone — the
+   * level is only ever banked by five wins in `settleMultiplier`, and a debug button that
+   * banked it would skip past the level-up toast this exists to check.
+   */
+  multStep(): void {
+    const res = this.engine.dispatch({ type: 'debugMultStep' });
+    this.soundCheck.set(res.message ?? (res.ok ? 'BAR +1.' : 'REFUSED.'));
+  }
+
 
   /**
    * Park the clock `minutes` game-minutes before the next regular close. 1 game-minute is

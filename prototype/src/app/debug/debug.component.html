@@ -27,6 +27,15 @@
     </div>
 
     <div class="row">
+      <button
+        (click)="multStep()"
+        title="Advances the performance bar by ONE segment. The bar and the level are separate on purpose - a level is banked and only a loss or the calendar takes it - so this steps the bar alone and never banks the level. Refuses at the cap, where the bar stops filling by design."
+      >
+        📊 Mult bar +1
+      </button>
+    </div>
+
+    <div class="row">
       <button (click)="unlockWarehouse()">🏭 Unlock warehouse</button>
     </div>
 
