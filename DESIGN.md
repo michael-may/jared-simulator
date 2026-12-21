@@ -190,9 +190,9 @@ A reward for **consistent** performance, not for being right once. It is the onl
 
 ```
 ├─ STATUS ──────────────────────┤
-MUL ██████████░░ x1
-DEL ██████████░░ x1     <- only while the effect is active
-DEX ██████████░░ x1     <- only while the player is under the influence
+MUL ░░░░░░████████ x1
+DEL ░░░░░░████████ x1    <- only while the effect is active
+DEX ░░░░░░████████ x1    <- only while the player is under the influence
 ```
 
 **The title is the box's name, not the mechanic's.** Naming it PERFORMANCE would have to be renamed the day a second bar arrived. Each row is `LABEL` at the left, the cells across the middle, the level right-aligned to the panel's last column — 3 + 1 + 12 + 1 + 2 across the 19-column panel. The level is at the *right* so every row's number lines down one column.
@@ -201,17 +201,21 @@ DEX ██████████░░ x1     <- only while the player is unde
 
 ⚠ **TBD — `DEL` and `DEX` are planned and NOT built.** `GameState` carries no delirium and no substance read; the render path is wired through one seam (`statusBars` → `activeEffects`, which returns `[]`) so the mechanic lands as a state field and nothing here changes. Nothing drives `musicEnergy`/`musicCorrupt` either — the same missing system, seen from the warehouse.
 
-**Each row is TWO colours: the track is the tier you are ON, and the fill is the tier you are climbing TOWARD.** So 1x is a grey bar filling blue, 2x is blue filling yellow, 3x is yellow filling red:
+**Each row is TWO colours: the solid cells are the tier you are ON, and the dotted cells are the tier you are climbing TOWARD.** So 1x is a grey bar with blue in it, 2x is blue with yellow, 3x is yellow with red:
 
 ```
-MUL ████░░░░░░░░   1x   grey track, blue fill
-MUL ████░░░░░░░░   2x   blue track, yellow fill
-MUL ████░░░░░░░░   4x   red track, red fill
+MUL ██████████░░   1x   grey solid, blue dots
+MUL ░░░░░░██████   2x   blue solid, yellow dots
+MUL ████████████   4x   red solid, red dots (nothing above)
 ```
 
 The pair says *here* and *next* without a number between them, and the two halves stay one object rather than reading as two meters. Solid `█` against dithered `░` is what carries the fill level; the hues carry the tier.
 
-**The top rung fills with its own colour** — there is nothing above 4x, so the row stays red end to end. `TIER_RAMP` is **clamped, not wrapped**, at the top: a wrap would paint grey into a red track and read as a fifth tier that does not exist. The array tracks `MULT_LEVELS`, so a ladder change and a colour change are one edit.
+**The bar starts FULL, and the earned part is the dotted half eating in from the LEFT.** This is the shape of the mechanic rather than the other way round: the bar rises on a winning close and then **drains on the clock**, so a progress bar that grows from empty describes only the rise and reads as accumulating something you keep. Starting full and spending leftward says *this is progress you have and are losing*. The dots recede as it drains and the solid block is pushed to the far end, away from the level.
+
+Spending from the **right** was the first attempt and felt off: with the dots at the far end they read as belonging to the level rather than to the bar.
+
+**The top rung is its own colour** — there is nothing above 4x, so the row stays red end to end. `TIER_RAMP` is **clamped, not wrapped**, at the top: a wrap would paint grey into a red row and read as a fifth tier that does not exist. The array tracks `MULT_LEVELS`, so a ladder change and a colour change are one edit.
 
 A bar has no gradient — a text-mode UI has no gradient, only whole cells.
 
@@ -1336,5 +1340,6 @@ is **content, not engine code**.
 | 2026-12-21 | **The seed money lands the player at the DESK, and FINANCE is introduced by their first trade.** Claiming used to pull the player to FINANCE with a note explaining BROKERAGE / SAVINGS / EQUITY — three labels for accounts they had no way to move yet, before they owned anything worth moving. Teaching a screen is worth less on a screen the player has not used. The claim now says what they actually have: money in the account and **one slot**, which is the true state (slot 1's rung is the −$2,000 they start at). FINANCE arrives after the first transaction, when there is money moving between accounts and the note answers a question they might have. The desk used to read **0/5 SLOTS** beside it while the note said ONE slot; both were true, but they were two numbers about one desk. **Resolved by removal, not by reconciliation** — see the next row. | Confirmed — onboarding order, 2026-12-21 |
 | 2026-12-21 | **The multiplier box is a STATUS box, and the desk's left panel stops naming itself twice.** The right column's lower box was titled PERFORMANCE with the level in the chip, which spent the box's title on the one mechanic inside it. It is now **STATUS**, because delirium and a DEX read are both planned for those rows and neither mechanic is built — a title that names its only occupant has to be rewritten the day the second arrives. The multiplier's level moves to a 4-column label field at the left of its bar, which costs four cells of bar and buys the room a second bar needs. Each bar will carry its own label; the box title will not. | Confirmed — status box, 2026-12-21 |
 | 2026-12-21 | **A count the layout already demonstrates is removed rather than reconciled.** The desk read `INVENTORY 0/5 SLOTS` under a chip that said the same word, and the chip is now the panel's title. The count went with it: the empty slot cells drawn below say how many slots are left **and which ones**, where `0/5` only says how many. This retires the `0/5 SLOTS` versus ONE-slot open question above by deleting the number rather than explaining it. | Confirmed — inventory header, 2026-12-21 |
+| 2026-12-21 | **The status bar starts FULL and the earned part is the dotted half, eating in from the left.** The bar had been drawn growing from empty, which described only half of the mechanic: it rises on a winning close and then drains on the clock, so a filling progress bar read as accumulating something you keep. Now it starts full and spends leftward, which says *progress you have and are losing*. Spending from the right was tried first and felt off — dots at the far end read as belonging to the level, not the bar. The two-colour rule is unchanged: solid = the tier you are ON, dotted = the tier you are climbing TOWARD. | Confirmed — status bar fill, 2026-12-21 |
 | 2026-12-21 | **STATUS is a stack of bars, and an inactive effect's row is omitted rather than drawn empty.** `MUL` / `DEL` / `DEX`, one row each, level right-aligned to the panel's last column so the numbers line down one column. DEL and DEX are the delirium and the under-influence read; **neither mechanic is built**, so neither row renders — an empty gauge for a stat the game does not have is a dead control, and a player on nothing should not read three gauges and find one is dead. The rows are positional, not packed, so the first effect to arrive lands on row 18 and shoves nothing. The render path reaches the mechanic through ONE seam (`statusBars` → `activeEffects`); building the bar inside the component instead would have been designing the game from inside the renderer. | Confirmed — status rows, 2026-12-21 |
 | 2026-12-21 | **The debug multiplier button steps the BAR, through the close's own code path.** `advanceMultBar` is now shared by the trade that earned the segment and the debug button that fakes one. A debug path with its own copy of the level-up would never fire the level-up toast — the one thing the button exists to check — and the bar and the level are two halves of one mechanic, so a button that moved both could not show the level-up arriving. It refuses at the cap in words on row 24 rather than silently doing nothing. | Confirmed — debug button, 2026-12-21 |

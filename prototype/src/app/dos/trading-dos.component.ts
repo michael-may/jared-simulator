@@ -1665,8 +1665,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // mechanic rather than the other way round: `multiplier.bar` RISES on a winning close and
     // then drains on the clock. Drawing it as a growing progress bar described only the rise;
     // starting it full and eating the right end says "this is progress you have and are losing".
-    // So dotted counts up from the right as the bar fills, and recedes as it drains — the solid
-    // block stays against the label.
+    // So dotted counts up from the LEFT as the bar fills, and recedes as it drains — the solid
+    // block is pushed to the far end, away from the label. The other way round (spending from the
+    // right, solid staying against the label) was tried first and felt off: the earned cells read
+    // as belonging to the level rather than to the bar.
     //
     // TWO colours per row, unchanged: the solid part is the tier you are ON and the dotted part
     // is the tier you are climbing TOWARD. Grey solid under blue dots at 1x, blue under yellow
@@ -1681,7 +1683,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     const spent = Math.round(Math.min(1, b.frac) * BW);
     for (let c = 0; c < BW; c++) {
-      const temp = c >= BW - spent; // the earned-but-unbanked cells, at the right
+      const temp = c < spent; // the earned-but-unbanked cells, eating in from the left
       t.str(X + LB + 1 + c, y, temp ? MULT_SPENT : '█', {
         fg: temp ? fill : track,
       });
