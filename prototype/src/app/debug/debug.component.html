@@ -125,6 +125,18 @@
         />
         🎨 CGA palette
       </label>
+
+      <label
+        class="check-row"
+        title="Drop the lens pass's barrel distortion, chromatic aberration and grain — a real CGA card had none of the three. Separate from the palette snap so the two can be judged apart; grain is wider than the gap between many palette entries, so it dithers pixels across entries frame to frame. Ticking both is the full CGA preset."
+      >
+        <input
+          type="checkbox"
+          [checked]="flags.flatLens()"
+          (change)="flags.flatLens.set($any($event.target).checked)"
+        />
+        📺 Flat lens (no fisheye/CA/grain)
+      </label>
     </div>
 
     <div class="row">

@@ -310,25 +310,34 @@ const SPAWN: [number, number] = [DESK_INTERACT[0], DESK_INTERACT[1] + 0.6];
  * the fluorescent panels and survived only in mid-tones. Grain has to be added where the
  * tonal range is perceptually even, or "uniform grain" is not uniform.
  */
+/**
+ * Shipped lens strengths (T51). Named rather than inline because `setFlatLens` restores
+ * these on untick, and a restore that re-types them is a restore that drifts.
+ */
+const LENS_CA = 0.006;
+const LENS_FISHEYE = 0.09;
+const LENS_GRAIN = 0.26;
+const LENS_GRAIN_CHROMA = 0.08;
+
 const LensGrainShader = {
   uniforms: {
     tDiffuse: { value: null as unknown as THREE.Texture },
     /** Base chromatic aberration, in UV. Scaled by (0.25 + 2w), so the centre is nearly
      *  CA-free and a corner gets 2.25x this. */
-    caStrength: { value: 0.006 },
+    caStrength: { value: LENS_CA },
     /** Barrel amount, as a fraction of the corner's radius. 0.09 pulls a corner's sample 9%
      *  toward centre: a doorframe bows visibly, a wall corner still reads as a corner. */
-    fisheye: { value: 0.09 },
+    fisheye: { value: LENS_FISHEYE },
     /** Luminance grain, in display units. 0.06 read as too subtle in a large flat white
      *  room; 0.12 read as present but not uneasy. Measured mid-tone sd against grain=0:
      *  0.0067 baseline, 0.0139 at 0.12, 0.0218 at 0.20 — so it scales roughly linearly.
      *  AMPLITUDE is the only strength lever this shader has: grainScale was measured to not
      *  move sd at all. Over a dark carpet 0.19 gives sd 6.3/255, which reads as present but
      *  not uneasy; 0.26 is ~8.7/255. */
-    grain: { value: 0.26 },
+    grain: { value: LENS_GRAIN },
     /** Per-channel residual grain — the "coloured" half. Kept well under the luminance
      *  term: full-strength independent noise per channel is rainbow speckle, not film. */
-    grainChroma: { value: 0.08 },
+    grainChroma: { value: LENS_GRAIN_CHROMA },
     /** Unused by the shader itself; the cell size comes from the `res` uniform, which is
      *  the CSS size divided by GRAIN_CELL_CSS. */
     /** Grain cell size. Tried as a way to boost visibility and it does NOT do that: sd over
@@ -435,7 +444,8 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
       // wider than the gap between many palette entries, so pixels near a boundary flip between
       // two of them frame to frame. That is an ordered dither, which is what a real 16-colour
       // machine produces instead of film grain, but it is not what the grain slider was tuned
-      // for; grain=0 gives clean flat quantisation. Both knobs stay independent.
+      // for; grain=0 does NOT give clean flat quantisation, it leaves the chroma residual
+      // below at grainChroma, which is an independent term. Both have to be zeroed.
       //
       // Distances are in DISPLAY space, not linear. This pass runs after OutputPass, so
       // tDiffuse is already sRGB-encoded and the palette hexes are sRGB too — comparing
@@ -2363,6 +2373,27 @@ export class WarehouseRenderer {
    */
   setCgaMode(on: boolean): void {
     if (this.lensPass) this.lensPass.uniforms['cga'].value = on ? 1 : 0;
+  }
+
+  /**
+   * Drop the modern lens stack: barrel distortion, chromatic aberration and both grain
+   * terms (T51). A real CGA card had none of these, and each one fights the palette snap.
+   *
+   * `grainChroma` has to be zeroed alongside `grain`. The shader adds `nL * grain +
+   * chroma * grainChroma`, so the chroma term is independent and grain=0 alone leaves
+   * residual per-channel noise at full strength.
+   *
+   * Deliberately separate from `setCgaMode`: the palette snap and the flat shading are two
+   * different hypotheses about what reads as CGA, and evaluating them wants to see them
+   * apart as well as together.
+   */
+  setFlatLens(on: boolean): void {
+    if (!this.lensPass) return;
+    const u = this.lensPass.uniforms;
+    u['caStrength'].value = on ? 0 : LENS_CA;
+    u['fisheye'].value = on ? 0 : LENS_FISHEYE;
+    u['grain'].value = on ? 0 : LENS_GRAIN;
+    u['grainChroma'].value = on ? 0 : LENS_GRAIN_CHROMA;
   }
   /** Renders LAYER_OVERLAY after SSAO; rides the main camera as its child. */
   private overlayCam!: THREE.PerspectiveCamera;

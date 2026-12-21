@@ -24,4 +24,13 @@ export class DebugFlags {
    * default — the lens pass is the shipped look and this is the experiment.
    */
   readonly cga = signal(false);
+
+  /**
+   * Drop the warehouse's barrel distortion, chromatic aberration and film grain (T51).
+   *
+   * Kept separate from `cga` on purpose. A real CGA card had neither the lens nor the grain,
+   * but which of the two carries the look is the open question, so the two have to be
+   * toggleable apart as well as together. Ticking both is the full preset.
+   */
+  readonly flatLens = signal(false);
 }

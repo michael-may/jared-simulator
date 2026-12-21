@@ -91,16 +91,39 @@ Two things it does NOT do, both worth a decision before this is more than an exp
     remaining 190 are ±1 rounding from Chromium's screenshot colour conversion, e.g. `#a7a8a7`).
     Nearest-entry folding is immune to that.
 
-    Across 7 poses, **four entries carry 99.9% of the frame**: black 49.2%, `#545454` 33.0%,
-    `#a8a8a8` 12.7%, `#fcfcfc` 5.0%. The other twelve share 0.1%. "15/16 entries used" is a
-    true statement and a useless one.
+    > ⚠ **A first pass of this measurement was invalid and has been replaced.** It ran under
+    > swiftshader, which silently blanks procedural canvas textures: 5 of 7 room floors and the
+    > wall sheetrock rendered with **no albedo at all** (AGENTS.md, verification workflow). Half
+    > the warehouse was black, and the numbers below it describe that, not the game. Corrected
+    > measurement from the user's machine (M1 Pro, Safari), main work room, HUD excluded from the
+    > sample:
+    >
+    > | region | CGA distribution |
+    > |---|---|
+    > | floor band | `#545454` 76.6%, `#a8a8a8` 14.0%, `#a85400` 7.8%, everything else 1.5% |
+    > | walls + upper scene | `#545454` 51.3%, `#a8a8a8` 43.2%, `#a85400` 4.2%, everything else 1.1% |
+    >
+    > The *shape* of the original conclusion survives — two greys plus one brown carry the frame —
+    > but the **cause attribution does not**. It is not "grey concrete in dim light":
+    >
+    > - **Near-white and near-grey by design.** Wall sheetrock `#eae9d9` → 15, ceiling `#b0b4ba`
+    >   → 7, linoleum grout `#8e8b71` and tile `#c2c4a2` → both 7. Three surfaces, three greys.
+    > - **The one surface designed to carry colour is too muted to survive quantisation.** The
+    >   carpet's burnt-red base `#6e2a1c` sits 74.7 from `#545454` and 76.9 from `#a80000` — a
+    >   coin-flip, and it loses. Its mustard diamond `#d5ad51` lands 88 from `#fcfc54` and 97
+    >   from `#fc5454`, and which wins flips depending on which pixel you sample.
+    > - So the carpet contributes **7.8% of the floor, all of it `#a85400` brown**, and the red
+    >   never appears at all. The complaint "mostly white/grey and the orange/brown" is literally
+    >   accurate: greys 7/8 at 90.6%, brown 6 at 7.8%.
 
     The cause is upstream of the quantiser. **66–99.5% of every pose is near-grey** (max–min
     channel spread under 24/255), and **6–72% of it is dark** (mean channel under 40) — the dock,
     office, storage and front-door poses are 46–72% near-black. The warehouse is grey concrete in
     dim light. There is no colour in the source to distribute.
 
-    Re-quantising the SAME captured frames under four metrics settles it:
+    Re-quantising the SAME captured frames under four metrics settles it (measured on the invalid
+    scene above; the conclusion is about the quantiser's behaviour on grey pixels, so it is
+    unaffected by the correction):
 
     | metric | entries used | top-4 share |
     |---|---|---|
@@ -135,6 +158,56 @@ the component. Recorded in AGENTS.md.
 the served bundle and the constructor half did not, which is the signature of the stale-`ng serve`
 trap in AGENTS.md. I restarted the server chasing it and the symptom did not move; the actual
 cause was the red build above. Check the server log before believing staleness.
+
+## Built: the flat-lens half of the preset
+
+`DebugFlags.flatLens` + `WarehouseRenderer.setFlatLens(on)` + a `Flat lens (no fisheye/CA/grain)`
+checkbox. Zeroes `caStrength`, `fisheye`, `grain` **and `grainChroma`**, and restores the shipped
+values exactly on untick (the four defaults are now named constants `LENS_CA`, `LENS_FISHEYE`,
+`LENS_GRAIN`, `LENS_GRAIN_CHROMA` rather than inline literals, because a restore that re-types
+them is a restore that drifts).
+
+**Deliberately a second checkbox, not folded into `cga`.** The palette snap and the flat shading
+are two different hypotheses about what reads as CGA; evaluating them wants to see them apart as
+well as together. Ticking both is the full preset.
+
+### `grain: 0` does not turn the grain off
+
+The shader adds `nL * grain + chroma * grainChroma` — the chroma term is **independent** of
+`grain`, so zeroing `grain` alone leaves residual per-channel noise at full strength. The comment
+in `LensGrainShader` claiming "grain=0 gives clean flat quantisation" was wrong and is corrected.
+This is the kind of thing that reads as "the toggle half-works" and gets blamed on the renderer.
+
+### Verified
+
+9/9 assertions through the **real checkbox** (`/tmp/flatlens.mjs`): baseline equals the shipped
+defaults; flat zeroes all four; flat does not touch `cga`; the two compose; `grainChroma` stays 0
+with the palette on; untick restores all four exactly and clears the snap.
+
+Visually confirmed at the front door (`debugPose(14, 4, -PI/2, 0)`, `/tmp/fl-off.png` vs
+`/tmp/fl-on.png`): with the lens on, the ceiling/wall junction bows and the top corners carry
+colour fringing; with it off, both are straight and the grain speckle is gone.
+
+**Note:** the debug panel does not reliably reopen after `Escape` — backtick-backtick worked on a
+cold panel and failed on a reopened one, twice. Minor, and it is a debug panel, but it will bite
+any probe that toggles a second time.
+
+## Direction (stated, unproven)
+
+The goal is to evaluate whether there is a **path to an old CGA-mode game** using the modern
+pipeline — not to commit to one. Two things settled about that goal:
+
+- **Adjusting the art for full colour is a later pass.** It is not what this mode is for.
+- **A separate, CGA-native texture set is acceptable — as an option.** Palette-native art is a
+  legitimate shape for this. But it is **not proven to work**, and the measurement above says a
+  texture set alone is marginal: even a perfect `#a80000` albedo renders through this lighting to
+  roughly `rgb(148,42,28)`, which is a **tie** between entry 4 and entry 6. Art cannot beat the
+  lighting; it can only cooperate with it.
+
+The blocker, stated plainly: **every chromatic entry in the palette is at full brightness, and
+the warehouse renders everything at 55–75% of albedo.** No pixel in the main room is bright enough
+to reach 4, 12 or 14. Until something addresses that, no texture set will produce colour — it
+will only produce grey more efficiently.
 
 ## To check by eye
 

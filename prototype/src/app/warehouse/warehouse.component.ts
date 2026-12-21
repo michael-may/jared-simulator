@@ -128,6 +128,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       this.flags.cga();
       this.renderer?.setCgaMode(this.flags.cga());
+      this.flags.flatLens();
+      this.renderer?.setFlatLens(this.flags.flatLens());
     });
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();

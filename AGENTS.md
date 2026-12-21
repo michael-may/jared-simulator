@@ -55,6 +55,20 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   (Former norm, superseded: run the whole set once when a request lands, before the commit.)
 - Targeted > end-to-end, always: a headless engine probe or a single Playwright assertion
   beats a suite.
+- ⚠ **swiftshader silently blanks procedural canvas textures, so it cannot measure colour.**
+  Under `--use-angle=swiftshader`, the first ~10 canvases created in `buildMap()` come back
+  as never-drawn (`getImageData` → `rgba(0,0,0,0)`, alpha 0): **5 of 7 room floors and the
+  wall sheetrock**. The later ones (Cleaning/Outgoing floors, ceiling, signs) are fine, so the
+  split runs through the middle of one synchronous build and looks like an art bug, not a
+  harness bug. Verified matrix — swiftshader blanks headless AND headed, metal draws every
+  canvas but renders **zero pixels** (black frame), so **no local setup produces correct
+  textures and correct pixels together**. Anything that needs real rendered colour must be
+  measured in the user's browser. Cost us a full arc: a reported "5 of 7 floors render black"
+  bug that does not exist on real hardware, plus a wrong root-cause story built on the sheen
+  term. **Before believing any pixel-colour finding from a probe, run the same probe with
+  `--use-angle=metal` and diff the canvas readback** (`getImageData` alpha is the tell).
+  `--use-angle=metal` on the headless shell reports `ANGLE (Apple, ANGLE Metal Renderer:
+  Apple M1 Pro)` — a real GPU, useful for CPU-side assertions even though its pixels are black.
 - Build check: `npx ng build` (bundle budgets in `prototype/angular.json` are raised for Three.js).
   **`npx tsc --noEmit` is NOT a build check — it compiles zero files.** The root
   `prototype/tsconfig.json` is `{ "files": [], "references": [app, spec] }`, a solution-style
