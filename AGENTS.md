@@ -69,6 +69,18 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   `--use-angle=metal` and diff the canvas readback** (`getImageData` alpha is the tell).
   `--use-angle=metal` on the headless shell reports `ANGLE (Apple, ANGLE Metal Renderer:
   Apple M1 Pro)` — a real GPU, useful for CPU-side assertions even though its pixels are black.
+- ⚠ **Every Safari screenshot is colour-managed, so its pixels are not sRGB.** They carry an
+  `iCCP` profile and a `cICP` chunk (check: walk the PNG chunks). Neutrals are profile-invariant
+  and read exactly, which makes the mistake quiet — but chromatic pixels land well off their
+  palette values: CGA entry 12 `#fc5454` stores as `232,96,91`, entry 14 `#fcfc54` as
+  `243,245,110`, entry 4 `#a80000` as `154,30,19`. **Any "this pixel is within N of palette
+  entry X" claim read off a screenshot is wrong unless the profile is accounted for**, and
+  nearest-entry matching silently mis-assigns shifted chromatic pixels to whatever entry is
+  closest — which is how a whole "90.6% of the frame is grey" finding got built. Albedos read
+  from in-browser `getImageData` are unaffected (sRGB by definition). Cheapest fix: match against
+  a per-entry calibration table of observed stored means, not against the palette itself.
+  Cost: a "palette ceiling" proof whose entire argument was a 30/255 gap that turned out to be
+  the profile shift (T51).
 - Build check: `npx ng build` (bundle budgets in `prototype/angular.json` are raised for Three.js).
   **`npx tsc --noEmit` is NOT a build check — it compiles zero files.** The root
   `prototype/tsconfig.json` is `{ "files": [], "references": [app, spec] }`, a solution-style

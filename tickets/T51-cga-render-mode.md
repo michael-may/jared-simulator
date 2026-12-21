@@ -192,6 +192,67 @@ colour fringing; with it off, both are straight and the grain speckle is gone.
 cold panel and failed on a reopened one, twice. Minor, and it is a debug panel, but it will bite
 any probe that toggles a second time.
 
+## SETTLED: the preset works
+
+The user played with the three sliders and the verdict was **"this is actually very good"** at
+**exposure 2.3 · fluorescents 1.0 · CGA chroma 2.0** (confirmed: those are the three debug-panel
+sliders, and chroma was pinned at the top of its range).
+
+Measured on that frame, scene region only (below the browser tabs, above the HUD bar), 564,300
+samples, nearest-entry:
+
+| entry | share | raw mean actually stored |
+|---|---|---|
+| 15 white | 70.9% | `251,251,251` |
+| 7 grey | 21.2% | `165,166,165` |
+| 12 light red | 2.0% | `232,96,91` |
+| 6 brown | 1.8% | `156,88,30` |
+| 14 yellow | 1.6% | `243,245,110` |
+| 0 black | 1.1% | `4,4,5` |
+| 8 grey | 0.9% | `84,86,82` |
+| 4 red | 0.3% | `154,30,19` |
+
+**12 of 16 entries, 5.9% chromatic.** The carpet reads as a red field with yellow diamonds plus
+brown and grey accents — the "should be using 4 or 12" ask, met from a shader knob. The Mossberg
+reads brown wood / yellow / grey metal.
+
+Two things the frame does *not* settle:
+
+- **70.9% white is the exposure, not the chroma.** The grade never clips a near-white pixel at any
+  k — checked arithmetically: wall `229,227,217` lands at `234,228,195` at k=2.3 and snaps to 15
+  either way; ceiling stays 7. So the blowout is exposure 2.3 doing its job. Whether high-key white
+  *with* chromatic accents beats mid-grey mush is an eye question, and the answer here was yes.
+- **Chroma sat on the slider ceiling.** Max is 2.0 and it was at 2.0. The range may be too low;
+  not changed, because 2.0 is the approved value.
+
+The grade's real mechanism, for the record: a warm mid-tone like linoleum under light
+`200,180,150` sits at grey 7 at k=0 and flips to **yellow 14** at k=2.0.
+
+## ⚠ Retraction: the screenshot measurements were colour-managed
+
+Every Safari screenshot in this thread carries an `iCCP` profile and a `cICP` chunk. Their raw
+values are **not sRGB**. Neutrals are profile-invariant and read exactly, which is why the grey
+shares held up — but every chromatic entry reads shifted:
+
+| entry | palette sRGB | what is actually stored |
+|---|---|---|
+| 12 light red | `252,84,84` | `232,96,91` |
+| 6 brown | `168,84,0` | `156,88,30` |
+| 14 yellow | `252,252,84` | `243,245,110` |
+| 4 red | `168,0,0` | `154,30,19` |
+
+Verified present on the three earlier screenshots too, so every screenshot-derived number below
+needs this caveat.
+
+**The inference in "The proof" section directly under this one is withdrawn.** It called
+`rgb(252,252,114)` "palette entry 14 to within 30/255 on one channel" and built the light-quantity
+argument on that 30. It is most likely the profile shift, not a near-miss. The conclusion may still
+be right, but it is no longer *proved*, and the "90.6% grey" figure from the corrected table is
+suspect for the same reason: nearest-entry matching mis-assigns shifted chromatic pixels.
+
+The **albedo** numbers are unaffected — those came from in-browser `getImageData`, which is sRGB
+by definition.
+
 ## The proof, found in the user's own screenshot
 
 The flat-lens CGA screenshots (paused, looking down at the main work room carpet) contain a
@@ -287,6 +348,9 @@ Caveat to check by eye: the chroma grade runs *after* the grain is added, so at 
 own chroma is doubled too. The frame may read noisier, not just colourier. `grain: 0` via the
 flat-lens switch is the clean comparison.
 
+**Resolved:** the verdict came back "very good" at k=2.0, so the doubled grain chroma is not a
+problem at the working setting. The clean `grain: 0` comparison was never needed to settle it.
+
 ## Direction (stated, unproven)
 
 The goal is to evaluate whether there is a **path to an old CGA-mode game** using the modern
@@ -303,6 +367,12 @@ The blocker, stated plainly: **every chromatic entry in the palette is at full b
 the warehouse renders everything at 55–75% of albedo.** No pixel in the main room is bright enough
 to reach 4, 12 or 14. Until something addresses that, no texture set will produce colour — it
 will only produce grey more efficiently.
+
+> ⚠ **Partly falsified by the settled preset.** At exposure 2.3 + chroma 2.0 the frame does reach
+> 4, 12 and 14 (0.3% / 2.0% / 1.6%). The claim survives only in its narrower form: at **exposure
+> 1.0** nothing reaches them. "Art cannot beat the lighting" is still true; "no texture set can
+> produce colour" was too strong, because the chroma grade reaches those entries without any art
+> change at all.
 
 ## To check by eye
 
