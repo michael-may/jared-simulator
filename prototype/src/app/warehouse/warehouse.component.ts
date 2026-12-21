@@ -138,6 +138,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.flags.lightExposure();
       this.flags.lightPoints();
       this.renderer?.setLightTest(this.flags.lightExposure(), this.flags.lightPoints());
+      // The soundtrack's energy and corruption. Nothing drives these in play yet — the
+      // delirium bar will own them — so the debug panel is the only way to hear either end.
+      this.flags.musicEnergy();
+      this.flags.musicCorrupt();
+      this.renderer?.setMusicEnergy(this.flags.musicEnergy());
+      this.renderer?.setMusicCorruption(this.flags.musicCorrupt());
     });
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();

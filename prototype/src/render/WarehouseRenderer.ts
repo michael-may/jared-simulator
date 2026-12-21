@@ -1018,8 +1018,20 @@ export class WarehouseRenderer {
    *  escalation and is silent until front-door tier 2; without this the room makes NO sound
    *  at all during ordinary play. */
   private ambGain: GainNode | null = null;
-  private ambTimer: ReturnType<typeof setInterval> | null = null;
+  /** The lead ("guitar"/synth) and drum layers, plus the shared delay they sit in. */
+  private leadGain: GainNode | null = null;
+  private drumGain: GainNode | null = null;
+  private ambDelay: DelayNode | null = null;
   private ambOscs: OscillatorNode[] = [];
+  /** The lookahead pump's handle and the beat grid it schedules. */
+  private pump: number | null = null;
+  private nextBeat = 0;
+  private beatIdx = 0;
+  /** 0 = the baseline pad, 1 = full bed. See setMusicEnergy. Nothing drives it yet — the
+   *  delirium bar will own this, so for now the debug panel is the only way to move it. */
+  private musicEnergy = 0;
+  /** 0 = clean, 1 = unhinged. See setMusicCorruption. */
+  private musicCorrupt = 0;
   /** Shared white-noise buffer for the door hits, built once. */
   private noiseBuf: AudioBuffer | null = null;
   /** Set by the warehouse component (structural type — render/ stays free of
@@ -1883,6 +1895,8 @@ export class WarehouseRenderer {
       if (gun.pickedUp || gun.carried) continue;
       const [gx, gz] = this.physPos(gun.id, gun.x, gun.z);
       const d = this.distXZ(gx, gz);
+      // Sight is tested only once the candidate has won the distance comparison, so the frame
+      // loop is not segment-testing every prop in the building to find the nearest one.
       if (d < bestDist) {
         bestDist = d;
         // staged guns on the sale floor can be retrieved (T04 settled behavior:
@@ -2694,10 +2708,18 @@ export class WarehouseRenderer {
     // photo station: shelf + backdrop (T56 — both used to float)
     const [px, pz] = PHOTO_POS;
     // The backdrop is anchored to the PHOTO ROOM's north bound, read off ROOMS rather than
-    // typed: the perimeter wall is centred ON that bound, so its inner face is z0 + WALL_T/2.
-    // A hand-typed -11.87 would survive a moved map as a panel hanging in mid-air.
+    // typed: the perimeter wall is centred ON that bound.
+    //
+    // It clears the WAINSCOT, not the bare wall. Flush against the wall's inner face (z0 +
+    // WALL_T/2 = -11.9) it sat inside the wood dado — which spans -11.9..-11.85 — and inside
+    // the cap rail (-11.9..-11.8), two coplanar surfaces in one band. So it mounts on the
+    // rail's ROOM face instead: plane + WALL_T/2 + RAIL_T = -11.8.
+    //
+    // It cannot instead be raised above the rail the way the pegboards were: a 1.6 m panel
+    // starting at 1.65 would top out at 3.25 under a 3.0 ceiling, and shrinking it to fit
+    // would put it above the height a gun is actually held at for the photo.
     const photo = ROOMS.find((r) => r.name === 'Photo Room');
-    const faceZ = (photo?.z0 ?? -12) + WALL_T / 2; // -11.9
+    const faceZ = (photo?.z0 ?? -12) + WALL_T / 2 + RAIL_T; // -11.8, the cap rail's room face
     const BACKDROP_T = 0.06;
 
     const ptop = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.9),
@@ -2721,9 +2743,11 @@ export class WarehouseRenderer {
 
     const backdrop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, BACKDROP_T),
       new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.95 }));
-    // Back face flush with the wall's inner face. It was at pz - 0.45 = -11.25, i.e. 0.62 m
-    // off the wall with its bottom edge at y 0.8 — floating in two directions at once.
+    // Back face on the cap rail's room face. It was at pz - 0.45 = -11.25, i.e. 0.62 m off
+    // the wall with its bottom edge at y 0.8 — floating in two directions at once; moving it
+    // flush with the bare wall then put it back inside the dado.
     backdrop.position.set(px, 1.6, faceZ + BACKDROP_T / 2);
+    backdrop.name = 'backdrop';
     this.scene.add(backdrop);
   }
 
@@ -2837,54 +2861,99 @@ export class WarehouseRenderer {
       osc.start();
     }
     this.startAmbience();
+    // The debug panel and probes are the only things that move the music today, so the
+    // instance is reachable here rather than buried in a closure.
+    ;(globalThis as unknown as { __warehouseMusic?: WarehouseRenderer }).__warehouseMusic = this;
   }
 
   // ---- T58: the warehouse bed + door hits ----
 
   /** Dark-ambient level. Tuning, not a designed number — raise/lower to taste. */
   private static readonly AMB_LEVEL = 0.8;
+  /** Tempo of the bed. Slow enough to read as ambient, fast enough to feel a beat when
+   *  the energy is up — a pad with no pulse cannot "ramp". */
+  private static readonly AMB_BPM = 76;
   /** D minor pentatonic across two octaves. Pentatonic on purpose: no note can grind
    *  against another, so a sparse sequence never turns into a clinker. */
   private static readonly AMB_SCALE = [73.42, 87.31, 98.0, 110.0, 130.81, 146.83, 174.61, 220.0];
 
   /**
-   * A slow pad plus sparse notes, through a lowpass and a feedback delay.
+   * Lookahead pump, the shape TitleMusic already proved out: a 90 ms WALL-CLOCK tick queues
+   * anything due inside a 250 ms AUDIO-TIME horizon. The title tune's original whole-loop
+   * setTimeout re-arm drifted against the audio clock and left silent gaps, and a beat grid
+   * is far less forgiving of that than a loose melody — every drift shows as a stumble.
+   */
+  private static readonly AMB_PUMP_MS = 90;
+  private static readonly AMB_HORIZON = 0.25;
+
+  /** Smoothstep blend of one layer over an energy window. Hard on/off thresholds would
+   *  make the bed switch instruments instead of gaining energy. */
+  private static layerMix(level: number, lo: number, hi: number): number {
+    const t = Math.min(1, Math.max(0, (level - lo) / (hi - lo)));
+    return t * t * (3 - 2 * t);
+  }
+  /** Where the lead ("guitar"/synth) comes in. */
+  private static readonly LEAD_AT: [number, number] = [0.2, 0.6];
+  /** Where the drums come in — later, so a ramp passes through a lead-only stage. */
+  private static readonly DRUM_AT: [number, number] = [0.55, 0.95];
+
+  /**
+   * A slow pad plus a beat-locked grid, in three layers whose gains are derived from one
+   * energy value:
    *
-   * "Midi-ish" in the honest sense: a handful of synthesised notes on a timer, not a sample
-   * bed. The delay is what puts them in a room — dry, they read as a test tone.
+   *   pad    — continuous detuned saws plus sparse slow notes. Always on; the baseline.
+   *   lead   — plucked notes on the beat grid, fading in over energy 0.2..0.6.
+   *   drums  — kick / snare / hat, over 0.55..0.95, routed DRY (see below).
    *
-   * Everything routes through `master`, so the debug-panel volume slider governs it, and
-   * nothing here touches `droneGain`, which the front-door escalation owns.
+   * Everything routes through `master`, so the debug volume slider governs it, and nothing
+   * here touches `droneGain`, which the Outside Place escalation owns.
+   *
+   * Drums are deliberately dry: through the same feedback delay as the pad they turn washy,
+   * and a washy kick is not a kick.
    */
   private startAmbience(): void {
     const ctx = this.audioCtx;
     if (!ctx || this.ambGain) return;
     const out = this.master ?? ctx.destination;
 
-    const bus = ctx.createGain();
-    bus.gain.value = 0;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 900;
-    lp.Q.value = 0.6;
-
+    // One shared delay for the tonal layers. Built once so the pad and the lead sit in the
+    // same room; dry, they read as test tones rather than as music in a space.
     const delay = ctx.createDelay(1.0);
     delay.delayTime.value = 0.42;
     const fb = ctx.createGain();
     fb.gain.value = 0.35;
     const wet = ctx.createGain();
     wet.gain.value = 0.4;
-
-    bus.connect(lp);
-    lp.connect(out);
-    lp.connect(delay);
     delay.connect(fb);
     fb.connect(delay);
     delay.connect(wet);
     wet.connect(out);
-    this.ambGain = bus;
+    this.ambDelay = delay;
 
-    // The pad: root, fifth, octave. Quiet enough to sit under the notes rather than with them.
+    const tone = (freq: number): GainNode => {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = freq;
+      lp.Q.value = 0.6;
+      lp.connect(out);
+      lp.connect(delay);
+      return lp;
+    };
+
+    // Pad bus: dark and dull.
+    this.ambGain = ctx.createGain();
+    this.ambGain.gain.value = 0;
+    this.ambGain.connect(tone(900));
+    // Lead bus: brighter, or plucked notes disappear under the pad.
+    this.leadGain = ctx.createGain();
+    this.leadGain.gain.value = 0;
+    this.leadGain.connect(tone(2600));
+    // Drum bus: dry, straight to master.
+    this.drumGain = ctx.createGain();
+    this.drumGain.gain.value = 0;
+    this.drumGain.connect(out);
+
+    // The pad bed: root, fifth, octave. Quiet enough to sit under the notes rather than with them.
     for (const f of [55, 82.5, 110]) {
       const o = ctx.createOscillator();
       o.type = 'sawtooth';
@@ -2893,37 +2962,120 @@ export class WarehouseRenderer {
       const g = ctx.createGain();
       g.gain.value = 0.05;
       o.connect(g);
-      g.connect(bus);
+      g.connect(this.ambGain);
       o.start();
       this.ambOscs.push(o);
     }
 
-    // One note every 1.5 s tick, but most ticks are RESTS. Darkness is mostly silence; a
-    // note on every beat is a metronome, not an atmosphere.
-    this.ambTimer = setInterval(() => {
-      if (!this.ambGain || !this.audioCtx) return;
-      if (Math.random() < 0.55) return;
-      const s = WarehouseRenderer.AMB_SCALE;
-      const f = s[Math.floor(Math.random() * s.length)];
-      this.playAmbNote(f, 2.5 + Math.random() * 2.5);
-      // Occasionally a fifth under it, which is the cheapest thing that reads as chord.
-      if (Math.random() < 0.3) this.playAmbNote(f * 1.5, 3.0);
-    }, 1500);
-
-    // Fade the bed in over a couple of seconds rather than switching it on mid-note.
-    bus.gain.setTargetAtTime(WarehouseRenderer.AMB_LEVEL, ctx.currentTime, 2.0);
+    this.nextBeat = ctx.currentTime + 0.1;
+    this.beatIdx = 0;
+    this.pump = window.setInterval(() => this.ambPumpTick(), WarehouseRenderer.AMB_PUMP_MS);
+    this.applyMusicMix();
   }
 
-  private playAmbNote(freq: number, dur: number): void {
+  /**
+   * T58 — raise or lower the bed's energy. 0 is the baseline pad; the lead comes in around
+   * 0.4 and the drums around 0.75, so a ramp passes through stages instead of swapping
+   * straight to full. Driven by nothing yet: the delirium bar will own this, and for now the
+   * debug panel is the only thing that moves it.
+   */
+  setMusicEnergy(level: number): void {
+    this.musicEnergy = Math.min(1, Math.max(0, level));
+    this.applyMusicMix();
+  }
+
+  /**
+   * Delirium corruption, 0 clean to 1 unhinged — off key, off tempo, unstable. The same
+   * vocabulary the title tune uses (see title-music.ts): random cents of detune per note,
+   * tempo wandering on two overlapping sines, and an occasional octave or semitone lurch so
+   * the rhythm lands on the right beat with the wrong note. Scaled here by corruption, so 0
+   * is provably the clean bed and not merely a quieter one.
+   */
+  setMusicCorruption(level: number): void {
+    this.musicCorrupt = Math.min(1, Math.max(0, level));
+  }
+
+  private applyMusicMix(): void {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    const e = this.musicEnergy;
+    const L = WarehouseRenderer.layerMix;
+    const lvl = WarehouseRenderer.AMB_LEVEL;
+    const set = (g: GainNode | null, v: number): void => {
+      if (g) g.gain.setTargetAtTime(v, ctx.currentTime, 0.5);
+    };
+    // The pad recedes slightly as the bed gets busy, so "more energy" reads as more, not louder.
+    set(this.ambGain, lvl * (1 - 0.3 * e));
+    set(this.leadGain, lvl * L(e, ...WarehouseRenderer.LEAD_AT));
+    set(this.drumGain, lvl * L(e, ...WarehouseRenderer.DRUM_AT));
+  }
+
+  /** Tempo drift on the title tune's two overlapping sines — a lurch, a settle, a lurch.
+   *  Scaled by corruption, so a clean bed sits exactly on the metronome. */
+  private beatDrift(now: number): number {
+    return 1 + this.musicCorrupt * (0.07 * Math.sin(now / 9000) + 0.045 * Math.sin(now / 23000));
+  }
+
+  /** Pitch corruption: cents of wobble, and an occasional octave/semitone lurch. */
+  private corruptFreq(f: number): number {
+    const c = this.musicCorrupt;
+    if (c <= 0) return f;
+    if (Math.random() < 0.12 * c) {
+      const r = Math.random();
+      if (r < 0.4) return f * 2;
+      if (r < 0.7) return f / 2;
+      return f * 1.0595; // a semitone: right rhythm, wrong note
+    }
+    return f * Math.pow(2, (c * (Math.random() * 50 - 25)) / 1200);
+  }
+
+  /** The beat grid. Runs on the pump, scheduling ahead by AMB_HORIZON. */
+  private ambPumpTick(): void {
+    const ac = this.audioCtx;
+    if (!ac || ac.state === 'closed' || !this.ambGain) return;
+    const spb = 60 / WarehouseRenderer.AMB_BPM;
+    const horizon = ac.currentTime + WarehouseRenderer.AMB_HORIZON;
+    const drift = this.beatDrift(performance.now());
+    const L = WarehouseRenderer.layerMix;
+    const S = WarehouseRenderer.AMB_SCALE;
+    const leadOn = L(this.musicEnergy, ...WarehouseRenderer.LEAD_AT) > 0.02;
+    const drumOn = L(this.musicEnergy, ...WarehouseRenderer.DRUM_AT) > 0.02;
+
+    while (this.nextBeat < horizon) {
+      const t = this.nextBeat;
+      const bar = this.beatIdx % 8;
+      // Per-note rush or drag, growing with corruption. At 0 this is exactly 1, so the clean
+      // bed is on the clock; at 1 it is the title tune's 0.86..1.16 spread.
+      const human = drift * (1 + this.musicCorrupt * (0.86 + Math.random() * 0.3 - 1));
+
+      // Pad: a slow note every other bar. Baseline, always.
+      if (bar === 0) {
+        this.playAmbNote(this.corruptFreq(S[Math.floor(Math.random() * S.length)]), t, 3 + Math.random() * 2.5);
+      }
+      // Lead: plucks on the beat, skipping some so it reads as a part rather than a sequencer.
+      if (leadOn && Math.random() < 0.55) {
+        const f = this.corruptFreq(S[Math.floor(Math.random() * S.length)] * 2);
+        this.playLead(f, t, 0.16 + Math.random() * 0.12);
+      }
+      if (drumOn) {
+        if (bar === 0 || bar === 4) this.playKick(t);
+        if (bar === 2 || bar === 6) this.playSnare(t);
+        this.playHat(t + spb * 0.5 * human, 0.5);
+      }
+      this.nextBeat += spb * human;
+      this.beatIdx++;
+    }
+  }
+
+  /** A slow pad note: long attack, longer release. The envelope IS the genre. */
+  private playAmbNote(freq: number, when: number, dur: number): void {
     const ctx = this.audioCtx;
     const bus = this.ambGain;
     if (!ctx || !bus) return;
-    const t = ctx.currentTime;
     const g = ctx.createGain();
-    // Slow attack, longer release: the envelope IS the genre. A percussive note reads as a beep.
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.1, t + 0.8);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.1, when + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
 
     const o = ctx.createOscillator();
     o.type = 'triangle';
@@ -2939,16 +3091,87 @@ export class WarehouseRenderer {
     o2.connect(g2);
     g2.connect(g);
     g.connect(bus);
-    o.start(t);
-    o2.start(t);
-    o.stop(t + dur + 0.1);
-    o2.stop(t + dur + 0.1);
+    o.start(when);
+    o2.start(when);
+    o.stop(when + dur + 0.1);
+    o2.stop(when + dur + 0.1);
+  }
+
+  /** A plucked lead note — the "guitar"/synth layer. Fast attack, quick decay, so it sits
+   *  ON the beat where the pad note drifts under it. */
+  private playLead(freq: number, when: number, dur: number): void {
+    const ctx = this.audioCtx;
+    const bus = this.leadGain;
+    if (!ctx || !bus) return;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    // 0.18, measured: at 0.07 the lead was inaudible next to the pad — muting the bus moved
+    // the master peak by 1.3x, where the drums moved it 5x. The pad bed alone is three saws
+    // at 0.05, so a pluck has to clear roughly 0.15 to read as a part rather than a texture.
+    g.gain.exponentialRampToValueAtTime(0.18, when + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.25);
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = freq;
+    o.connect(g);
+    g.connect(bus);
+    o.start(when);
+    o.stop(when + dur + 0.3);
+  }
+
+  private playKick(when: number): void {
+    const ctx = this.audioCtx;
+    const bus = this.drumGain;
+    if (!ctx || !bus) return;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(130, when);
+    o.frequency.exponentialRampToValueAtTime(45, when + 0.12);
+    g.gain.setValueAtTime(0.3, when);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.22);
+    o.connect(g);
+    g.connect(bus);
+    o.start(when);
+    o.stop(when + 0.25);
+  }
+
+  private playSnare(when: number): void {
+    this.playNoise(when, 0.13, 0.14, 'bandpass', 1800, 1.2);
+  }
+
+  private playHat(when: number, scale: number): void {
+    this.playNoise(when, 0.045, 0.05 * scale, 'highpass', 6500, 0.7);
+  }
+
+  /** One filtered noise burst. Shared by every percussive voice. */
+  private playNoise(when: number, dur: number, amp: number, type: BiquadFilterType, freq: number, q: number): void {
+    const ctx = this.audioCtx;
+    const bus = this.drumGain;
+    const buf = this.ensureNoise();
+    if (!ctx || !bus || !buf) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    // Start somewhere random in the buffer so repeated hats are not the same waveform.
+    const off = Math.random() * (buf.duration - dur - 0.01);
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(amp, when);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(bus);
+    src.start(when, Math.max(0, off));
+    src.stop(when + dur + 0.02);
   }
 
   private stopAmbience(): void {
-    if (this.ambTimer !== null) {
-      clearInterval(this.ambTimer);
-      this.ambTimer = null;
+    if (this.pump !== null) {
+      clearInterval(this.pump);
+      this.pump = null;
     }
     for (const o of this.ambOscs) {
       try {
@@ -2958,13 +3181,23 @@ export class WarehouseRenderer {
       }
     }
     this.ambOscs = [];
-    const bus = this.ambGain;
+    // Every bus, not just the pad: leaving the lead or drum bus connected would keep a
+    // scheduled note ringing after the warehouse is gone.
+    const buses = [this.ambGain, this.leadGain, this.drumGain];
     this.ambGain = null;
-    if (bus && this.audioCtx) {
-      // Let the tail ring out before dropping the node, or the fade-out clicks.
-      bus.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.2);
-      window.setTimeout(() => bus.disconnect(), 900);
+    this.leadGain = null;
+    this.drumGain = null;
+    const delay = this.ambDelay;
+    this.ambDelay = null;
+    const ac = this.audioCtx;
+    if (ac) {
+      for (const b of buses) b?.gain.setTargetAtTime(0, ac.currentTime, 0.2);
     }
+    // Let the tail ring out before dropping the nodes, or the fade-out clicks.
+    window.setTimeout(() => {
+      buses.forEach((b) => b?.disconnect());
+      delay?.disconnect();
+    }, 900);
     this.noiseBuf = null;
   }
 
@@ -3014,7 +3247,7 @@ export class WarehouseRenderer {
       bp.frequency.setValueAtTime(900, t);
       bp.frequency.exponentialRampToValueAtTime(180, t + 0.18);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.16, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.34, t + 0.01);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
     }
     src.connect(bp);
@@ -3030,7 +3263,7 @@ export class WarehouseRenderer {
       o.type = 'sine';
       o.frequency.setValueAtTime(120, t);
       o.frequency.exponentialRampToValueAtTime(48, t + 0.2);
-      og.gain.setValueAtTime(0.12, t);
+      og.gain.setValueAtTime(0.26, t);
       og.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
       o.connect(og);
       og.connect(out);

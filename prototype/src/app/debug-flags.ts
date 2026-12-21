@@ -43,6 +43,15 @@ export class DebugFlags {
   readonly lightPoints = signal(1);
 
   /**
+   * The warehouse soundtrack's energy (0 = baseline pad, 1 = lead then drums) and corruption
+   * (0 = clean, 1 = off key and off tempo). Both are presentation with nothing driving them
+   * yet: the delirium bar will own these two, so until it exists the panel is the only way
+   * to hear either end. Deliberately NOT part of CGA_PRESET — they are not tone controls.
+   */
+  readonly musicEnergy = signal(0);
+  readonly musicCorrupt = signal(0);
+
+  /**
    * Suppress the warehouse's pointer-lock gate card (T51).
    *
    * Taking a screenshot or opening devtools blurs the window, the browser releases pointer

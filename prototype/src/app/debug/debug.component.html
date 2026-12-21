@@ -181,6 +181,32 @@
 
     <div class="row light-row">
       <label class="slider-row"
+        title="Warehouse soundtrack energy. 0 is the dark-ambient pad alone; the plucked lead comes in around 0.2 and the drums around 0.55, so a ramp passes through stages rather than swapping straight to full. Nothing drives this in play yet — the delirium bar will own it.">
+        Music energy
+        <input
+          type="range"
+          min="0" max="1" step="0.05"
+          [value]="flags.musicEnergy()"
+          (input)="flags.musicEnergy.set(+$any($event.target).value)"
+        />
+        <b>{{ flags.musicEnergy().toFixed(2) }}</b>
+      </label>
+
+      <label class="slider-row"
+        title="Music corruption, 0 clean to 1 unhinged — off key, off tempo, unstable. Same vocabulary as the title tune: cents of wobble, tempo wandering, and occasional octave or semitone lurches. Scaled by corruption, so 0 is provably the clean bed rather than merely a quieter one.">
+        Music corrupt
+        <input
+          type="range"
+          min="0" max="1" step="0.05"
+          [value]="flags.musicCorrupt()"
+          (input)="flags.musicCorrupt.set(+$any($event.target).value)"
+        />
+        <b>{{ flags.musicCorrupt().toFixed(2) }}</b>
+      </label>
+    </div>
+
+    <div class="row light-row">
+      <label class="slider-row"
         title="Chroma boost applied before the CGA palette snap. 0 is plain nearest-entry. Higher pushes dark muted pixels toward the saturated entries instead of grey — the carpet base measures rgb(103,68,53), which is 39 from grey 8 and 86 from red 4. Needs the palette ticked to do anything.">
         CGA chroma
         <input
