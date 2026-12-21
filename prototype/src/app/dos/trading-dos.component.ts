@@ -2047,12 +2047,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return {
         label: ' FINANCE ',
         state: `BILL $${s.billAmount.toFixed(2)}  D ${this.dueString()}`,
+        // No navKeys() here. The menu bar already carries every app switch, and this row is
+        // the finance row: it says what you can do ON the finance screen. F2 MAIL / F3 DESK
+        // at the end of it read as finance controls that happen to be called F-keys.
         keys: [
           ...(this.engine.engine.canDeferBill() ? ['D DEFER BILL'] : []),
           'UP/DN ROUTE',
           ',/. AMOUNT',
           'ENTER SEND',
-          ...this.navKeys(),
         ],
       };
     }
