@@ -1064,6 +1064,10 @@ export class WarehouseRenderer {
   /** The lead ("guitar"/synth) and drum layers, plus the shared delay they sit in. */
   private leadGain: GainNode | null = null;
   private drumGain: GainNode | null = null;
+  /** Parallel drive path for the drum bus, wet only — see startAmbience. 0 below the
+   *  industrial stage, so the clean bed's drums stay exactly as dry as they were. */
+  private drumDrive: GainNode | null = null;
+  private drumShaper: WaveShaperNode | null = null;
   private ambDelay: DelayNode | null = null;
   private ambOscs: OscillatorNode[] = [];
   /** The lookahead pump's handle and the beat grid it schedules. */
@@ -2951,6 +2955,27 @@ export class WarehouseRenderer {
   private static readonly DRUM_AT: [number, number] = [0.55, 0.95];
 
   /**
+   * The INDUSTRIAL stage: the top of the range stops being "louder ambient" and becomes a
+   * different, harder bed. It exists because the bed had nowhere to GO — DRUM_AT tops out at
+   * 0.95, so full energy was the same two kicks and one hat a bar faster than nothing, and
+   * read as halfway rather than as the top. What changes here is tempo, beat density and
+   * timbre together, so max is a place rather than a level.
+   */
+  private static readonly IND_AT: [number, number] = [0.72, 1.0];
+  /** Tempo at full energy. 76 is ambient; this is the pulse the industrial stage drives at.
+   *  Blended, not switched — a beat grid cannot change tempo mid-bar without stumbling. */
+  private static readonly AMB_BPM_MAX = 104;
+  /** How much of the drum bus is taken through the shaper at full industrial. Wet-only path:
+   *  the dry bus is untouched, so a bed below this stage is bit-identical to what it was. */
+  private static readonly IND_DRIVE = 0.5;
+  /**
+   * The extra four-on-the-floor kicks join one at a time, on the odd beats, rather than all
+   * at once — the bar gets BUSIER as energy climbs instead of the pattern swapping under the
+   * player. Indexed by (bar - 1) / 2, so beats 1, 3, 5, 7.
+   */
+  private static readonly IND_KICK_AT = [0.15, 0.35, 0.55, 0.75];
+
+  /**
    * A slow pad plus a beat-locked grid, in three layers whose gains are derived from one
    * energy value:
    *
@@ -3005,6 +3030,27 @@ export class WarehouseRenderer {
     this.drumGain = ctx.createGain();
     this.drumGain.gain.value = 0;
     this.drumGain.connect(out);
+
+    // A PARALLEL drive path, wet only: the shaper gets a copy of the drums and its output is
+    // blended back over the dry bus. Series distortion would grit the clean bed too, and a
+    // dry kick is the one thing the bed is built on; this way the crunch is an ingredient that
+    // arrives with the industrial stage and its wet level is 0 everywhere below it.
+    // Soft clip, normalised so unity input stays under unity output — a shaper that boosts
+    // would put the master over on the one stage that is already the loudest.
+    const shaper = ctx.createWaveShaper();
+    const n = 1024;
+    const curve = new Float32Array(n);
+    const norm = Math.tanh(3);
+    for (let i = 0; i < n; i++) curve[i] = Math.tanh(((i / (n - 1)) * 2 - 1) * 3) / norm;
+    shaper.curve = curve;
+    shaper.oversample = '2x'; // else the harmonics alias into inharmonic clangour
+    const drive = ctx.createGain();
+    drive.gain.value = 0;
+    this.drumGain.connect(shaper);
+    shaper.connect(drive);
+    drive.connect(out);
+    this.drumShaper = shaper;
+    this.drumDrive = drive;
 
     // The pad bed: root, fifth, octave. Quiet enough to sit under the notes rather than with them.
     for (const f of [55, 82.5, 110]) {
@@ -3061,9 +3107,24 @@ export class WarehouseRenderer {
     // `musicFade` is applied to all three so the layers fade together rather than the drums
     // dropping out first and leaving a lead behind at the door.
     const f = this.musicFade;
+    const ind = this.industrial();
     set(this.ambGain, lvl * (1 - 0.3 * e) * f);
     set(this.leadGain, lvl * L(e, ...WarehouseRenderer.LEAD_AT) * f);
     set(this.drumGain, lvl * L(e, ...WarehouseRenderer.DRUM_AT) * f);
+    // The drive rides the SAME drums, so it is scaled by the drum layer as well — otherwise a
+    // bed with the industrial stage up but no drums yet would have nothing to distort.
+    const drums = L(e, ...WarehouseRenderer.DRUM_AT);
+    if (this.drumDrive) set(this.drumDrive, WarehouseRenderer.IND_DRIVE * ind * drums * f);
+  }
+
+  /**
+   * How far into the industrial stage the bed currently is, 0..1. ONE definition, read by the
+   * mix (drive amount) and by the beat grid (tempo, extra kicks, the clang) — the two must not
+   * be able to disagree about what "max" means, or the tempo would climb while the crunch
+   * stayed behind.
+   */
+  private industrial(): number {
+    return WarehouseRenderer.layerMix(this.musicEnergy, ...WarehouseRenderer.IND_AT);
   }
 
   /** Tempo drift on the title tune's two overlapping sines — a lurch, a settle, a lurch.
@@ -3089,7 +3150,14 @@ export class WarehouseRenderer {
   private ambPumpTick(): void {
     const ac = this.audioCtx;
     if (!ac || ac.state === 'closed' || !this.ambGain) return;
-    const spb = 60 / WarehouseRenderer.AMB_BPM;
+    // The tempo CLIMBS with the industrial stage. spb is recomputed every pump tick and the
+    // grid advances by it, so the change lands on a beat boundary rather than mid-beat — the
+    // grid cannot be retuned between two scheduled notes without one of them landing early.
+    const ind = this.industrial();
+    const bpm =
+      WarehouseRenderer.AMB_BPM +
+      (WarehouseRenderer.AMB_BPM_MAX - WarehouseRenderer.AMB_BPM) * ind;
+    const spb = 60 / bpm;
     const horizon = ac.currentTime + WarehouseRenderer.AMB_HORIZON;
     const drift = this.beatDrift(performance.now());
     const L = WarehouseRenderer.layerMix;
@@ -3115,8 +3183,21 @@ export class WarehouseRenderer {
       }
       if (drumOn) {
         if (bar === 0 || bar === 4) this.playKick(t);
+        // Four-on-the-floor, filling in one kick at a time rather than all at once.
+        if (bar % 2 === 1 && ind > WarehouseRenderer.IND_KICK_AT[(bar - 1) >> 1]) {
+          this.playKick(t);
+        }
         if (bar === 2 || bar === 6) this.playSnare(t);
         this.playHat(t + spb * 0.5 * human, 0.5);
+        // The 8th-note hats come with the stage: a driving beat is as much the offbeats as
+        // the kicks, and they are what makes 104 read as fast rather than merely full.
+        if (ind > 0.3) {
+          this.playHat(t + spb * 0.25 * human, 0.32);
+          this.playHat(t + spb * 0.75 * human, 0.32);
+        }
+        // The industrial voice: a struck-metal clang on the back beats. Not a drum — an
+        // inharmonic ring, which is what separates this from a busier version of the same kit.
+        if (ind > 0.5 && (bar === 1 || bar === 5)) this.playClang(t, ind);
       }
       this.nextBeat += spb * human;
       this.beatIdx++;
@@ -3192,6 +3273,42 @@ export class WarehouseRenderer {
     o.stop(when + 0.25);
   }
 
+  /**
+   * A struck-metal clang — the industrial stage's own voice. Two SQUARE oscillators at
+   * inharmonic ratios through a high-Q bandpass: square because a sine has no partials to
+   * rub, and inharmonic because harmonic ratios fuse into a pitch and this should read as an
+   * OBJECT being hit, not a note. The pitch corruption still applies, so a delirious bed has
+   * the machinery going out of true with itself.
+   */
+  private playClang(when: number, amount: number): void {
+    const ctx = this.audioCtx;
+    const bus = this.drumGain;
+    if (!ctx || !bus) return;
+    const base = this.corruptFreq(411);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.09 * (0.6 + 0.4 * amount), when + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.34);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1750;
+    bp.Q.value = 7;
+    // 1 : 1.51 : 2.34 — deliberately not 1:2:3. Those would fuse into one tone.
+    for (const r of [1, 1.51, 2.34]) {
+      const o = ctx.createOscillator();
+      o.type = 'square';
+      o.frequency.value = base * r;
+      o.connect(bp);
+      o.start(when);
+      o.stop(when + 0.4);
+    }
+    // A noise transient on the attack: without it the hit has no front edge and reads as a
+    // tone switching on rather than something being struck.
+    bp.connect(g);
+    g.connect(bus);
+    this.playNoise(when, 0.03, 0.07, 'bandpass', 3200, 2.5);
+  }
+
   private playSnare(when: number): void {
     this.playNoise(when, 0.13, 0.14, 'bandpass', 1800, 1.2);
   }
@@ -3240,6 +3357,12 @@ export class WarehouseRenderer {
     // Every bus, not just the pad: leaving the lead or drum bus connected would keep a
     // scheduled note ringing after the warehouse is gone.
     const buses = [this.ambGain, this.leadGain, this.drumGain];
+    // The drive path is a PARALLEL leg off the drum bus, so dropping drumGain alone would leave
+    // the shaper connected to master with nothing feeding it — harmless, but the node would
+    // outlive the warehouse and the next entry would find the old one still wired in.
+    const extra = [this.drumShaper, this.drumDrive];
+    this.drumShaper = null;
+    this.drumDrive = null;
     this.ambGain = null;
     this.leadGain = null;
     this.drumGain = null;
@@ -3253,6 +3376,7 @@ export class WarehouseRenderer {
     window.setTimeout(() => {
       buses.forEach((b) => b?.disconnect());
       delay?.disconnect();
+      extra.forEach((n) => n?.disconnect());
     }, 900);
     this.noiseBuf = null;
   }
