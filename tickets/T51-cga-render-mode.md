@@ -84,6 +84,41 @@ Two things it does NOT do, both worth a decision before this is more than an exp
    gradients stop banding), a luma-weighted distance (picks more saturated entries), or a
    saturation boost before the snap.
 
+2a. **"We're not using much of the palette" — confirmed, and the metric is not the cause.**
+    Measured, not eyeballed (`/tmp/cga-histo.mjs`, `/tmp/cga-why.mjs`): the CRT container's
+    `filter: blur(1px)`, its scanline `::after` and the whole `.dos-hud-grid` are neutralised
+    first — the HUD was the entire off-palette tail (1821 unique colours down to 190, and the
+    remaining 190 are ±1 rounding from Chromium's screenshot colour conversion, e.g. `#a7a8a7`).
+    Nearest-entry folding is immune to that.
+
+    Across 7 poses, **four entries carry 99.9% of the frame**: black 49.2%, `#545454` 33.0%,
+    `#a8a8a8` 12.7%, `#fcfcfc` 5.0%. The other twelve share 0.1%. "15/16 entries used" is a
+    true statement and a useless one.
+
+    The cause is upstream of the quantiser. **66–99.5% of every pose is near-grey** (max–min
+    channel spread under 24/255), and **6–72% of it is dark** (mean channel under 40) — the dock,
+    office, storage and front-door poses are 46–72% near-black. The warehouse is grey concrete in
+    dim light. There is no colour in the source to distribute.
+
+    Re-quantising the SAME captured frames under four metrics settles it:
+
+    | metric | entries used | top-4 share |
+    |---|---|---|
+    | A plain euclidean (current) | 15/16 | 99.9% |
+    | B luma-weighted | 14/16 | 99.9% |
+    | C saturation boost 1.8x first | 16/16 | 98.6% |
+    | D chroma-aware | 15/16 | 99.9% |
+
+    B and D are byte-identical to A. C buys 1.3% of the frame and spends it on `#a80000`, which
+    is not obviously an improvement. **No distance metric can find colour in pixels that do not
+    have any**, so a better metric is not the fix.
+
+    What the measurement does point at: the frame is four long grey RAMPS (black → `#545454` →
+    `#a8a8a8` → `#fcfcfc`), which is exactly the case ordered dithering exists for, and exactly
+    what a 16-colour machine did instead of shading. Dithering will not add colour either — it
+    uses *pairs* of entries to fake a gradient. So the two honest levers are dither (better
+   -looking greys) or a source with colour in it (a different room, or the exterior).
+
 2. **The grain becomes noise, not texture.** At its default 0.26 the grain is wider than the gap
    between many palette entries, so pixels flicker between two colours frame to frame. It reads
    as static. `grain: 0` gives clean flat quantisation with visible banding on the wall gradient.
