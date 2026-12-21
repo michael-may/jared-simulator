@@ -201,7 +201,9 @@ DEX ██████████░░ x1     <- only while the player is unde
 
 ⚠ **TBD — `DEL` and `DEX` are planned and NOT built.** `GameState` carries no delirium and no substance read; the render path is wired through one seam (`statusBars` → `activeEffects`, which returns `[]`) so the mechanic lands as a state field and nothing here changes. Nothing drives `musicEnergy`/`musicCorrupt` either — the same missing system, seen from the warehouse.
 
-Styled after the warehouse HUD meters: whole cells, contiguous, no gradient — a text-mode UI has no gradient, only whole cells.
+**The fill is ONE colour, and that colour is the TIER** — grey at 1x, light blue at 2x, yellow at 3x, red at 4x, every cell changing together when the level does. The colour says which tier you are **on**; the bar says how close the next one is. A bar has no gradient — a text-mode UI has no gradient, only whole cells.
+
+⚠ The ramp used to be **banded across the bar**, one colour per segment of the climb, which painted a half-full bar grey-then-blue-then-yellow and read as three meters rather than one bar part-way up a ladder. Colour is the tier, not the position. `TIER_RAMP` tracks `MULT_LEVELS`, so a ladder change and a ramp change are one edit, not two.
 
 **The number of cells drawn has nothing to do with `MULT_STEPS`.** Five is the *math* (how many wins a level-up takes) and is expected to be retuned; the bar renders at the resolution the space it is given has, so retuning the win count redraws nothing.
 

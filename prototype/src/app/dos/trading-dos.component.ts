@@ -52,15 +52,19 @@ const CRT_OFF_MS = 620;
 type DosApp = DosScreen;
 
 /**
- * The performance bar's cell colours, coldest first: dark grey -> grey -> light blue ->
- * yellow -> red. The bar heats up as it fills, so a player reads how close a level-up is
- * from the COLOUR of the last cell rather than by counting blocks.
+ * One colour per TIER, coldest first: grey -> light blue -> yellow -> red. The fill is the
+ * colour of the level you are AT, uniform across the whole bar — the colour says which tier
+ * you are on and the bar says how close the next one is.
  *
- * Indexed modulo MULT_STEPS at draw time, so widening the bar is a tuning change and not a
- * crash. Empty cells stay C.dgrey — the first ramp colour is a solid block against that
- * dim dot, which is what tells a lit cell from an unlit one at 1/5.
+ * It used to be a five-colour ramp banded across the BAR, one colour per segment of the
+ * climb, which painted a half-full bar grey-then-blue-then-yellow and read as several
+ * different meters rather than one. Colour is the tier, not the position.
+ *
+ * Indexed by `tone - 1`, so the array is meant to track MULT_LEVELS. It wraps rather than
+ * painting `undefined` if the ladder ever grows past it; extend it with the ladder, not
+ * instead of it.
  */
-const MULT_RAMP = [C.dgrey, C.grey, C.lblue, C.yellow, C.lred];
+const TIER_RAMP = [C.grey, C.lblue, C.yellow, C.lred];
 
 /**
  * The unlit cell. '░' (LIGHT SHADE) reads as an empty compartment of a gauge; '·' read as
@@ -79,6 +83,12 @@ interface StatusRow {
   label: string;
   level: string;
   frac: number;
+  /**
+   * Which colour this row's fill is: an index into TIER_RAMP. For MUL that is the level, so
+   * the colour says which tier you are AT. Omitted for a bar with no tiers, which draws in a
+   * single neutral colour rather than borrowing a tier it does not have.
+   */
+  tone?: number;
 }
 
 /**
@@ -1582,6 +1592,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // how many cells are drawn. The bar fills the space it is given at whatever resolution
         // that space has, so the win count can be retuned without redrawing anything.
         frac: m.bar / MULT_STEPS,
+        // The colour is the TIER, not the fill: a bar at 3/12 is entirely the 2x colour, and
+        // every cell changes together when the level does.
+        tone: m.level,
       },
       ...this.activeEffects(this.engine.engine.state),
     ];
@@ -1601,10 +1614,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * The STATUS box: one row per stat, `MUL ███ x1`, stacked from row 17 down.
    *
    * Styled after the warehouse HUD meters — whole cells, no gradient, because a text-mode UI
-   * has no gradient. Each cell carries its own colour from MULT_RAMP, so a bar HEATS UP as it
-   * fills rather than being one flat colour that grows: the ramp is banded across the row, so
-   * a short bar is all cold grey and a full one ends red. The player reads how close a
-   * level-up is from where the colour has got to.
+   * has no gradient. The fill is ONE colour, taken from TIER_RAMP by the level: a bar is grey
+   * at 1x, blue at 2x, yellow at 3x, red at 4x, and every cell changes together. The colour
+   * says which tier you are ON; the bar says how close the next one is.
    *
    * Whole cells only — a fill is a float that is constantly falling, and a partial cell would
    * need a half-block glyph this font has not proven it has.
@@ -1642,14 +1654,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with how
     // many cells are drawn. The bar fills the space it is given at whatever resolution that
     // space has, so the win count can be retuned without redrawing anything.
+    // One colour for the whole filled run. Banding the ramp across the bar instead painted a
+    // short bar in three colours at once, which read as three meters rather than one bar part
+    // way up a ladder.
+    const col =
+      b.tone === undefined
+        ? C.grey
+        : TIER_RAMP[(b.tone - 1) % TIER_RAMP.length];
     const lit = Math.round(Math.min(1, b.frac) * BW);
     for (let i = 0; i < BW; i++) {
-      const on = i < lit;
-      // The ramp is banded across the whole bar, not stepped per win: a short bar is cold grey
-      // and a full one ends red, so how close a level-up is reads from where the colour has
-      // got to rather than from counting cells.
-      t.str(X + LB + 1 + i, y, on ? '█' : MULT_EMPTY, {
-        fg: on ? MULT_RAMP[Math.floor((i * MULT_RAMP.length) / BW)] : C.dgrey,
+      t.str(X + LB + 1 + i, y, i < lit ? '█' : MULT_EMPTY, {
+        fg: i < lit ? col : C.dgrey,
       });
     }
   }
