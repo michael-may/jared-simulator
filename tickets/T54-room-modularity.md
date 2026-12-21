@@ -580,9 +580,9 @@ rule. The app simply needs >30 s to boot under swiftshader.
 
 ---
 
-## Phase 2 done: the walls are data (`cc2de93`, `55cb0e7`)
+## Phase 2 done: the walls are data (`ba66f07`, `55cb0e7`)
 
-**The overhead door first** (`cc2de93`). The map never said where shipments come in —
+**The overhead door first** (`ba66f07`). The map never said where shipments come in —
 `DELIVERY_ZONE` (-15..-7 x 0..10) already spawns crates inside the dock but nothing on the wall
 explained it. Front of the building is east, so the dock's back wall is the west perimeter at
 x = -17. `buildOverheadDoor()` puts a roll-up door there: 7 slats with real shadow gaps, jambs,
