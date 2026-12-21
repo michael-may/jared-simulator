@@ -53,6 +53,24 @@ const CRT_OFF_MS = 620;
 type DosApp = DosScreen;
 
 /**
+ * The performance bar's cell colours, coldest first: dark grey -> grey -> light blue ->
+ * yellow -> red. The bar heats up as it fills, so a player reads how close a level-up is
+ * from the COLOUR of the last cell rather than by counting blocks.
+ *
+ * Indexed modulo MULT_STEPS at draw time, so widening the bar is a tuning change and not a
+ * crash. Empty cells stay C.dgrey — the first ramp colour is a solid block against that
+ * dim dot, which is what tells a lit cell from an unlit one at 1/5.
+ */
+const MULT_RAMP = [C.dgrey, C.grey, C.lblue, C.yellow, C.lred];
+
+/**
+ * The unlit cell. '░' (LIGHT SHADE) reads as an empty compartment of a gauge; '·' read as
+ * punctuation floating beside the bar once the brackets went away. Screenshotted rather than
+ * assumed — the terminal font is not guaranteed to carry a shade glyph.
+ */
+const MULT_EMPTY = '░';
+
+/**
  * What the three persistent bottom rows say (T27). One job per row, and nothing else:
  *   22 — identity + state (accent), accounts right-aligned. **Never keys.**
  *   23 — keys left, ambient system flags right-aligned.
@@ -1136,17 +1154,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.px(57, 1, '┬', st);
     t.px(21, 21, '┴', st);
     t.px(57, 21, '┴', st);
-    t.str(2, 1, ' DESK ', { fg: C.yellow, bg: C.black });
+    // The left chip says INVENTORY because that is what the panel under it holds, and the
+    // panel used to say the same word again on its first row.
+    t.str(2, 1, ' INVENTORY ', { fg: C.yellow, bg: C.black });
     t.str(23, 1, ' CHART ', { fg: C.yellow, bg: C.black });
     t.str(59, 1, ' POSITIONS ', { fg: C.yellow, bg: C.black });
-    // The right column is two boxes, not one: positions on top, the performance multiplier
-    // below. Fixed row rather than "after the last position", because the multiplier is
-    // always there — a box that moves as the book fills is a box the player has to find
-    // twice. Row 16 clears everything positions can reach (drawRight stops at row 12 and a
-    // position is two rows) even with the broker notice pushing the list down.
+    // The right column is two boxes, not one: positions on top, status below. Fixed row
+    // rather than "after the last position", because status is always there — a box that
+    // moves as the book fills is a box the player has to find twice. Row 16 clears everything
+    // positions can reach (drawRight stops at row 12 and a position is two rows) even with the
+    // broker notice pushing the list down.
     t.hline(58, 16, 21, '─', st);
     t.px(57, 16, '├', st);
-    t.str(59, 16, ' PERFORMANCE ', { fg: C.yellow, bg: C.black });
+    // The box is STATUS, not PERFORMANCE, and that is a load-bearing choice rather than a
+    // better name: the multiplier is one of several bars this box will hold (delirium and a
+    // DEX read are both planned, neither mechanic built yet). A title that named the one
+    // mechanic inside it would have to be renamed the day the second arrived. Rows 18–21 are
+    // already free below the multiplier, so the others slot in without moving anything.
+    t.str(59, 16, ' STATUS ', { fg: C.yellow, bg: C.black });
   }
 
   /**
@@ -1176,10 +1201,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // drawn after it, so the worst case at extreme prices is the tag being covered —
     // the number survives, and the number is the one that must not lose.
 
-    const header = (y: number, label: string, note: string): void => {
-      t.str(X, y, label, { fg: C.yellow });
-      t.strRight(X, y, note, W, { fg: C.dgrey });
-    };
     /** One asset row. Shared by both lists so their columns cannot drift apart. */
     const assetRow = (
       y: number,
@@ -1203,13 +1224,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
     };
 
-    // The inventory count leads the column, above the SYM/PRICE/CHG% column titles:
-    // what is on the desk first, then how to read the rows under it. Rows start at the
-    // same y as before (the swap is within the two header rows).
+    // The column titles lead the panel. This row used to read `INVENTORY  1/5 SLOTS` under a
+    // chip that said the same word, and the count is redundant twice over now: the chip says
+    // INVENTORY, and the empty slot cells drawn below say how many are left far more clearly
+    // than `1/5` does — the cells show WHICH ones, the count only says how many.
     let y = 2;
     const ladder = this.engine.engine.slotLadder;
-    header(y, 'INVENTORY', `${this.listedSymbols(s).length}/${ladder.length} SLOTS`);
-    y++;
     t.str(X, y, 'SYM', { fg: C.dgrey });
     t.strRight(X, y, 'PRICE', PRICE_W, { fg: C.dgrey });
     t.strRight(X, y, 'CHG%', CHG_W, { fg: C.dgrey });
@@ -1529,62 +1549,54 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * The performance multiplier, in the bottom half of the right column (DESIGN.md).
+   * The performance bar: the multiplier in the title chip, and a full-width contiguous bar
+   * under it. Styled after the warehouse HUD meters — whole cells, no gradient, because a
+   * text-mode UI has no gradient.
    *
-   * Four rows, nothing decorative: what it pays, how close the next level is, and whether
-   * it is draining right now. The last is the only one that changes moment to moment, and
-   * it is the one a player cannot read off the number — a bar that has quietly emptied and
-   * a bar that is one win from a level-up look identical if the drain is not stated.
+   * Each cell carries its own colour from MULT_RAMP, so the bar HEATS UP as it fills rather
+   * than being one flat colour that grows: the ramp is banded across the column, so a short
+   * bar is all cold grey and a full one ends red. The player reads how close a level-up is
+   * from where the colour has got to.
    *
-   * Whole segments only. `bar` is a float that is constantly falling, and a partial cell
-   * would need a half-block glyph this font has not proven it has.
+   * Whole cells only — `bar` is a float that is constantly falling, and a partial cell would
+   * need a half-block glyph this font has not proven it has.
    */
   private drawMultiplier(t: Term, s: GameState): void {
     const X = 59;
-    const W = 19;
+    const W = 19; // inner width of the right column, same as everything else in it
     const m = s.multiplier;
     const level = multLevel(m.level);
     const capped = m.level >= MULT_LEVELS.length;
-    const filled = Math.min(MULT_STEPS, Math.floor(m.bar));
 
-    t.strFit(X, 17, `${level}x`, 6, { fg: level > 1 ? C.yellow : C.dgrey });
-    t.strRight(X, 17, capped ? 'MAX' : `NEXT ${multLevel(m.level + 1)}x`, W, {
-      fg: C.dgrey,
-    });
+    // A 4-column label field on the left, bar to its right. The box is STATUS and will hold
+    // more than one bar (delirium and a DEX read are both planned; neither mechanic exists
+    // yet), and a bar needs a name of its own once a second one sits beside it. The cost is
+    // four cells of bar; the alternative was a full-width bar under a chip that names the box
+    // rather than the mechanic, which left the level stated nowhere.
+    const LB = 4;
+    const BW = W - LB;
 
-    // Bracketed. Adjacent '█' glyphs merge into one solid rectangle, which reads as "some
-    // bar" rather than as five cells with three of them lit — the eye cannot count a blob.
-    // The brackets give the gauge an extent, so the empty cells read as the remainder.
-    t.str(
-      X,
-      18,
-      `[${'█'.repeat(filled)}${'·'.repeat(MULT_STEPS - filled)}]`,
-      { fg: C.white },
-    );
     t.strRight(
       X,
-      18,
-      `${capped ? filled : m.bar.toFixed(1)}/${MULT_STEPS}`,
-      W,
-      { fg: C.dgrey },
+      17,
+      capped ? 'MAX' : `${level}x`,
+      LB,
+      { fg: capped || level > 1 ? C.yellow : C.dgrey },
     );
 
-    // What the number is worth. At 1x it pays nothing, and saying "no bonus yet" is more
-    // useful than showing "PAYS 1x ON PROFIT", which reads as a broken multiplier.
-    t.strFit(
-      X,
-      19,
-      level > 1 ? `PAYS ${level}x ON PROFIT` : 'NO BONUS YET',
-      W,
-      { fg: level > 1 ? C.lgreen : C.dgrey },
-    );
-
-    if (m.bar > 0) {
-      // 19 columns, and 'DRAINING — KEEP TRADING' is 23: strFit cuts it to 'KEEP TR…',
-      // which reads as a typo rather than as a message. Short enough to fit is the rule.
-      t.strFit(X, 20, 'DRAINING — TRADE', W, { fg: C.yellow });
-    } else if (level > 1) {
-      t.strFit(X, 20, 'BANKED — HOLDS', W, { fg: C.dgrey });
+    // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with
+    // how many cells are drawn. The bar fills the space it is given at whatever resolution
+    // that space has, so the win count can be retuned (5 today, maybe more) without redrawing
+    // anything.
+    const lit = Math.round(Math.min(1, m.bar / MULT_STEPS) * BW);
+    for (let i = 0; i < BW; i++) {
+      const on = i < lit;
+      // The ramp is banded across the whole bar, not stepped per win: a short bar is cold grey
+      // and a full one ends red, so how close a level-up is reads from where the colour has
+      // got to rather than from counting cells.
+      t.str(X + LB + i, 17, on ? '█' : MULT_EMPTY, {
+        fg: on ? MULT_RAMP[Math.floor((i * MULT_RAMP.length) / BW)] : C.dgrey,
+      });
     }
   }
 
