@@ -95,11 +95,25 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   past it (`TS2362` on `new THREE.Vector3(..) / 255`, and `TS2341` reading a `private` renderer
   field from the component). Use `npx tsc --noEmit -p tsconfig.app.json` for a fast pass, and
   `ng build` for the real one.
+- **`ng build | grep "error TS"` is not a build check either — most `ng build` failures are not
+  TS errors.** The AOT compiler's diagnostics are `NG####`, and the one that bit reads
+  `Failed to resolve styles at position 0 to a string / Value could not be determined statically`.
+  It was caused by **backticks inside a component's `styles: [\`…\`]` template literal** — a
+  comment I wrote explaining a CSS rule, containing `` `text-shadow` ``, which closed the string.
+  The cascade then reported `NG1010: 'imports' must be an array of components` against a *different
+  file* (`app.ts` importing the component whose styles broke), so the error pointed away from the
+  cause. **A build check is the exit status, or `tail` of the whole output — never a grep for one
+  error class.** Same trap in `tickets-web.mjs`/`git commit -m`: backticks are hostile in three
+  places and this is the third.
 - **A failed `ng build` leaves `ng serve` serving the previous good bundle, which is
   indistinguishable from staleness.** Two edits to one file, the first committed to the served
   bundle and the second not, read exactly like the stale-server trap below — I restarted the dev
   server chasing it and the symptom did not move. Check the server log for `ERROR` **before**
   believing staleness: a red build means the page is showing last week's code by design.
+  **And a watch server that has failed once may stop rebuilding altogether** — after the broken
+  `styles` template literal above, the log froze at the old AOT error and every later edit, however
+  correct, was ignored; `touch`ing the file changed nothing. A restart was the only fix, so a probe
+  that cannot see a string you just added should kill the server rather than nudge it.
 - Engine tests headlessly: `npx esbuild test.ts --bundle --platform=node --outfile=test.mjs && node test.mjs` (shim `localStorage` on `globalThis` for SaveSystem).
 - Browser playtests: from `prototype/`: `npx ng serve --port 4321` + Playwright scripts with `executablePath: /Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-mac-arm64/chrome-headless-shell` (the 1255 dirs were pruned by an interrupted `playwright install`; 1223 is what the playwright 1.54.2 in `web-search-mcp/node_modules` — the one the probes import — expects. WebKit for Safari-engine probes: same dir family, `webkit-2191`, needs `pw_run.sh` present or the launch fails).
 - **Pointer lock cannot be granted in headless chrome**, so anything gated on it renders empty: `.click-to-play` intercepts the click and even `{force:true}` leaves `locked: false`. `smoke-t14.mjs` stubs only the gate (`window.__warehouseHud.locked.set(true)`) so the real prompt painter and key handler run — stub the gate, never the logic under test. What is left to a human: whether doors and the spawn view _look_ right, and how the swing feels.
