@@ -293,11 +293,17 @@ function mainList(root) {
 /** Every path in a subtree, so the UI can list an entry's editable fields. */
 function pathsOf(node, prefix, out) {
   if (!node) return out;
-  if (node.kind === "object") {
-    for (const k of node.kids) pathsOf(k, prefix.concat(k.key), out);
-  } else {
-    out.push(prefix);
+  // Objects AND arrays recurse. Arrays used to be leaves, which made every element of a
+  // list unreachable — fine while the only lists held numbers, fatal for modals.json,
+  // where one card is one array of lines. nodeAt() already indexed arrays by number, so
+  // this is the half that was missing, not new plumbing.
+  if (node.kind === "object" || node.kind === "array") {
+    node.kids.forEach(function (k, i) {
+      pathsOf(k, prefix.concat(node.kind === "object" ? k.key : String(i)), out);
+    });
+    return out;
   }
+  out.push(prefix);
   return out;
 }
 
@@ -340,7 +346,7 @@ function spliceEdits(raw, edits) {
 }
 
 const CONTENT_FILES = ["mail.json", "rules.json", "events.json", "guns.json",
-                       "investables.json", "progression.json"];
+                       "investables.json", "progression.json", "modals.json"];
 
 async function statFile(p) {
   try { return (await fs.stat(p)).mtimeMs; } catch { return 0; }
@@ -411,7 +417,10 @@ async function api(req, res, url) {
           const v = valueOf(n);
           return {
             path: [...listPrefix, i, ...p],
-            name: p[p.length - 1],
+            // The full trail, not just the leaf. A card's lines are an array of
+            // strings-and-objects, so two redacted lines both end in "indent" and the form
+            // showed two identical "indent" boxes with no way to tell which was which.
+            name: p.length > 1 ? p.join('.') : p[p.length - 1],
             kind: n.kind,
             value: v,
           };
@@ -819,8 +828,11 @@ document.addEventListener('keydown', (e) => {
 /* NOTE: no template literals in here. PAGE below is itself a JS template string, so a
    literal backtick in this code would close it early and take the whole page with it. */
 
-const FILES = ["mail.json", "rules.json", "events.json", "guns.json",
-               "investables.json", "progression.json"];
+// NOT a second copy of the server's list. This was one, and it went stale the moment a
+// catalog was added: the API listed modals.json and the page rendered six buttons, with no
+// error anywhere. The page now asks the server what exists, which is also the only list that
+// can report a file that failed to parse.
+let FILES = [];
 let cFile = null, cData = null, cSel = -1, cRaw = "", cMtime = null, cLoadedFile = null;
 
 // Two levels on purpose: TICKETS / STRINGS on top, the catalogs one row below. Six file
@@ -962,6 +974,12 @@ window.addEventListener('hashchange', () => {
 const boot = readState();
 if (boot.f) $('#f').value = boot.f;
 if (boot.q) $('#q').value = boot.q;
+// The catalog row is built from what the server actually has.
+fetch('/api/content').then((r) => r.json()).then((d) => {
+  FILES = d.map((f) => f.file);
+  subtabs();
+}).catch(() => { FILES = []; });
+
 load().then(() => {
   say(ALL.length + ' tickets', 'hint');
   // Restore the selection. A hash naming a ticket that no longer exists is ignored rather

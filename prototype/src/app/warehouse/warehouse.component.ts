@@ -7,6 +7,7 @@ import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
+import { modalDef, ModalDef } from '../../engine/modal-content';
 import { BROKER_GOAL } from '../../engine/GameEngine';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -275,12 +276,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Card HTML for a modal id. Unknown ids still get a dismissable card — a modal the player
    *  cannot close is a soft lock, and a content typo should not be able to cause one. */
   protected modalCard(id: string): string {
-    const build = MODAL_CARDS[id];
-    if (!build) {
+    const html = modalById(id);
+    if (html === undefined) {
       console.warn(`[jared-sim] modal "${id}" has no card; the rules raised something un drawn`);
       return gateUnknown(id);
     }
-    return build();
+    return html;
   }
 
   returnToTrading(): void {
@@ -849,29 +850,32 @@ function card(W: number, H: number, title: string, prompt: string): { t: Term; b
  *  earned it yet*, which is the same promise the locked desk slots make. When those rooms do
  *  open, this is the copy to rewrite: the bars stand in for real instructions.
  */
-function modalWarehouseIntro(): string {
+// CP437 full block — the same code page as the box-drawing set the borders use. It lives
+// HERE, not in modals.json: the catalog says a line is blacked out and how wide, and this is
+// what that looks like. A prose edit must not be able to change the ink.
+const REDACT = '█';
+const REDACT_INK = { fg: C.black, bg: C.grey };
+
+/**
+ * Draw one card from the catalog. Steps 2 and 3 of the briefing are **redacted, not
+ * omitted**: the player has not unlocked the clean room or the photo station, and T24 forbids
+ * advertising a key the engine would refuse — but a briefing that quietly left two steps out
+ * would be a lie about the job, one the player discovers later as "there was more?". Black
+ * bars say *there is more here and you have not earned it yet*, which is the same promise the
+ * locked desk slots make. When those rooms open, the copy to rewrite is in modals.json.
+ */
+function modalCardHtml(def: ModalDef): string {
   const W = 58;
-  // CP437 full block — the same code page as the box-drawing set the borders use.
-  const REDACT = '█';
-  const body: readonly { text: string; st?: { fg: number; bg: number } }[] = [
-    { text: '' },
-    { text: "There's a big pile of guns in the back." },
-    { text: 'More are showing up all the time. Sort it out.' },
-    { text: '' },
-    { text: "Here's what you've got to do:" },
-    { text: '' },
-    { text: '  1.  SORT THROUGH THE PILE' },
-    { text: `  2.  ${REDACT.repeat(24)}`, st: { fg: C.black, bg: C.grey } },
-    { text: `  3.  ${REDACT.repeat(15)}`, st: { fg: C.black, bg: C.grey } },
-    { text: '  4.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION' },
-    { text: '' },
-    { text: 'Everything staged sells at the close of business.' },
-    { text: '' },
-  ];
   // title + body + prompt + bottom border
-  const H = body.length + 3;
-  const { t, body: y } = card(W, H, ' WELCOME TO THE WAREHOUSE ', 'ENTER  CONTINUE');
-  body.forEach((line, i) => t.strFit(2, y + i, line.text, W - 4, line.st ?? GATE_INK));
+  const H = def.lines.length + 3;
+  const { t, body: y } = card(W, H, def.title, def.prompt);
+  def.lines.forEach((line, i) => {
+    if (line.redacted) {
+      t.strFit(2, y + i, (line.indent ?? '') + REDACT.repeat(line.blocks ?? 0), W - 4, REDACT_INK);
+    } else {
+      t.strFit(2, y + i, line.text ?? '', W - 4, GATE_INK);
+    }
+  });
   // No key list. The HUD's own bottom bar carries the keys, and the grid sits above this
   // overlay — a second copy here would be the one that goes stale.
   return t.toHTML();
@@ -906,6 +910,10 @@ function gateUnknown(id: string): string {
 }
 
 /** Modal id → card. The engine raises an id; this is the only place that knows what it is. */
-const MODAL_CARDS: Record<string, () => string> = {
-  'warehouse-intro': modalWarehouseIntro,
-};
+// No table here any more. The ids live in modals.json and a rule names one by key, so the
+// only thing this used to map is now the catalog itself — a second copy of the id list is
+// the copy that goes stale.
+function modalById(id: string): string | undefined {
+  const def = modalDef(id);
+  return def ? modalCardHtml(def) : undefined;
+}

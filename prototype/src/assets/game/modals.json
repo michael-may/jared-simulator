@@ -1,0 +1,26 @@
+{
+  "_comment": "Tutorial cards raised by the rules (`effect: modal`) — the prose in the box. One entry per modal id a rule can name; rules.json says WHEN one comes up, this file says what it SAYS. The engine only ever stores an id (`state.modal = {id}`); the warehouse view draws it.\n\nA line is either a plain string or an object for a redacted line: {\"redacted\": true, \"indent\": \"  2.  \", \"blocks\": 24}. The block glyph and its ink stay in CODE — this file says a line is blacked out and how wide, never what to black it out with. That keeps the redaction a rendering decision instead of something a prose edit can break.\n\nEditing a line here changes every card that shows it, including one already on screen, for the same reason letters re-resolve (emailText). Unknown ids still get a dismissable card, so a typo here cannot soft-lock the player.",
+  "_tokens": "none — a card is static prose. Anything that needs a number at send time belongs in a letter, not here.",
+  "modals": [
+    {
+      "key": "warehouse-intro",
+      "title": " WELCOME TO THE WAREHOUSE ",
+      "prompt": "ENTER  CONTINUE",
+      "lines": [
+        "",
+        "There's a big pile of guns in the back.",
+        "More are showing up all the time. Sort it out.",
+        "",
+        "Here's what you've got to do:",
+        "",
+        "  1.  SORT THROUGH THE PILE",
+        { "redacted": true, "indent": "  2.  ", "blocks": 24 },
+        { "redacted": true, "indent": "  3.  ", "blocks": 15 },
+        "  4.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION",
+        "",
+        "Everything staged sells at the close of business.",
+        ""
+      ]
+    }
+  ]
+}
