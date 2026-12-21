@@ -181,3 +181,28 @@ export function emailText(e: {
 export function mailKeys(): string[] {
   return Object.keys(MAIL);
 }
+
+/**
+ * tag -> catalog key, for re-linking letters that were sent before letters carried a
+ * reference (see SaveSystem.migrate).
+ *
+ * DERIVED from the catalog rather than written as a second table, because a hand-kept
+ * copy of this is exactly the kind that goes stale — the same failure as a duplicated key
+ * list, which is why mailKeys() exists at all.
+ *
+ * Only letters that carry a tag can be re-linked, and only ones whose template needs no
+ * values can be re-linked usefully: a letter with `{count}` in it and no stored values
+ * would resolve to nothing. emailText() catches that and falls back to the snapshot, so
+ * it degrades rather than throwing — but it is the reason this map is not simply "every
+ * letter with a tag".
+ */
+export function mailKeyByTag(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(MAIL)) {
+    const def = MAIL[key];
+    if (def.tag && !/\{\w+\}/.test(def.body) && !/\{\w+\}/.test(def.subject)) {
+      out[def.tag] = key;
+    }
+  }
+  return out;
+}

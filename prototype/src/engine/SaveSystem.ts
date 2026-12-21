@@ -1,5 +1,6 @@
 import { GameState } from './types';
 import { levelOf } from './ladder';
+import { mailKeyByTag } from './mail-content';
 
 export interface SaveMeta {
   slot: number;
@@ -32,6 +33,22 @@ function migrate(state: GameState): GameState {
   // marginDebt landed with margin trading; a save from before it reads undefined and
   // the netWorth sum would go NaN.
   if (state.marginDebt === undefined) state.marginDebt = 0;
+  // Letters froze their prose at send time, and only later did they start carrying a
+  // reference (mailKey) back to mail.json. A save from before that has letters with no
+  // reference, so they render their stored snapshot forever and an edit to mail.json never
+  // reaches them — the letter reads as un-editable with no error anywhere. Backfill the
+  // ones we can identify by tag.
+  //
+  // Letters with no tag stay on their snapshot: there is no stable identity to match them
+  // on, and guessing from the sender or the subject could mis-link one letter to another's
+  // text, which is worse than stale text.
+  if (Array.isArray(state.emails)) {
+    const byTag = mailKeyByTag();
+    for (const e of state.emails) {
+      const key = e.tag ? byTag[e.tag] : undefined;
+      if (key && !e.mailKey) e.mailKey = key;
+    }
+  }
   return state;
 }
 
