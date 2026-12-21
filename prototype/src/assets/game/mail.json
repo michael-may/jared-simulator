@@ -8,9 +8,9 @@
   "mail": [
     {
       "key": "onboarding-landlord",
-      "from": "Larry (the landlord)",
+      "from": "Luscious Pork (Landlord)",
       "subject": "About the rent",
-      "body": "Jared,\n\nI know things have been rough since the government outlawed dark-ambient music. I'm not going to dress this up either: you're $2,000 behind. Two months.\n\nI've collected rent off worse men than you and I'm not going to be the one who does it this month. Get on your feet. No late notices, no escalation, nothing — until you've made up what you owe.\n\nUnderstand what that means for the place, though. The whole space is closed to you until the back rent is made up. Every door you can't open right now is a door I'm keeping shut, and it isn't me being difficult — it's the arrears. Bank it away and they open, in that order, and only then.\n\nWhen you're current again the rent starts back up on its normal schedule. No penalty, no interest, nothing I'll bring up later. You just start paying again.\n\n— Larry",
+      "body": "Jared,\n\nI know things have been rough since the government outlawed dark-ambient music, but you're two months behind on rent. That's $2,000.\n\nYou've been renting from me for a years now and have never missed a payment, so I'm going to cut you some slack. Take your time to pull things together and pay back what you owe me; no late fees or anything. After that, it's business as usual. We'll pretend this whole thing never happened.\n\nI've stored some of my stuff in the other rooms, but once we're square you can start working toward renting the whole building again.\n\n— L",
       "delivery": "normal",
       "tag": "landlord-back-rent"
     },
