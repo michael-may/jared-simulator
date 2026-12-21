@@ -31,10 +31,16 @@ export const HELP_KEY = 'F1';
  * is open is the engine's answer (`appOpen()`), and copying that judgement in here
  * is how the help screen ends up advertising a locked tab.
  */
+// DESK is listed before FINANCE, and takes F3 with it. The order is the priority: the desk
+// is where the money goes to work and where a run starts, and since the seed-money note
+// sends the player there (see syncClaim), a menu that offered FINANCE first was pointing at
+// the secondary screen. The key letters live ONLY in this table — nothing else in the app
+// names F3 or F4 — so this one swap moves the menu bar, the help screen and the row-23 hint
+// line together, and they cannot disagree.
 export const APP_KEYS: readonly { key: string; id: DosAppId; label: string }[] = [
   { key: 'F2', id: 'mail', label: 'MAIL' },
-  { key: 'F3', id: 'finance', label: 'FINANCE' },
-  { key: 'F4', id: 'desk', label: 'DESK' },
+  { key: 'F3', id: 'desk', label: 'DESK' },
+  { key: 'F4', id: 'finance', label: 'FINANCE' },
 ];
 
 /**
