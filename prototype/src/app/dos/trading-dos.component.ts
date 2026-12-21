@@ -1582,13 +1582,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.hline(1, 4, W - 2, '─', { fg: C.dgrey });
 
     const segs = this.segments(m);
-    const bodyLines = Term.wrap(
-      segs
-        .filter((g) => g.kind === 'text')
-        .map((g) => (g as { text: string }).text)
-        .join(' '),
-      W - 4,
-    );
+    // The link actions are lifted out of the prose into the LINKS block below, so the text
+    // halves have to close up where they were. Joining with a space put a stray line there:
+    // the uncle's letter has the claim link on its own paragraph, and "…future.\n\n" + " " +
+    // "\n\nOnce…" is a line containing one space, which Term.wrap keeps as a blank row.
+    //
+    // Collapse 3+ newlines to 2 as well. Removing a whole paragraph's worth of markup leaves
+    // the newlines from BOTH sides of it (\n\n + \n\n = three blank rows); two is the
+    // paragraph break the letter was written with. Mid-sentence links are unaffected, since
+    // Term.wrap collapses runs of spaces anyway.
+    const bodyText = segs
+      .filter((g) => g.kind === 'text')
+      .map((g) => (g as { text: string }).text)
+      .join('')
+      .replace(/\n{3,}/g, '\n\n');
+    const bodyLines = Term.wrap(bodyText, W - 4);
     const maxBody = 12;
     if (bodyLines.length > maxBody) {
       this.mailScroll = Math.max(0, Math.min(this.mailScroll, bodyLines.length - maxBody));
