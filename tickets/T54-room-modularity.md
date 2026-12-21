@@ -20,6 +20,9 @@ as markdown (tickets-web.mjs uses esc(), not md()), so no ** or ` in these lines
 - [x] Q9 — layouts are authored, not shuffled, so the variation space is small by construction. My drift concern dissolves.
 - [x] ⚠ RESOLVED by Q8: function is fixed under drift, so name-keyed state (roomThresholds, roomLock) is stable and the save-compat worry was unfounded.
 - [x] ⚠ RESOLVED by Q9: authored layouts, bounded by construction. No drift bound needed.
+- [ ] ⚠ SETTLE: which four rooms? Three one-wall divider edits give three PAIRS (11x10, 12x12, 11x7); a single four-room group needs the north row widened to 36 m.
+- [ ] Apply divider edits B (z -2 -> 0) and C (x 5 -> 6) - both are free, no lights or constants move.
+- [ ] Apply divider edit A (x 3 -> 6) - costs two office ceiling lights + re-check PHOTO_POS/DESK_POS.
 - [ ] ⚠ NEW, from the footprint measurement below: fixed-slot permutation is GEOMETRICALLY IMPOSSIBLE (exactly one legal assignment, the identity). Choose between (a) authored whole-map floor plans and (b) local re-partition at a doorway.
 - [ ] Measure a one-room swap for cost. Frequent swaps (Q1) have to be cheap, and reversible.
 - [ ] Phase 0 — door edge-state driver (close/open/lock). Nearly free: DoorLeaf.box and roomThresholds already exist.
@@ -419,6 +422,49 @@ bottom of the ladder.
 ⚠ Under (a) the layout is a **floor plan**, not a permutation, so the thing to author is a small set
 of plans (probably 3–5) rather than a module table. That is a content-authoring question with an
 art cost, and it is the largest remaining unknown in this ticket.
+
+## Making the map easier to swap — three one-wall edits
+
+You proposed extending the main room or shrinking Outgoing and the Office. **Both of your specific
+suggestions are exactly right**, and each one independently creates a swappable pair. Computed, not
+eyalled:
+
+| divider | move | result | cost |
+|---|---|---|---|
+| Photo / Office, **x 3 → 6** | 3 m | both **11 × 10** | 1 wall; 2 office ceiling lights fall outside and need moving |
+| Storage / Loading Dock, **z −2 → 0** | 2 m | both **12 × 12** | 1 wall; **nothing else moves** — every light, the door at x −1, all stay put |
+| Cleaning / Outgoing, **x 5 → 6** | 1 m | both **11 × 7** | 1 wall; **nothing else moves** — `OUTGOING_ZONE` x 7…16.4 already fits inside 6…17 |
+
+Each is a single `WALLS` entry plus the `ROOMS` bounds it implies, and `roomAt()` follows
+automatically because it reads `ROOMS`. Room *names* don't change, so `roomThresholds` and the
+savings-ladder locks are untouched.
+
+**Edit B and edit C are essentially free.** Edit A costs two ceiling lights (the office pair at
+x = 6 lands exactly on the new divider) plus a re-check of `PHOTO_POS` and `DESK_POS` — the desk at
+x 11 stays inside the office either way, and both doors stay inside their room's new span.
+
+### Why this matters more than it looks
+
+Congruence is what converts *"regenerate the whole floor plan"* into *"move a room."* Every pair
+above is a room you can actually swap without redrawing the building — which is the difference
+between phase 2 being the critical path and it not being.
+
+### ⚠ But three pairs is not one group of four
+
+The pairs have **different footprints** (11×10, 12×12, 11×7), so they don't merge into a single
+four-room swap group. And a genuine 4-room group can't be reached by divider moves alone:
+
+- Office + Photo + Storage + Dock cover **508 m²**, and 508/4 = **127, which is prime** — so at the
+  current total area the only four-way split is four 1×127 rooms. The group area has to change.
+- Their combined region is **L-shaped**, not a rectangle, so no grid tiling applies at all.
+- The cheapest concrete four-of-a-kind: **widen the north row to 36 m** (three 12×10 rooms — and
+  **Storage is already 12×10**, so it doesn't move) and take the **dock down to 12×10**, which frees
+  a 12×4 strip that the main work room could absorb. That is the only reading of *"extend the main
+  room"* that produces four congruent rooms, and it changes the building's outer footprint.
+
+**Which four rooms did you have in mind?** If it's Office/Photo/Storage/Dock, the three-divider route
+gets you two pairs and the four-group needs the widening above. If it's a different four, the
+arithmetic changes and I should redo it.
 
 ## Revised phasing
 
