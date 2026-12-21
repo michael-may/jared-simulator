@@ -227,6 +227,7 @@ function freshState(slot: number): GameState {
     positions: [],
     realizedPnl: 0,
     deskTrades: 0,
+    multiplier: { level: 1, bar: 0 },
     // no loose guns at start — the run begins with sealed delivery crates only;
     // guns enter the world exclusively by opening crates (playtest-prep decision)
     guns: [],
@@ -510,6 +511,33 @@ function makeHolsters(): Holster[] {
  * is dispatch(command). Views/renderers read state and issue commands.
  */
 /**
+ * The performance multiplier (DESIGN.md). A reward for CONSISTENT performance, not for
+ * being right once: five winning closes in a row level it up, and the bar drains while
+ * you stand still.
+ *
+ * MULTI_BAR_MS is how long the WHOLE bar takes to empty, on real time — see the drain in
+ * tick(). At 5 steps that is one segment every 3 s, so a player has to keep trading to
+ * hold a partial bar.
+ *
+ * MULT_LEVELS is data rather than arithmetic on purpose: the ladder is a tuning question
+ * (1/2/3/4 versus 1/2/4/8) and the two should be a one-line edit, not a formula change.
+ * The top entry is the cap — a level-up is refused there, so the bar stops earning.
+ */
+export const MULT_LEVELS = [1, 2, 3, 4];
+export const MULT_BAR_MS = 15_000;
+export const MULT_STEPS = 5;
+/** ms one segment survives: the whole bar's drain, split across its steps. */
+export const MULT_SEG_MS = MULT_BAR_MS / MULT_STEPS;
+
+/**
+ * The multiplier a level index pays. One lookup, so MULT_LEVELS stays the only copy of the
+ * ladder and testing 1/2/4/8 is an edit to that array and nothing else.
+ */
+export function multLevel(level: number): number {
+  return MULT_LEVELS[Math.min(Math.max(level, 1), MULT_LEVELS.length) - 1] ?? 1;
+}
+
+/**
  * A comparable fingerprint of the position book. Used to answer "did this command trade?"
  * without keeping a list of the commands that count — see GameEngine.dispatch.
  *
@@ -624,6 +652,51 @@ export class GameEngine {
     }
     this.notify();
     return result;
+  }
+
+  /**
+   * Records one settled close against the performance multiplier and pays the bonus it has
+   * earned. `gain` is the realised P&L of that close, signed.
+   *
+   * - a GAIN pays `gain * (level - 1)` and fills one bar segment;
+   * - a LOSS wipes both — level and bar — back to 1x;
+   * - a BREAKEVEN close is NEUTRAL: neither. It is not a win to bank and not a mistake to
+   *   punish, and calling it a loss would leave the multiplier turning on commission.
+   *
+   * The bonus is paid at the level the trade was AT, then the bar advances — so the close
+   * that earns the level-up is paid at the old rate, and the spike belongs to the trades
+   * after it. The bonus goes to the brokerage account AND into realisedPnl: it is income
+   * the broker paid, and leaving it out of the second would make the account total and the
+   * P&L figure disagree about money that definitely moved.
+   */
+  private settleMultiplier(s: GameState, gain: number): void {
+    const m = s.multiplier;
+    if (gain > 0) {
+      const level = multLevel(m.level);
+      const bonus = gain * (level - 1);
+      if (bonus > 0) {
+        s.accounts.brokerage += bonus;
+        s.realizedPnl += bonus;
+      }
+      if (m.level < MULT_LEVELS.length) {
+        m.bar += 1;
+        if (m.bar >= MULT_STEPS) {
+          m.level += 1;
+          m.bar = 0;
+          // Untagged, so the DOS view puts it on row 24 — the same channel every other
+          // piece of engine news uses. A level-up is rare enough not to be noise, and the
+          // per-trade bonus is NOT announced: five of those a minute would be.
+          this.toast(`PERFORMANCE MULTIPLIER ${multLevel(m.level)}x`);
+        }
+      }
+      return;
+    }
+    if (gain < 0) {
+      const had = m.level;
+      m.level = 1;
+      m.bar = 0;
+      if (had > 1) this.toast(`MULTIPLIER RESET — ${had}x LOST`);
+    }
   }
 
   // ---- investable slots (DESIGN.md §4.8) ----
@@ -1216,7 +1289,11 @@ export class GameEngine {
           // buying against a short closes it (realizes P&L); buying more lengthens it
           if (pos.qty < 0) {
             const closing = Math.min(cmd.qty, -pos.qty);
-            s.realizedPnl += (pos.avgCost - asset.price) * closing;
+            // Covering a short below entry is a winning close, so it feeds the multiplier
+            // exactly like selling a long above its cost.
+            const coverGain = (pos.avgCost - asset.price) * closing;
+            s.realizedPnl += coverGain;
+            this.settleMultiplier(s, coverGain);
             const remaining = cmd.qty - closing;
             if (remaining === 0) {
               s.positions = s.positions.filter(p => p !== pos);
@@ -1268,12 +1345,16 @@ export class GameEngine {
         const proceeds = asset.price * cmd.qty;
         if (pos) {
           if (cmd.qty <= held) {
-            s.realizedPnl += (asset.price - pos.avgCost) * cmd.qty;
+            const gain = (asset.price - pos.avgCost) * cmd.qty;
+            s.realizedPnl += gain;
+            this.settleMultiplier(s, gain);
             pos.qty -= cmd.qty;
             if (pos.qty === 0) s.positions = s.positions.filter(p => p !== pos);
           } else {
             // close the long leg (realizes P&L), open a short for the remainder
-            s.realizedPnl += (asset.price - pos.avgCost) * held;
+            const legGain = (asset.price - pos.avgCost) * held;
+            s.realizedPnl += legGain;
+            this.settleMultiplier(s, legGain);
             pos.qty = -(cmd.qty - held);
             pos.avgCost = asset.price;
           }
@@ -1921,6 +2002,15 @@ export class GameEngine {
     // not accrue against it. docs/event-system.md §10, DESIGN.md §4.8.
     if (!this.deskLive) return;
 
+    // The performance bar drains on REAL time, and that is why this sits above the
+    // time-scale multiply rather than below it. It is a rhythm mechanic about how
+    // consistently the player is trading; at INGAME_SPEED 60 a 15-second GAME window is a
+    // quarter of a real second, which is not a window a hand can act in. Below the gate too:
+    // a bar should not bleed away while the desk is not live or the player is in a menu.
+    if (s.multiplier.bar > 0) {
+      s.multiplier.bar = Math.max(0, s.multiplier.bar - dt / MULT_SEG_MS);
+    }
+
     // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
     dt *= s.timeScale;
 
@@ -1982,8 +2072,14 @@ export class GameEngine {
       // does not know after-hours exists yet, so 16:00 is when "the trading day is
       // done" actually reads. Set from the calendar itself because no trigger fires on
       // session change; `setFlag` raises `flagSet` so rules hook it declaratively.
-      if (this.lastSession === 'regular' && sess !== 'regular' && !s.flags['firstRegularClose']) {
-        this.setFlag('firstRegularClose');
+      if (this.lastSession === 'regular' && sess !== 'regular') {
+        // A new trading day. The multiplier measures consistency, and a day is the span it
+        // is measured over — carrying 4x into tomorrow would make it a permanent stat rather
+        // than a performance. Bar and level both go; the toast is deliberately quiet about
+        // it, because losing it to the calendar is not the same news as losing it to a loss.
+        s.multiplier.level = 1;
+        s.multiplier.bar = 0;
+        if (!s.flags['firstRegularClose']) this.setFlag('firstRegularClose');
       }
       this.lastSession = sess;
       this.updateMargin(); // interest + margin-call / liquidation check ride on price moves

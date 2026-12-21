@@ -17,7 +17,12 @@ import { emailText } from '../../engine/mail-content';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
-import { AFTER_HOURS_MAX_NOTIONAL } from '../../engine/GameEngine';
+import {
+  AFTER_HOURS_MAX_NOTIONAL,
+  MULT_LEVELS,
+  MULT_STEPS,
+  multLevel,
+} from '../../engine/GameEngine';
 import { levelFor, levelOf } from '../../engine/ladder';
 import { isPnl } from '../ledger';
 import {
@@ -1134,6 +1139,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.str(2, 1, ' DESK ', { fg: C.yellow, bg: C.black });
     t.str(23, 1, ' CHART ', { fg: C.yellow, bg: C.black });
     t.str(59, 1, ' POSITIONS ', { fg: C.yellow, bg: C.black });
+    // The right column is two boxes, not one: positions on top, the performance multiplier
+    // below. Fixed row rather than "after the last position", because the multiplier is
+    // always there — a box that moves as the book fills is a box the player has to find
+    // twice. Row 16 clears everything positions can reach (drawRight stops at row 12 and a
+    // position is two rows) even with the broker notice pushing the list down.
+    t.hline(58, 16, 21, '─', st);
+    t.px(57, 16, '├', st);
+    t.str(59, 16, ' PERFORMANCE ', { fg: C.yellow, bg: C.black });
   }
 
   /**
@@ -1511,6 +1524,67 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         fg: pnl >= 0 ? C.lgreen : C.lred,
       });
       y++;
+    }
+    this.drawMultiplier(t, s);
+  }
+
+  /**
+   * The performance multiplier, in the bottom half of the right column (DESIGN.md).
+   *
+   * Four rows, nothing decorative: what it pays, how close the next level is, and whether
+   * it is draining right now. The last is the only one that changes moment to moment, and
+   * it is the one a player cannot read off the number — a bar that has quietly emptied and
+   * a bar that is one win from a level-up look identical if the drain is not stated.
+   *
+   * Whole segments only. `bar` is a float that is constantly falling, and a partial cell
+   * would need a half-block glyph this font has not proven it has.
+   */
+  private drawMultiplier(t: Term, s: GameState): void {
+    const X = 59;
+    const W = 19;
+    const m = s.multiplier;
+    const level = multLevel(m.level);
+    const capped = m.level >= MULT_LEVELS.length;
+    const filled = Math.min(MULT_STEPS, Math.floor(m.bar));
+
+    t.strFit(X, 17, `${level}x`, 6, { fg: level > 1 ? C.yellow : C.dgrey });
+    t.strRight(X, 17, capped ? 'MAX' : `NEXT ${multLevel(m.level + 1)}x`, W, {
+      fg: C.dgrey,
+    });
+
+    // Bracketed. Adjacent '█' glyphs merge into one solid rectangle, which reads as "some
+    // bar" rather than as five cells with three of them lit — the eye cannot count a blob.
+    // The brackets give the gauge an extent, so the empty cells read as the remainder.
+    t.str(
+      X,
+      18,
+      `[${'█'.repeat(filled)}${'·'.repeat(MULT_STEPS - filled)}]`,
+      { fg: C.white },
+    );
+    t.strRight(
+      X,
+      18,
+      `${capped ? filled : m.bar.toFixed(1)}/${MULT_STEPS}`,
+      W,
+      { fg: C.dgrey },
+    );
+
+    // What the number is worth. At 1x it pays nothing, and saying "no bonus yet" is more
+    // useful than showing "PAYS 1x ON PROFIT", which reads as a broken multiplier.
+    t.strFit(
+      X,
+      19,
+      level > 1 ? `PAYS ${level}x ON PROFIT` : 'NO BONUS YET',
+      W,
+      { fg: level > 1 ? C.lgreen : C.dgrey },
+    );
+
+    if (m.bar > 0) {
+      // 19 columns, and 'DRAINING — KEEP TRADING' is 23: strFit cuts it to 'KEEP TR…',
+      // which reads as a typo rather than as a message. Short enough to fit is the rule.
+      t.strFit(X, 20, 'DRAINING — TRADE', W, { fg: C.yellow });
+    } else if (level > 1) {
+      t.strFit(X, 20, 'BANKED — HOLDS', W, { fg: C.dgrey });
     }
   }
 

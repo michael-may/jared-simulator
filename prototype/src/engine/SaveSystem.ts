@@ -40,6 +40,13 @@ function migrate(state: GameState): GameState {
   // exists to teach a NEW player, and a save that predates the gate is not one. Anything
   // saved under the new code keeps whatever it stored, 0 included.
   if (state.deskTrades === undefined) state.deskTrades = 1;
+  // The multiplier is a whole object, so a save from before it has no value at all and every
+  // read of `.level` would be a TypeError on the first render. Start it at 1x/empty rather
+  // than guessing from realizedPnl: a returning player getting a fresh streak is a small
+  // disappointment, and a returning player with a crash on the desk is not.
+  if (state.multiplier === undefined || typeof state.multiplier?.level !== 'number') {
+    state.multiplier = { level: 1, bar: 0 };
+  }
   // Letters froze their prose at send time, and only later did they start carrying a
   // reference (mailKey) back to mail.json. A save from before that has letters with no
   // reference, so they render their stored snapshot forever and an edit to mail.json never
