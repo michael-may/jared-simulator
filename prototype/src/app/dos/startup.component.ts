@@ -112,6 +112,27 @@ function nearestCGA(r: number, g: number, b: number): number[] {
         justify-content: flex-start;
         cursor: default;
         user-select: none;
+
+        /* No tube blur here, and that is deliberate rather than an omission.
+         *
+         * dos-crt and dos-screen are the SAME element on this screen, and the scanline overlay
+         * is the element's ::after — so the filter: blur() dos-crt carries blurs the scanlines
+         * and the pixel-art canvas along with the text. Blurring 2px-wide stripes does not
+         * soften them, it merges them into a grey wash: the tube structure goes, and the result
+         * reads as a filter over the screen rather than light coming out of it. The phosphor
+         * glow this screen actually wants is the text-shadow further up, which is per-glyph and
+         * never touches the scanlines or the chunky pixels.
+         *
+         * It removes the blur outright rather than dialling it down, which matters because the
+         * complaint was that the screen looked right and then CLICKED blurry a moment later.
+         * A reduced blur would still be there to arrive.
+         *
+         * NO BACKTICKS IN HERE. This comment lives inside the component's styles template
+         * literal, so one backtick character closes the string and the AOT compiler reports
+         * "Failed to resolve styles at position 0 to a string" — an error ng build prints with
+         * no "error TS" anywhere in it, which is how it survived a grep for those.
+         */
+        filter: none;
       }
 
       /* ---- the terminal stages ---- */
