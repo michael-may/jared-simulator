@@ -20,7 +20,10 @@ as markdown (tickets-web.mjs uses esc(), not md()), so no ** or ` in these lines
 - [x] Q9 — layouts are authored, not shuffled, so the variation space is small by construction. My drift concern dissolves.
 - [x] ⚠ RESOLVED by Q8: function is fixed under drift, so name-keyed state (roomThresholds, roomLock) is stable and the save-compat worry was unfounded.
 - [x] ⚠ RESOLVED by Q9: authored layouts, bounded by construction. No drift bound needed.
-- [ ] ⚠ SETTLE: which four rooms? Three one-wall divider edits give three PAIRS (11x10, 12x12, 11x7); a single four-room group needs the north row widened to 36 m.
+- [x] ⚠ SETTLED: the five are Office / Photo / Storage / Cleaning / Outgoing; dock + work room (+ the front door) stay fixed. Everything becomes 11x10.
+- [ ] Derive OUTGOING_ZONE from the sale floor's bounds instead of a constant — the 2D stage grid follows it, and nearby() tests the sale floor by name.
+- [ ] Apply the 11x10 map re-plan: 5 ROOMS bounds, 3 WALLS planes, annex outer wall z 19->22, office light pair off x=6.
+- [ ] ⚠ SUPERSEDED, kept for the record: which four rooms? Three one-wall divider edits give three PAIRS (11x10, 12x12, 11x7); a single four-room group needs the north row widened to 36 m.
 - [ ] Apply divider edits B (z -2 -> 0) and C (x 5 -> 6) - both are free, no lights or constants move.
 - [ ] Apply divider edit A (x 3 -> 6) - costs two office ceiling lights + re-check PHOTO_POS/DESK_POS.
 - [ ] ⚠ NEW, from the footprint measurement below: fixed-slot permutation is GEOMETRICALLY IMPOSSIBLE (exactly one legal assignment, the identity). Choose between (a) authored whole-map floor plans and (b) local re-partition at a doorway.
@@ -448,6 +451,54 @@ x 11 stays inside the office either way, and both doors stay inside their room's
 Congruence is what converts *"regenerate the whole floor plan"* into *"move a room."* Every pair
 above is a room you can actually swap without redrawing the building — which is the difference
 between phase 2 being the critical path and it not being.
+
+### The five-room plan: everything 11 × 10
+
+Settled target: **Office, Photo Room, Storage, Cleaning / Mod and Outgoing** all swappable; the
+**Loading Dock** and the **Main Work Room** (and therefore the front door / Outside Place) fixed.
+
+The five live in **two separate bands** — the dock and work room sit between them — so all five must
+share one footprint while each band tiles independently. North band holds 3, annex holds 2, so the
+footprint width must divide both 34 and 22, and the two band depths must be equalised. Enumerating
+every candidate, **11 × 10 is the only one that creates no dead space**:
+
+| footprint | north band | annex band | verdict |
+|---|---|---|---|
+| **11 × 10** | 34×10 → **33×10** (−1 width) | 22×7 → **22×10** (+3 depth) | **wins** — no dead space, annex width unchanged |
+| 11 × 7 | 34×10 → 33×**7** (−3 depth) | 22×7 unchanged | leaves a 34×3 dead strip above the dock |
+| 12 × 10 | 34×10 → **36**×10 (+2) | 22×7 → **24**×10 (+2, +3) | both bands overhang the work room's fixed east wall |
+| 12 × 7 | +2, −3 | +2 | same overhang, plus dead space |
+
+```
+Storage          x -17..-6    z -12..-2     11x10
+Photo Room       x  -5..6     z -12..-2     11x10
+Office           x   6..17    z -12..-2     11x10
+Cleaning / Mod   x  -5..6     z  12..22     11x10   (annex 3 m deeper)
+Outgoing         x   6..17    z  12..22     11x10
+Loading Dock     x -17..-5    z  -2..12     FIXED
+Main Work Room   x  -5..17    z  -2..12     FIXED
+```
+
+Verified: no overlaps; **every** ceiling light, `PHOTO_POS`, `DESK_POS`, all three band doors, the
+whole `OUTGOING_ZONE` rect and the front door land inside the room they belong to. The only thing
+that falls outside is the **office light pair at x = 6**, which lands on the new Photo/Office
+divider and needs moving (≈ 8.5 / 14.5).
+
+**Permutation space: 5 rooms in 5 slots = 120 arrangements** — far more than anyone will author,
+which is fine, because per Q9 the ladder picks *authored* layouts rather than enumerating.
+
+### What it costs in code
+
+- 5 `ROOMS` bounds, 3 `WALLS` planes (Storage|Photo −5→−6, Photo|Office 3→6, annex divider 5→6),
+  the annex outer wall z 19→22, and one ceiling-light pair.
+- **`OUTGOING_ZONE` must become derived, not a constant.** ⚠ This is the one that matters. It is a
+  fixed world rect in `GameEngine.ts:100` that the **2D stage-slot grid derives from**, and
+  `nearby()` tests the sale floor **by name**. Move the sale floor to another slot and the grid stays
+  at the old coordinates, inside whatever room now occupies them — the player stages auctions in the
+  wrong room with no error. Making it a function of the sale floor's bounds is contained, but it is
+  the engine coupling this whole ticket has been circling, and it now has to be paid.
+- Room **names** don't change, so `roomThresholds`, the savings-ladder locks and every save are
+  untouched.
 
 ### ⚠ But three pairs is not one group of four
 
