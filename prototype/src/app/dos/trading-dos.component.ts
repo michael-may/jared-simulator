@@ -69,11 +69,15 @@ type DosApp = DosScreen;
 const TIER_RAMP = [C.grey, C.lblue, C.yellow, C.lred];
 
 /**
- * The unlit cell. '░' (LIGHT SHADE) reads as an empty compartment of a gauge; '·' read as
- * punctuation floating beside the bar once the brackets went away. Screenshotted rather than
- * assumed — the terminal font is not guaranteed to carry a shade glyph.
+ * The temporary cell — earned progress that has not banked and is draining. '░' (LIGHT SHADE)
+ * reads as an empty compartment of a gauge; '·' read as punctuation floating beside the bar
+ * once the brackets went away. Screenshotted rather than assumed — the terminal font is not
+ * guaranteed to carry a shade glyph.
+ *
+ * Named for what it IS, not for where it sits: these used to be the unearned cells at the right
+ * of a growing bar, and are now the earned cells of a bar that starts full.
  */
-const MULT_EMPTY = '░';
+const MULT_SPENT = '░';
 
 /**
  * One row of the STATUS box. A bar is a label, a fill fraction and the level to print beside
@@ -1656,22 +1660,30 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with how
     // many cells are drawn. The bar fills the space it is given at whatever resolution that
     // space has, so the win count can be retuned without redrawing anything.
-    // TWO colours per row, and that is the whole point: the track is the tier you are ON and
-    // the fill is the tier you are climbing TOWARD. Grey track under a blue fill at 1x, blue
-    // under yellow at 2x, and so on — the bar is one object whose two halves say "here" and
-    // "next" without a number in between.
+    //
+    // The bar starts FULL and the earned part is the dotted half, which is the shape of the
+    // mechanic rather than the other way round: `multiplier.bar` RISES on a winning close and
+    // then drains on the clock. Drawing it as a growing progress bar described only the rise;
+    // starting it full and eating the right end says "this is progress you have and are losing".
+    // So dotted counts up from the right as the bar fills, and recedes as it drains — the solid
+    // block stays against the label.
+    //
+    // TWO colours per row, unchanged: the solid part is the tier you are ON and the dotted part
+    // is the tier you are climbing TOWARD. Grey solid under blue dots at 1x, blue under yellow
+    // at 2x — the row still says "here" and "next" without a number in between.
     //
     // Clamped at the top rung rather than wrapping: there is no tier above 4x, so the last one
-    // fills with its own colour and the row stays red end to end. A wrap would have painted
-    // grey into a red bar's track and read as a fifth tier that does not exist.
+    // draws in its own colour and the row stays red end to end. A wrap would have painted grey
+    // into a red bar and read as a fifth tier that does not exist.
     const i = (b.tone ?? 1) - 1;
     const track = TIER_RAMP[i % TIER_RAMP.length];
     const fill = TIER_RAMP[Math.min(i + 1, TIER_RAMP.length - 1)];
 
-    const lit = Math.round(Math.min(1, b.frac) * BW);
+    const spent = Math.round(Math.min(1, b.frac) * BW);
     for (let c = 0; c < BW; c++) {
-      t.str(X + LB + 1 + c, y, c < lit ? '█' : MULT_EMPTY, {
-        fg: c < lit ? fill : track,
+      const temp = c >= BW - spent; // the earned-but-unbanked cells, at the right
+      t.str(X + LB + 1 + c, y, temp ? MULT_SPENT : '█', {
+        fg: temp ? fill : track,
       });
     }
   }
