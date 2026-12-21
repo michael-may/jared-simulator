@@ -16,12 +16,16 @@ as markdown (tickets-web.mjs uses esc(), not md()), so no ** or ` in these lines
 - [x] Q5 — no explanation or tell required. Out of scope.
 - [x] Q6 — eight modules, one per room; contents never move between rooms.
 - [x] Q7 — yaw, not mirroring. Settled.
-- [ ] ⚠ SETTLE: room permutation collides with the delivery workflow (dock -> storage adjacency) and with the savings-ladder room locks, both of which are SPATIAL. Nothing goes into DESIGN.md until this is resolved.
-- [ ] ⚠ SETTLE: does a persisted drifting layout need a bound, or may the building become unrecognisable over a session?
+- [x] Q8 — labels reflect what is actually behind the door; WRONG labels are a deliberate low-delirium effect. Room FUNCTION is fixed even as location drifts.
+- [x] Q9 — layouts are authored, not shuffled, so the variation space is small by construction. My drift concern dissolves.
+- [x] ⚠ RESOLVED by Q8: function is fixed under drift, so name-keyed state (roomThresholds, roomLock) is stable and the save-compat worry was unfounded.
+- [x] ⚠ RESOLVED by Q9: authored layouts, bounded by construction. No drift bound needed.
+- [ ] ⚠ NEW, from the footprint measurement below: fixed-slot permutation is GEOMETRICALLY IMPOSSIBLE (exactly one legal assignment, the identity). Choose between (a) authored whole-map floor plans and (b) local re-partition at a doorway.
 - [ ] Measure a one-room swap for cost. Frequent swaps (Q1) have to be cheap, and reversible.
 - [ ] Phase 0 — door edge-state driver (close/open/lock). Nearly free: DoorLeaf.box and roomThresholds already exist.
 - [ ] Phase 1 — room-local frames: convert PHOTO_POS, DESK_POS, the 24 light spots, couch/table and the buildCouch() AABBs into room-local. Derive the AABBs, do not retype them.
-- [ ] Phase 1.5 — fix the slots: slots become data with FOOTPRINT CLASSES; walls and doorways belong to the slot, contents to the module. New, forced by Q1+Q2.
+- [ ] ~~Phase 1.5 — fix the slots~~ DEAD: there are no footprint classes. See the measurement below.
+- [ ] Phase 0.5 — wrong door labels as a delirium effect. CHEAPEST THING IN THIS TICKET and needs no room modularity at all: sign text is already derived from roomAt(), so a lie is a one-knob override.
 - [ ] Phase 2 — walls become edges between slots, unifying the WALLS table with the imperative perimeter calls.
 - [ ] Phase 3 — layout permutation + the visibility oracle that gates it.
 - [ ] Phase 4 — physics AND engine-state migration, player carried. No longer optional.
@@ -330,9 +334,108 @@ half-remembered intermediate state the workflow norms warn against.
 
 ---
 
+## Two more answers (2026-12-21), and a measurement that kills my proposal
+
+### Q8 — labels, and function is fixed under drift
+
+> are you asking if the labels should move? … yes, the label should reflect what's actually
+> behind the door, generally, but incorrect labels would be a good, subtle delirium effect for
+> the lower end of the scale. the functionality of the room should remain fixed even if their
+> location drifts.
+
+**Two things fall out, and the first one is free.**
+
+Door signs are **already derived from the map.** `buildDoors()` samples `roomAt()` either side of
+every gap (`:1193-1197`) precisely so labels "cannot drift from the map the way a hand-typed label
+table would." So *"the label should reflect what's actually behind the door"* is not work — it is
+existing behaviour, and it will follow any layout change for free. (It does have to be **re-derived**
+when the layout changes; `buildDoors()` runs once.)
+
+Which makes **wrong labels the cheapest delirium effect in the whole design.** A lie is a deliberate
+divergence between the derived name and the displayed text — a small override, one knob, and it
+needs **none of the room modularity**. It is the low rung of the ladder and it is nearly free while
+the high rung is a refactor. Worth building first for exactly that reason.
+
+**Second: identity is function, not position.** Storage is functionally Storage wherever it is. That
+retires a worry I raised: `roomThresholds` and `roomLock()` are keyed by room **name**, and since the
+name denotes the *function*, the savings-ladder locks are **stable under movement** and the
+save-compat problem I flagged does not exist. The delivery workflow's *route* (dock → storage
+adjacency) is lost when the map changes, but its *function* is not, and per this answer that is
+accepted.
+
+### Q9 — authored, not shuffled
+
+> we don't have that many rooms or positions for them, so, even if each room randomly shuffles
+> behind any of the doors, we don't have an infinite number of variations to choose from
+
+Right, and this **dissolves my drift concern** — though for a reason neither of us stated. If the
+layouts are **authored** rather than generated, there is no drift at all: the layout is a *function
+of the ladder rung*, and there are exactly as many as we write. Bounded by construction, no cap
+needed. My "the building could become unrecognisable over a session" was a worry about random
+shuffling, which is not what this is.
+
+### ⚠ The measurement: fixed-slot permutation is impossible
+
+I claimed the fix for the clipping problem was to permute modules among **footprint-compatible**
+slots. I computed it instead of asserting it, and **there are no footprint classes — all seven
+rooms are differently shaped, and the plan is rigidly packed.**
+
+| room | w × d | area |
+|---|---|---|
+| Main Work Room | 22 × 14 | 308 |
+| Loading Dock | 12 × 14 | 168 |
+| Office | 14 × 10 | 140 |
+| Storage | 12 × 10 | 120 |
+| Outgoing (sale floor) | 12 × 7 | 84 |
+| Photo Room | 8 × 10 | 80 |
+| Cleaning / Mod | 10 × 7 | 70 |
+
+**Zero congruent pairs**, even allowing a 90° rotation. And the packing is not merely tight, it is
+*forced*: two slots are traps — Cleaning / Mod's 10 × 7 hole takes **only** Cleaning / Mod, and
+Photo Room's 8 × 10 takes only Photo Room or Cleaning / Mod. Enumerating every legal assignment with
+the work room fixed gives **exactly one: the identity.** Every room is already in its only possible
+slot.
+
+So **"permute modules among fixed slots" is dead**, and phase 1.5 as I wrote it is dead with it.
+There is no cheaper middle path where the walls stay put and the contents swap.
+
+**That leaves two real options, and this is the decision that is still open:**
+
+- **(a) Authored whole-map floor plans.** The partition itself is part of the layout; a delirium
+  rung selects a different plan and the building is regenerated. Compatible with Q9 (a handful of
+  authored plans) and with Q8 (function fixed, so the same rooms appear in different places).
+  Expensive — it makes **phase 2 (walls become data) the critical path**, not phase 1.5 — but it is
+  the only option that actually moves a room.
+- **(b) Local re-partition at a doorway.** Leave the plan alone and change only the space behind
+  one door, rebuilding that stretch of wall. Cheap, and it delivers *"change what room is behind a
+  user as they walk out"* literally, but it cannot deliver *"flip their positioning"* — nothing
+  travels far.
+
+**Recommendation: (a), with (b) as the low rung.** The delirium ladder wants a graded effect, and
+(a) and (b) are the two ends of it — a doorway that leads somewhere wrong is subtle, a building
+whose floor plan has changed is not. That also matches Q8's own framing, where wrong labels are the
+bottom of the ladder.
+
+⚠ Under (a) the layout is a **floor plan**, not a permutation, so the thing to author is a small set
+of plans (probably 3–5) rather than a module table. That is a content-authoring question with an
+art cost, and it is the largest remaining unknown in this ticket.
+
 ## Revised phasing
 
-Phase 4 is no longer optional, and a new phase 1.5 appears.
+Phase 4 is no longer optional. Phase 1.5 is dead — see the measurement — and phase 2 is now the critical path.
+
+| phase | what | change from before |
+|---|---|---|
+| **0** | Door edge-state driver (close/open/lock) | unchanged — still nearly free |
+| **0.5** | **Wrong door labels.** Needs no modularity: sign text is already derived from `roomAt()`, so a lie is a one-knob override. | **new**, and the cheapest rung of the ladder |
+| **1** | Room-local frames; derive the `buildCouch()` AABBs | unchanged |
+| ~~**1.5**~~ | ~~fix the slots with footprint classes~~ | **DEAD — there are no footprint classes; exactly one legal assignment exists (the identity)** |
+| **2** | Walls become data; the floor plan becomes a layout input | **promoted to critical path** — under option (a) the plan itself varies |
+| **3** | Layout selection + the visibility oracle that gates it | trigger is a per-frame predicate, not a crossing event |
+| **4** | Physics + engine-state migration, player carried | **no longer optional** — Q2 declined dispose-and-respawn |
+| **5** | Serialise the layout to the save + migrate pre-existing saves | unchanged, from Q4 |
+
+Phase 4 is no longer optional. Phase 1.5 is dead — see the measurement — and phase 2 is now the critical path.
 
 | phase | what | change from before |
 |---|---|---|
