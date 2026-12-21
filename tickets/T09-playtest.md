@@ -7,9 +7,14 @@
 feedback about the controls.
 
 > **Checked against the tree (2026-12-14).** The dependency list is satisfied and every tool this
-> ticket names exists: the debug screen has `Time scale`, `🏭 Unlock warehouse`, `🧾 Bill due now`
-> and `+$1,000` to each account, and `telemetry.service.ts` tracks four views (`trade`, `positions`,
+> ticket names exists: the debug screen has `Time scale`, `🏭 Unlock warehouse`, `+$1,000`
+> to each account, and `telemetry.service.ts` tracks four views (`trade`, `positions`,
 > `finance`, `email`) with dwell time. Two things were stale:
+>
+> **⚠ Re-checked 2026-12-21 and this note has itself gone stale** — the failure it was written to
+> warn about. `🧾 Bill due now` **is gone**: T40 replaced it with `Level +1`. The debug menu
+> offers `Time scale`, `Level +1`, `🏭 Unlock warehouse` and `+$1,000` to each account. A tree
+> check is a snapshot with an expiry date on it.
 >
 > - **"debug menu (🛠)" is the wrong route.** The 🛠 button lives in the modern topbar, and the
 >   baseline view has no topbar at all. The debug screen is opened by pressing **`` ` ``** twice

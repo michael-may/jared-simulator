@@ -1,7 +1,7 @@
 # T48 — stink motes: smaller squares, and stop culling them in plain sight
 
-**Status: DONE — 2026-12-20. Both faults fixed, plus a third the ticket did not know about
-(§3) which turned out to be the larger half of the problem.**
+**Status:** ✅ done (2026-12-20) · both faults fixed, plus a third the ticket did not know about
+(§3) which turned out to be the larger half of the problem
 
 Two faults in the stage-2 stink layer, both reported by eye rather than measured.
 

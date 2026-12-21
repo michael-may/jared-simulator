@@ -1,6 +1,6 @@
 # T49 — place any gun model into the warehouse; and the joint audit is not trustworthy
 
-**Status: all three parts DONE. The drop action is built (`e3c4d74`); the joints were checked against the exported GLBs and the Glock 19\u0027s 1 mm slide gap is fixed.**
+**Status:** ✅ done · all three parts. The drop action is built (`e3c4d74`); the joints were checked against the exported GLBs and the Glock 19's 1 mm slide gap is fixed.
 
 ---
 

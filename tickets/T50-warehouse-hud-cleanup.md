@@ -1,5 +1,8 @@
 # T50 — Warehouse HUD cleanup
 
+**Status:** ✅ done · all five pieces, plus three consequences the request did not mention
+(listed at the end rather than silently resolved)
+
 Requested as a UI pass on the warehouse DOS view, in five pieces. All five are done; three of
 them turned out to have consequences the request did not mention, which are listed at the end
 rather than silently resolved.

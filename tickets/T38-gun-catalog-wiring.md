@@ -1,6 +1,13 @@
 # T38 — Wiring the real gun models into the warehouse
 
-**Status:** blocked — needs a content decision · **Depends on:** T29–T36 · **Family:** engine + render
+**Status:** ✅ closed — **folded into [T46](T46-gun-economy-retool.md)**, which settled the content decision and shipped all 17 models. Nothing here is outstanding.
+**Depends on:** T29–T36 · **Family:** engine + render
+
+> **Why closed rather than done.** The decision this ticket was blocked on (how the archetypes become content) was made inside T46, which also grew the catalog from 8 to 17 and wired `gun-content.ts` as the single source. The checklist below is kept because two of its claims are now **false**, and a false claim in a closed ticket is worse than no ticket:
+>
+> - *"a missing `GUN_COLLIDER` entry is a silent zero-extent collider"* — no longer true. Colliders are measured from each loaded model’s bounding box (`gunColliders.set(gun.id, size/2)` in `WarehouseRenderer.ts`), with `GUN_COLLIDER` demoted to a per-**class** fallback (`pistol|rifle|shotgun`). A missing per-id entry degrades to its class box, never to zero.
+> - *"At least one of the eight real models is visible"* — superseded; all seventeen are.
+> - The DESIGN.md Decisions Log row was written by T46, not here.
 
 ## The situation
 

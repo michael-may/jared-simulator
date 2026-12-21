@@ -1,7 +1,24 @@
 # T21 — help does not cover the warehouse
 
-**Status:** closed · **Depends on:** T13 (the help screen) · **Found:** `af9eb7f`, when help was
-made a real screen on F1
+**Status:** 🔒 closed — **not fixed, deliberately out of scope.** Warehouse teaching moves to
+**realtime in-world onboarding** rather than a help menu. **Depends on:** T13 (the help screen) ·
+**Found:** `af9eb7f`, when help was made a real screen on F1
+
+> **Closure reason (2026-12-21).** The gap was real when this ticket was closed and is still real:
+> `dos-help.ts` covers mail / finance / desk only, and `F1` does nothing in the warehouse — a view
+> with eight controls, free-look and a carry state that explains none of them. Verified against
+> `src/app/dos/dos-help.ts` (no warehouse section) and `warehouse.component.ts:43` (the legend is
+> still one string, `E GRAB`).
+>
+> The direction instead is **in-world, on demand**: teach at the moment the control matters rather
+> than in a screen the player has to find beforehand. The door-opening modal behaviour is part of
+> that same move — a modal that explains the thing you just tried to do, at the thing you just
+> tried to do. A static key list cannot be placed at the moment of need, which is the whole reason
+> it does not work here.
+>
+> **Do not read this as "the warehouse is explained".** It is not. Whoever builds the realtime
+> onboarding inherits this ticket's observation, and the legend string's `E GRAB` labelling is
+> still wrong (`E` is the pick-up/drop toggle; interact is `F`).
 
 > **Checked against the tree (2026-12-14): the gap is real, two supporting claims were not.**
 >

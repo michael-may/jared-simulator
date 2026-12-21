@@ -1,6 +1,9 @@
 # T12 — Investable slots: the desk constraint
 
-**Status:** in progress — mechanic + UI landed; catalog growth outstanding (the cost curve was reversed by T14, not left open)
+**Status:** ✅ closed for this ticket · mechanic + UI landed, and the cost curve was **reversed** by T14
+(slots unlock at savings thresholds; they are not bought). One tail remains and it is T14's, not
+this ticket's: `buySlot` still exists as an action and handler (`GameEngine.ts:1623`), so the
+reversal is documented but not finished.
 **Spec:** DESIGN.md §4.8, Decisions Log (slots-with-choice, permanent selection, locked slots visible)
 **Depends on:** T10 (onboarding arc gates the clock this ticket extends)
 

@@ -85,8 +85,12 @@ rooms** (one track, one numbering), and **levels are 0-indexed** — a fresh run
   toast (`LOCKED — LEVEL 2 · $500.00 TO GO`), the broker refusals (`short selling unlocks at level
   1` — the old "you are still in rent" flavor branch went with the scrub), the help blurb, and the
   save-slot screen (`LV n` + net worth, margin debt subtracted).
-- Still open: rung **names** (Q2 — numbers only today), automation tiers as levels (Q4), the
-  rodent-control track (Q5). DESIGN.md §4.7 carries the naming rule; the Decisions Log row is
+- [ ] rung **names** (Q2 — numbers only today)
+- [ ] automation tiers as levels (Q4)
+- [ ] the rodent-control track (Q5)
+
+  (These three were prose inside a "still open" sentence, so the ticket rendered with **zero**
+  unchecked boxes and read as finished while its own status line said otherwise. Now tracked.) DESIGN.md §4.7 carries the naming rule; the Decisions Log row is
   2026-12-16.
 - `test-rules.ts` §14 pins the numbering against the shipped `progression.json` plus the
   net-worth/margin-debt fix; §9's short-gate checks stayed green under the new copy.

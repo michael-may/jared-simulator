@@ -1,6 +1,6 @@
 # T47 — fouling that reads as dirty
 
-**Status: done (visual pass; the ordering question below is still open for playtest)**
+**Status:** ✅ done · visual pass landed; the ordering question below is still open for playtest
 
 The tint alone could not read as dirty. A fouled gun and a clean one were the same
 object wearing a different shirt: the colour changed, the silhouette did not, and — the

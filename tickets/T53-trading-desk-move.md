@@ -1,5 +1,8 @@
 # T53 — the trading desk moves into the room
 
+**Status:** ✅ done (2026-12-20, `2e98731`) · desk flipped and moved, stool behind it,
+four cable passes. Final pass fixed a burial probe that could not fail.
+
 ## The ask
 
 > a couple more small things, actually. flip the computer desk 180 and move it closer to the

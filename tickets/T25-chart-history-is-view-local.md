@@ -2,6 +2,13 @@
 
 **Status:** todo · **Depends on:** — · **Found:** chart review, 2026-08-14
 
+> **Re-checked 2026-12-21: the defect is still live.** `SEED_BARS = 90` is still in
+> `src/app/trading/trading.component.ts:29` and still fabricates history in the view, so every
+> view swap re-rolls the past. This ticket has **no checklist at all**, which is why it read as
+> empty. Overlaps [T11](T11-persistence.md), which carries "`SEED_BARS` fabrication is gone or
+> explicitly marked as non-real backstory" and the axis decision — one of the two should own it
+> before either is picked up.
+
 ## The symptom the player reported
 
 > "It normally looks accurate, but sometimes there appear to be random flips or adjustments to some
