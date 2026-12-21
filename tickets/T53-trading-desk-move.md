@@ -23,12 +23,37 @@ each end), gas column, seat, low tipped back. The star is the part that says *sw
 pedestal would read as a fixed stool. It is parked 0.32 rad askew rather than square to the
 desk. Boxes only, per the standing lo-fi constraint.
 
-**New: a power cable up out of the floor.** Against the wall a cord could have run down behind
-the desk; freestanding in the middle of the office there is no socket within reach, so it comes
-up through a floor grommet beside the tower — three drifting segments to the underside of the
-top, then across to the tower inlet, then a short jump to the monitor. Boxes, not a swept tube:
-this reads at two or three metres, and a cylinder here would be the first curve in a room made
-entirely of boxes.
+### The cable, twice
+
+First attempt: a riser up out of a floor grommet with a stub at the top and a short jump to the
+monitor. **Rejected on sight — "the cable looks weird" — because every endpoint was in mid-air.**
+The screenshot showed a floating bracket beside the tower: a vertical line with a horizontal top,
+connected to nothing, so the eye had no shape to resolve it against.
+
+The fix was not thicker or longer cable. It was **endpoints that land on real objects**:
+
+> there should be a line going from under the desk to the tower and one going to the monitor
+
+Now three runs, each between two things you can see:
+
+| run | from | to |
+|---|---|---|
+| floor feed | grommet at y 0.006 | the tower's side |
+| tower → monitor | tower top | up over the desk edge, along the top, into the back of the tube |
+| under desk → tower | beneath the desktop | down and across to the tower top |
+
+`seg()` spans two arbitrary points with one stretched box, which is what makes the routing
+possible without hand-computing an axis-aligned segment for each leg. Still straight boxes, not a
+swept tube: these read at two or three metres, and a cylinder would be the first curve in a room
+built entirely out of boxes.
+
+Two routing facts the geometry forced:
+- the tower→monitor cable **has to rise before it crosses** — the tower is outboard of the
+  desktop (its x 1.24..1.46 clears the top's 1.1 edge), so a straight run would pass through the
+  desktop;
+- the under-desk cable is routed at **z 0.40, in front of the right-hand leg** (which spans
+  z −0.4..0.4). At any nearer z it is embedded in the leg, and a cable growing out of solid wood
+  reads worse than one hanging under a desk edge.
 
 ## The three things that moved with it, and were not asked for
 
@@ -54,7 +79,19 @@ is the 3D↔2D trading transition anchor (T02) and the spawn is derived from it.
 The stool is deliberately **not** collided — 0.45 m of vinyl on casters, and the interact anchor
 sits where a person would stand in front of it.
 
-## Verified 14/14 (`/tmp/desk.mjs`, metal)
+## Verified 14/14 + 4/4 (`/tmp/desk.mjs`, `/tmp/cable.mjs`, metal)
+
+The cable probe tests the property that was actually violated: **every segment endpoint must land
+on a real mesh or another segment's endpoint.** It transforms each cable box's local X axis into
+world space to get its two ends, measures the distance to the nearest non-cable mesh's world AABB,
+and separately samples each segment at t = 0.1/0.5/0.9 against the desktop and leg boxes to catch
+one buried in solid geometry. 8 segments, no floating ends, nothing buried, grommet at y 0.006.
+
+⚠ The first run of that probe reported **19 "cables" out of 8** and passed the floating-end test
+against the junk: selecting cable meshes by "near-black and thin" also caught the vent slots and
+the floppy drives, which share the dark slot material. Selecting by **name** instead is what made
+the check mean anything. A geometry probe that identifies its subjects by appearance is grading
+whatever it happened to match.
 
 Desk is a named group at (11, −8) with yaw π; the CRT is on the south side of it (z −7.86 vs
 −8), i.e. the flip happened rather than only the numbers changing; the stool has 5 legs and 5

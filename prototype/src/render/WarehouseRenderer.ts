@@ -2984,40 +2984,59 @@ export class WarehouseRenderer {
       g.add(vent);
     }
 
-    // ---- power cable: up out of the FLOOR, not down from a wall ----
-    // The desk used to sit against the north wall, where a cord could have run down behind
-    // it. Standing in the middle of the office there is no socket within reach, so the cable
-    // comes up through the floorboards beside the tower. Boxes, not a tube: this reads at
-    // two or three metres, and a swept cylinder here would be the first curve in a room made
-    // entirely of boxes. Four short segments with a few centimetres of slack between them,
-    // so it reads as a cord lying in a catenary rather than a pipe.
+    // ---- power cables ----
+    // Three short straight runs, each connecting two real objects: the floor feed into the
+    // tower, the tower to the monitor, and a line from under the desktop out to the tower.
+    //
+    // The first attempt at this was a vertical riser with a stub at the top, and it read as a
+    // floating bracket — every endpoint was in mid-air, so the eye had nothing to resolve the
+    // shape against. A cable only reads as a cable when you can see what it goes to.
+    //
+    // `seg()` spans two arbitrary points with one stretched box. Straight segments, not a
+    // swept tube: these are read at two or three metres, and a cylinder here would be the
+    // first curve in a room built entirely out of boxes.
     const cableMat = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.95 });
-    const cableX = twX + 0.16;
-    const cableZ = twZ - 0.16;
-    // floor grommet — the plate the cord comes through, so it does not appear from nowhere
+    const X_AXIS = new THREE.Vector3(1, 0, 0);
+    const seg = (
+      a: [number, number, number],
+      b: [number, number, number],
+      t = 0.026,
+    ) => {
+      const va = new THREE.Vector3(...a);
+      const vb = new THREE.Vector3(...b);
+      const dir = vb.clone().sub(va);
+      const len = dir.length();
+      if (len < 1e-4) return;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(len, t, t), cableMat);
+      m.name = 'cable';
+      m.position.copy(va).add(vb).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(X_AXIS, dir.normalize());
+      m.castShadow = true;
+      g.add(m);
+    };
+
+    // Floor grommet — the plate the feed comes through, so it does not appear from nowhere.
     const grommet = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.012, 0.13), slotMat);
-    grommet.position.set(cableX, 0.006, cableZ);
+    grommet.position.set(1.54, 0.006, -0.06);
+    grommet.name = 'grommet';
     g.add(grommet);
-    const run: Array<[number, number, number, number]> = [
-      // [x, y, z, height] — a stack that drifts outward as it climbs
-      [cableX, 0.12, cableZ, 0.23],
-      [cableX + 0.02, 0.35, cableZ - 0.01, 0.23],
-      [cableX + 0.05, 0.57, cableZ + 0.01, 0.21],
-    ];
-    for (const [cx, cy, cz, ch] of run) {
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.026, ch, 0.026), cableMat);
-      seg.position.set(cx, cy, cz);
-      seg.castShadow = true;
-      g.add(seg);
-    }
-    // then across the underside of the top to the tower's own inlet
-    const lead = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.16), cableMat);
-    lead.position.set(cableX + 0.05, 0.68, cableZ + 0.09);
-    g.add(lead);
-    // and the short jump from the tower to the monitor
-    const monitorLead = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.024, 0.024), cableMat);
-    monitorLead.position.set(twX - 0.06, deskSurface + 0.012, crtZ - 0.10);
-    g.add(monitorLead);
+    // up out of the ground and into the tower's side
+    seg([1.54, 0.01, -0.06], [1.54, 0.26, -0.06]);
+    seg([1.54, 0.26, -0.06], [1.46, 0.26, -0.06]);
+
+    // Tower -> monitor: up over the desk edge, along the top, into the back of the tube.
+    // The tower is outboard of the desktop (its x 1.24..1.46 clears the top's 1.1 edge), so
+    // the cable has to rise before it can cross, or it would run through the desktop.
+    seg([1.35, 0.46, -0.14], [1.35, 0.88, -0.16]);
+    seg([1.35, 0.88, -0.16], [0.62, 0.84, -0.22]);
+    seg([0.62, 0.84, -0.22], [0.26, 0.90, -0.26]);
+
+    // Under the desk -> tower. Routed at z 0.40 so it passes IN FRONT of the right-hand leg
+    // (which spans z -0.4..0.4): at any nearer z it would be embedded in the leg, and a cable
+    // growing out of solid wood reads worse than a cable hanging under a desk edge.
+    seg([0.40, 0.67, 0.40], [1.20, 0.66, 0.34]);
+    seg([1.20, 0.66, 0.34], [1.36, 0.55, 0.20]);
+    seg([1.36, 0.55, 0.20], [1.36, 0.47, 0.08]);
 
     this.buildStool(g);
   }
