@@ -341,15 +341,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // the part that read as foreign: two bars of different colours framing one screen is
     // not a thing a text-mode program does.
     const clockTxt = this.gameClock();
-    const acctSegs: { t: string; fg: number }[] = [];
-    ([
+    const accts: [string, string][] = [
       ['BUSINESS', money(st.accounts.business)],
       ['BROKERAGE', money(st.accounts.brokerage)],
       ['SAVINGS', money(st.accounts.savings)],
-    ] as [string, string][]).forEach(([k, v], i) => {
-      if (i) acctSegs.push({ t: SEP, fg: C.dgrey });
-      acctSegs.push({ t: `${k} `, fg: C.black }, { t: v, fg: C.black });
-    });
+    ];
 
     // Character advance, MEASURED off a fixed-width probe, and only re-measured when it is
     // missing or the window changed. Two reasons it is a probe and not the painted bar:
@@ -385,22 +381,49 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         : TOPBAR_MIN_COLS;
 
     const ink = { fg: C.black, bg: C.grey };
-    const t = new Term(cols, 2);
+    // THREE rows: room/clock, a rule, then the accounts. The rule is the one element carried
+    // over from the old status box, and it is there because two blocks of grey text with no
+    // separation between them read as one block that had wrapped badly rather than as two
+    // fields. `C.dgrey` matches the vertical `│` separators below it, so the bar's rules are
+    // all one weight.
+    const t = new Term(cols, 3);
     // OPAQUE grey field, same reason the panels have one: text straight over a sunlit
     // warehouse wall is unreadable. Sized to `cols`, so it lands flush with the right edge
     // of the bar rather than a column short of it.
-    t.fill(0, 0, cols, 2, ' ', ink);
+    t.fill(0, 0, cols, 3, ' ', ink);
+    t.hline(0, 1, cols, '─', { fg: C.dgrey, bg: C.grey });
     // Row 1: room at the left, clock at the right. The ROOM is what gets truncated, because
     // it is the field that varies and the clock is not — `strFit` takes the ellipsis and the
     // 3 is the guaranteed gap, so a 21-column room name can never touch the date.
     t.strFit(1, 0, this.room().toUpperCase(), Math.max(4, cols - clockTxt.length - 3), ink);
     t.strRight(1, 0, clockTxt, cols - 1, ink);
-    // Row 2: the accounts, from the left edge.
-    let ax = 1;
-    for (const sg of acctSegs) {
-      t.str(ax, 1, sg.t, { fg: sg.fg, bg: C.grey });
-      ax += sg.t.length;
-    }
+    // Row 2: the three accounts, each in a fixed THIRD of the bar, so a figure changing
+    // length does not shove the accounts after it sideways. Packed left, BUSINESS growing
+    // from 0.00 to 1,234.00 moved BROKERAGE and SAVINGS across the screen on every tick.
+    //
+    // Label at the left edge of its third, value straight after it — NOT right-aligned to
+    // the third's right edge. Right-aligning is the textbook choice for a column of figures
+    // and fixes the trailing edge, but it makes the GAP between label and value change
+    // width, and that gap moving is the very shift this exists to remove. Left-aligned, the
+    // only thing that moves is the tail of the number itself, which is the number growing.
+    const sepInk = { fg: C.dgrey, bg: C.grey };
+    const third = Math.floor(cols / 3);
+    // Start/end pairs rather than `1 + i * third`, so the separators land on the true third
+    // marks and all three cells come out the same width instead of the last one absorbing
+    // the remainder.
+    const cells: [number, number][] = [
+      [1, third],
+      [third + 1, 2 * third],
+      [2 * third + 1, cols],
+    ];
+    accts.forEach(([k, v], i) => {
+      const [x0, x1] = cells[i];
+      // strFit, not str: a cell must never run its figure into the separator. Unreachable at
+      // any balance this game can produce (28 columns holds well past $10^15), which is the
+      // point of having the guard rather than assuming it.
+      t.strFit(x0, 2, `${k} ${v}`, x1 - x0, ink);
+      if (i < 2) t.str(x1, 2, SEP, sepInk);
+    });
     this.paint(this.hudStatus, t);
     // The carrying line sits under the bar. Its offset is MEASURED, not a hardcoded
     // `8 * 1.12em` from the old status box or a `1 *` / `2 *` guess at the bar: a wrong

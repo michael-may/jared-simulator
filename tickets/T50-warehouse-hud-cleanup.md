@@ -21,8 +21,24 @@ to say what one line can.
 
 ```
  MAIN WORK ROOM                                     Mon, Jan 5 · 09:30 AM
- BUSINESS 0.00│BROKERAGE 0.00│SAVINGS -2,000.00
+─────────────────────────────────────────────────────────────────────────
+ BUSINESS 0.00               │BROKERAGE 0.00       │SAVINGS -2,000.00
 ```
+
+**The accounts are divided into fixed thirds**, so a figure changing length does not shove the
+accounts after it sideways. Packed left, `BUSINESS` growing from `0.00` to `1,234.00` moved
+`BROKERAGE` and `SAVINGS` across the screen on every tick.
+
+Within a third the label sits at the left edge and the value straight after it — **not**
+right-aligned to the third's right edge. Right-aligning is the textbook choice for a column of
+figures and it fixes the trailing edge, but it makes the *gap* between label and value change
+width, and that gap moving is the very shift this exists to remove. Left-aligned, the only thing
+that moves is the tail of the number itself, which is the number growing. Verified across
+`0.00` → `1,234.56` → `12,345,678.90`: every label and every separator stays in its column.
+
+The horizontal rule is the one element carried over from the old status box. Two blocks of grey
+text with nothing between them read as one block that had wrapped badly rather than as two
+fields; `C.dgrey` matches the vertical `│` separators, so the bar's rules are all one weight.
 
 **Two rows, always.** Not because one row would not fit at the opening balance — it would — but
 because **the accounts grow**. Savings starts at -$2,000 and the run's whole arc is that number
