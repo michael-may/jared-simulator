@@ -43,6 +43,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK ';
 
   @ViewChild('hudStatus') private hudStatus?: ElementRef<HTMLElement>;
+  @ViewChild('hudAccts') private hudAccts?: ElementRef<HTMLElement>;
   /** The bar WRAPPER, not the `<pre>` inside it. The wrapper is what spans the viewport;
    *  the buffer is only as wide as its own text, so measuring the buffer would tell us
    *  nothing about how much room is left. */
@@ -381,22 +382,28 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         : TOPBAR_MIN_COLS;
 
     const ink = { fg: C.black, bg: C.grey };
-    // THREE rows: room/clock, a rule, then the accounts. The rule is the one element carried
-    // over from the old status box, and it is there because two blocks of grey text with no
-    // separation between them read as one block that had wrapped badly rather than as two
-    // fields. `C.dgrey` matches the vertical `│` separators below it, so the bar's rules are
-    // all one weight.
-    const t = new Term(cols, 3);
+    // TWO one-row buffers — room/clock and accounts — with the rule between them painted by
+    // CSS (`.hud-rule`). It used to be a third Term row, and a Term row is exactly as tall as
+    // the font, so a 2 px `─` stroke was buying 21 px of empty grey above it and 16 px below.
+    // The rule is still there for the reason it was added: two blocks of grey text with
+    // nothing between them read as one block that had wrapped badly rather than as two fields.
+    //
+    // It is deliberately NOT a pseudo-element on the bar anchored at `1em`. line-height is 1,
+    // so that would land exactly on the row boundary today, but it would silently drift the
+    // moment anyone touched the line height — and a divider floating in the middle of the
+    // accounts row is the kind of thing that survives review.
+    const top = new Term(cols, 1);
+    const acct = new Term(cols, 1);
     // OPAQUE grey field, same reason the panels have one: text straight over a sunlit
     // warehouse wall is unreadable. Sized to `cols`, so it lands flush with the right edge
     // of the bar rather than a column short of it.
-    t.fill(0, 0, cols, 3, ' ', ink);
-    t.hline(0, 1, cols, '─', { fg: C.dgrey, bg: C.grey });
+    top.fill(0, 0, cols, 1, ' ', ink);
+    acct.fill(0, 0, cols, 1, ' ', ink);
     // Row 1: room at the left, clock at the right. The ROOM is what gets truncated, because
     // it is the field that varies and the clock is not — `strFit` takes the ellipsis and the
     // 3 is the guaranteed gap, so a 21-column room name can never touch the date.
-    t.strFit(1, 0, this.room().toUpperCase(), Math.max(4, cols - clockTxt.length - 3), ink);
-    t.strRight(1, 0, clockTxt, cols - 1, ink);
+    top.strFit(1, 0, this.room().toUpperCase(), Math.max(4, cols - clockTxt.length - 3), ink);
+    top.strRight(1, 0, clockTxt, cols - 1, ink);
     // Row 2: the three accounts, each in a fixed THIRD of the bar, so a figure changing
     // length does not shove the accounts after it sideways. Packed left, BUSINESS growing
     // from 0.00 to 1,234.00 moved BROKERAGE and SAVINGS across the screen on every tick.
@@ -421,10 +428,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // strFit, not str: a cell must never run its figure into the separator. Unreachable at
       // any balance this game can produce (28 columns holds well past $10^15), which is the
       // point of having the guard rather than assuming it.
-      t.strFit(x0, 2, `${k} ${v}`, x1 - x0, ink);
-      if (i < 2) t.str(x1, 2, SEP, sepInk);
+      acct.strFit(x0, 0, `${k} ${v}`, x1 - x0, ink);
+      if (i < 2) acct.str(x1, 0, SEP, sepInk);
     });
-    this.paint(this.hudStatus, t);
+    this.paint(this.hudStatus, top);
+    this.paint(this.hudAccts, acct);
     // The carrying line sits under the bar. Its offset is MEASURED, not a hardcoded
     // `8 * 1.12em` from the old status box or a `1 *` / `2 *` guess at the bar: a wrong
     // guess puts the carry line inside the bar, and the row count used to change with the

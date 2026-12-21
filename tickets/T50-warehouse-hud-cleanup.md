@@ -40,8 +40,22 @@ The horizontal rule is the one element carried over from the old status box. Two
 text with nothing between them read as one block that had wrapped badly rather than as two
 fields; `C.dgrey` matches the vertical `│` separators, so the bar's rules are all one weight.
 
-The line height is **1**, not the desk's 1.12, which left a lot of air around that divider — the
-bar is 73 px instead of 82 px at 1280x800. **Not lower.** The glyph box of this font is about the
+The rule is **CSS, not a Term row**, and that is most of the saving. A Term row is exactly as
+tall as the font, so a 2 px `─` stroke was buying 21 px of empty grey above it and 16 px below —
+the "mid section is still too padded" report, measured off a crop of it. The bar is now two
+one-row buffers with `.hud-rule` between them: **50.8 px instead of 82 px** at 1280x800.
+
+`.hud-rule` needs `position: relative`, and that is not about stacking with the text. A Term
+paints its background field on **inline** spans, and an inline's background box is the font's
+content area, which at `line-height: 1` is *taller* than the line box it sits in — so each row's
+grey overflows its own 24 px and lands on the next one. The rule measured perfectly (2.19 px at
+y 24.31, right colour, right width) and **painted nothing**: a 6 px red test rule showed only
+rows 26-27 of 24-29, the rest eaten by the row above. Positioned, it paints above the earlier
+siblings' overflowing backgrounds — same test, all six rows. Verified by differential (swap the
+rule's colour, don't remove it: removing it moves the accounts row and confounds the diff):
+rows 24-26 go 168 → 88, exactly `#585858`.
+
+The line height is **1**, not the desk's 1.12, which left a lot of air around that divider. **Not lower.** The glyph box of this font is about the
 font size, so below a line height of 1 the glyphs are taller than their own line box and the bar's
 `overflow: hidden` starts eating the tops of them. Measured, the ink sits 4 px below the top of
 the bar at 1.0, 3 px at 0.92 and 2 px at 0.85; the last two are close enough to "touching" that

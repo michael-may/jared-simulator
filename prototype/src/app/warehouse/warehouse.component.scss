@@ -442,6 +442,26 @@
     line-height: 1;
   }
 
+  /*
+   * The rule between the two rows. In em, not px: the `│` separators on the accounts row are
+   * glyphs, so their weight grows with the font, and a fixed-px rule would read as a hairline
+   * next to them on a large window.
+   *
+   * `position: relative` is load-bearing and is NOT about stacking with the text. A Term paints
+   * its background field on INLINE spans, and an inline's background box is the font's content
+   * area, which at `line-height: 1` is TALLER than the line box it sits in. So each row's grey
+   * overflows its own 24 px and lands on top of the next one. Inserted in flow order between
+   * the two rows, the rule measured correctly (2.19 px at y 24.31) and painted nothing at all:
+   * a 6 px red test rule showed only rows 26-27 of 24-29, the rest eaten by the row above.
+   * Positioned, it paints above the earlier siblings' overflowing backgrounds — same test, all
+   * six rows.
+   */
+  .hud-rule {
+    position: relative;
+    height: 0.09em;
+    background: #585858;
+  }
+
   .hud-topline {
     margin: 0;
     white-space: pre;

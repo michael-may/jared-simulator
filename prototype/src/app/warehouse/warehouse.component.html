@@ -38,6 +38,10 @@
            as its own text, because a Term's column count is fixed by its font size. -->
       <div class="hud-topbar" #hudTopbar>
         <pre class="hud-topline" #hudStatus></pre>
+        <!-- The rule between the rows is CSS, not a Term row: a text row is as tall as the
+             font, so a `─` in one cost a whole line of empty grey for a 2 px stroke. -->
+        <div class="hud-rule" aria-hidden="true"></div>
+        <pre class="hud-topline" #hudAccts></pre>
         <!-- Measuring stick for the character advance. Fixed column count so the bar's own
              width can never feed back into the measurement of it (see CHAR_PROBE_COLS). -->
         <span class="hud-charprobe" #hudCharProbe aria-hidden="true">00000000000000000000</span>
