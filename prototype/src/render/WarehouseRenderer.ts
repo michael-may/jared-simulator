@@ -67,9 +67,23 @@ export interface NearbyTarget {
  *  places). Every office coordinate below is the old one shifted +20 in x, which keeps
  *  the tuned clearances between couch, desk, tower and walls intact — re-deriving them
  *  by eye is how the couch ended up inside the desk in the first place. */
-/** Trading desk in the office (T02) — the 3D↔2D transition anchor. */
-const DESK_POS: [number, number] = [9, -11.2];
-const DESK_INTERACT: [number, number] = [9, -10.6];
+/**
+ * Trading desk in the office (T02) — the 3D↔2D transition anchor.
+ *
+ * It stood against the north wall at [9, -11.2] with the typist's side facing into the room.
+ * Now it stands in the middle of the office and is turned around (DESK_YAW), so the CRT backs
+ * onto the room and the chair looks toward the door. [11, -8] is toward the room's centre
+ * (10, -7) without crowding the couch at x 6, the cot at x 4.4, or the path in from the door
+ * at (10, -2).
+ *
+ * DESK_INTERACT moved with it and to the OTHER side: it used to sit south of the desk on the
+ * side a person sat, and after the yaw that side is north. It is load-bearing — it is where
+ * the trading view is opened from — so it has to stay reachable.
+ */
+const DESK_POS: [number, number] = [11, -8];
+const DESK_INTERACT: [number, number] = [10.7, -9.1];
+/** π — the desk is turned 180° from the orientation its local coordinates are written in. */
+const DESK_YAW = Math.PI;
 
 /** Pipeline stations (T03): cleaning bench in the clean/mod room, photo station in the photo room. */
 // cot in the Office (T07) — glb origin at base center, 1.93 m long along +x
@@ -317,9 +331,16 @@ const MAP_BOUNDS = (() => {
 // Where a warehouse visit begins: in the office, standing at the trading computer you just
 // walked away from (T02's anchor). Derived from the desk rather than hardcoded, so moving
 // the desk moves the entry point instead of leaving the player spawning in a wall.
-// z is the interact point plus 0.6 — the desk and its tower are colliders that hold the
-// player at z >= -10.35, and this clears them with the CRT straight ahead at yaw 0.
-const SPAWN: [number, number] = [DESK_INTERACT[0], DESK_INTERACT[1] + 0.6];
+// The 0.6 is on the side AWAY from the desk, and which side that is depends on the yaw:
+// it used to be +0.6 because the desk sat north of the anchor, and the desk is now south
+// of it, so the offset is negative. Deriving the spawn from the desk is still the right
+// call — but the SIGN is a fact about the layout, not something the derivation gives you,
+// and getting it wrong spawns the player inside the desk they are meant to be looking at.
+const SPAWN: [number, number] = [DESK_INTERACT[0], DESK_INTERACT[1] - 0.6];
+/** Which way the player looks on arrival: at the trading computer, not away from it.
+ *  The desk was turned around with DESK_YAW, so the screen is on the far side of the anchor
+ *  and the eye has to turn with it. Left at 0 this spawns you facing the north wall. */
+const SPAWN_YAW = Math.PI;
 
 /**
  * The lens: barrel bend at the frame edges, chromatic aberration that rides the SAME
@@ -903,7 +924,7 @@ export class WarehouseRenderer {
   private scene = new THREE.Scene();
   private camera!: THREE.PerspectiveCamera;
 
-  private yaw = 0;
+  private yaw = SPAWN_YAW;
   private pitch = 0;
   // public: the component reads it for position-parameterized commands (open/drop packages)
   // Arrives crouched: the player is standing up from the desk they were just at. The ease in
@@ -1998,12 +2019,18 @@ export class WarehouseRenderer {
     // Couch w/ arms: x 4.68..7.32, z -11.65..-10.75. Coffee table: 1.1 x 0.6 at (6, -9.8).
     this.wallBoxes.push({ x0: 4.68, x1: 7.32, z0: -11.65, z1: -10.75 });
     this.wallBoxes.push({ x0: 5.45, x1: 6.55, z0: -10.1, z1: -9.5 });
-    // Trading desk (top spans x 7.9..10.1, z -11.65..-10.75) and the tower beside it.
-    // Checked against the transition before adding: PLAYER_R is 0.4, so these stop the
-    // player at z >= -10.35, and DESK_INTERACT sits at z -10.6 — still 0.25 inside
-    // INTERACT_RANGE (2.5). The 3D->2D handoff keeps working.
-    this.wallBoxes.push({ x0: 7.9, x1: 10.1, z0: -11.65, z1: -10.75 });
-    this.wallBoxes.push({ x0: 10.24, x1: 10.46, z0: -11.47, z1: -11.03 });
+    // Trading desk and its tower. ⚠ These are HAND-WRITTEN numbers, not derived from
+    // DESK_POS — they were correct for the desk against the north wall at [9, -11.2] and
+    // became a solid invisible box in the middle of an empty floor the moment the desk moved.
+    // Recomputed from the group: top 2.2 x 0.9 at (11, -8) yawed π (the yaw mirrors x and z
+    // about the centre, and the top is symmetric, so the footprint is the same rectangle),
+    // tower at local (1.35, -0.05) -> world (9.65, -7.95).
+    // PLAYER_R is 0.4, so these hold the player at z <= -8.85 from the north; DESK_INTERACT
+    // sits at z -9.1, clear of them and well inside INTERACT_RANGE (2.5).
+    this.wallBoxes.push({ x0: 9.9, x1: 12.1, z0: -8.45, z1: -7.55 });
+    this.wallBoxes.push({ x0: 9.54, x1: 9.76, z0: -8.17, z1: -7.73 });
+    // The stool is deliberately NOT blocked: it is 0.45 m of vinyl on casters, and the
+    // interact anchor sits where a person would stand in front of it.
   }
 
   /** Office-style fluorescents recessed into the drop ceiling: metal frame, emissive
@@ -2821,18 +2848,36 @@ export class WarehouseRenderer {
    * "Yellowed" is the point: 90s ABS plastic goes amber with age, so the beige is
    * pushed warm rather than clean.
    */
+  /**
+   * The trading desk and everything on it, built into ONE group in local coordinates that
+   * match the old world offsets (local z = −0.14 is the CRT's old north-side placement).
+   * The group carries the position and the yaw, so turning the desk around is a rotation
+   * rather than negating a dozen hand-written offsets — and moving it again is one constant.
+   *
+   * `DESK_YAW` is π: the desk was jammed against the north wall with the typist's side
+   * facing into the room. Once it stands in the middle of the office it faces the other way,
+   * so the CRT backs onto the room and the chair looks toward the door. `DESK_INTERACT`
+   * moved with it — that anchor is the 3D↔2D trading transition (T02) and it has to stay on
+   * the side a person actually sits.
+   */
   private buildDesk(): void {
     const [dx, dz] = DESK_POS;
+    const g = new THREE.Group();
+    g.position.set(dx, 0, dz);
+    g.rotation.y = DESK_YAW;
+    g.name = 'desk';
+    this.scene.add(g);
+
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b5335, roughness: 0.8 });
     const top = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.9), woodMat);
-    top.position.set(dx, 0.75, dz);
+    top.position.set(0, 0.75, 0);
     top.castShadow = true;
     top.receiveShadow = true;
-    this.scene.add(top);
-    for (const lx of [dx - 1.0, dx + 1.0]) {
+    g.add(top);
+    for (const lx of [-1.0, 1.0]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.8), woodMat);
-      leg.position.set(lx, 0.375, dz);
-      this.scene.add(leg);
+      leg.position.set(lx, 0.375, 0);
+      g.add(leg);
     }
 
     // Aged beige shell, shared by CRT, tower and keyboard so they read as one set.
@@ -2843,28 +2888,28 @@ export class WarehouseRenderer {
     const deskSurface = 0.79; // desk top centre 0.75 + half of 0.08
 
     // ---- CRT: deep body + tapered tube, not a flat panel ----
-    const crtZ = dz - 0.14;
+    const crtZ = -0.14;
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.42, 0.36), shell);
-    body.position.set(dx, deskSurface + 0.21, crtZ);
+    body.position.set(0, deskSurface + 0.21, crtZ);
     body.castShadow = true;
-    this.scene.add(body);
+    g.add(body);
     // The tube bulges behind the bezel; a second smaller box reads as that taper.
     const taper = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.34, 0.14), shellDark);
-    taper.position.set(dx, deskSurface + 0.20, crtZ - 0.25);
+    taper.position.set(0, deskSurface + 0.20, crtZ - 0.25);
     taper.castShadow = true;
-    this.scene.add(taper);
+    g.add(taper);
 
-    // Screen: recessed dark glass with a phosphor glow on top.
+    // Screen: recessed dark glass with a phosphor plane on top.
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(0.42, 0.32, 0.02),
       new THREE.MeshStandardMaterial({ color: 0x0b0f12, roughness: 0.25 })
     );
-    glass.position.set(dx, deskSurface + 0.22, crtZ + 0.185);
-    this.scene.add(glass);
+    glass.position.set(0, deskSurface + 0.22, crtZ + 0.185);
+    g.add(glass);
     // Screen: OFF. The geometry stays — the phosphor plane is what reads as a switched-off
     // tube rather than a hole in the bezel — but nothing emits. A lit CRT in the office was
     // reading as a working terminal in a building nobody is working in, and in CGA mode it was
-    // a bright green rectangle snapping to a palette entry, which is the one thing in the room
+    // a bright rectangle snapping to a palette entry, which is the one thing in the room
     // that cannot be mistaken for furniture.
     const phosphor = new THREE.Mesh(
       new THREE.PlaneGeometry(0.38, 0.28),
@@ -2878,8 +2923,8 @@ export class WarehouseRenderer {
         emissiveIntensity: 0,
       })
     );
-    phosphor.position.set(dx, deskSurface + 0.22, crtZ + 0.197);
-    this.scene.add(phosphor);
+    phosphor.position.set(0, deskSurface + 0.22, crtZ + 0.197);
+    g.add(phosphor);
 
     // Power LED, bottom-right of the bezel — off with the screen. A lit LED beside a dead tube
     // reads as a bug rather than as standby.
@@ -2887,58 +2932,146 @@ export class WarehouseRenderer {
       new THREE.BoxGeometry(0.016, 0.016, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x0d3320, emissive: 0x35ff8a, emissiveIntensity: 0 })
     );
-    led.position.set(dx + 0.21, deskSurface + 0.045, crtZ + 0.186);
-    this.scene.add(led);
+    led.position.set(0.21, deskSurface + 0.045, crtZ + 0.186);
+    g.add(led);
 
     // ---- keyboard: slab + keycap field. No mouse anywhere. ----
     const kb = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.022, 0.17), shell);
-    kb.position.set(dx, deskSurface + 0.011, dz + 0.17);
+    kb.position.set(0, deskSurface + 0.011, 0.17);
     kb.rotation.x = -0.05; // keys slope away from the typist, back edge lower
     kb.castShadow = true;
-    this.scene.add(kb);
+    g.add(kb);
     const keys = new THREE.Mesh(
       new THREE.PlaneGeometry(0.42, 0.135),
       new THREE.MeshStandardMaterial({ map: this.keycapTexture(), roughness: 0.85 })
     );
     keys.rotation.x = -Math.PI / 2 - 0.05;
-    keys.position.set(dx, deskSurface + 0.0235, dz + 0.17);
-    this.scene.add(keys);
+    keys.position.set(0, deskSurface + 0.0235, 0.17);
+    g.add(keys);
 
     // ---- tower: yellowed, on the floor beside the desk ----
-    const twX = dx + 1.35;
-    const twZ = dz - 0.05;
+    const twX = 1.35;
+    const twZ = -0.05;
     const tower = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.46, 0.44), shell);
     tower.position.set(twX, 0.23, twZ);
     tower.castShadow = true;
     tower.receiveShadow = true;
-    this.scene.add(tower);
+    g.add(tower);
     // Recessed front panel
     const panel = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.42, 0.02), shellDark);
     panel.position.set(twX, 0.23, twZ + 0.225);
-    this.scene.add(panel);
+    g.add(panel);
     // Two floppy drives
     for (let i = 0; i < 2; i++) {
       const drive = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.028, 0.012), slotMat);
       drive.position.set(twX, 0.36 - i * 0.055, twZ + 0.235);
-      this.scene.add(drive);
+      g.add(drive);
     }
     // Power button + activity LED
     const pwr = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 0.012), shellDark);
     pwr.position.set(twX - 0.05, 0.09, twZ + 0.235);
-    this.scene.add(pwr);
+    g.add(pwr);
     const tLed = new THREE.Mesh(
       new THREE.BoxGeometry(0.014, 0.014, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x331111, emissive: 0xff3b30, emissiveIntensity: 1.2 })
     );
     tLed.position.set(twX + 0.05, 0.09, twZ + 0.235);
-    this.scene.add(tLed);
+    g.add(tLed);
     // Side vent slots
     for (let i = 0; i < 5; i++) {
       const vent = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.008, 0.3), slotMat);
       vent.position.set(twX + 0.112, 0.3 - i * 0.022, twZ - 0.02);
-      this.scene.add(vent);
+      g.add(vent);
     }
 
+    // ---- power cable: up out of the FLOOR, not down from a wall ----
+    // The desk used to sit against the north wall, where a cord could have run down behind
+    // it. Standing in the middle of the office there is no socket within reach, so the cable
+    // comes up through the floorboards beside the tower. Boxes, not a tube: this reads at
+    // two or three metres, and a swept cylinder here would be the first curve in a room made
+    // entirely of boxes. Four short segments with a few centimetres of slack between them,
+    // so it reads as a cord lying in a catenary rather than a pipe.
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.95 });
+    const cableX = twX + 0.16;
+    const cableZ = twZ - 0.16;
+    // floor grommet — the plate the cord comes through, so it does not appear from nowhere
+    const grommet = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.012, 0.13), slotMat);
+    grommet.position.set(cableX, 0.006, cableZ);
+    g.add(grommet);
+    const run: Array<[number, number, number, number]> = [
+      // [x, y, z, height] — a stack that drifts outward as it climbs
+      [cableX, 0.12, cableZ, 0.23],
+      [cableX + 0.02, 0.35, cableZ - 0.01, 0.23],
+      [cableX + 0.05, 0.57, cableZ + 0.01, 0.21],
+    ];
+    for (const [cx, cy, cz, ch] of run) {
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.026, ch, 0.026), cableMat);
+      seg.position.set(cx, cy, cz);
+      seg.castShadow = true;
+      g.add(seg);
+    }
+    // then across the underside of the top to the tower's own inlet
+    const lead = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.026, 0.16), cableMat);
+    lead.position.set(cableX + 0.05, 0.68, cableZ + 0.09);
+    g.add(lead);
+    // and the short jump from the tower to the monitor
+    const monitorLead = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.024, 0.024), cableMat);
+    monitorLead.position.set(twX - 0.06, deskSurface + 0.012, crtZ - 0.10);
+    g.add(monitorLead);
+
+    this.buildStool(g);
+  }
+
+  /**
+   * A small swivel stool on the typist's side of the desk (local +z, which the group's yaw
+   * turns into the side the desk actually faces).
+   *
+   * Built as a five-star base, a column and a low back — all boxes. The star is what says
+   * "swivel": a plain pedestal would read as a fixed stool and the whole point of the shape
+   * is that it turns. Each leg is a box rotated about Y, with a caster at the end; five at
+   * 72° apart, and a deliberate few degrees of yaw on the whole stool so it does not look
+   * freshly parked.
+   */
+  private buildStool(parent: THREE.Group): void {
+    const vinyl = new THREE.MeshStandardMaterial({ color: 0x2f3338, roughness: 0.9 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8b9098, roughness: 0.45, metalness: 0.3 });
+    const s = new THREE.Group();
+    s.position.set(0.1, 0, 0.95);
+    s.rotation.y = 0.32; // parked askew, not square to the desk
+
+    // five-star base + casters
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.055), steel);
+      leg.position.set(Math.cos(a) * 0.14, 0.055, Math.sin(a) * 0.14);
+      leg.rotation.y = -a;
+      leg.castShadow = true;
+      s.add(leg);
+      const caster = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), vinyl);
+      caster.position.set(Math.cos(a) * 0.27, 0.028, Math.sin(a) * 0.27);
+      s.add(caster);
+    }
+    const hub = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.12), steel);
+    hub.position.y = 0.075;
+    s.add(hub);
+    // gas column
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.30, 0.07), steel);
+    col.position.y = 0.27;
+    col.castShadow = true;
+    s.add(col);
+    // seat
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.07, 0.38), vinyl);
+    seat.position.y = 0.455;
+    seat.castShadow = true;
+    s.add(seat);
+    // low back, tipped back a few degrees
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.055), vinyl);
+    back.position.set(0, 0.60, 0.17);
+    back.rotation.x = 0.16;
+    back.castShadow = true;
+    s.add(back);
+
+    parent.add(s);
   }
 
   /**
