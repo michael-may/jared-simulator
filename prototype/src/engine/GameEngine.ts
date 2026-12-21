@@ -226,6 +226,7 @@ function freshState(slot: number): GameState {
     assets: loadInvestables(),
     positions: [],
     realizedPnl: 0,
+    deskTrades: 0,
     // no loose guns at start — the run begins with sealed delivery crates only;
     // guns enter the world exclusively by opening crates (playtest-prep decision)
     guns: [],
@@ -508,6 +509,17 @@ function makeHolsters(): Holster[] {
  * Engine core — framework-agnostic. Owns all GameState; the only write path
  * is dispatch(command). Views/renderers read state and issue commands.
  */
+/**
+ * A comparable fingerprint of the position book. Used to answer "did this command trade?"
+ * without keeping a list of the commands that count — see GameEngine.dispatch.
+ *
+ * Symbol AND quantity: a sell that only trims a position leaves the symbol count alone,
+ * and a buy that extends an existing position leaves the count alone too.
+ */
+function TradeSignature(state: GameState): string {
+  return state.positions.map(p => `${p.symbol}:${p.qty}`).join('|');
+}
+
 export class GameEngine {
   state: GameState = { ...freshState(0), phase: 'menu' };
   readonly clock = new GameClock();
@@ -576,8 +588,14 @@ export class GameEngine {
   }
 
   dispatch(cmd: Command): CommandResult {
+    // The book before the command, so "did this trade" is a fact about the state rather
+    // than a list of command types. `buy` and `sell` are the only trade commands today;
+    // naming them here would be the list that goes stale the day a third arrives, and the
+    // one it forgets is a trade. Diffing the book needs no maintenance.
+    const bookBefore = TradeSignature(this.state);
     const result = this.apply(cmd);
     if (result.ok) {
+      if (TradeSignature(this.state) !== bookBefore) this.state.deskTrades++;
       // rules may listen for any command; they react *after* the command's own
       // effect has applied, so a rule never sees half-applied state
       this.rules.raise({ trigger: 'command', command: cmd.type });

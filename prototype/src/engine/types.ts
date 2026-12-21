@@ -206,6 +206,14 @@ export interface GameState {
   assets: Asset[];
   positions: Position[];
   realizedPnl: number;
+  /**
+   * How many accepted trades the player has made at the desk. FINANCE is gated on this:
+   * the accounts are introduced by the first transaction rather than with the seed money
+   * (DESIGN.md), and the gate has to outlive the trade — a player who buys and sells back
+   * to flat has still transacted, which is why this is a counter and not a derived
+   * `positions.length > 0`.
+   */
+  deskTrades: number;
   guns: Gun[];
   holsters: Holster[];
   /** daily shipments at the loading dock (T05) */

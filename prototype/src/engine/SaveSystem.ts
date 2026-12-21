@@ -33,6 +33,13 @@ function migrate(state: GameState): GameState {
   // marginDebt landed with margin trading; a save from before it reads undefined and
   // the netWorth sum would go NaN.
   if (state.marginDebt === undefined) state.marginDebt = 0;
+  // deskTrades gates the FINANCE screen. A save from before the gate has no value at all,
+  // and `undefined > 0` is false — it would lock the screen shut for a player who has
+  // plainly been trading, and they would find FINANCE unreachable with no way to earn it
+  // back except by trading again. Default migrated saves to "already transacted": the gate
+  // exists to teach a NEW player, and a save that predates the gate is not one. Anything
+  // saved under the new code keeps whatever it stored, 0 included.
+  if (state.deskTrades === undefined) state.deskTrades = 1;
   // Letters froze their prose at send time, and only later did they start carrying a
   // reference (mailKey) back to mail.json. A save from before that has letters with no
   // reference, so they render their stored snapshot forever and an edit to mail.json never

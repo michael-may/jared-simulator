@@ -324,7 +324,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * a player who sells back down to nothing has still had their first trade.
    */
   private syncTradeNote(s: GameState): void {
-    const holding = s.positions.length > 0;
+    // deskTrades rather than positions.length: the counter is the fact that a trade
+    // happened, and it stays true after the player sells back down to flat. A short sold
+    // into existence is a trade too, and one that closes again leaves no position at all.
+    const holding = s.deskTrades > 0;
     if (this.tradeNoteSeen || this.hadPosition) {
       this.hadPosition = holding;
       return;
@@ -433,7 +436,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // letter may not have landed yet, or may be read and unclaimed. "Read your mail
         // first" was true of the first beat only and became a lie in the second — the
         // player had read it. Point at the thing that actually opens the tabs.
-        this.message = 'NOT YET. Claim the seed money in your mail.';
+        this.message =
+          target === 'finance'
+            ? 'NOT YET. Make your first trade on the desk.'
+            : 'NOT YET. Claim the seed money in your mail.';
         e.preventDefault();
         return;
       }
@@ -469,7 +475,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     // Desk app: Escape leaves the DOS view. Inside mail it means "back" instead —
     // see onMailKey — so the nesting is message -> inbox -> desk -> exit.
+    //
+    // Not while the warehouse is still unmet: the exit is the half-the-game trap, so the
+    // lock is on the exit rather than on the app. Answered in words on row 24 — a key that
+    // silently does nothing reads as a dead keyboard, which is the same complaint the F-key
+    // refusals above already answer.
     if (k === 'Escape') {
+      if (!this.canLeaveTerminal()) {
+        this.message = 'NOT YET. There is more to this operation than the desk.';
+        e.preventDefault();
+        return;
+      }
       this.exitView.emit();
       e.preventDefault();
       return;
@@ -529,7 +545,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * Derived from the engine rather than a copied flag.
    */
   private appOpen(app: DosApp): boolean {
-    return app === 'mail' || this.engine.engine.seedClaimed;
+    const s = this.engine.engine.state;
+    if (app === 'mail') return true;
+    // FINANCE opens on the player's first trade, not with the seed money: the seed note
+    // takes them to the DESK, and accounts are worth a screen once money is actually
+    // moving between them. See syncTradeNote — the same beat that unlocks the tab is the
+    // one that explains it.
+    if (app === 'finance') return s.deskTrades > 0;
+    return this.engine.engine.seedClaimed;
+  }
+
+  /**
+   * Has the player met the warehouse yet? Until they have, the terminal does not let them
+   * out: the game is two jobs and a player who can leave the desk at any moment can play
+   * half of it and never see the other half. The kick (or the first regular-session close,
+   * which unlocks the warehouse on the same flag) is the beat that makes leaving safe.
+   */
+  private canLeaveTerminal(): boolean {
+    return this.engine.engine.state.warehouseUnlocked;
   }
 
   private setApp(app: DosApp): void {
@@ -598,8 +631,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           // else in the terminal: leave it.
           if (this.appOpen('desk')) {
             this.setApp('desk');
-          } else {
+          } else if (this.canLeaveTerminal()) {
             this.exitView.emit();
+          } else {
+            // The same lock as the desk's Escape. This is the last ESC in the chain, so
+            // gating only the desk would leave the back door open for a player who reads
+            // their mail and then presses Escape instead of going to the desk.
+            this.message = 'NOT YET. There is more to this operation than the desk.';
           }
           break;
         default:
@@ -2079,7 +2117,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
             ...(closed ? [] : ['S SELL']),
             'W WATCH',
             ',/. QTY',
-            'ESC EXIT',
+            // The exit is locked until the warehouse is met, so the row must not advertise
+            // it — a key that does nothing when pressed is the same lie as a key listed that
+            // was never wired up.
+            ...(this.canLeaveTerminal() ? ['ESC EXIT'] : []),
           ],
       // The red bar already carries "you cannot trade", but colour alone is not a signal —
       // so the desk still says it in words, in the reserved flag column (T27).
