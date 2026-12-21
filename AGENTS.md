@@ -56,6 +56,18 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - Targeted > end-to-end, always: a headless engine probe or a single Playwright assertion
   beats a suite.
 - Build check: `npx ng build` (bundle budgets in `prototype/angular.json` are raised for Three.js).
+  **`npx tsc --noEmit` is NOT a build check — it compiles zero files.** The root
+  `prototype/tsconfig.json` is `{ "files": [], "references": [app, spec] }`, a solution-style
+  config, so bare `tsc --noEmit` type-checks nothing and always exits 0. Verified: `--listFiles`
+  reports 0 files for the root config and 904 for `-p tsconfig.app.json`. Two real errors sailed
+  past it (`TS2362` on `new THREE.Vector3(..) / 255`, and `TS2341` reading a `private` renderer
+  field from the component). Use `npx tsc --noEmit -p tsconfig.app.json` for a fast pass, and
+  `ng build` for the real one.
+- **A failed `ng build` leaves `ng serve` serving the previous good bundle, which is
+  indistinguishable from staleness.** Two edits to one file, the first committed to the served
+  bundle and the second not, read exactly like the stale-server trap below — I restarted the dev
+  server chasing it and the symptom did not move. Check the server log for `ERROR` **before**
+  believing staleness: a red build means the page is showing last week's code by design.
 - Engine tests headlessly: `npx esbuild test.ts --bundle --platform=node --outfile=test.mjs && node test.mjs` (shim `localStorage` on `globalThis` for SaveSystem).
 - Browser playtests: from `prototype/`: `npx ng serve --port 4321` + Playwright scripts with `executablePath: /Users/michaelmay/Library/Caches/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-mac-arm64/chrome-headless-shell` (the 1255 dirs were pruned by an interrupted `playwright install`; 1223 is what the playwright 1.54.2 in `web-search-mcp/node_modules` — the one the probes import — expects. WebKit for Safari-engine probes: same dir family, `webkit-2191`, needs `pw_run.sh` present or the launch fails).
 - **Pointer lock cannot be granted in headless chrome**, so anything gated on it renders empty: `.click-to-play` intercepts the click and even `{force:true}` leaves `locked: false`. `smoke-t14.mjs` stubs only the gate (`window.__warehouseHud.locked.set(true)`) so the real prompt painter and key handler run — stub the gate, never the logic under test. What is left to a human: whether doors and the spawn view _look_ right, and how the swing feels.

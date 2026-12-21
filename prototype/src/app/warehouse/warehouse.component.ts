@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal, WritableSignal } from '@angular/core';
+import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal, WritableSignal, effect } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
@@ -121,6 +121,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     private readonly flags: DebugFlags,
   ) {
     this.coords = this.flags.coords;
+    // CGA render mode (T51). An effect rather than a call inside syncCoords: this is a
+    // uniform on a pass the renderer built, not something the frame loop re-reads, and the
+    // effect re-runs on its own whenever the panel's checkbox moves. Guarded on the renderer
+    // because this runs on construction, before the warehouse canvas has one.
+    effect(() => {
+      this.flags.cga();
+      this.renderer?.setCgaMode(this.flags.cga());
+    });
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
     });

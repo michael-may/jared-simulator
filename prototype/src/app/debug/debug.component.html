@@ -113,6 +113,18 @@
         />
         📍 Coords overlay
       </label>
+
+      <label
+        class="check-row"
+        title="Snap the warehouse's 3D view to the 16-colour CGA/EGA palette — the same sixteen the DOS HUD is painted with. The grain turns into an ordered dither at its default strength; set it to 0 for flat colour."
+      >
+        <input
+          type="checkbox"
+          [checked]="flags.cga()"
+          (change)="flags.cga.set($any($event.target).checked)"
+        />
+        🎨 CGA palette
+      </label>
     </div>
 
     <div class="row">

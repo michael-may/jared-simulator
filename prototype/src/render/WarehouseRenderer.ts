@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PALETTE } from '../palette';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { takeGlb } from './glb-cache';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -337,6 +338,14 @@ const LensGrainShader = {
     grainScale: { value: 0.6 },
     res: { value: new THREE.Vector2(1, 1) },
     time: { value: 0 },
+    /** CGA render mode (T51). 1 snaps the finished frame to the nearest of `pal`. Off by
+     *  default: the lens pass above is the shipped look and this is the experiment. */
+    cga: { value: 0 },
+    /** The 16 CGA/EGA colours, filled once from `PALETTE` at construction. A uniform rather
+     *  than GLSL literals because GLSL ES 1.0 has no array-initialiser syntax, and because a
+     *  second hardcoded copy of the palette would drift from the one the DOS HUD is painted
+     *  with — which is the whole thing this mode is for. */
+    pal: { value: [] as THREE.Vector3[] },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -353,6 +362,8 @@ const LensGrainShader = {
     uniform float grainScale;
     uniform vec2 res;
     uniform float time;
+    uniform float cga;
+    uniform vec3 pal[16];
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -418,6 +429,34 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
         gauss(gp + 79.3) - nL
       );
       col += nL * grain + chroma * grainChroma;
+
+      // CGA mode (T51). LAST, on purpose: the ask is "only the palette", so nothing is added
+      // after this. The consequence is that grain no longer reads as grain — 0.26 is +-66/255,
+      // wider than the gap between many palette entries, so pixels near a boundary flip between
+      // two of them frame to frame. That is an ordered dither, which is what a real 16-colour
+      // machine produces instead of film grain, but it is not what the grain slider was tuned
+      // for; grain=0 gives clean flat quantisation. Both knobs stay independent.
+      //
+      // Distances are in DISPLAY space, not linear. This pass runs after OutputPass, so
+      // tDiffuse is already sRGB-encoded and the palette hexes are sRGB too — comparing
+      // against linear values here would drag every pick toward black.
+      //
+      // A loop with a running minimum rather than dynamic indexing: GLSL ES 1.0 only allows
+      // constant-index-expressions, and a for-loop counter with constant bounds is the one
+      // form that is portable.
+      if (cga > 0.5) {
+        float best = 1e9;
+        vec3 pick = col;
+        for (int i = 0; i < 16; i++) {
+          vec3 diff = col - pal[i];
+          float d = dot(diff, diff);
+          if (d < best) {
+            best = d;
+            pick = pal[i];
+          }
+        }
+        col = pick;
+      }
 
       gl_FragColor = vec4(col, mid.a);
     }`,
@@ -902,6 +941,18 @@ export class WarehouseRenderer {
     this.composer.addPass(new OutputPass()); // tone mapping + sRGB
     // Last, so grain lands on the finished image rather than inside the exposure.
     this.lensPass = new ShaderPass(LensGrainShader);
+    // The CGA palette comes from the same 16 the DOS HUD is painted with. Set here, once,
+    // so the shader never carries its own copy (see the `pal` uniform's comment).
+    this.lensPass.uniforms['pal'].value = PALETTE.map((h) => {
+      const v = new THREE.Vector3(
+        parseInt(h.slice(1, 3), 16),
+        parseInt(h.slice(3, 5), 16),
+        parseInt(h.slice(5, 7), 16)
+      );
+      // multiplyScalar, NOT `/ 255` — dividing a Vector3 by a number is TS2362, and it is
+      // the kind of error `tsc --noEmit` does NOT report here. Only `ng build` caught it.
+      return v.multiplyScalar(1 / 255);
+    });
     this.composer.addPass(this.lensPass);
     void this.initPhysics();
     this.resize();
@@ -2302,6 +2353,17 @@ export class WarehouseRenderer {
   private composer!: EffectComposer;
   /** Barrel + edge-weighted CA + grain. Handles are kept so resize/time can reach in. */
   private lensPass!: ShaderPass;
+
+  /**
+   * CGA render mode (T51): snap the finished frame to the 16 CGA/EGA colours.
+   *
+   * A method rather than letting the caller write `lensPass.uniforms['cga'].value`, because
+   * the pass is private and because "there is a mode called cga" belongs on the renderer's
+   * surface — the next mode is another method, not another uniform name reaching outside.
+   */
+  setCgaMode(on: boolean): void {
+    if (this.lensPass) this.lensPass.uniforms['cga'].value = on ? 1 : 0;
+  }
   /** Renders LAYER_OVERLAY after SSAO; rides the main camera as its child. */
   private overlayCam!: THREE.PerspectiveCamera;
 

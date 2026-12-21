@@ -1,3 +1,5 @@
+import { PALETTE } from '../../palette';
+
 /**
  * Minimal CP437-ish character-cell terminal buffer.
  *
@@ -11,26 +13,6 @@
  * component, and could move to `engine/` if it ever needed to be headless.
  */
 
-/** Standard CGA/EGA 16-colour text-mode palette, in order. */
-export const PALETTE: readonly string[] = [
-  '#000000', //  0 black
-  '#0000a8', //  1 blue
-  '#00a800', //  2 green
-  '#00a8a8', //  3 cyan
-  '#a80000', //  4 red
-  '#a800a8', //  5 magenta
-  '#a85400', //  6 brown
-  '#a8a8a8', //  7 light grey
-  '#545454', //  8 dark grey
-  '#5454fc', //  9 light blue
-  '#54fc54', // 10 light green
-  '#54fcfc', // 11 light cyan
-  '#fc5454', // 12 light red
-  '#fc54fc', // 13 light magenta
-  '#fcfc54', // 14 yellow
-  '#fcfcfc', // 15 white
-];
-
 /**
  * Background index for "not painted". The palette has 16 colours, so this is a 17th
  * entry that means *no background at all*.
@@ -40,6 +22,9 @@ export const PALETTE: readonly string[] = [
  * black rectangle with holes in it. The opaque screens are unaffected — they call
  * `clear()`, which paints the field explicitly.
  */
+/** Re-exported so `./term` remains the one place existing importers reach for it. */
+export { PALETTE };
+
 export const TRANSPARENT_BG = 16;
 
 /** Named aliases so layout code reads as intent rather than magic numbers. */

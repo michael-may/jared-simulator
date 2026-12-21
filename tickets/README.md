@@ -83,6 +83,7 @@ smartphone unlock, reachable at `?modern=1`.
 | T48 | [Stink motes: smaller squares, wider cull](T48-stink-mote-tuning.md)                     | T47          | ✅ done — motes 0.045 m, cull 10 m, and the cloud was rising 1.3 m off a Mosin |
 | T49 | [Place a gun model into the world; the joint audit](T49-debug-place-a-gun.md)             | —            | 🔨 half — drop action built; the audit parser is still broken |
 | T50 | [Warehouse HUD cleanup](T50-warehouse-hud-cleanup.md)                                  | —            | ✅ done — grey top bar, fixed thirds, CSS rule (not a Term row), blue bottom bar; compass and broker goal now off the DOS HUD |
+| T51 | [CGA render mode](T51-cga-render-mode.md)                                             | — | ✅ done (first cut) — debug-panel toggle, nearest of the Term's 16; colour crushes, grain turns to noise |
 
 Rationale for the order: the map (T01) is the blocker for everything warehouse-side.
 T02/T03 are the two things that make the warehouse _feel like a job_ rather than a

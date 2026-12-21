@@ -18,4 +18,10 @@ import { Injectable, signal } from '@angular/core';
 export class DebugFlags {
   /** On-screen position/heading/fog readout in the warehouse (G also toggles it). */
   readonly coords = signal(false);
+
+  /**
+   * Render the warehouse's 3D view snapped to the 16-colour CGA/EGA palette (T51). Off by
+   * default — the lens pass is the shipped look and this is the experiment.
+   */
+  readonly cga = signal(false);
 }
