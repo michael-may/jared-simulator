@@ -255,6 +255,15 @@ const RAIL_T = 0.1; // proud of the field, so it reads as a member and not a pai
 const PANEL_PLANK_M = 0.6;
 /** Planks drawn per texture tile. */
 const PLANKS_PER_TILE = 2;
+
+/**
+ * T52 — rooms that stay completely bare. The storage room is a crate room; a finished wood
+ * dado in there reads as decoration nobody paid for.
+ *
+ * Data off ROOMS rather than typed coordinates, so the exclusion follows the room if the map
+ * ever moves it. Applied per FACE and per RANGE, not per wall — see panelRanges().
+ */
+const PANEL_BARE_ROOMS = ['Storage'];
 const DOOR_W = 1.8;
 const DOOR_H = 2.6;
 // "Outside Place" front door (T06) — EAST wall of the work room, the wall the
@@ -2067,14 +2076,50 @@ export class WarehouseRenderer {
    * and below the standing one, so no eye position can ever be inside it.
    */
   private panelRun(axis: 'x' | 'z', plane: number, s0: number, s1: number): void {
-    // U is scaled so a plank is PANEL_PLANK_M wide whatever the run length.
-    const u = (s1 - s0) / (PANEL_PLANK_M * PLANKS_PER_TILE);
     for (const side of [-1, 1]) {
-      // Offsetting `plane` moves along the wall normal for BOTH axes: for axis 'x' the
-      // thickness runs along X and plane is the x coordinate, for axis 'z' it is the z one.
-      this.slab(axis, plane + side * (WALL_T / 2 + PANEL_T / 2), s0, s1, PANEL_T, 0, PANEL_H, this.panelMat, u);
-      this.slab(axis, plane + side * (WALL_T / 2 + RAIL_T / 2), s0, s1, RAIL_T, PANEL_H, PANEL_H + RAIL_H, this.railMat, 1);
+      for (const [a, b] of this.panelRanges(axis, plane, s0, s1, side)) {
+        // U is scaled so a plank is PANEL_PLANK_M wide whatever the run length.
+        const u = (b - a) / (PANEL_PLANK_M * PLANKS_PER_TILE);
+        // Offsetting `plane` moves along the wall normal for BOTH axes: for axis 'x' the
+        // thickness runs along X and plane is the x coordinate, for axis 'z' it is the z one.
+        this.slab(axis, plane + side * (WALL_T / 2 + PANEL_T / 2), a, b, PANEL_T, 0, PANEL_H, this.panelMat, u);
+        this.slab(axis, plane + side * (WALL_T / 2 + RAIL_T / 2), a, b, RAIL_T, PANEL_H, PANEL_H + RAIL_H, this.railMat, 1);
+      }
     }
+  }
+
+  /**
+   * The stretches of ONE wall face that get paneling, after subtracting any stretch that looks
+   * into a bare room (PANEL_BARE_ROOMS).
+   *
+   * Both rules are per-face, not per-wall, because a wall slab is shared by two rooms: the dock
+   * keeps its paneling on the far side of the very slab that the storage room denies. They are
+   * also per-RANGE, because one slab can cross several rooms — the north perimeter run spans
+   * storage, the photo room and the office, and only its western end looks into storage.
+   *
+   * Probing a point a hair off the face is what decides "which room's air is on this side".
+   */
+  private panelRanges(axis: 'x' | 'z', plane: number, s0: number, s1: number, side: number): [number, number][] {
+    const probe = plane + side * (WALL_T / 2 + 0.25);
+    let ranges: [number, number][] = [[s0, s1]];
+    for (const name of PANEL_BARE_ROOMS) {
+      const r = ROOMS.find((rm) => rm.name === name);
+      if (!r) continue;
+      // The room has to be on THIS side of the wall, or its air is not what this face looks at.
+      const across = axis === 'x' ? probe > r.x0 && probe < r.x1 : probe > r.z0 && probe < r.z1;
+      if (!across) continue;
+      const lo = Math.max(s0, axis === 'x' ? r.z0 : r.x0);
+      const hi = Math.min(s1, axis === 'x' ? r.z1 : r.x1);
+      if (hi - lo <= 1e-6) continue;
+      ranges = ranges.flatMap(([a, b]): [number, number][] => {
+        if (b <= lo || a >= hi) return [[a, b]];
+        const out: [number, number][] = [];
+        if (a < lo) out.push([a, lo]); // keep the part left of the bare stretch
+        if (b > hi) out.push([hi, b]); // and the part right of it
+        return out;
+      });
+    }
+    return ranges;
   }
 
   /** A plain box sitting on a wall plane, centred along s0..s1. */
@@ -2142,13 +2187,20 @@ export class WarehouseRenderer {
   private addFrontWall(): void {
     const gap0 = DOOR_POS[1] - DOOR_W / 2;
     const gap1 = DOOR_POS[1] + DOOR_W / 2;
-    // No paneling on this wall at all — it is the wall the outside door is in, and a glazed
-    // commercial door with a stainless kick plate does not sit in a wood dado. This is the
-    // whole east run (z -12..19), not just the work-room stretch the door is actually cut
-    // into: a dado that stops mid-plane reads as a mistake. One `panel` argument to narrow it.
-    this.wallBox('x', 17, -12, gap0, 0, WALL_H, false);
-    this.wallBox('x', 17, gap1, 19, 0, WALL_H, false);
+    // Built as three stretches rather than one wall, because only the WORK ROOM's stretch stays
+    // bare: that is the wall the outside door is in, and a glazed commercial door with a
+    // stainless kick plate does not sit in a wood dado. The office and the sale floor share the
+    // same plane and keep theirs, so those two rooms have paneling on every wall like the rest
+    // of the building.
+    //
+    // This is the reading the ask actually wanted — "the non-main-work-room rooms just have the
+    // paneling on every wall" — and it happens to land the bare/paneled transition on the two
+    // corners where the z=-2 and z=12 dividers meet this plane, rather than mid-run.
+    this.wallBox('x', 17, -12, -2, 0, WALL_H); // office stretch
+    this.wallBox('x', 17, -2, gap0, 0, WALL_H, false); // work room, north of the door
     this.wallBox('x', 17, gap0, gap1, DOOR_H, WALL_H, false); // lintel; wallBox only collides at y0 0
+    this.wallBox('x', 17, gap1, 12, 0, WALL_H, false); // work room, south of the door
+    this.wallBox('x', 17, 12, 19, 0, WALL_H); // sale floor stretch
 
     // The opening is deliberately NOT walkable. Leaving the building is an interaction
     // (`exitOutside`, T06), and an un-collided gap here would let the player walk out past

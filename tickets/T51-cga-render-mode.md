@@ -194,9 +194,17 @@ any probe that toggles a second time.
 
 ## SETTLED: the preset works
 
-The user played with the three sliders and the verdict was **"this is actually very good"** at
-**exposure 2.3 · fluorescents 1.0 · CGA chroma 2.0** (confirmed: those are the three debug-panel
-sliders, and chroma was pinned at the top of its range).
+The user played with the three sliders and the verdict was **"this is actually very good"**.
+
+**The shipped CGA preset is now `exposure 2.0 · fluorescents 1.0 · CGA chroma 1.4`, with the flat
+lens on**, and ticking 🎨 CGA palette applies all four at once (`DebugFlags.setCga`). Leaving the
+box restores whatever the knobs were beforehand, rather than stranding the user at exposure 2 with
+the palette off. 5/5 through the real checkbox, including the uniform actually reaching the shader.
+
+(The first pass landed at exposure 2.3 · chroma 2.0, with chroma pinned at the top of its range.
+2.0 / 1.4 is the settled value — lower chroma, and no longer pressed against the ceiling.)
+
+Measured on the 2.3 / 2.0 frame:
 
 Measured on that frame, scene region only (below the browser tabs, above the HUD bar), 564,300
 samples, nearest-entry:
@@ -222,8 +230,8 @@ Two things the frame does *not* settle:
   k — checked arithmetically: wall `229,227,217` lands at `234,228,195` at k=2.3 and snaps to 15
   either way; ceiling stays 7. So the blowout is exposure 2.3 doing its job. Whether high-key white
   *with* chromatic accents beats mid-grey mush is an eye question, and the answer here was yes.
-- **Chroma sat on the slider ceiling.** Max is 2.0 and it was at 2.0. The range may be too low;
-  not changed, because 2.0 is the approved value.
+- ~~Chroma sat on the slider ceiling.~~ Resolved: the settled value is 1.4, inside the range.
+  The slider max stays at 2.0.
 
 The grade's real mechanism, for the record: a warm mid-tone like linoleum under light
 `200,180,150` sits at grey 7 at k=0 and flips to **yellow 14** at k=2.0.

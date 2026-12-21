@@ -59,4 +59,50 @@ export class DebugFlags {
   /** CGA chroma boost before the palette snap (T51). 0 is plain nearest-entry; higher
    *  extrapolates away from luma so dark muted pixels reach the saturated entries. */
   readonly cgaChroma = signal(0);
+
+  /**
+   * The four values that make CGA mode look like CGA mode, settled by play (T51).
+   *
+   * Flat lens is in here because the palette snap is not the whole look: the fisheye, the
+   * aberration and the grain are all things a real CGA card did not have. Chroma 1.4 is the
+   * setting that was actually judged good — at 0 the carpet folds to grey 8 and the frame is
+   * three colours, and past ~1.5 the yellow starts falling back out.
+   */
+  private static readonly CGA_PRESET = { exposure: 2, points: 1, chroma: 1.4, flatLens: true };
+
+  /** Whatever the four knobs were before CGA mode took them, so leaving CGA does not
+   *  silently strand the user at exposure 2 with the palette off. */
+  private cgaSaved: { exposure: number; points: number; chroma: number; flatLens: boolean } | null = null;
+
+  /**
+   * Toggle CGA mode as a MODE, not as one checkbox among four. Ticking it applies the preset;
+   * leaving it restores whatever the knobs were set to beforehand.
+   *
+   * Called from the panel's change handler rather than done inside the warehouse's `effect()`:
+   * that effect reads all four signals, so writing them from inside it would re-trigger itself.
+   */
+  setCga(on: boolean): void {
+    if (on) {
+      if (!this.cgaSaved) {
+        this.cgaSaved = {
+          exposure: this.lightExposure(),
+          points: this.lightPoints(),
+          chroma: this.cgaChroma(),
+          flatLens: this.flatLens(),
+        };
+      }
+      const p = DebugFlags.CGA_PRESET;
+      this.lightExposure.set(p.exposure);
+      this.lightPoints.set(p.points);
+      this.cgaChroma.set(p.chroma);
+      this.flatLens.set(p.flatLens);
+    } else if (this.cgaSaved) {
+      this.lightExposure.set(this.cgaSaved.exposure);
+      this.lightPoints.set(this.cgaSaved.points);
+      this.cgaChroma.set(this.cgaSaved.chroma);
+      this.flatLens.set(this.cgaSaved.flatLens);
+      this.cgaSaved = null;
+    }
+    this.cga.set(on);
+  }
 }

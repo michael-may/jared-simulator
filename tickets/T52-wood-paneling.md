@@ -31,8 +31,8 @@ so it cannot drift from the walls as the map changes.
 
 Per wall run, **both faces**: a field slab 0 → 1.5 m carrying `woodPanelTexture()`, and a cap
 rail 1.50 → 1.57 m. The rail is the piece that says *wainscot* rather than *brown stripe* — one
-continuous proud member catches a highlight along the whole run. **76 meshes added** (38 fields +
-38 rails).
+continuous proud member catches a highlight along the whole run. **78 slabs** (39 fields +
+39 rails).
 
 The rail is deliberately **not** collided: it sits at 1.50–1.57 m, above the crouched camera
 (`EYE_CROUCH` 0.95) and below the standing one (1.7), so no eye position can ever be inside it.
@@ -61,25 +61,66 @@ can fix.
 34 m run. V is left alone: every field is the same height and the texture is drawn to fill exactly
 that height, so the grain never tiles vertically.
 
-## The exclusion — and a judgement call in it
+## Which walls stay bare
 
-The front door is on the **east perimeter, x = 17**. `addFrontWall()` passes `panel: false`.
+> "make sure the non-main-work-room rooms just have the paneling on every wall; the storage room
+> should have no paneling inside."
 
-⚠ **This excludes the whole east run, z −12..19 — not just the work-room stretch (z −2..12) the
-door is actually cut into.** The ask said "the wall where the outside door is in the main room",
-which identifies the wall by reference, and a dado that stops mid-plane reads as a mistake. But it
-is a reading, not a stated instruction, and it means **the office and the annex sections of that
-same wall are bare too**. Narrowing it is one argument on each `wallBox()` call in
-`addFrontWall()`.
+**Every wall in every room, except:**
 
-## Verified — 10/10, `/tmp/panel.mjs`
+- **the storage room** — bare on every face it owns;
+- **the work room's east wall** — the wall the outside door is in.
+
+The office and the sale floor share the east plane with the work room and **keep** their paneling,
+so those two rooms have paneling on every wall like the rest of the building. `addFrontWall()` is
+now built as five stretches instead of two, and only the two either side of the door pass
+`panel: false`.
+
+That also resolves the open question the first pass left: the bare/paneled transition on the east
+plane now lands on the two corners where the z=−2 and z=12 dividers meet it, rather than
+mid-plane.
+
+### The rule is per-FACE and per-RANGE, not per-wall
+
+A wall slab is shared by two rooms, so "no paneling in the storage room" cannot mean "no paneling
+on the walls that touch it" — the dock would lose its side of the very slab. `panelRanges()`
+subtracts the stretches of **one face** that look into a bare room, probing a point a hair off the
+face to decide whose air is on it.
+
+It is also per-range: one slab can cross several rooms. The north perimeter run spans storage, the
+photo room and the office, and only its western end looks into storage — so it panels from x=−5
+east, not x=−17.
+
+Driven off `PANEL_BARE_ROOMS = ['Storage']` read against `ROOMS`, so the exclusion follows the room
+if the map ever moves it.
+
+## Verified — 10/10 + 13/13
+
+`/tmp/panel.mjs` (form/height/collider/doorway) and `/tmp/panel2.mjs` (which walls).
+
+`panel2.mjs` tests **storage sees no paneling** by asking whether any slab's extent overlaps the
+storage rectangle — a storage-side slab sits 0.125 inside it, a far-side slab sits outside, so the
+test is exactly the claim, and it does not reuse `panelRanges()`, so the implementation is not
+grading itself. It also checks the neighbours **kept** their side (4 slabs on the dock face of
+z=−2, 2 on the photo face of x=−5), so the rule relocated paneling rather than deleting it, and
+walks all six remaining rooms asserting no wall is missing — Main Work Room alone reports `E` bare.
+
+⚠ Both probes had an assertion bug of mine before they had a code bug, and both were the same
+mistake: testing a slab's **centre** against a room. Panel runs are now split into ranges and one
+slab spans several rooms, so the centre lands in the wrong room. Extent overlap is the correct
+test. Photo Room and Cleaning / Mod read as "missing a wall" until that was fixed.
+
+Also visual, under swiftshader: **storage reads bare** floor-to-ceiling, and the **dock shows the
+cap rail running continuously across the slab it shares with storage**.
+
+### `/tmp/panel.mjs` — 10/10
 
 Run under **`--use-angle=metal`**, not swiftshader: the wood texture is one of the first canvases
 `buildMap()` creates, and swiftshader silently blanks those.
 
 - 38 panel fields, every one spanning world y **0 → 1.5** exactly
 - 38 cap rails, every one **1.50 → 1.57**
-- **0 slabs near x = 17** — the front-door wall is bare — and the wall itself is still there (3 slabs)
+- **0 slabs on the door stretch of the east wall** (z −2..12), and the wall itself is still there (5 slabs at x = 17)
 - plank density **0.8333 per metre on every field**, i.e. constant across run lengths
 - wood canvas actually drawn: `rgba(170,95,45,255)` (this is the swiftshader-trap check)
 - collider differential: `blockedAt(0,-11.47)` is **true** and `blockedAt(0,-11.40)` is **false**.
@@ -101,7 +142,8 @@ Also unjudged: whether 1.5 m is the right height. It is half the ceiling because
 
 ## Open
 
-- The exclusion's scope (above) — whole east run or work-room stretch only.
+- ~~The exclusion's scope~~ — settled: every wall in every room except storage, and the work
+  room's east wall. The office and sale floor keep theirs.
 - The height. 1.5 m is derived from the brief, not chosen.
 - Furniture that sits against a wall is now intersected by 5 cm of paneling. Not chased; invisible
   from first person in every case seen so far.
