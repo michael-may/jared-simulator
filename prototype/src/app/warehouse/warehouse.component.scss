@@ -428,6 +428,18 @@
     // window is the only case that fits, and when it doesn't the tail should be cut
     // rather than push the bar into a scrollbar.
     overflow: hidden;
+
+    /*
+     * Tighter than the desk's 1.12, which left a lot of air around the divider.
+     *
+     * 1.0 and no lower. The glyph box of this font is about the font size, so below
+     * a line height of 1 the glyphs are taller than their own line box and
+     * `overflow: hidden` above starts eating the tops of them. Measured: the ink sits
+     * 4 px below the top of the bar here, 3 px at 0.92 and 2 px at 0.85. The last two
+     * are close enough to "touching" that the 5 and 10 px of bar height they save are
+     * not worth it.
+     */
+    line-height: 1;
   }
 
   .hud-topline {
