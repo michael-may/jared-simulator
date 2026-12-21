@@ -201,11 +201,21 @@ DEX ██████████░░ x1     <- only while the player is unde
 
 ⚠ **TBD — `DEL` and `DEX` are planned and NOT built.** `GameState` carries no delirium and no substance read; the render path is wired through one seam (`statusBars` → `activeEffects`, which returns `[]`) so the mechanic lands as a state field and nothing here changes. Nothing drives `musicEnergy`/`musicCorrupt` either — the same missing system, seen from the warehouse.
 
-**The fill is ONE colour, and that colour is the TIER** — grey at 1x, light blue at 2x, yellow at 3x, red at 4x, every cell changing together when the level does. The colour says which tier you are **on**; the bar says how close the next one is. A bar has no gradient — a text-mode UI has no gradient, only whole cells.
+**Each row is TWO colours: the track is the tier you are ON, and the fill is the tier you are climbing TOWARD.** So 1x is a grey bar filling blue, 2x is blue filling yellow, 3x is yellow filling red:
 
-**The unlit cells take that same colour, not a neutral track.** A grey track under a blue bar read as a different material rather than as the empty half of one gauge: solid `█` against dithered `░` in a single hue is what says *this much of the bar is filled*. It also means the ramp's first entry cannot be the dark grey the track used to be, or tier 1 would fill into its own background.
+```
+MUL ████░░░░░░░░   1x   grey track, blue fill
+MUL ████░░░░░░░░   2x   blue track, yellow fill
+MUL ████░░░░░░░░   4x   red track, red fill
+```
 
-⚠ The ramp used to be **banded across the bar**, one colour per segment of the climb, which painted a half-full bar grey-then-blue-then-yellow and read as three meters rather than one bar part-way up a ladder. Colour is the tier, not the position. `TIER_RAMP` tracks `MULT_LEVELS`, so a ladder change and a ramp change are one edit, not two.
+The pair says *here* and *next* without a number between them, and the two halves stay one object rather than reading as two meters. Solid `█` against dithered `░` is what carries the fill level; the hues carry the tier.
+
+**The top rung fills with its own colour** — there is nothing above 4x, so the row stays red end to end. `TIER_RAMP` is **clamped, not wrapped**, at the top: a wrap would paint grey into a red track and read as a fifth tier that does not exist. The array tracks `MULT_LEVELS`, so a ladder change and a colour change are one edit.
+
+A bar has no gradient — a text-mode UI has no gradient, only whole cells.
+
+⚠ Two earlier forms were wrong in the same way. First the ramp was **banded across the bar** by cell position, one colour per segment of the climb, so a half-full bar came out grey-then-blue-then-yellow and read as three meters. Then it went to **one uniform colour per row**, which fixed that but threw away the "next" half — the colour said which tier you were on and nothing said which one you were working toward.
 
 **The number of cells drawn has nothing to do with `MULT_STEPS`.** Five is the *math* (how many wins a level-up takes) and is expected to be retuned; the bar renders at the resolution the space it is given has, so retuning the win count redraws nothing.
 

@@ -52,17 +52,19 @@ const CRT_OFF_MS = 620;
 type DosApp = DosScreen;
 
 /**
- * One colour per TIER, coldest first: grey -> light blue -> yellow -> red. The fill is the
- * colour of the level you are AT, uniform across the whole bar — the colour says which tier
- * you are on and the bar says how close the next one is.
+ * One colour per TIER, coldest first: grey -> light blue -> yellow -> red. A status row draws
+ * TWO of them: entry `n` is the track (the tier you are ON) and entry `n+1` is the fill (the
+ * tier you are climbing toward). So 1x is a grey bar filling blue, 2x is blue filling yellow,
+ * 3x is yellow filling red.
  *
- * It used to be a five-colour ramp banded across the BAR, one colour per segment of the
- * climb, which painted a half-full bar grey-then-blue-then-yellow and read as several
- * different meters rather than one. Colour is the tier, not the position.
+ * Clamped at the top rung, not wrapped: there is nothing above 4x, so the last tier fills with
+ * its own colour and the row stays red end to end. A wrap would paint grey into a red track
+ * and read as a fifth tier that does not exist.
  *
- * Indexed by `tone - 1`, so the array is meant to track MULT_LEVELS. It wraps rather than
- * painting `undefined` if the ladder ever grows past it; extend it with the ladder, not
- * instead of it.
+ * The array is meant to track MULT_LEVELS, so a ladder change and a colour change are one edit.
+ * Two earlier forms of this were wrong in the same way: a five-colour ramp banded across the
+ * BAR by cell position (a half-full bar came out grey-then-blue-then-yellow, reading as three
+ * meters), and then one uniform colour per row (which threw away the "next" half).
  */
 const TIER_RAMP = [C.grey, C.lblue, C.yellow, C.lred];
 
@@ -1654,21 +1656,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with how
     // many cells are drawn. The bar fills the space it is given at whatever resolution that
     // space has, so the win count can be retuned without redrawing anything.
-    // One colour for the whole filled run. Banding the ramp across the bar instead painted a
-    // short bar in three colours at once, which read as three meters rather than one bar part
-    // way up a ladder.
-    const col =
-      b.tone === undefined
-        ? C.grey
-        : TIER_RAMP[(b.tone - 1) % TIER_RAMP.length];
+    // TWO colours per row, and that is the whole point: the track is the tier you are ON and
+    // the fill is the tier you are climbing TOWARD. Grey track under a blue fill at 1x, blue
+    // under yellow at 2x, and so on — the bar is one object whose two halves say "here" and
+    // "next" without a number in between.
+    //
+    // Clamped at the top rung rather than wrapping: there is no tier above 4x, so the last one
+    // fills with its own colour and the row stays red end to end. A wrap would have painted
+    // grey into a red bar's track and read as a fifth tier that does not exist.
+    const i = (b.tone ?? 1) - 1;
+    const track = TIER_RAMP[i % TIER_RAMP.length];
+    const fill = TIER_RAMP[Math.min(i + 1, TIER_RAMP.length - 1)];
+
     const lit = Math.round(Math.min(1, b.frac) * BW);
-    for (let i = 0; i < BW; i++) {
-      // The UNLIT cells take the same colour as the lit ones, not a neutral dark grey. A grey
-      // track under a blue bar read as a different material rather than as the empty half of
-      // this one gauge; solid '█' against dithered '░' in one hue is what says "this much of
-      // the bar is filled". That is also what forces the ramp's first entry off dark grey —
-      // see TIER_RAMP.
-      t.str(X + LB + 1 + i, y, i < lit ? '█' : MULT_EMPTY, { fg: col });
+    for (let c = 0; c < BW; c++) {
+      t.str(X + LB + 1 + c, y, c < lit ? '█' : MULT_EMPTY, {
+        fg: c < lit ? fill : track,
+      });
     }
   }
 
