@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LEAD_AT, DRUM_AT, IND_AT } from './music-stages';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PALETTE } from '../palette';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -2949,19 +2950,11 @@ export class WarehouseRenderer {
     const t = Math.min(1, Math.max(0, (level - lo) / (hi - lo)));
     return t * t * (3 - 2 * t);
   }
-  /** Where the lead ("guitar"/synth) comes in. */
-  private static readonly LEAD_AT: [number, number] = [0.2, 0.6];
-  /** Where the drums come in — later, so a ramp passes through a lead-only stage. */
-  private static readonly DRUM_AT: [number, number] = [0.55, 0.95];
+  // LEAD_AT / DRUM_AT / IND_AT live in music-stages.ts: the debug panel's slider pips are drawn
+  // from the same windows, and a second copy of a stage boundary here would be wrong the first
+  // time one of them is retuned.
 
-  /**
-   * The INDUSTRIAL stage: the top of the range stops being "louder ambient" and becomes a
-   * different, harder bed. It exists because the bed had nowhere to GO — DRUM_AT tops out at
-   * 0.95, so full energy was the same two kicks and one hat a bar faster than nothing, and
-   * read as halfway rather than as the top. What changes here is tempo, beat density and
-   * timbre together, so max is a place rather than a level.
-   */
-  private static readonly IND_AT: [number, number] = [0.72, 1.0];
+
   /** Tempo at full energy. 76 is ambient; this is the pulse the industrial stage drives at.
    *  Blended, not switched — a beat grid cannot change tempo mid-bar without stumbling. */
   private static readonly AMB_BPM_MAX = 104;
@@ -3109,11 +3102,11 @@ export class WarehouseRenderer {
     const f = this.musicFade;
     const ind = this.industrial();
     set(this.ambGain, lvl * (1 - 0.3 * e) * f);
-    set(this.leadGain, lvl * L(e, ...WarehouseRenderer.LEAD_AT) * f);
-    set(this.drumGain, lvl * L(e, ...WarehouseRenderer.DRUM_AT) * f);
+    set(this.leadGain, lvl * L(e, ...LEAD_AT) * f);
+    set(this.drumGain, lvl * L(e, ...DRUM_AT) * f);
     // The drive rides the SAME drums, so it is scaled by the drum layer as well — otherwise a
     // bed with the industrial stage up but no drums yet would have nothing to distort.
-    const drums = L(e, ...WarehouseRenderer.DRUM_AT);
+    const drums = L(e, ...DRUM_AT);
     if (this.drumDrive) set(this.drumDrive, WarehouseRenderer.IND_DRIVE * ind * drums * f);
   }
 
@@ -3124,7 +3117,7 @@ export class WarehouseRenderer {
    * stayed behind.
    */
   private industrial(): number {
-    return WarehouseRenderer.layerMix(this.musicEnergy, ...WarehouseRenderer.IND_AT);
+    return WarehouseRenderer.layerMix(this.musicEnergy, ...IND_AT);
   }
 
   /** Tempo drift on the title tune's two overlapping sines — a lurch, a settle, a lurch.
@@ -3162,8 +3155,8 @@ export class WarehouseRenderer {
     const drift = this.beatDrift(performance.now());
     const L = WarehouseRenderer.layerMix;
     const S = WarehouseRenderer.AMB_SCALE;
-    const leadOn = L(this.musicEnergy, ...WarehouseRenderer.LEAD_AT) > 0.02;
-    const drumOn = L(this.musicEnergy, ...WarehouseRenderer.DRUM_AT) > 0.02;
+    const leadOn = L(this.musicEnergy, ...LEAD_AT) > 0.02;
+    const drumOn = L(this.musicEnergy, ...DRUM_AT) > 0.02;
 
     while (this.nextBeat < horizon) {
       const t = this.nextBeat;

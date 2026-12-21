@@ -197,12 +197,25 @@
       <label class="slider-row"
         title="Warehouse soundtrack energy. 0 is the dark-ambient pad alone; the plucked lead comes in around 0.2 and the drums around 0.55, so a ramp passes through stages rather than swapping straight to full. Nothing drives this in play yet — the delirium bar will own it.">
         Music energy
-        <input
-          type="range"
-          min="0" max="1" step="0.05"
-          [value]="flags.musicEnergy()"
-          (input)="flags.musicEnergy.set(+$any($event.target).value)"
-        />
+        <span class="pipped">
+          <input
+            type="range"
+            min="0" max="1" step="0.05"
+            [value]="flags.musicEnergy()"
+            (input)="flags.musicEnergy.set(+$any($event.target).value)"
+          />
+          <!-- Marks where each layer STARTS coming in, positioned from MUSIC_STAGES so they
+               cannot drift from the audio. The `to` end of each window is in the tooltip: six
+               pips on a 110px track read as noise, and "fully in" is not a place you steer to. -->
+          @for (st of musicStages; track st.name) {
+            <i
+              class="pip"
+              [class.pip-major]="st.name === 'industrial'"
+              [style.left.%]="st.at * 100"
+              title="{{ st.name }}: in from {{ st.at }}, full at {{ st.to }}"
+            ></i>
+          }
+        </span>
         <b>{{ flags.musicEnergy().toFixed(2) }}</b>
       </label>
 

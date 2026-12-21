@@ -8,6 +8,7 @@ import { EngineService } from '../engine.service';
 import { AudioVolume } from '../audio-volume';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 import { DebugFlags } from '../debug-flags';
+import { MUSIC_STAGES } from '../../render/music-stages';
 
 const SPEEDS = [0.5, 1, 2, 5, 20];
 
@@ -25,6 +26,10 @@ export class DebugComponent {
   /** Coords overlay in the warehouse (the warehouse also toggles it with G). */
   readonly flags: DebugFlags;
   readonly speeds = SPEEDS;
+  /** Where each soundtrack layer starts, straight from the audio's own windows. Imported rather
+   *  than retyped: a pip at a number the renderer no longer uses marks a stage that does not
+   *  exist, which is worse than no pip at all. */
+  readonly musicStages = MUSIC_STAGES;
   readonly views: TrackedView[] = ['email', 'finance', 'trade', 'positions'];
 
   // method, not computed: engine state is mutated in place

@@ -129,6 +129,39 @@
   b { min-width: 2.4em; text-align: right; font-variant-numeric: tabular-nums; }
 }
 
+/* A slider with stage marks under it. The wrapper carries the positioning so the input keeps
+   its own width and the pips can sit on the track without disturbing the flex row. */
+.pipped {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+
+  input[type='range'] { width: 110px; }
+
+  /* A stage boundary. Sits BELOW the track rather than across it: a mark over the groove reads
+     as part of the slider's own furniture, and this one has to be legible against the thumb. */
+  .pip {
+    position: absolute;
+    bottom: -1px;
+    width: 2px;
+    height: 5px;
+    margin-left: -1px; /* a pip centred on its position, not starting at it */
+    // Not a mid grey: at 1x on the dark panel #6b7280 all but disappeared, and a mark you
+    // have to look for is not marking anything. Checked at 4x and at 1x — the second is the
+    // one that matters, because that is the size the panel is used at.
+    background: #9ca3af;
+    border-radius: 0 0 1px 1px;
+    pointer-events: none; /* it sits on the track; the track must still take the click */
+  }
+
+  /* The industrial stage is the one that changes the bed outright rather than adding a layer,
+     so it is the one mark worth being able to find at a glance. */
+  .pip-major {
+    height: 7px;
+    background: #d9a441;
+  }
+}
+
 .check-row {
   display: flex;
   align-items: center;
