@@ -603,30 +603,54 @@ function sheetrockTexture(): { map: THREE.CanvasTexture; normalMap: THREE.Canvas
   return { map, normalMap: normalFromHeight(height, 2.0, 4, 2) };
 }
 
+/**
+ * The two paneling tones. `shipped` is the wood; `cga` is the same plank structure dimmed and
+ * pulled off red, swapped in only while CGA mode is on.
+ *
+ * WHY TWO, rather than one tone tuned to work in both. The chroma grade extrapolates away from
+ * luma, and at k=2.0 the shipped tone lands on **light red 12 across nearly the whole light
+ * range** — modelled through three.js's actual ACES fit, and it matches what was seen in play.
+ * Dimming alone does NOT fix it: dimming walks the pixel from light red 12 toward red 4, because
+ * red 4 is the darker entry. What pulls it to brown 6 is losing the red dominance, and that
+ * means an olive-leaning albedo — rgb(105,85,20) folds to brown 6 from light 0.3 to 1.5 at every
+ * chroma setting. But that tone looks like dark olive in full colour, which is not the wood that
+ * was approved. So: two tones, and the CGA one is only ever seen as flat brown 6.
+ *
+ * Every value here is computed, not eyeballed. A natural oak (about rgb(150,110,70)) folds to
+ * CGA grey 8 at every light level and reads as a grey stripe.
+ */
+interface WoodTone {
+  base: string;
+  /** Base of the grain streaks; the seam and arris are derived from it. */
+  grain: number;
+  seam: string;
+  arris: string;
+}
+
+const WOOD_TONES: { shipped: WoodTone; cga: WoodTone } = {
+  shipped: { base: '#aa5f2d', grain: 170, seam: '#6b3a1a', arris: '#c07a3e' },
+  cga: { base: '#695514', grain: 105, seam: '#3e320c', arris: '#7d6820' },
+};
+
 /** Oak-ish paneling: two vertical planks a tile, a shadowed groove at each seam with a lit
  *  arris beside it, and long grain running UP the plank.
  *
  *  Drawn to fill PANEL_H so the grain never tiles vertically.
- *
- *  The base tone is computed, not eyeballed. A natural oak (about rgb(150,110,70)) folds to
- *  CGA grey 8 at every light level and would read as a grey stripe in CGA mode; rgb(170,95,45)
- *  folds to brown 6 at normal light levels. Dim light still folds to grey 8 — that is the
- *  pipeline's known ceiling, not something this texture can fix.
  */
-function woodPanelTexture(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+function woodPanelTexture(tone: WoodTone): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
   const map = makeTexture(256, 1, 1, (ctx, s) => {
-    ctx.fillStyle = '#aa5f2d';
+    ctx.fillStyle = tone.base;
     ctx.fillRect(0, 0, s, s);
     // grain: vertical streaks only. A horizontal streak on a vertical plank reads as a scratch.
     for (let i = 0; i < 900; i++) {
       const d = Math.random() < 0.5 ? -22 : 16;
-      ctx.fillStyle = `rgba(${170 + d}, ${95 + d}, ${45 + Math.round(d * 0.6)}, 0.18)`;
+      ctx.fillStyle = `rgba(${tone.grain + d}, ${Math.round(tone.grain * 0.56) + d}, ${Math.round(tone.grain * 0.26) + Math.round(d * 0.6)}, 0.18)`;
       ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 8 + Math.random() * 60);
     }
     for (const x of [0, s / 2]) {
-      ctx.fillStyle = '#6b3a1a'; // groove
+      ctx.fillStyle = tone.seam; // groove
       ctx.fillRect(x - 2, 0, 4, s);
-      ctx.fillStyle = '#c07a3e'; // arris catching the light
+      ctx.fillStyle = tone.arris; // arris catching the light
       ctx.fillRect(x + 2, 0, 2, s);
     }
   });
@@ -923,6 +947,9 @@ export class WarehouseRenderer {
   private wallMat!: THREE.MeshStandardMaterial;
   private panelMat!: THREE.MeshStandardMaterial;
   private railMat!: THREE.MeshStandardMaterial;
+  /** Both paneling tones, kept so setCgaMode() can swap between them without rebuilding. */
+  private woodShipped!: THREE.CanvasTexture;
+  private woodCga!: THREE.CanvasTexture;
 
   private rafId = 0;
   private last = 0;
@@ -1811,7 +1838,10 @@ export class WarehouseRenderer {
 
     // T52 — the wood dado. Rougher and darker than the drywall above it so the material
     // break carries the read even where the geometry is too shallow to see in shadow.
-    const wood = woodPanelTexture();
+    const wood = woodPanelTexture(WOOD_TONES.shipped);
+    const woodCgaTex = woodPanelTexture(WOOD_TONES.cga);
+    this.woodShipped = wood.map;
+    this.woodCga = woodCgaTex.map;
     this.panelMat = new THREE.MeshStandardMaterial({
       map: wood.map,
       normalMap: wood.normalMap,
@@ -2596,14 +2626,26 @@ export class WarehouseRenderer {
   private lensPass!: ShaderPass;
 
   /**
-   * CGA render mode (T51): snap the finished frame to the 16 CGA/EGA colours.
+   * CGA render mode (T51): snap the finished frame to the 16 CGA/EGA colours, and swap the
+   * paneling to the tone that folds to brown instead of light red.
    *
    * A method rather than letting the caller write `lensPass.uniforms['cga'].value`, because
    * the pass is private and because "there is a mode called cga" belongs on the renderer's
    * surface — the next mode is another method, not another uniform name reaching outside.
+   *
+   * ⚠ The wood swap is the one part of CGA mode that is NOT post-processing. Everything else
+   * here is a uniform on the lens pass. It exists because no single albedo can fold to brown 6
+   * in CGA *and* read as oak in full colour — see WOOD_TONES. The cost is that CGA mode now
+   * touches a material, so it is no longer purely a screen effect; that is a deliberate trade,
+   * not an oversight.
    */
   setCgaMode(on: boolean): void {
     if (this.lensPass) this.lensPass.uniforms['cga'].value = on ? 1 : 0;
+    if (this.panelMat) {
+      this.panelMat.map = on ? this.woodCga : this.woodShipped;
+      this.panelMat.needsUpdate = true;
+      this.railMat.color.setHex(on ? 0x554410 : 0x7a4020);
+    }
   }
 
   /** Chroma boost for the CGA snap (T51). Applied only while `cga` is on. */
@@ -2819,25 +2861,31 @@ export class WarehouseRenderer {
     );
     glass.position.set(dx, deskSurface + 0.22, crtZ + 0.185);
     this.scene.add(glass);
+    // Screen: OFF. The geometry stays — the phosphor plane is what reads as a switched-off
+    // tube rather than a hole in the bezel — but nothing emits. A lit CRT in the office was
+    // reading as a working terminal in a building nobody is working in, and in CGA mode it was
+    // a bright green rectangle snapping to a palette entry, which is the one thing in the room
+    // that cannot be mistaken for furniture.
     const phosphor = new THREE.Mesh(
       new THREE.PlaneGeometry(0.38, 0.28),
       new THREE.MeshStandardMaterial({
         color: 0x05090a,
-        // Scanlines + vignette do most of the "this is a CRT" work; a flat emissive
-        // rectangle reads as a cartoon green screen instead.
+        roughness: 0.35,
+        // crtScreenTexture() is still built and still the emissiveMap: the screen is off, not
+        // deleted, and lighting it again is one emissiveIntensity back.
         emissive: 0xffffff,
         emissiveMap: this.crtScreenTexture(),
-        emissiveIntensity: 0.9,
-        roughness: 0.35,
+        emissiveIntensity: 0,
       })
     );
     phosphor.position.set(dx, deskSurface + 0.22, crtZ + 0.197);
     this.scene.add(phosphor);
 
-    // Power LED, bottom-right of the bezel.
+    // Power LED, bottom-right of the bezel — off with the screen. A lit LED beside a dead tube
+    // reads as a bug rather than as standby.
     const led = new THREE.Mesh(
       new THREE.BoxGeometry(0.016, 0.016, 0.01),
-      new THREE.MeshStandardMaterial({ color: 0x0d3320, emissive: 0x35ff8a, emissiveIntensity: 1.4 })
+      new THREE.MeshStandardMaterial({ color: 0x0d3320, emissive: 0x35ff8a, emissiveIntensity: 0 })
     );
     led.position.set(dx + 0.21, deskSurface + 0.045, crtZ + 0.186);
     this.scene.add(led);

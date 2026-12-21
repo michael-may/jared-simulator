@@ -64,11 +64,13 @@ export class DebugFlags {
    * The four values that make CGA mode look like CGA mode, settled by play (T51).
    *
    * Flat lens is in here because the palette snap is not the whole look: the fisheye, the
-   * aberration and the grain are all things a real CGA card did not have. Chroma 1.4 is the
-   * setting that was actually judged good — at 0 the carpet folds to grey 8 and the frame is
-   * three colours, and past ~1.5 the yellow starts falling back out.
+   * aberration and the grain are all things a real CGA card did not have.
+   *
+   * Chroma 2.0 — the top of the slider — because more colours is the point. It was 1.4 for one
+   * round; at 2.0 the wood was reading light red, which is why the paneling now has a second,
+   * CGA-only tone (see WOOD_TONES) rather than a chroma backoff.
    */
-  private static readonly CGA_PRESET = { exposure: 2, points: 1, chroma: 1.4, flatLens: true };
+  private static readonly CGA_PRESET = { exposure: 2, points: 1, chroma: 2, flatLens: true };
 
   /** Whatever the four knobs were before CGA mode took them, so leaving CGA does not
    *  silently strand the user at exposure 2 with the palette off. */
