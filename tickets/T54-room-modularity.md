@@ -548,3 +548,32 @@ Phase 4 is no longer optional. Phase 1.5 is dead — see the measurement — and
 
 No code changed, no build run, nothing committed beyond this ticket. The `WALLS`/`ROOMS`
 structures are untouched. This is a proposal to be settled before it is specced or built.
+
+---
+
+## Step 1 done: `OUTGOING_ZONE` derived from the room (`91b01c3`)
+
+The sale-floor rect existed **twice as hand-typed copies** — the renderer's `ROOMS` entry and the
+engine's `OUTGOING_ZONE` staging patch. They agreed, but the bug one level down (the stage grid
+derived from a rect that no longer matched the patch, which teleported staged guns into the wrong
+room) makes this exactly the duplication a map edit must not inherit.
+
+`GameEngine` now exports `SALE_FLOOR` (the room rect) and `outgoingZoneIn(room)` — a pure function
+applying **asymmetric** insets (the patch starts 2 m off the left wall to leave an aisle for walking
+guns in). The renderer's `ROOMS` entry spreads `SALE_FLOOR`. A function rather than a constant,
+because under the layout system the sale floor will move and per-room computation is the shape that
+needs no further change. **Verified**: `/tmp/probe-outgoing-zone.ts` 14/14 and `/tmp/zone3.mjs` 3/3
+(`stageGun` now lands a gun at 7.8 / 14.3, inside the zone).
+
+**Three of my own probe assertions were wrong before the code was wrong** — all engine behaviour I
+assumed instead of read:
+
+- zone *size* is not invariant — the insets are absolute, so a deeper room yields a deeper patch.
+  The invariant is the **inset**, not the extent.
+- `freshState()` starts at `version: 0`, but `migrate()` bumps it (it reads **2**).
+- `stageGun` **refuses a gun that is not carried**, and returns a `fail` rather than throwing — so
+  the probe had to `pickupGun` first. A direct `stageGun` looks like a no-op, not an error.
+
+And the boot timeout was a red herring: `curl` of the served bundle confirmed the new code was live
+(`outgoingZoneIn` ×2, `SALE_FLOOR` ×4) before I believed anything else, per the stale-`ng serve`
+rule. The app simply needs >30 s to boot under swiftshader.
