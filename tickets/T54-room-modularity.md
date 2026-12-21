@@ -1,6 +1,34 @@
 # T54 — Room modularity for the delirium ladder
 
-**Status: analysis, nothing built. No code changed. Awaiting decisions on the six questions at the bottom.**
+**Status:** todo — analysis only, nothing built · **Depends on:** — · **Found:** 2026-12-20
+**Requested:** 2026-12-20 — *"we need the connected rooms to be modular, so we can flip their
+positioning for the delirium ladder"* (full quote in **The ask** below)
+
+## Checklist
+
+Nothing is started. The first seven are decisions, not work — they gate everything after them,
+and Q1 in particular decides whether phase 3 is cheap or expensive.
+
+⚠ Item text here is ESCAPED, not rendered as markdown (tickets-web.mjs uses esc(), not md()),
+so no ** or ` in these lines — they would show as literal asterisks and backticks.
+
+- [ ] Q1 — May the layout change while the player is standing in a room, or only at a crossing? HIGHEST LEVERAGE: it decides whether a swap must fit inside the ~200-360 ms doorway window.
+- [ ] Q2 — Does the player's stuff move with a hallucinated room? No means dispose-and-respawn; yes means real physics migration.
+- [ ] Q3 — Is the Outside Place a module in the graph, or an exit edge with no module?
+- [ ] Q4 — Does the delirium layout persist in the save? Also settles module-vs-slot for roomThresholds, which is keyed by room name.
+- [ ] Q5 — Must the player be able to tell they are in a hallucinated room? Where on the legibility dial?
+- [ ] Q6 — Are the eight modules distinct, or reused across slots? Reused means a room's identity is its contents, not its walls.
+- [ ] Q7 — Four yaw states or true mirroring? An art constraint, so it must be settled before phase 1, not after.
+- [ ] Phase 0 — A driver for door edge state (close/open/lock). Nearly free: DoorLeaf.box and roomThresholds already exist.
+- [ ] Phase 1 — Room-local frames: convert PHOTO_POS, DESK_POS, the 24 light spots, couch/table and the buildCouch() AABBs into room-local. Derive the AABBs, do not retype them.
+- [ ] Phase 2 — Walls become edges between rooms, unifying the WALLS table with the imperative perimeter calls.
+- [ ] Phase 3 — Slot graph + layout permutation + the delirium driver.
+- [ ] Phase 4 — Physics policy: dispose-and-respawn for changed rooms; migration only where continuity matters.
+- [ ] Measure a one-room swap against the ~200-360 ms doorway crossing before building phase 3.
+
+## Notes
+
+<!-- dated notes the user adds in the ticket viewer land here -->
 
 ## The ask
 
