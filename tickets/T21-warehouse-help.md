@@ -17,8 +17,17 @@
 > it does not work here.
 >
 > **Do not read this as "the warehouse is explained".** It is not. Whoever builds the realtime
-> onboarding inherits this ticket's observation, and the legend string's `E GRAB` labelling is
-> still wrong (`E` is the pick-up/drop toggle; interact is `F`).
+> onboarding inherits this ticket's observation.
+>
+> **⚠ RETRACTED (2026-12-21, same day): this ticket's closure note claimed the HUD legend still
+> mislabels `E` as GRAB. It does not.** `E` picks up guns and packages and puts them down, so
+> "GRAB" is accurate as far as it goes; the drop half is covered by the context prompt
+> (`[E] DROP …`), and `promptKey()` returns `E` for guns/packages and `F` for everything else,
+> which matches the handler exactly. `F USE` for interact is a fair label too. The legend is
+> **defensible, not wrong** — the only real defect here is that `F1` does nothing in this view.
+> The false claim came from conflating an AGENTS.md gotcha about *probe authoring* ("a probe that
+> presses `E` at a doorway gets silence") into evidence that the legend mislabels the door key.
+> It never claims `E` opens doors. **The gap that is real is the missing `F1`, and nothing else.**
 
 > **Checked against the tree (2026-12-14): the gap is real, two supporting claims were not.**
 >
