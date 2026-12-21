@@ -116,6 +116,20 @@
 
       <label
         class="check-row"
+        title="Suppress the warehouse's pointer-lock gate card. Screenshotting or opening devtools blurs the window, the browser drops pointer lock, and the [PAUSED] card covers the view you wanted. Pause-on-blur does NOT do this — that gates the clock, the card is gated on the lock. Mouse look still needs a real lock."
+      >
+        <input
+          type="checkbox"
+          [checked]="flags.ignoreLock()"
+          (change)="flags.ignoreLock.set($any($event.target).checked)"
+        />
+        🔓 Ignore pointer lock
+      </label>
+    </div>
+
+    <div class="row">
+      <label
+        class="check-row"
         title="Snap the warehouse's 3D view to the 16-colour CGA/EGA palette — the same sixteen the DOS HUD is painted with. The grain turns into an ordered dither at its default strength; set it to 0 for flat colour."
       >
         <input
@@ -136,6 +150,32 @@
           (change)="flags.flatLens.set($any($event.target).checked)"
         />
         📺 Flat lens (no fisheye/CA/grain)
+      </label>
+    </div>
+
+    <div class="row light-row">
+      <label class="slider-row"
+        title="Tone-map exposure multiplier. Scales everything, including the hemisphere fill, which cannot be scaled directly because applyDoorEscalation rewrites it every frame.">
+        Exposure
+        <input
+          type="range"
+          min="1" max="3" step="0.1"
+          [value]="flags.lightExposure()"
+          (input)="flags.lightExposure.set(+$any($event.target).value)"
+        />
+        <b>{{ flags.lightExposure().toFixed(1) }}</b>
+      </label>
+
+      <label class="slider-row"
+        title="Fluorescent PointLight multiplier. Local pools only. Raise this alone first: if the chromatic palette entries appear in the pools and spread, the blocker is local light rather than exposure.">
+        Fluorescents
+        <input
+          type="range"
+          min="1" max="3" step="0.1"
+          [value]="flags.lightPoints()"
+          (input)="flags.lightPoints.set(+$any($event.target).value)"
+        />
+        <b>{{ flags.lightPoints().toFixed(1) }}</b>
       </label>
     </div>
 

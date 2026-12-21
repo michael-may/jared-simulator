@@ -2387,6 +2387,36 @@ export class WarehouseRenderer {
    * different hypotheses about what reads as CGA, and evaluating them wants to see them
    * apart as well as together.
    */
+  private lightBase: { exp: number; pts: Array<[THREE.PointLight, number]> } | null = null;
+
+  /**
+   * Evaluation control (T51). Scales the fluorescents and the tone-map exposure to test
+   * whether the palette's chromatic entries are reachable with more light: a lit carpet
+   * pixel lands exactly on entry 14 and an unlit one on grey 8, so the open question is
+   * light quantity rather than art.
+   *
+   * The hemisphere light is deliberately NOT scaled. `applyDoorEscalation` rewrites
+   * `hemi.intensity` every frame, so anything set here is overwritten before the next
+   * render; exposure carries its contribution instead. (Which also means the 0.45 in the
+   * HemisphereLight constructor is dead.)
+   *
+   * Exposure and fluorescents are separate knobs on purpose: if only the pools grow, the
+   * blocker is local light; if everything has to grow, the whites blow out first and the
+   * fix is fill rather than exposure.
+   */
+  setLightTest(exposure: number, points: number): void {
+    if (!this.lightBase) {
+      const pts: Array<[THREE.PointLight, number]> = [];
+      this.scene.traverse((o) => {
+        const pl = o as THREE.PointLight;
+        if (pl.isPointLight) pts.push([pl, pl.intensity]);
+      });
+      this.lightBase = { exp: this.renderer.toneMappingExposure, pts };
+    }
+    this.renderer.toneMappingExposure = this.lightBase.exp * exposure;
+    for (const [l, base] of this.lightBase.pts) l.intensity = base * points;
+  }
+
   setFlatLens(on: boolean): void {
     if (!this.lensPass) return;
     const u = this.lensPass.uniforms;

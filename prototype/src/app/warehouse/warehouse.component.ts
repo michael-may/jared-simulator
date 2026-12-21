@@ -65,6 +65,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private mouse!: DosMouse;
 
   readonly locked = signal(false);
+  /** Debug gate suppression; owned by DebugFlags so the panel can reach it. */
+  readonly ignoreLock = signal(false);
   /** Whether the lock has ever been granted this session. Tells "click to start" apart from
    *  "[PAUSED]" — arriving is not the same fact as having stopped. */
   private everLocked = false;
@@ -121,6 +123,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     private readonly flags: DebugFlags,
   ) {
     this.coords = this.flags.coords;
+    this.ignoreLock = this.flags.ignoreLock;
     // CGA render mode (T51). An effect rather than a call inside syncCoords: this is a
     // uniform on a pass the renderer built, not something the frame loop re-reads, and the
     // effect re-runs on its own whenever the panel's checkbox moves. Guarded on the renderer
@@ -130,6 +133,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.renderer?.setCgaMode(this.flags.cga());
       this.flags.flatLens();
       this.renderer?.setFlatLens(this.flags.flatLens());
+      this.flags.lightExposure();
+      this.flags.lightPoints();
+      this.renderer?.setLightTest(this.flags.lightExposure(), this.flags.lightPoints());
     });
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();

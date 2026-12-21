@@ -33,4 +33,26 @@ export class DebugFlags {
    * toggleable apart as well as together. Ticking both is the full preset.
    */
   readonly flatLens = signal(false);
+
+  /**
+   * Light-evaluation sliders for T51 (exposure multiplier, fluorescent multiplier). Both
+   * default to 1.0, which is the shipped look, and both are pure render controls: they are
+   * not game state and do not survive a reload.
+   */
+  readonly lightExposure = signal(1);
+  readonly lightPoints = signal(1);
+
+  /**
+   * Suppress the warehouse's pointer-lock gate card (T51).
+   *
+   * Taking a screenshot or opening devtools blurs the window, the browser releases pointer
+   * lock, and the `@else if (!locked())` overlay paints a [PAUSED] card over the view — so
+   * the thing you wanted to capture is covered by the thing that stopped you capturing it.
+   * `state.debug.pauseOnBlur` does NOT help: it gates the clock, and the card is gated on
+   * the lock alone.
+   *
+   * This hides the card only. Mouse look still needs a real lock, so position the camera
+   * with debugPose while this is on.
+   */
+  readonly ignoreLock = signal(false);
 }

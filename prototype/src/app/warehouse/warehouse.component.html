@@ -12,7 +12,7 @@
     <div class="click-to-play" (click)="onCanvasClick()">
       <pre class="gate-card" [innerHTML]="modalCard(modal.id)"></pre>
     </div>
-  } @else if (!locked()) {
+  } @else if (!locked() && !ignoreLock()) {
     <!-- No card means the arrival lock request landed: the overlay stays as a click catcher
          but loses its dim, so nothing reads as a screen in front of the warehouse. -->
     <div class="click-to-play" [class.bare]="!gateCard()" (click)="onCanvasClick()">

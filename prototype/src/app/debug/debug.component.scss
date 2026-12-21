@@ -108,6 +108,17 @@
     white-space: pre-wrap;
   }
 }
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #b2b5be;
+
+  input[type='range'] { width: 110px; }
+  b { min-width: 2.4em; text-align: right; font-variant-numeric: tabular-nums; }
+}
+
 .check-row {
   display: flex;
   align-items: center;

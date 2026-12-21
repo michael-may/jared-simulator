@@ -220,6 +220,41 @@ unambiguous regardless, but any *share* measured from a paused frame understates
 **Direction this points at:** raise and even out the light so more of the frame reaches the
 chromatic entries. Not a texture set, not a better distance metric.
 
+## Two evaluation controls built while testing this
+
+### Light sliders (the hypothesis test)
+
+`DebugFlags.lightExposure` / `lightPoints` + `WarehouseRenderer.setLightTest(exposure, points)`
++ two sliders in the debug panel. Verified 8/8 through the real controls: **24 PointLights, all
+at intensity 22**, exposure 1.0; the fluorescents slider leaves exposure alone and vice versa;
+back to 1.0 restores exactly (the base is captured once, so repeated moves do not compound).
+
+Exposure and fluorescents are separate on purpose — if only the pools grow the blocker is local
+light, if everything has to grow the whites blow out first and the fix is fill.
+
+**The hemisphere light is not scaled, and cannot be:** `applyDoorEscalation` rewrites
+`hemi.intensity` every frame, so anything set elsewhere is overwritten before the next render.
+That also means the `0.45` in the `HemisphereLight` constructor is dead code.
+
+### 🔓 Ignore pointer lock
+
+The reason this whole thread needed console snippets at all. Screenshotting or opening devtools
+blurs the window, the browser releases pointer lock, and the `@else if (!locked())` overlay
+paints a `[PAUSED]` card over the view — so the thing you wanted to capture is covered by the
+thing that stopped you capturing it.
+
+**`state.debug.pauseOnBlur` does not fix this.** It gates `clock.pause()`; the card is gated on
+the lock alone. Verified: with it off, a synthetic blur raised no card *and* raised none with it
+on — the probe had no discriminating power, so the cause was traced in the template instead.
+`DebugFlags.ignoreLock` removes the overlay outright (not just the card text). 3/3.
+
+Mouse look still needs a real lock, so position with `debugPose` while it is on.
+
+**Reproducible, not chased:** the debug panel does not reopen after `Escape`. Backtick-backtick
+works on a cold panel and fails on a reopened one — three separate probes hit it. Likely
+interaction with `WarehouseRenderer.onKeyDown`, which calls `togglePerf()` on *every*
+backquote, not just the doubled one.
+
 ## Direction (stated, unproven)
 
 The goal is to evaluate whether there is a **path to an old CGA-mode game** using the modern
