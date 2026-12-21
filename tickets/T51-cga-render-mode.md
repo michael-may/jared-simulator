@@ -255,6 +255,38 @@ works on a cold panel and fails on a reopened one — three separate probes hit 
 interaction with `WarehouseRenderer.onKeyDown`, which calls `togglePerf()` on *every*
 backquote, not just the doubled one.
 
+## Predicted, before anyone looks at it: `cgaChroma`
+
+`LensGrainShader` gained a `cgaChroma` uniform, applied inside the `cga` branch *before* the
+nearest-entry loop — `col = clamp(mix(vec3(luma), col, 1.0 + k), 0.0, 1.0)`, Rec.709 luma.
+Gated inside the branch so it cannot leak into the shipped look. Driven by a `CGA chroma`
+slider. Plumbing verified 5/5; defaults to 0; chroma alone does not enable the snap.
+
+Because the local renderer cannot produce correct pixels *and* correct textures (swiftshader
+blanks the canvases, Metal renders black), the effect was predicted offline instead: the same
+transform applied in Python to the user's full-colour carpet frame, 256500 px, then folded to
+the palette.
+
+| chroma | 4 `#a80000` | 6 `#a85400` | 7 | 8 `#545454` | 12 | 14 `#fcfc54` | entries used |
+|---|---|---|---|---|---|---|---|
+| 0.0 | 0.0% | 0.8% | 15.7% | **82.9%** | 0.1% | 0.0% | 3 |
+| 0.5 | 2.4% | 44.9% | 1.4% | 39.8% | 3.5% | 7.4% | 7 |
+| **1.0** | **7.9%** | 63.5% | 0.0% | 20.2% | 0.7% | **7.1%** | 7 |
+| 1.5 | 15.5% | 59.2% | 0.0% | 19.5% | 0.1% | 4.9% | 6 |
+| 2.0 | 24.6% | 50.1% | 0.0% | 18.3% | 0.4% | 5.4% | 6 |
+
+**This is the first thing in the whole thread that puts red 4 on the carpet.** At chroma 0 the
+floor is 82.9% grey 8; at 1.0 it is 20.2% grey, with red 4 at 7.9% and yellow 14 at 7.1%. The
+original complaint — "the carpet should be using 4 or 12, not 6 or 14" — is reachable from a
+shader knob with no art, material or lighting change.
+
+Note this also **voids the ticket's earlier "a saturation boost buys 1.3% and spends it on red"
+finding**, which was measured on the swiftshader scene with blank floors and walls.
+
+Caveat to check by eye: the chroma grade runs *after* the grain is added, so at k=1.0 the grain's
+own chroma is doubled too. The frame may read noisier, not just colourier. `grain: 0` via the
+flat-lens switch is the clean comparison.
+
 ## Direction (stated, unproven)
 
 The goal is to evaluate whether there is a **path to an old CGA-mode game** using the modern

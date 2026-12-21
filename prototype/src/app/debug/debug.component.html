@@ -179,6 +179,20 @@
       </label>
     </div>
 
+    <div class="row light-row">
+      <label class="slider-row"
+        title="Chroma boost applied before the CGA palette snap. 0 is plain nearest-entry. Higher pushes dark muted pixels toward the saturated entries instead of grey — the carpet base measures rgb(103,68,53), which is 39 from grey 8 and 86 from red 4. Needs the palette ticked to do anything.">
+        CGA chroma
+        <input
+          type="range"
+          min="0" max="2" step="0.1"
+          [value]="flags.cgaChroma()"
+          (input)="flags.cgaChroma.set(+$any($event.target).value)"
+        />
+        <b>{{ flags.cgaChroma().toFixed(1) }}</b>
+      </label>
+    </div>
+
     <div class="row">
       <button (click)="runSoundCheck()">🔊 Sound check</button>
     </div>

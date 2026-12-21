@@ -131,6 +131,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     effect(() => {
       this.flags.cga();
       this.renderer?.setCgaMode(this.flags.cga());
+      this.flags.cgaChroma();
+      this.renderer?.setCgaChroma(this.flags.cgaChroma());
       this.flags.flatLens();
       this.renderer?.setFlatLens(this.flags.flatLens());
       this.flags.lightExposure();

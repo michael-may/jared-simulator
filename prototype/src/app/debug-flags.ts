@@ -55,4 +55,8 @@ export class DebugFlags {
    * with debugPose while this is on.
    */
   readonly ignoreLock = signal(false);
+
+  /** CGA chroma boost before the palette snap (T51). 0 is plain nearest-entry; higher
+   *  extrapolates away from luma so dark muted pixels reach the saturated entries. */
+  readonly cgaChroma = signal(0);
 }

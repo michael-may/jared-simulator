@@ -347,6 +347,16 @@ const LensGrainShader = {
     grainScale: { value: 0.6 },
     res: { value: new THREE.Vector2(1, 1) },
     time: { value: 0 },
+    /** Chroma boost applied before the palette snap (T51), as an extrapolation away from
+     *  luma: 1.0 doubles saturation. CGA-only, so it cannot leak into the shipped look.
+     *
+     *  Exists because nearest-entry snapping in RGB sends dark muted colours to grey — the
+     *  carpet base measures rgb(103,68,53), which is 39 from grey 8 and 86 from red 4. Pushing
+     *  chroma up moves those pixels toward the saturated entries instead. The earlier "a 1.8x
+     *  boost buys nothing" note in the ticket is VOID: it was measured on the swiftshader scene
+     *  with blank floor and wall textures.
+     */
+    cgaChroma: { value: 0 },
     /** CGA render mode (T51). 1 snaps the finished frame to the nearest of `pal`. Off by
      *  default: the lens pass above is the shipped look and this is the experiment. */
     cga: { value: 0 },
@@ -372,6 +382,7 @@ const LensGrainShader = {
     uniform vec2 res;
     uniform float time;
     uniform float cga;
+    uniform float cgaChroma;
     uniform vec3 pal[16];
     varying vec2 vUv;
 
@@ -455,6 +466,12 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
       // constant-index-expressions, and a for-loop counter with constant bounds is the one
       // form that is portable.
       if (cga > 0.5) {
+        // Grade BEFORE snapping. Inside the cga branch on purpose: this is a CGA-mode
+        // control, and a uniform that also fires in the shipped look is a regression.
+        if (cgaChroma > 0.0) {
+          float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = clamp(mix(vec3(luma), col, 1.0 + cgaChroma), 0.0, 1.0);
+        }
         float best = 1e9;
         vec3 pick = col;
         for (int i = 0; i < 16; i++) {
@@ -2373,6 +2390,11 @@ export class WarehouseRenderer {
    */
   setCgaMode(on: boolean): void {
     if (this.lensPass) this.lensPass.uniforms['cga'].value = on ? 1 : 0;
+  }
+
+  /** Chroma boost for the CGA snap (T51). Applied only while `cga` is on. */
+  setCgaChroma(v: number): void {
+    if (this.lensPass) this.lensPass.uniforms['cgaChroma'].value = v;
   }
 
   /**
