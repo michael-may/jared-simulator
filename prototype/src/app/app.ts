@@ -103,6 +103,23 @@ export class App {
     }
   }
 
+  /**
+   * Opening the debug panel gives the mouse back.
+   *
+   * The warehouse holds pointer lock for looking around, and a locked pointer cannot click
+   * anything — the panel would be visible and useless, which is the one place it is most needed.
+   *
+   * Reclaiming needs no code here. Releasing the lock drops the warehouse's existing
+   * `.click-to-play` gate, which is already the thing that takes the lock back on the next click
+   * anywhere off the panel; the panel sits above it at z-index 60, so a click ON the panel still
+   * reaches the panel. Writing a second reclaim path would have two things deciding when the
+   * mouse comes back, and the gate is the one that already knows about modals.
+   *
+   * The release itself lives in the constructor's effect below, not here: the 🛠 button toggles
+   * the same signal through the panel's two-way binding, and a release wired to this handler
+   * would miss that route.
+   */
+
   protected toggleDos(): void {
     this.dosView.update((v) => {
       localStorage.setItem('dosView', v ? '0' : '1');
@@ -120,6 +137,16 @@ export class App {
     if (typeof navigator !== 'undefined' && navigator.vendor === 'Apple Computer, Inc.') {
       document.documentElement.classList.add('crt-webkit');
     }
+
+    // Opening the debug panel releases the mouse (see onGlobalKey for why). An effect rather
+    // than a call in the key handler: the 🛠 button toggles the same signal through the panel's
+    // two-way binding. It re-runs only when the signal CHANGES, and exitPointerLock() is a
+    // no-op where nothing is locked, so this is inert at the desk and correct in the warehouse
+    // without either view being special-cased. Reclaiming is the warehouse's own click-to-play
+    // gate, which the release drops — no second path here.
+    effect(() => {
+      if (this.debugOpen()) document.exitPointerLock();
+    });
 
     let prev = this.engine.state.phase;
     effect(() => {
