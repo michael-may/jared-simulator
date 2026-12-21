@@ -37,9 +37,22 @@ export interface ModalDef {
   title: string;
   prompt: string;
   lines: ModalLine[];
+  /**
+   * Card width in terminal columns, when the view needs one told. Height is always derived
+   * from `lines`, so a card can never be authored too short for its own prose — which is
+   * the failure a hand-written cardH produced. Omitted, each view picks its own default.
+   */
+  width?: number;
 }
 
 type RawLine = string | { redacted?: boolean; indent?: string; blocks?: number };
+
+/**
+ * Card width used by the overflow check when a modal does not declare one. Both views draw
+ * at 58 today; a modal that wants a different width says so, and the check then measures
+ * against the width it will actually be drawn at.
+ */
+export const CARD_WIDTH_DEFAULT = 58;
 
 const raw = modalJson as unknown as { modals?: RawLine[] } & Record<string, unknown>;
 
@@ -93,11 +106,35 @@ function load(): Record<string, ModalDef> {
     if (!Array.isArray(lines) || lines.length === 0) {
       throw new Error(`[jared-sim] modal "${key}" ${where}: "lines" must be a non-empty array`);
     }
+    const width = e['width'];
+    if (width !== undefined && (typeof width !== 'number' || !Number.isInteger(width) || width < 20)) {
+      throw new Error(
+        `[jared-sim] modal "${key}" ${where}: "width" must be a whole number of 20+ columns`,
+      );
+    }
+    const norm = lines.map((l, j) => normalise(key, l as RawLine, `${where} line ${j}`));
+    // A line wider than the card is TRUNCATED with an ellipsis by the terminal, which is
+    // invisible in a diff and looks like intentional prose in play. The warehouse briefing
+    // shipped one 55 columns into a 54-column card before this check existed. Fail at load
+    // instead, naming the line and the limit.
+    const cols = width ?? CARD_WIDTH_DEFAULT;
+    norm.forEach((l, j) => {
+      const text = l.redacted
+        ? (l.indent ?? '') + 'x'.repeat(l.blocks ?? 0)
+        : (l.text ?? '');
+      if (text.length > cols - 4) {
+        throw new Error(
+          `[jared-sim] modal "${key}" line ${j} is ${text.length} columns and the card is ` +
+            `${cols} wide (${cols - 4} usable) — it would be cut off mid-word: ${JSON.stringify(text.slice(0, 40))}`,
+        );
+      }
+    });
     out[key] = {
       key,
       title,
       prompt,
-      lines: lines.map((l, j) => normalise(key, l as RawLine, `${where} line ${j}`)),
+      lines: norm,
+      ...(width === undefined ? {} : { width }),
     };
   });
   return out;

@@ -6,6 +6,7 @@
       "key": "warehouse-intro",
       "title": " WELCOME TO THE WAREHOUSE ",
       "prompt": "ENTER  CONTINUE",
+      "width": 58,
       "lines": [
         "",
         "There's a big pile of guns in the back.",
@@ -20,6 +21,53 @@
         "",
         "Everything staged sells at the close of business.",
         ""
+      ]
+    },
+    {
+      "key": "desk-seed",
+      "title": " YOUR SEED MONEY ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "Your uncle's money is in your brokerage account.",
+        "",
+        "You get ONE slot. That is the whole desk",
+        "until you bank some of the back rent away.",
+        "",
+        "Pick an asset, then buy or sell against it.",
+        "You cannot buy what you cannot pay for.",
+        ""
+      ]
+    },
+    {
+      "key": "finance-accounts",
+      "title": " WHERE THE MONEY LIVES ",
+      "prompt": "ENTER  BACK TO THE DESK      ESC  STAY HERE",
+      "width": 62,
+      "lines": [
+        "",
+        "BROKERAGE",
+        "  The money you trade with.",
+        "SAVINGS",
+        "  The back rent you owe. Bank it away and",
+        "  your next trading slot opens.",
+        "EQUITY",
+        "  What your positions are worth.",
+        "",
+        "Moving money between accounts happens here.",
+        "Putting it to work happens at the DESK."
+      ]
+    },
+    {
+      "key": "trading-day-done",
+      "title": " TRADING DAY DONE ",
+      "prompt": "ENTER  CONFIRM",
+      "width": 46,
+      "lines": [
+        "",
+        "Normal trading hours are over.",
+        "Come back tomorrow."
       ]
     }
   ]

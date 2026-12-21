@@ -10,6 +10,7 @@ import {
   output,
 } from '@angular/core';
 import { EngineService } from '../engine.service';
+import { modalDef, ModalDef } from '../../engine/modal-content';
 import { AccountId, AccountName, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
@@ -155,10 +156,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * help: help is a screen the player asks for and can leave, while a note is something
    * the game pushes at you once, over a screen you were already taken to.
    *
-   * Keyed by app so the desk's note is one more entry when it gets designed — the shape
-   * is here now because the finance note would otherwise have to be un-shaped later.
+   * Holds a **modal key** (`modals.json`), not an app name. It used to be `'finance' | 'desk'`
+   * and the note's prose lived in a drawing function per app; every note is content now, so
+   * this is the id of the card to draw and the view supplies only the chrome.
    */
-  private introFor: DosApp | null = null;
+  private introFor: string | null = null;
+  /** Latch for the "you just traded, here is where money lives" note. Never re-arms. */
+  private tradeNoteSeen = false;
+  /** Positions the last time the note latch looked, so "first trade" is a transition. */
+  private hadPosition = false;
   /** Guards the clock-in animation: a second keypress must not re-enter it. */
   private leaving = false;
   private unsubBus: (() => void) | null = null;
@@ -272,6 +278,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private syncCloses(s: GameState): void {
     this.syncClaim(s);
+    this.syncTradeNote(s);
     this.syncCloseNote(s);
     for (const a of s.assets) {
       if (this.lastSeen.get(a.symbol) === a.price) continue;
@@ -285,8 +292,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   /**
    * The claim is the moment the terminal opens, so it is also the moment to stop making
-   * the player hunt for what to do next: take them to finance and say what they are
-   * looking at.
+   * the player hunt for what to do next: take them to the DESK and say what they now have.
+   *
+   * It used to take them to FINANCE, which taught the accounts before the player had
+   * anything to move — the seed money arrives and the first thing they can actually DO is
+   * trade. Finance is introduced after a trade instead (see syncTradeNote), when the
+   * accounts are a place they might want to go rather than a wall of labels.
    *
    * Detected as a *transition* rather than by watching for the `claimSeed` command, so
    * any future route to the same money lands the player here too.
@@ -299,8 +310,33 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
     if (!claimed || this.claimSeen) return;
     this.claimSeen = true;
+    this.setApp('desk');
+    this.introFor = 'desk-seed';
+  }
+
+  /**
+   * The first transaction introduces FINANCE. Deliberately after the trade, not with the
+   * seed money: the accounts only become interesting once there is money moving between
+   * them, and a note explaining a screen is worth less on a screen you have not used.
+   *
+   * Latched on holding a position, which is the observable fact that a trade happened —
+   * the desk has one slot to start, so buying IS the first transaction. Never re-arms:
+   * a player who sells back down to nothing has still had their first trade.
+   */
+  private syncTradeNote(s: GameState): void {
+    const holding = s.positions.length > 0;
+    if (this.tradeNoteSeen || this.hadPosition) {
+      this.hadPosition = holding;
+      return;
+    }
+    if (!holding) {
+      this.hadPosition = false;
+      return;
+    }
+    this.tradeNoteSeen = true;
+    this.hadPosition = true;
     this.setApp('finance');
-    this.introFor = 'finance';
+    this.introFor = 'finance-accounts';
   }
 
   /**
@@ -328,7 +364,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Pulled to the desk the way the finance note pulls to finance: the note is about
     // leaving, and it should land where the leaving happens.
     this.setApp('desk');
-    this.introFor = 'desk';
+    this.introFor = 'trading-day-done';
   }
 
   // ---- keyboard ----
@@ -358,14 +394,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // Escape does NOT mean "stay" here — the card offers no staying, and a key that
       // quietly declined the trip would be the note lying about itself. Nothing is
       // swallowed either: every key, including Escape, takes the one exit.
-      if (note === 'desk') {
+      if (note === 'trading-day-done') {
         this.clockIn();
         e.preventDefault();
         return;
       }
       if (k === 'Enter') {
         this.introFor = null;
-        if (note === 'finance') this.setApp('desk');
+        if (note === 'finance-accounts') this.setApp('desk');
         e.preventDefault();
         return;
       }
@@ -797,7 +833,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         break;
       case 'finance':
         this.drawFinance(t, s);
-        if (this.introFor === 'finance') this.drawIntroNote(t);
         break;
       case 'help':
         this.drawHelp(t);
@@ -807,8 +842,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // Over the desk, not instead of it: the ladder rows and the slot being filled stay
         // visible behind the picker, which is the thing the picker is about.
         if (this.picker) this.drawPicker(t, s);
-        if (this.introFor === 'desk') this.drawCloseNote(t);
         break;
+    }
+    // One note path for every card. The note is raised alongside the setApp() that puts it
+    // over the right screen, so it draws over whatever is up rather than being re-listed
+    // per case — a per-case list is how a new note ends up drawn nowhere.
+    if (this.introFor) {
+      const def = modalDef(this.introFor);
+      if (def) this.drawNote(t, def);
+      else this.introFor = null; // a key that names no card must not stick the screen
     }
     this.drawStatusBar(t, s);
 
@@ -824,90 +866,50 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * finance panel stays visible around it, which is the point — the note is about this
    * screen, not instead of it.
    */
-  private drawIntroNote(t: Term): void {
+  /**
+   * Draw ANY card from the catalog over the live screen. One renderer for every DOS note:
+   * the finance walkthrough, the seed-money welcome and the end-of-day card all used to be
+   * separate functions with their own hand-counted cardH, their own body arrays and their own
+   * prompt string. Height is derived from the prose, so a card cannot be authored too short
+   * for what it says — which is what a hand-written cardH does the moment someone adds a line.
+   *
+   * Grey card, black text: the inverse of the rest of the terminal, which is the cheapest way
+   * to say "this is on top of something" in a mode with no compositing. Filled rather than
+   * outlined so the screen stays visible around it — the note is about this screen, not
+   * instead of it.
+   */
+  private drawNote(t: Term, def: ModalDef): void {
     const W = TradingDosComponent.W;
-    const cardW = 62;
-    // title row + 11 body lines + the prompt row + the bottom border
-    const cardH = 14;
+    const cardW = def.width ?? 58;
+    // title row + body + prompt row + bottom border
+    const cardH = def.lines.length + 3;
     const x = Math.floor((W - cardW) / 2);
-    const y = 5;
-    // Grey card, black text: inverse of the rest of the terminal, which is the cheapest
-    // way to say "this is on top of something" in a mode with no compositing.
+    const y = Math.max(2, Math.floor((t.h - cardH) / 2));
     t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
-    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' YOUR MONEY ');
-    // The card covers the finance panel's own hit regions, so it has to claim the click
-    // too — otherwise a pointer click lands on a control the player cannot see.
+    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, def.title);
+    // The card covers the screen's own hit regions, so it has to claim the click too —
+    // otherwise a pointer click lands on a control the player cannot see.
     t.hit(x, y, cardW, cardH, 'intro-note');
-    this.mouse.on('intro-note', () => {
-      this.introFor = null;
-    });
+    this.mouse.on('intro-note', () => this.dismissNote());
 
-    const desk = APP_KEYS.find((a) => a.id === 'desk')!;
-    // Deliberately generic: no sender name, no dollar figure. Both go stale — the seed
-    // grant is a tuning number and the letter that carried it is content — and a note
-    // that has to be edited every time the intro is reworded is a note that won't be.
-    const body: readonly [string, Style][] = [
-      ['', {}],
-      ['BROKERAGE', { fg: C.black, bg: C.grey }],
-      ['  The money you trade with.', {}],
-      ['SAVINGS', { fg: C.black, bg: C.grey }],
-      ['  The back rent you owe. Bank it away and', {}],
-      ['  your next trading slot opens.', {}],
-      ['EQUITY', { fg: C.black, bg: C.grey }],
-      ['  What your positions are worth.', {}],
-      ['', {}],
-      ['Moving money between accounts happens here.', {}],
-      ['Putting it to work happens at the DESK.', {}],
-    ];
+    const ink: Style = { fg: C.black, bg: C.grey };
     let by = y + 1;
-    for (const [line, st] of body) {
-      t.strFit(x + 2, by, line, cardW - 4, { fg: C.black, bg: C.grey, ...st });
+    for (const line of def.lines) {
+      const text = line.redacted
+        ? (line.indent ?? '') + '█'.repeat(line.blocks ?? 0)
+        : (line.text ?? '');
+      t.strFit(x + 2, by, text, cardW - 4, ink);
       by++;
     }
-
-    // The prompt is the payload: it names the key that goes to the desk, read from the
-    // same table the menu bar and help use, so it cannot drift from the real binding.
-    t.strFit(
-      x + 2,
-      by,
-      `ENTER  GO TO THE ${desk.label} (${desk.key})      ESC  STAY HERE`,
-      cardW - 4,
-      { fg: C.black, bg: C.yellow },
-    );
+    t.strFit(x + 2, by, def.prompt, cardW - 4, { fg: C.black, bg: C.yellow });
   }
 
   /**
-   * The first-regular-close note — see syncCloseNote for the design. Same card chrome
-   * as the finance note (grey over the live screen), different payload: the game
-   * suggesting the second job at the moment the trading day ends, before any kick
-   * could force the issue.
+   * Take a note down without acting on it. The end-of-day card does NOT use this: it is a
+   * one-way door and every exit through it clocks the player in (see clockIn).
    */
-  private drawCloseNote(t: Term): void {
-    const W = TradingDosComponent.W;
-    const cardW = 46;
-    // title row + blank + 2 body lines + blank + the prompt row + the bottom border
-    const cardH = 7;
-    const x = Math.floor((W - cardW) / 2);
-    const y = 8;
-    t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
-    t.box(x, y, cardW, cardH, { fg: C.black, bg: C.white }, ' TRADING DAY DONE ');
-    // One way out. The card covers the desk's own hit regions, so it claims the click too
-    // (see drawIntroNote) — and clicking it clocks in, exactly like every key does.
-    t.hit(x, y, cardW, cardH, 'intro-note');
-    this.mouse.on('intro-note', () => this.clockIn());
-
-    // No flavor, no pitch, and no "stay". This is the first thing the game says about the
-    // second job, and it used to spend seven lines selling it — a wall of prose about
-    // crates before the player knew there were any. It now says what happened and stops;
-    // the warehouse is the pitch, and it is better at being one than this card is.
-    const body: readonly string[] = ['', 'Normal trading hours are over.', 'Come back tomorrow.'];
-    let by = y + 1;
-    for (const line of body) {
-      t.strFit(x + 2, by, line, cardW - 4, { fg: C.black, bg: C.grey });
-      by++;
-    }
-
-    t.strFit(x + 2, by, 'ENTER  CONFIRM', cardW - 4, { fg: C.black, bg: C.yellow });
+  private dismissNote(): void {
+    this.introFor = null;
   }
 
   /**
