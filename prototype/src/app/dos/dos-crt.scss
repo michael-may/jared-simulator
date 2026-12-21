@@ -47,7 +47,21 @@
   // phosphor glow, but Gecko and Blink render sub-1px blur as near-nothing — so the tube
   // came out crisp in Firefox/Chrome and soft only in Safari. 1px blooms in all three; the
   // `crt-webkit` class (set in app.ts) dials WebKit back to its original 0.3px, see below.
-  filter: blur(1px);
+  //
+  // EXCEPT THE BOOT SCREEN, and the exclusion has to live HERE rather than in a component that
+  // overrides it. The blur blurs the scanline overlay too — ::after of this very element — which
+  // merges 2px stripes into a grey wash and reads as a filter over the screen rather than light
+  // coming out of it. The boot screen is the worst case: it holds chunky pixel art that has no
+  // business being resampled at all. A `filter: none` in startup.component.ts does NOT work, see
+  // the note on the WebKit rule below for why that is a specificity trap and not a fix.
+  //
+  // The exclusion is the DECLARATION, not an addition to one: a bare `filter: blur(1px)` here
+  // would still paint the boot screen and the `:not()` below would change nothing. `:not()` costs
+  // the specificity of its argument, so this stays (0,2,0) and the WebKit rule below can carry the
+  // same exclusion at (0,3,1) — which is the whole reason the exclusion lives here.
+  &:not(.boot-screen) {
+    filter: blur(1px);
+  }
   text-shadow:
     0 0 2px currentColor,
     0 0 7px rgba(120, 255, 160, 0.14);
@@ -65,9 +79,21 @@
 }
 
 /* WebKit blooms sub-pixel blur into a heavy glow, so it keeps the original 0.3px; Blink
-   and Gecko use the 1px above. `crt-webkit` is set on <html> in app.ts for WebKit. */
-html.crt-webkit .dos-crt,
-html.crt-webkit .dos-screen {
+   and Gecko use the 1px above. `crt-webkit` is set on <html> in app.ts for WebKit.
+
+   THIS IS A SPECIFICITY TRAP, and it cost a round trip. `html.crt-webkit .dos-crt` is two
+   classes plus an element, (0,2,1). A component override written as `.boot-screen` compiles to
+   `.boot-screen[_ngcontent-x]`, one class plus one attribute, (0,2,0) — LOWER, so on Safari the
+   0.3px won and `filter: none` never applied. The boot screen stayed blurry in exactly the
+   browser the trap is named after, with the override sitting in the served CSS looking correct.
+   Note also that `.dos-screen` carries no base blur at all, so this rule ADDS one on WebKit only;
+   the boot element has both classes, so it was getting 0.3px from two selectors.
+
+   Hence the `:not(.boot-screen)` here rather than an override anywhere else: the screen that must
+   not be blurred is excluded at the one place the blur is chosen, at a specificity that beats the
+   rule it is excluding. */
+html.crt-webkit .dos-crt:not(.boot-screen),
+html.crt-webkit .dos-screen:not(.boot-screen) {
   filter: blur(0.3px);
 }
 
