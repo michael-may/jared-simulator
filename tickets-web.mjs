@@ -554,7 +554,8 @@ const PAGE = `<!doctype html>
   ul.notes li { border-left:2px solid var(--line); padding:3px 0 3px 9px; margin:5px 0;
                 white-space:pre-wrap; }
   textarea { width:100%; min-height:56px; }
-  #raw { min-height:340px; }
+  /* Same reason: the raw editor holds whole JSON files. */
+  #raw { min-height:340px; white-space:pre-wrap; overflow-wrap:break-word; }
   .bar { display:flex; gap:8px; margin-top:6px; flex-wrap:wrap; align-items:center; }
   #msg { font-size:12px; }
   .ok { color:var(--fg); } .err { color:var(--bad); } .warn { color:var(--warn); }
@@ -587,7 +588,10 @@ const PAGE = `<!doctype html>
                  text-transform:uppercase; letter-spacing:.5px; }
   #cEdit input, #cEdit textarea { width:100%; background:#0a0f0b; color:var(--fg);
                  border:1px solid var(--line); font:inherit; font-size:13px; padding:5px 7px; }
-  #cEdit textarea { min-height:230px; white-space:pre; line-height:1.45; }
+  /* pre-wrap, not pre: a letter body is one long line of prose and pre would
+     push it off the right edge. Newlines and indentation are still kept. */
+  #cEdit textarea { min-height:230px; white-space:pre-wrap; overflow-wrap:break-word;
+                 line-height:1.45; }
   #cEdit input[type=number] { width:120px; }
   .fieldwrap { position:relative; }
   .dirty { border-color:var(--warn) !important; }
