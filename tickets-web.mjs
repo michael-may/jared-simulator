@@ -201,6 +201,151 @@ const JSON_HEADERS = {
   "cache-control": "no-store",
 };
 
+/* ---------- content catalogs: byte-exact splicing ----------
+ *
+ * WHY NOT JSON.parse -> JSON.stringify. The catalogs are HAND-FORMATTED: guns.json writes
+ * `{ "grade": 1, "name": "Surplus" }` on one line and progression.json writes
+ * `"slotThresholds": [-2000, 0, 500, 1500, 3000]` inline. A round-trip measured against
+ * the files on disk grows guns.json 5933 -> 7204 bytes and unfolds every one of those
+ * arrays, which is exactly the "a content edit must not reformat a data file" rule. So a
+ * save replaces ONLY the bytes of the value that changed, and everything else — key order,
+ * compact arrays, blank lines, hand alignment — survives untouched.
+ */
+
+const CONTENT_DIR = path.join(ROOT, "prototype", "src", "assets", "game");
+
+/** Scan raw JSON into a node tree carrying byte offsets. These files are small; no need
+ *  for anything clever. Escapes are handled so a `\"` inside a string cannot end it early. */
+function scanJson(raw) {
+  let i = 0;
+  const ws = () => { while (i < raw.length && /\s/.test(raw[i])) i++; };
+
+  function str() {
+    const start = i;
+    i++;
+    while (i < raw.length) {
+      if (raw[i] === "\\") { i += 2; continue; }
+      if (raw[i] === '"') { i++; break; }
+      i++;
+    }
+    return { start, end: i, kind: "string", text: raw.slice(start, i) };
+  }
+  // `isObj` is passed explicitly rather than derived from the closing character: an earlier
+  // version tested `close === "{"` on a container called with `"}"`, so EVERY object was
+  // parsed as a keyless array and every catalog reported one entry.
+  function container(close, isObj) {
+    const start = i;
+    i++;
+    const kids = [];
+    const kind = isObj ? "object" : "array";
+    ws();
+    if (raw[i] === close) { i++; return { start, end: i, kind, kids }; }
+    for (;;) {
+      ws();
+      let key;
+      if (isObj) { const k = str(); key = JSON.parse(k.text); ws(); i++; /* colon */ }
+      const v = value();
+      if (key !== undefined) v.key = key;
+      kids.push(v);
+      ws();
+      if (raw[i] === ",") { i++; continue; }
+      if (raw[i] === close) { i++; break; }
+      break;
+    }
+    return { start, end: i, kind, kids };
+  }
+  function value() {
+    ws();
+    const c = raw[i];
+    if (c === "{") return container("}", true);
+    if (c === "[") return container("]", false);
+    if (c === '"') return str();
+    const start = i;
+    while (i < raw.length && !/[\s,}\]]/.test(raw[i])) i++;
+    return { start, end: i, kind: "scalar", text: raw.slice(start, i) };
+  }
+  return value();
+}
+
+/** Walk a node by path segments (string keys, or array indices). */
+function nodeAt(node, parts) {
+  let n = node;
+  for (const p of parts) {
+    if (!n || n.kind !== "object" && n.kind !== "array") return null;
+    if (n.kind === "object") n = n.kids.find((k) => k.key === p);
+    else n = n.kids[Number(p)];
+    if (!n) return null;
+  }
+  return n;
+}
+
+/** The catalog's main list: the largest array at the top level (or the node itself). */
+function mainList(root) {
+  if (root.kind === "array") return root;
+  let best = null;
+  for (const k of root.kids) {
+    if (k.kind !== "array") continue;
+    if (!best || k.kids.length > best.kids.length) best = k;
+  }
+  return best;
+}
+
+/** Every path in a subtree, so the UI can list an entry's editable fields. */
+function pathsOf(node, prefix, out) {
+  if (!node) return out;
+  if (node.kind === "object") {
+    for (const k of node.kids) pathsOf(k, prefix.concat(k.key), out);
+  } else {
+    out.push(prefix);
+  }
+  return out;
+}
+
+function valueOf(node) {
+  if (!node) return undefined;
+  if (node.kind === "string") { try { return JSON.parse(node.text); } catch { return node.text; } }
+  if (node.kind === "scalar") {
+    if (node.text === "true") return true;
+    if (node.text === "false") return false;
+    if (node.text === "null") return null;
+    const n = Number(node.text);
+    return Number.isNaN(n) ? node.text : n;
+  }
+  return undefined; // object / array — not directly editable in this pass
+}
+
+/** Apply edits as byte splices. Returns the new text, or throws with a readable reason. */
+function spliceEdits(raw, edits) {
+  const root = scanJson(raw);
+  // Sort by offset DESCENDING so earlier splices do not shift the offsets of later ones.
+  const found = edits.map((e) => {
+    const node = nodeAt(root, e.path);
+    if (!node) throw Object.assign(new Error(`no field at ${e.path.join(".")}`), { status: 422 });
+    if (node.kind === "object" || node.kind === "array")
+      throw Object.assign(new Error(`${e.path.join(".")} is not a plain value`), { status: 422 });
+    return { node, value: e.value };
+  });
+  found.sort((a, b) => b.node.start - a.node.start);
+
+  let out = raw;
+  for (const f of found) {
+    const replacement = JSON.stringify(f.value);
+    out = out.slice(0, f.node.start) + replacement + out.slice(f.node.end);
+  }
+  // A splice that produces unparseable JSON has failed, and the file must not be written.
+  try { JSON.parse(out); } catch (err) {
+    throw Object.assign(new Error(`the edit produced invalid JSON: ${err.message}`), { status: 422 });
+  }
+  return out;
+}
+
+const CONTENT_FILES = ["mail.json", "rules.json", "events.json", "guns.json",
+                       "investables.json", "progression.json"];
+
+async function statFile(p) {
+  try { return (await fs.stat(p)).mtimeMs; } catch { return 0; }
+}
+
 async function api(req, res, url) {
   // Routes are /api/<verb>/<Txx> — match the id at the end, not on one shape.
   const id = url.pathname.match(/\/(T\d+)\/?$/)?.[1];
@@ -224,6 +369,80 @@ async function api(req, res, url) {
   let body = "";
   for await (const chunk of req) body += chunk;
   const data = body ? JSON.parse(body) : {};
+
+  /* ---- content catalogs ---- */
+
+  if (url.pathname === "/api/content") {
+    const out = [];
+    for (const f of CONTENT_FILES) {
+      const full = path.join(CONTENT_DIR, f);
+      let raw = "";
+      try { raw = await fs.readFile(full, "utf8"); } catch { continue; }
+      let entries = 0, note = "";
+      try {
+        const root = scanJson(raw);
+        const listNode = mainList(root);
+        entries = listNode ? listNode.kids.length : 1;
+      } catch (err) { note = "unparseable: " + err.message; }
+      out.push({ file: f, bytes: raw.length, entries, note, mtime: await statFile(full) });
+    }
+    return json(res, 200, out);
+  }
+
+  const contentMatch = url.pathname.match(/^\/api\/content\/([\w.-]+\.json)\/?$/);
+  if (contentMatch) {
+    const file = contentMatch[1];
+    if (!CONTENT_FILES.includes(file))
+      return json(res, 404, { error: `unknown catalog ${file}` });
+    const full = path.join(CONTENT_DIR, file);
+    const raw = await fs.readFile(full, "utf8");
+    if (req.method === "GET") {
+      const root = scanJson(raw);
+      // List the entries with their editable scalar fields, so the UI never has to guess.
+      const listNode = mainList(root);
+      // Paths must resolve against the ROOT, because that is what spliceEdits walks — but
+      // pathsOf() yields them relative to the entry. A catalog is either a bare array
+      // (rules.json) or an object holding one list (mail.json's "mail"), so the prefix
+      // differs and has to be prepended here rather than guessed at in the browser.
+      const listPrefix = root.kind === "array" ? [] : [listNode?.key];
+      const entries = (listNode?.kids ?? []).map((e, i) => {
+        const fields = pathsOf(e, [], []).map((p) => {
+          const n = nodeAt(e, p);
+          const v = valueOf(n);
+          return {
+            path: [...listPrefix, i, ...p],
+            name: p[p.length - 1],
+            kind: n.kind,
+            value: v,
+          };
+        });
+        const label =
+          fields.find((f) => ["key", "id", "name", "subject", "grade", "ticker", "symbol"].includes(f.name))?.value ??
+          // no conventional label: say something true rather than an index nobody recognises
+          String(fields.find((f) => typeof f.value === "string")?.value ?? `#${i}`).slice(0, 34);
+        return { index: i, label: String(label), fields };
+      });
+      return json(res, 200, { file, raw, entries, mtime: await statFile(full) });
+    }
+    if (req.method === "POST") {
+      // `data` is already parsed by api() above — the request stream is spent by the time
+      // we get here, so re-reading it yields "req is not iterable".
+      const edits = Array.isArray(data.edits) ? data.edits : [];
+      if (!edits.length) return json(res, 422, { error: "no edits" });
+      const now = await statFile(full);
+      if (data.mtime !== undefined && data.mtime !== null && Math.abs(now - Number(data.mtime)) > 1)
+        return json(res, 409, { error: "the file changed on disk since this page loaded — reload before writing" });
+      const before = await fs.readFile(full, "utf8");
+      let out;
+      try { out = spliceEdits(before, edits); }
+      catch (err) { return json(res, err.status ?? 500, { error: err.message }); }
+      if (out === before) return json(res, 200, { ok: true, unchanged: true });
+      const tmp = full + ".tmp";
+      await fs.writeFile(tmp, out, "utf8");
+      await fs.rename(tmp, full);
+      return json(res, 200, { ok: true, bytes: out.length - before.length });
+    }
+  }
 
   if (req.method === "POST" && /^\/api\/note\b/.test(url.pathname) && id) {
     const note = String(data.note ?? "").trim();
@@ -337,7 +556,37 @@ const PAGE = `<!doctype html>
   .ok { color:var(--fg); } .err { color:var(--bad); } .warn { color:var(--warn); }
   .hint { color:var(--dim); font-size:12px; }
   details > summary { cursor:pointer; color:var(--dim); }
+
+  /* ---- content catalogs ---- */
+  #tabs { display:flex; gap:2px; padding:6px 10px 0; border-bottom:1px solid var(--line);
+          background:var(--card); flex-wrap:wrap; }
+  #tabs button { background:none; border:1px solid transparent; border-bottom:none; color:var(--dim);
+                 padding:5px 11px; cursor:pointer; font:inherit; font-size:12px;
+                 border-radius:3px 3px 0 0; }
+  #tabs button:hover { color:var(--fg); }
+  #tabs button.on { color:var(--bg); background:var(--fg); font-weight:bold; }
+  #tabs .spacer { flex:1; }
+  #paneContent { display:flex; gap:10px; padding:10px; align-items:flex-start; }
+  #cList { width:230px; flex:none; max-height:82vh; overflow:auto; border:1px solid var(--line); }
+  #cList div { padding:5px 9px; cursor:pointer; font-size:12px; border-bottom:1px solid var(--line); }
+  #cList div:hover { background:#122016; }
+  #cList div.on { background:var(--fg); color:var(--bg); font-weight:bold; }
+  #cEdit { flex:1; min-width:0; }
+  #cEdit label { display:block; font-size:11px; color:var(--dim); margin:9px 0 3px;
+                 text-transform:uppercase; letter-spacing:.5px; }
+  #cEdit input, #cEdit textarea { width:100%; background:#0a0f0b; color:var(--fg);
+                 border:1px solid var(--line); font:inherit; font-size:13px; padding:5px 7px; }
+  #cEdit textarea { min-height:230px; white-space:pre; line-height:1.45; }
+  #cEdit input[type=number] { width:120px; }
+  .fieldwrap { position:relative; }
+  .dirty { border-color:var(--warn) !important; }
+  .nested { color:var(--dim); font-size:11px; margin-top:10px; }
+  pre.raw { background:#0a0f0b; border:1px solid var(--line); padding:8px; overflow:auto;
+            max-height:46vh; font-size:11px; line-height:1.4; }
+  #cHead { font-size:12px; color:var(--dim); margin-bottom:6px; }
 </style>
+<nav id="tabs"></nav>
+<div id="paneTickets">
 <header>
   <b>TICKETS</b>
   <input id="q" placeholder="search…" style="width:180px">
@@ -359,6 +608,12 @@ const PAGE = `<!doctype html>
   <div id="list"></div>
   <div id="detail"><p class="hint">pick a ticket.</p></div>
 </div>
+</div>
+
+<div id="paneContent" hidden>
+  <div id="cList"></div>
+  <div id="cEdit"><p class="hint">pick an entry.</p></div>
+</div>
 <script>
 let ALL = [], cur = null, detail = null;
 // Mirror of the server's STATUSES; the detail view offers these PLUS whatever the
@@ -367,6 +622,11 @@ const STATUSES = ['todo', 'in progress', 'blocked', 'closed', '✅ done'];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+// Attribute values need quotes escaped too: esc() is for text, and a JSON path or a
+// letter body both carry a double quote, which would close the attribute early.
+// (No backticks in this comment — PAGE is a template literal, and a backtick here
+// would end it and take the whole page with it.)
+const attr = (s) => esc(String(s ?? '')).replace(/"/g, '&quot;');
 // Display only — writes keep the file's markdown intact. A status like
 // 'todo (Part B **blocked**)' is markdown in a one-line badge, which reads as noise.
 const md = (s) => esc(String(s ?? '').replace(/\\*\\*|\x60/g, ''));
@@ -539,6 +799,119 @@ document.addEventListener('keydown', (e) => {
 });
 
 // A hand-edited or bookmarked URL should work, so follow the hash as well as writing it.
+/* ================= content catalogs ================= */
+/* NOTE: no template literals in here. PAGE below is itself a JS template string, so a
+   literal backtick in this code would close it early and take the whole page with it. */
+
+const FILES = ["mail.json", "rules.json", "events.json", "guns.json",
+               "investables.json", "progression.json"];
+let cFile = null, cData = null, cSel = -1, cRaw = "", cMtime = null;
+
+function tabs() {
+  const el = $('#tabs');
+  const items = [['', 'TICKETS']].concat(FILES.map(function (f) { return [f, f]; }));
+  el.innerHTML = items.map(function (it) {
+    const v = it[0], label = it[1];
+    const on = (cFile === null && v === '') || cFile === v;
+    return '<button data-tab="' + v + '" class="' + (on ? 'on' : '') + '">' + label + '</button>';
+  }).join('') + '<span class="spacer"></span>';
+  el.querySelectorAll('button').forEach(function (b) { b.onclick = function () { showTab(b.dataset.tab); }; });
+}
+
+function showTab(f) {
+  cFile = f || null;
+  $('#paneTickets').hidden = !!cFile;
+  $('#paneContent').hidden = !cFile;
+  tabs();
+  if (cFile) loadContent(cFile);
+}
+
+async function loadContent(file, keepSel) {
+  const r = await fetch('/api/content/' + file);
+  if (!r.ok) { say((await r.json()).error, 'err'); return; }
+  cData = await r.json();
+  cRaw = cData.raw; cMtime = cData.mtime;
+  $('#cList').innerHTML = cData.entries.map(function (e, i) {
+    return '<div data-i="' + i + '" class="' + (i === cSel ? 'on' : '') + '">' +
+      esc(String(e.label)) + '</div>';
+  }).join('');
+  $('#cList').querySelectorAll('div').forEach(function (d) {
+    d.onclick = function () { cSel = Number(d.dataset.i); loadContent(cFile, true); };
+  });
+  renderEdit(keepSel);
+}
+
+function renderEdit(keep) {
+  const box = $('#cEdit');
+  if (cSel < 0 || !cData) { box.innerHTML = '<p class="hint">pick an entry.</p>'; return; }
+  const e = cData.entries[cSel];
+  const scalars = e.fields.filter(function (f) { return f.kind === 'string' || f.kind === 'scalar'; });
+  const nested = e.fields.filter(function (f) { return f.kind === 'object' || f.kind === 'array'; });
+
+  let h = '<div id="cHead"><b>' + esc(cFile) + '</b> · entry ' + (cSel + 1) + '/' +
+    cData.entries.length + ' · ' + esc(String(e.label)) +
+    ' — a save rewrites only the bytes of the values that changed, so the formatting of the file survives.</div>';
+
+  scalars.forEach(function (f) {
+    const pstr = f.path.map(function (x) { return JSON.stringify(x); }).join(',');
+    const val = f.value === undefined ? '' : String(f.value);
+    const big = f.name === 'body' || val.length > 70;
+    h += '<label>' + esc(f.name) + '</label>';
+    if (big) {
+      h += '<div class="fieldwrap"><textarea data-path="' + attr(pstr) + '" data-name="' +
+        attr(f.name) + '" data-orig="' + attr(val) + '">' + esc(val) + '</textarea></div>';
+    } else if (f.kind === 'scalar' && typeof f.value === 'number') {
+      h += '<input type="number" step="any" data-path="' + attr(pstr) + '" data-name="' +
+        attr(f.name) + '" data-orig="' + attr(val) + '" value="' + attr(val) + '">';
+    } else {
+      h += '<input type="text" data-path="' + attr(pstr) + '" data-name="' +
+        attr(f.name) + '" data-orig="' + attr(val) + '" value="' + attr(val) + '">';
+    }
+  });
+
+  if (nested.length) {
+    h += '<div class="nested">Not editable here (structure, not prose): ' +
+      nested.map(function (f) { return esc(f.name); }).join(', ') + '</div>';
+  }
+  h += '<div class="bar"><button class="pri" onclick="saveEdits()">save</button>' +
+    '<button onclick="loadContent(cFile,true)">revert</button>' +
+    '<span class="hint" id="cmsg"></span></div>' +
+    '<details><summary>raw file</summary><pre class="raw">' + esc(cRaw) + '</pre></details>';
+  box.innerHTML = h;
+
+  box.querySelectorAll('input,textarea').forEach(function (el) {
+    const mark = function () { el.classList.toggle('dirty', el.value !== el.dataset.orig); };
+    el.oninput = mark;
+    mark();
+  });
+}
+
+async function saveEdits() {
+  const edits = [];
+  document.querySelectorAll('#cEdit [data-path]').forEach(function (el) {
+    if (el.value === el.dataset.orig) return;
+    edits.push({ path: JSON.parse('[' + el.dataset.path + ']'),
+                 value: el.type === 'number' ? Number(el.value) : el.value });
+  });
+  const msg = $('#cmsg');
+  if (!edits.length) { msg.textContent = 'nothing changed'; msg.className = 'hint'; return; }
+  const r = await fetch('/api/content/' + cFile, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ edits: edits, mtime: cMtime }),
+  });
+  const out = await r.json();
+  if (!r.ok) { msg.textContent = out.error; msg.className = 'err'; return; }
+  const text = out.unchanged ? 'unchanged'
+    : ('saved ' + edits.length + ' field' + (edits.length > 1 ? 's' : '') +
+       ' (' + (out.bytes >= 0 ? '+' : '') + out.bytes + ' bytes)');
+  // loadContent() rewrites #cEdit wholesale, so anything written into it first is gone by
+  // the time this returns. Say it AFTER the reload, not before.
+  await loadContent(cFile, true);
+  const again = $('#cmsg');
+  if (again) { again.textContent = text; again.className = 'ok'; }
+}
+
+tabs();
 window.addEventListener('hashchange', () => {
   const st = readState();
   if ($('#f').value !== st.f) $('#f').value = st.f;
