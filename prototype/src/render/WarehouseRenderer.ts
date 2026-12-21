@@ -1014,6 +1014,14 @@ export class WarehouseRenderer {
   private droneGain: GainNode | null = null;
   private master: GainNode | null = null;
   private volUnsub: (() => void) | null = null;
+  /** T58 — the warehouse bed. Separate from `droneGain`, which belongs to the Outside Place
+   *  escalation and is silent until front-door tier 2; without this the room makes NO sound
+   *  at all during ordinary play. */
+  private ambGain: GainNode | null = null;
+  private ambTimer: ReturnType<typeof setInterval> | null = null;
+  private ambOscs: OscillatorNode[] = [];
+  /** Shared white-noise buffer for the door hits, built once. */
+  private noiseBuf: AudioBuffer | null = null;
   /** Set by the warehouse component (structural type — render/ stays free of
    *  app/ imports): the debug-panel volume fan-out. Applied at audio init and
    *  on every slider change. */
@@ -1504,6 +1512,9 @@ export class WarehouseRenderer {
     if (this.lockOf(hit.door)) return null;
     hit.door.open = !hit.door.open;
     if (hit.door.open) hit.door.dir = this.swingAwayFrom(hit.door);
+    // Only here: a locked door does not move (returned above), and the engine's own door
+    // closing on a lock change is not the player's action to hear.
+    this.playDoorSound(hit.door.open);
     return hit.label;
   }
 
@@ -1691,6 +1702,9 @@ export class WarehouseRenderer {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.volUnsub?.();
     this.volUnsub = null;
+    // Before master goes null: stopAmbience fades through master, so tearing the master down
+    // first would cut the bed with a click instead of fading it.
+    this.stopAmbience();
     this.master = null;
     // Only close the context if we created it — the shared one belongs to the
     // whole app (SharedAudio) and outlives this renderer.
@@ -2020,6 +2034,7 @@ export class WarehouseRenderer {
     this.buildExterior();
     this.buildDesk();
     this.buildStations();
+    this.buildPegboards();
 
     // No room-name sprites. They floated in the middle of each room at eye height and
     // read as debug furniture rather than signage; the DOS HUD names the current room
@@ -2676,17 +2691,110 @@ export class WarehouseRenderer {
     base.position.set(bx, 0.45, bz);
     this.scene.add(base);
 
-    // photo station: table + backdrop
+    // photo station: shelf + backdrop (T56 — both used to float)
     const [px, pz] = PHOTO_POS;
+    // The backdrop is anchored to the PHOTO ROOM's north bound, read off ROOMS rather than
+    // typed: the perimeter wall is centred ON that bound, so its inner face is z0 + WALL_T/2.
+    // A hand-typed -11.87 would survive a moved map as a panel hanging in mid-air.
+    const photo = ROOMS.find((r) => r.name === 'Photo Room');
+    const faceZ = (photo?.z0 ?? -12) + WALL_T / 2; // -11.9
+    const BACKDROP_T = 0.06;
+
     const ptop = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.9),
       new THREE.MeshStandardMaterial({ color: 0x6b5335, roughness: 0.8 }));
     ptop.position.set(px, 0.8, pz);
     ptop.castShadow = true;
     this.scene.add(ptop);
-    const backdrop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 0.06),
+
+    // Four legs to the floor. The top alone was a shelf hanging at y 0.76 with nothing under
+    // it — the float the playtest caught.
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x4a3a24, roughness: 0.85 });
+    const legH = 0.76; // up to the underside of the top
+    for (const dx of [-0.6, 0.6]) {
+      for (const dz of [-0.36, 0.36]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, legH, 0.07), legMat);
+        leg.position.set(px + dx, legH / 2, pz + dz);
+        leg.castShadow = true;
+        this.scene.add(leg);
+      }
+    }
+
+    const backdrop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, BACKDROP_T),
       new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.95 }));
-    backdrop.position.set(px, 1.6, pz - 0.45);
+    // Back face flush with the wall's inner face. It was at pz - 0.45 = -11.25, i.e. 0.62 m
+    // off the wall with its bottom edge at y 0.8 — floating in two directions at once.
+    backdrop.position.set(px, 1.6, faceZ + BACKDROP_T / 2);
     this.scene.add(backdrop);
+  }
+
+  /**
+   * T55 — tool pegboards on the cleaning / mod room's back wall.
+   *
+   * "Back wall" is the SOUTH wall (z = 19): the room's door is at x = 0 on z = 12, so you walk
+   * in heading south, and the bench (BENCH_POS [0, 18]) is against this wall. A tool board
+   * belongs behind the bench.
+   *
+   * A box cannot cut a hole, so each hole is a dark box standing just proud of the board face —
+   * the same trick as the two-slot floor plug in T53. Every hole in the room is merged into ONE
+   * mesh: at 0.16 m spacing three boards are ~135 holes, and 135 draw calls for a wall texture
+   * is not a trade.
+   */
+  private buildPegboards(): void {
+    const room = ROOMS.find((r) => r.name === 'Cleaning / Mod');
+    if (!room) return;
+    // Same derivation as the photo backdrop: the wall is centred on the room bound, so its
+    // inner face is z1 - WALL_T/2. The boards hang off that, not off a typed z.
+    const faceZ = room.z1 - WALL_T / 2; // 18.9
+    const BOARD_T = 0.05;
+    const BOARD_W = 1.6;
+    const BOARD_H = 1.0;
+    // Height is DERIVED off the dado, not typed. The boards occupy the same z band as the wood
+    // panel and the cap rail (both stand WALL_T/2..+PANEL_T off the wall face), so any board
+    // reaching below PANEL_H + RAIL_H interpenetrates it — and two surfaces in the same band
+    // are coplanar, which z-fights. Deriving it means a change to the paneling moves the
+    // boards with it instead of quietly reintroducing the overlap.
+    const boardY = PANEL_H + RAIL_H + 0.08 + BOARD_H / 2; // bottom clears the cap rail
+    const PEG = 0.16; // uniform grid pitch, both axes
+    const HOLE = 0.05;
+
+    const boardMat = new THREE.MeshStandardMaterial({ color: 0x6b4f2f, roughness: 0.85 });
+    const holeMat = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 1 });
+
+    // Three boards spread across the wall, clear of the room divider at x = 5 and the door.
+    const centres = [-2.4, 0, 2.4];
+    const holes: THREE.BufferGeometry[] = [];
+
+    for (const cx of centres) {
+      const board = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W, BOARD_H, BOARD_T), boardMat);
+      board.position.set(cx, boardY, faceZ - BOARD_T / 2);
+      board.castShadow = true;
+      board.receiveShadow = true;
+      this.scene.add(board);
+
+      // Grid centred on the board. Counts come from the floor of the span, so the pattern is
+      // genuinely uniform rather than fitted to however many happened to look right.
+      const nx = Math.floor((BOARD_W - HOLE) / PEG) + 1;
+      const ny = Math.floor((BOARD_H - HOLE) / PEG) + 1;
+      const x0 = cx - ((nx - 1) * PEG) / 2;
+      const y0 = boardY - ((ny - 1) * PEG) / 2;
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j < ny; j++) {
+          const h = new THREE.BoxGeometry(HOLE, HOLE, 0.012);
+          // Just proud of the board's front face: coplanar would z-fight, and sunk inside the
+          // brown box would be invisible. 6 mm out reads as a hole at warehouse distance.
+          h.translate(x0 + i * PEG, y0 + j * PEG, faceZ - BOARD_T - 0.006);
+          holes.push(h);
+        }
+      }
+    }
+
+    if (holes.length) {
+      const merged = mergeGeometries(holes, false);
+      holes.forEach((h) => h.dispose());
+      const mesh = new THREE.Mesh(merged, holeMat);
+      mesh.name = 'pegboard-holes';
+      this.scene.add(mesh);
+    }
   }
 
   // ---- Outside Place escalation (T06) — 3 cheap tiers by proximity ----
@@ -2727,6 +2835,207 @@ export class WarehouseRenderer {
       osc.frequency.value = freq;
       osc.connect(this.droneGain);
       osc.start();
+    }
+    this.startAmbience();
+  }
+
+  // ---- T58: the warehouse bed + door hits ----
+
+  /** Dark-ambient level. Tuning, not a designed number — raise/lower to taste. */
+  private static readonly AMB_LEVEL = 0.8;
+  /** D minor pentatonic across two octaves. Pentatonic on purpose: no note can grind
+   *  against another, so a sparse sequence never turns into a clinker. */
+  private static readonly AMB_SCALE = [73.42, 87.31, 98.0, 110.0, 130.81, 146.83, 174.61, 220.0];
+
+  /**
+   * A slow pad plus sparse notes, through a lowpass and a feedback delay.
+   *
+   * "Midi-ish" in the honest sense: a handful of synthesised notes on a timer, not a sample
+   * bed. The delay is what puts them in a room — dry, they read as a test tone.
+   *
+   * Everything routes through `master`, so the debug-panel volume slider governs it, and
+   * nothing here touches `droneGain`, which the front-door escalation owns.
+   */
+  private startAmbience(): void {
+    const ctx = this.audioCtx;
+    if (!ctx || this.ambGain) return;
+    const out = this.master ?? ctx.destination;
+
+    const bus = ctx.createGain();
+    bus.gain.value = 0;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 900;
+    lp.Q.value = 0.6;
+
+    const delay = ctx.createDelay(1.0);
+    delay.delayTime.value = 0.42;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.35;
+    const wet = ctx.createGain();
+    wet.gain.value = 0.4;
+
+    bus.connect(lp);
+    lp.connect(out);
+    lp.connect(delay);
+    delay.connect(fb);
+    fb.connect(delay);
+    delay.connect(wet);
+    wet.connect(out);
+    this.ambGain = bus;
+
+    // The pad: root, fifth, octave. Quiet enough to sit under the notes rather than with them.
+    for (const f of [55, 82.5, 110]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = f;
+      o.detune.value = (Math.random() - 0.5) * 12;
+      const g = ctx.createGain();
+      g.gain.value = 0.05;
+      o.connect(g);
+      g.connect(bus);
+      o.start();
+      this.ambOscs.push(o);
+    }
+
+    // One note every 1.5 s tick, but most ticks are RESTS. Darkness is mostly silence; a
+    // note on every beat is a metronome, not an atmosphere.
+    this.ambTimer = setInterval(() => {
+      if (!this.ambGain || !this.audioCtx) return;
+      if (Math.random() < 0.55) return;
+      const s = WarehouseRenderer.AMB_SCALE;
+      const f = s[Math.floor(Math.random() * s.length)];
+      this.playAmbNote(f, 2.5 + Math.random() * 2.5);
+      // Occasionally a fifth under it, which is the cheapest thing that reads as chord.
+      if (Math.random() < 0.3) this.playAmbNote(f * 1.5, 3.0);
+    }, 1500);
+
+    // Fade the bed in over a couple of seconds rather than switching it on mid-note.
+    bus.gain.setTargetAtTime(WarehouseRenderer.AMB_LEVEL, ctx.currentTime, 2.0);
+  }
+
+  private playAmbNote(freq: number, dur: number): void {
+    const ctx = this.audioCtx;
+    const bus = this.ambGain;
+    if (!ctx || !bus) return;
+    const t = ctx.currentTime;
+    const g = ctx.createGain();
+    // Slow attack, longer release: the envelope IS the genre. A percussive note reads as a beep.
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.1, t + 0.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    const o = ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = freq;
+    // An octave up, very slightly detuned, for shimmer without adding a new pitch.
+    const o2 = ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.value = freq * 2.003;
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.3;
+
+    o.connect(g);
+    o2.connect(g2);
+    g2.connect(g);
+    g.connect(bus);
+    o.start(t);
+    o2.start(t);
+    o.stop(t + dur + 0.1);
+    o2.stop(t + dur + 0.1);
+  }
+
+  private stopAmbience(): void {
+    if (this.ambTimer !== null) {
+      clearInterval(this.ambTimer);
+      this.ambTimer = null;
+    }
+    for (const o of this.ambOscs) {
+      try {
+        o.stop();
+      } catch {
+        // Already stopped — nothing to do, and a throw here would abort teardown.
+      }
+    }
+    this.ambOscs = [];
+    const bus = this.ambGain;
+    this.ambGain = null;
+    if (bus && this.audioCtx) {
+      // Let the tail ring out before dropping the node, or the fade-out clicks.
+      bus.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.2);
+      window.setTimeout(() => bus.disconnect(), 900);
+    }
+    this.noiseBuf = null;
+  }
+
+  /** One second of white noise, built on first use and reused by every door hit. */
+  private ensureNoise(): AudioBuffer | null {
+    const ctx = this.audioCtx;
+    if (!ctx) return null;
+    if (this.noiseBuf) return this.noiseBuf;
+    const n = Math.floor(ctx.sampleRate);
+    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+    return buf;
+  }
+
+  /**
+   * T58a — a hinge creak going up for OPEN, a dull low thud for CLOSE.
+   *
+   * The direction is carried by the filter sweep, not by volume: rising pitch reads as
+   * "swinging open", a hard lowpass drop reads as "shut". Making close merely quieter would
+   * read as the same sound played timidly.
+   */
+  private playDoorSound(opening: boolean): void {
+    const ctx = this.audioCtx;
+    const buf = this.ensureNoise();
+    if (!ctx || !buf) return;
+    const out = this.master ?? ctx.destination;
+    const t = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    if (opening) {
+      src.playbackRate.value = 0.6;
+      bp.type = 'bandpass';
+      bp.Q.value = 6;
+      bp.frequency.setValueAtTime(320, t);
+      bp.frequency.exponentialRampToValueAtTime(1400, t + 0.42);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.1, t + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    } else {
+      bp.type = 'lowpass';
+      bp.Q.value = 1;
+      bp.frequency.setValueAtTime(900, t);
+      bp.frequency.exponentialRampToValueAtTime(180, t + 0.18);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+    }
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(out);
+    src.start(t);
+    src.stop(t + 0.6);
+
+    if (!opening) {
+      // The body of the thud: a short sine falling to almost nothing.
+      const o = ctx.createOscillator();
+      const og = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(120, t);
+      o.frequency.exponentialRampToValueAtTime(48, t + 0.2);
+      og.gain.setValueAtTime(0.12, t);
+      og.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+      o.connect(og);
+      og.connect(out);
+      o.start(t);
+      o.stop(t + 0.3);
     }
   }
 
