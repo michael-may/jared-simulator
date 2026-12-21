@@ -23,7 +23,7 @@ each end), gas column, seat, low tipped back. The star is the part that says *sw
 pedestal would read as a fixed stool. It is parked 0.32 rad askew rather than square to the
 desk. Boxes only, per the standing lo-fi constraint.
 
-### The cable, twice
+### The cable, three times
 
 First attempt: a riser up out of a floor grommet with a stub at the top and a short jump to the
 monitor. **Rejected on sight — "the cable looks weird" — because every endpoint was in mid-air.**
@@ -54,6 +54,59 @@ Two routing facts the geometry forced:
 - the under-desk cable is routed at **z 0.40, in front of the right-hand leg** (which spans
   z −0.4..0.4). At any nearer z it is embedded in the leg, and a cable growing out of solid wood
   reads worse than one hanging under a desk edge.
+
+### Third pass: it drooped, and the corners were rounded
+
+Connecting the endpoints was necessary and not sufficient — **"still odd and unnatural"**. The
+endpoints were fine. What was wrong was that **every run was one straight, taut box with a hard
+kink at each end**, so it read as a rod or a scaffolding strut. Measured: 47° and 64° turns.
+
+**"Boxes, not a swept tube" is a constraint on the PRIMITIVE VOCABULARY, not on the SHAPE.** The
+previous two attempts read it as "one straight box per run" and that is what produced the
+scaffolding. A cable can be made of boxes and still curve. So each run is now:
+
+1. **densified and drooped** — each leg pushed down by a parabola that is zero at both ends and
+   `sags[i]` at its middle, so the chain stays continuous through a waypoint. Per-leg sag rather
+   than span-derived, because the same cable lies along the desktop in one place (a droop there
+   sinks it into the top, y 0.71..0.79) and hangs through open air in another;
+2. **Chaikin-smoothed, twice**, to round the corners. **Chaikin rather than Catmull-Rom on
+   purpose**: it only cuts corners *inside* the control polygon, so it cannot overshoot into the
+   desktop the way a spline tensioned through the same points would. First and last point are
+   carried through unchanged, which is what keeps both ends landing on what they plug into;
+3. **merged** into one mesh per run (`mergeGeometries`) — rounding the corners costs segment
+   count (~60–150 boxes a run) and this is a static prop.
+
+Two routing facts the geometry forced, both found by the burial test rather than by looking:
+the monitor run **leaves the desktop before it descends** (the top ends at x 1.1, so sagging
+earlier buries the cable), and the under-desk run is routed at **z 0.44, in front of the
+right-hand leg** — at z 0.30 the cable ran straight through the leg's wood, since the leg spans
+z −0.4..0.4 and the desktop only reaches 0.45. About 4 cm of margin; the alternative was a cable
+growing out of solid timber.
+
+The centreline is now on the mesh (`userData.path`, desk-local). Not decoration: the cable's
+*shape* is the thing that has been wrong three times, it cannot be judged locally, and without
+it the only check available is guessing from a screenshot.
+
+**Verified 6/6** (`/tmp/cable3.mjs`, metal): three runs merged; max turn 19.2° (was 64°);
+deepest hang 55 mm below the end-to-end chord; longest link 14 mm, so it is a chain and not a
+rod; **every vertex** of all three runs tested against the desktop and both leg boxes — none
+buried; both ends of every run land on a real object.
+
+⚠ Three probe bugs, each of which briefly looked like a product finding:
+
+- the **droop measurement was wrong by 23×**. It measured the dip below the chord joining each
+  point's *immediate* neighbours; on a 148-point chain that chord spans 2 cm, so the deviation is
+  ~1e-5 no matter how much the cable sags. It reported **0.0015 m for a cable drooping 3.5 cm**
+  and read as "the sag does nothing". Global droop has to be measured against the run's
+  end-to-end chord.
+- **a text replacement bounded by comments silently deleted two of the three cable calls.** The
+  edit spanned from `cableMat` to the `// Floor feed:` comment, and the monitor and under-desk
+  runs lived inside that range. The probe caught it only because it reported *one* run instead of
+  three — a replacement anchored on comments can delete the code you meant to keep.
+- the burial test originally sampled each segment at three points and checked the run's *ends*;
+  interior chain vertices hang in mid-air by design, so testing every vertex reported a dozen
+  "floating ends" on a cable doing exactly the right thing. Test the ends of a **run**, and test
+  **every vertex** for burial.
 
 ## The three things that moved with it, and were not asked for
 

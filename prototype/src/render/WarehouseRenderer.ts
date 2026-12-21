@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PALETTE } from '../palette';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { takeGlb } from './glb-cache';
@@ -2985,58 +2986,163 @@ export class WarehouseRenderer {
     }
 
     // ---- power cables ----
-    // Three short straight runs, each connecting two real objects: the floor feed into the
-    // tower, the tower to the monitor, and a line from under the desktop out to the tower.
     //
-    // The first attempt at this was a vertical riser with a stub at the top, and it read as a
-    // floating bracket — every endpoint was in mid-air, so the eye had nothing to resolve the
-    // shape against. A cable only reads as a cable when you can see what it goes to.
+    // ⚠ "Boxes, not a swept tube" is a constraint on the PRIMITIVE VOCABULARY, not on the
+    // SHAPE. The first two attempts read the constraint as "one straight box per run" and
+    // came out looking like scaffolding: taut rigid rods crossing open air with sharp kinks
+    // at the ends. The user called that unnatural twice, and both times the endpoints were
+    // fine — it was that nothing drooped. A real cord sags, so each run is now a CHAIN of
+    // short boxes following a parabola, which is still every face flat and still no curve
+    // primitive, and reads as a cable.
     //
-    // `seg()` spans two arbitrary points with one stretched box. Straight segments, not a
-    // swept tube: these are read at two or three metres, and a cylinder here would be the
-    // first curve in a room built entirely out of boxes.
+    // `sags[i]` is the droop of leg i, in metres, at its midpoint — zero at both ends, so
+    // the chain stays continuous through a waypoint. It is per-leg rather than derived from
+    // span because the same cable runs over the desktop (no droop, it is lying down) and
+    // through open air (droop), and a span-derived sag buries the desktop leg in the desk.
     const cableMat = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.95 });
-    const X_AXIS = new THREE.Vector3(1, 0, 0);
-    const seg = (
-      a: [number, number, number],
-      b: [number, number, number],
-      t = 0.026,
-    ) => {
-      const va = new THREE.Vector3(...a);
-      const vb = new THREE.Vector3(...b);
-      const dir = vb.clone().sub(va);
-      const len = dir.length();
-      if (len < 1e-4) return;
-      const m = new THREE.Mesh(new THREE.BoxGeometry(len, t, t), cableMat);
-      m.name = 'cable';
-      m.position.copy(va).add(vb).multiplyScalar(0.5);
-      m.quaternion.setFromUnitVectors(X_AXIS, dir.normalize());
-      m.castShadow = true;
-      g.add(m);
+    const CABLE_T = 0.017;
+    type P3 = [number, number, number];
+
+    /**
+     * One drooping cord, built as a chain of short boxes and merged into a single mesh.
+     *
+     * Two things the previous versions got wrong, both about SHAPE rather than connectivity:
+     *
+     *  1. **It did not droop.** A cord hangs; a straight taut box reads as a rod or a
+     *     scaffolding strut. Each leg is densified and pushed down by a parabola that is zero
+     *     at both ends and `sags[i]` at its middle, so the chain stays continuous through a
+     *     waypoint. The sag is per-leg rather than derived from span because the same cable
+     *     lies along the desktop in one place (no droop, or it sinks into the top) and hangs
+     *     through open air in another.
+     *  2. **Every corner was a hard kink** — measured at 47° and 64° on the monitor run. Two
+     *     Chaikin passes round them. Chaikin rather than Catmull-Rom on purpose: it only ever
+     *     cuts corners INSIDE the control polygon, so it cannot overshoot into the desktop the
+     *     way a spline tensioned through the same points could. The first and last point are
+     *     carried through unchanged, which is what keeps both ends landing on the objects they
+     *     are supposed to plug into.
+     *
+     * Merged because rounding the corners costs segment count — ~60 boxes a run — and this is
+     * a static prop that would otherwise be three runs' worth of extra draw calls every frame.
+     */
+    const cable = (run: string, pts: P3[], sags: number[]) => {
+      // 1. dense, drooping polyline
+      const dense: P3[] = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const span = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        const n = Math.max(2, Math.ceil(span / 0.05));
+        const sag = sags[i] ?? 0;
+        for (let j = i === 0 ? 0 : 1; j <= n; j++) {
+          const u = j / n;
+          dense.push([
+            a[0] + (b[0] - a[0]) * u,
+            a[1] + (b[1] - a[1]) * u - 4 * sag * u * (1 - u),
+            a[2] + (b[2] - a[2]) * u,
+          ]);
+        }
+      }
+      // 2. round the corners
+      let cur = dense;
+      for (let pass = 0; pass < 2; pass++) {
+        const out: P3[] = [cur[0]];
+        for (let i = 0; i < cur.length - 1; i++) {
+          const a = cur[i];
+          const b = cur[i + 1];
+          for (const f of [0.25, 0.75]) {
+            out.push([
+              a[0] + (b[0] - a[0]) * f,
+              a[1] + (b[1] - a[1]) * f,
+              a[2] + (b[2] - a[2]) * f,
+            ]);
+          }
+        }
+        out.push(cur[cur.length - 1]);
+        cur = out;
+      }
+      // 3. emit one box per link, transformed into place, then merge
+      const parts: THREE.BufferGeometry[] = [];
+      const va = new THREE.Vector3();
+      const vb = new THREE.Vector3();
+      const X = new THREE.Vector3(1, 0, 0);
+      for (let i = 0; i < cur.length - 1; i++) {
+        va.set(...cur[i]);
+        vb.set(...cur[i + 1]);
+        const dir = vb.clone().sub(va);
+        const len = dir.length();
+        if (len < 1e-5) continue;
+        const g = new THREE.BoxGeometry(len, CABLE_T, CABLE_T);
+        const q = new THREE.Quaternion().setFromUnitVectors(X, dir.normalize());
+        const m = new THREE.Matrix4()
+          .compose(va.clone().add(vb).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1));
+        g.applyMatrix4(m);
+        parts.push(g);
+      }
+      const merged = mergeGeometries(parts, false);
+      for (const g of parts) g.dispose();
+      if (!merged) return;
+      const mesh = new THREE.Mesh(merged, cableMat);
+      mesh.name = 'cable';
+      mesh.userData['run'] = run;
+      // The centreline, in desk-local coordinates. Not decoration: the shape of a cable is
+      // the thing that has been wrong twice, it cannot be judged locally (no setup here
+      // renders correct textures AND correct pixels together), and without this the only way
+      // to check smoothness or droop is to guess from a screenshot. One array on a static
+      // prop costs nothing and makes the geometry falsifiable.
+      mesh.userData['path'] = cur;
+      mesh.castShadow = true;
+      g.add(mesh);
     };
 
-    // Floor grommet — the plate the feed comes through, so it does not appear from nowhere.
-    const grommet = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.012, 0.13), slotMat);
-    grommet.position.set(1.54, 0.006, -0.06);
+    // Monitor -> tower: out of the BACK of the tube (not the side — a cable leaving the
+    // bezel sideways reads as an antenna), down onto the desktop, along the back edge, then
+    // off the corner and down to the tower.
+    cable(
+      'monitor',
+      [
+        [0.14, 0.96, -0.34],
+        [0.28, 0.805, -0.44],
+        [1.05, 0.8, -0.44],
+        [1.2, 0.79, -0.44],
+        [1.34, 0.55, -0.3],
+        [1.38, 0.44, -0.16],
+      ],
+      // The run along the back edge carries NO sag: it is lying on the desktop, and a droop
+      // there puts the cable inside the top (which spans y 0.71..0.79). The descent starts
+      // only once x is past the top's 1.1 edge, so nothing sags through solid wood.
+      [0.012, 0, 0, 0.02, 0.02, 0.006],
+    );
+
+    // Under the desk -> tower, routed at z ~0.44, IN FRONT of the right-hand leg. The leg
+    // spans z -0.4..0.4, so at z 0.30 the cable ran straight through its wood; the desktop
+    // only reaches z 0.45, which leaves about 4 cm of margin. Tight, but the alternative is
+    // a cable growing out of solid timber.
+    cable(
+      'underdesk',
+      [
+        [0.4, 0.66, 0.4],
+        [0.85, 0.59, 0.44],
+        [1.18, 0.53, 0.42],
+        [1.34, 0.46, 0.2],
+      ],
+      [0.035, 0.03, 0.012],
+    );
+
+    // Floor feed: up out of the ground and into the tower's lower back.
+    const grommet = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.01, 0.11), slotMat);
+    grommet.position.set(1.62, 0.005, 0.1);
     grommet.name = 'grommet';
     g.add(grommet);
-    // up out of the ground and into the tower's side
-    seg([1.54, 0.01, -0.06], [1.54, 0.26, -0.06]);
-    seg([1.54, 0.26, -0.06], [1.46, 0.26, -0.06]);
-
-    // Tower -> monitor: up over the desk edge, along the top, into the back of the tube.
-    // The tower is outboard of the desktop (its x 1.24..1.46 clears the top's 1.1 edge), so
-    // the cable has to rise before it can cross, or it would run through the desktop.
-    seg([1.35, 0.46, -0.14], [1.35, 0.88, -0.16]);
-    seg([1.35, 0.88, -0.16], [0.62, 0.84, -0.22]);
-    seg([0.62, 0.84, -0.22], [0.26, 0.90, -0.26]);
-
-    // Under the desk -> tower. Routed at z 0.40 so it passes IN FRONT of the right-hand leg
-    // (which spans z -0.4..0.4): at any nearer z it would be embedded in the leg, and a cable
-    // growing out of solid wood reads worse than a cable hanging under a desk edge.
-    seg([0.40, 0.67, 0.40], [1.20, 0.66, 0.34]);
-    seg([1.20, 0.66, 0.34], [1.36, 0.55, 0.20]);
-    seg([1.36, 0.55, 0.20], [1.36, 0.47, 0.08]);
+    cable(
+      'feed',
+      [
+        [1.62, 0.012, 0.1],
+        [1.57, 0.03, -0.02],
+        [1.5, 0.1, -0.1],
+        [1.46, 0.2, -0.1],
+      ],
+      [0.008, 0.008, 0.004],
+    );
 
     this.buildStool(g);
   }
