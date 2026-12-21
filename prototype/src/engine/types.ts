@@ -219,13 +219,15 @@ export interface GameState {
    * right once. `level` is the BANKED multiplier (MULT_LEVELS index + 1) and only a losing
    * close or the end of the trading day takes it away; `bar` is the unbanked progress
    * toward the next level, 0..MULT_STEPS, and drains on real time while the player is not
-   * trading (MULT_SEG_MS per segment).
+   * trading (MULT_SEG_MS per segment). `hold` is the grace after the last advance, during
+   * which the bar does not drain — it is re-armed by every advance, so it measures the gap
+   * since the last win rather than the gap since the last drain.
    *
    * Every winning close pays `gain * (level - 1)` on the PROFIT portion of the sale, never
    * on the proceeds — a multiplier on proceeds would turn a large order into an economy
    * problem, and the reward is for trading well rather than for trading big.
    */
-  multiplier: { level: number; bar: number };
+  multiplier: { level: number; bar: number; hold: number };
   guns: Gun[];
   holsters: Holster[];
   /** daily shipments at the loading dock (T05) */

@@ -45,8 +45,12 @@ function migrate(state: GameState): GameState {
   // than guessing from realizedPnl: a returning player getting a fresh streak is a small
   // disappointment, and a returning player with a crash on the desk is not.
   if (state.multiplier === undefined || typeof state.multiplier?.level !== 'number') {
-    state.multiplier = { level: 1, bar: 0 };
+    state.multiplier = { level: 1, bar: 0, hold: 0 };
   }
+  // `hold` is the grace the bar gets after an advance. A save from before it has no value,
+  // and the truth is that nothing JUST advanced — the bar was earned in an earlier session —
+  // so 0 is the honest backfill rather than a gift of free drain time on load.
+  if (typeof state.multiplier.hold !== 'number') state.multiplier.hold = 0;
   // Letters froze their prose at send time, and only later did they start carrying a
   // reference (mailKey) back to mail.json. A save from before that has letters with no
   // reference, so they render their stored snapshot forever and an edit to mail.json never

@@ -227,7 +227,7 @@ function freshState(slot: number): GameState {
     positions: [],
     realizedPnl: 0,
     deskTrades: 0,
-    multiplier: { level: 1, bar: 0 },
+    multiplier: { level: 1, bar: 0, hold: 0 },
     // no loose guns at start — the run begins with sealed delivery crates only;
     // guns enter the world exclusively by opening crates (playtest-prep decision)
     guns: [],
@@ -528,6 +528,20 @@ export const MULT_BAR_MS = 15_000;
 export const MULT_STEPS = 5;
 /** ms one segment survives: the whole bar's drain, split across its steps. */
 export const MULT_SEG_MS = MULT_BAR_MS / MULT_STEPS;
+/**
+ * ms of grace after the bar advances, before the drain resumes. One segment's worth.
+ *
+ * The drain is continuous, not stepped, so without this a segment earned is being eaten on
+ * the very next frame — and a player who wins two trades close together watches the second
+ * one start melting before they have done anything with it. The hold makes the bar a
+ * STAY-ACTIVE meter rather than a countdown: trade again within MULT_SEG_MS and the progress
+ * stands, go quiet and it starts bleeding.
+ *
+ * Every advance RE-ARMS it, so the clock measures the gap since the last win and never the
+ * gap since the last drain. Tuning number — it is the rhythm the mechanic runs on, and it
+ * wants a hand on it rather than arithmetic.
+ */
+export const MULT_HOLD_MS = MULT_SEG_MS;
 
 /**
  * The multiplier a level index pays. One lookup, so MULT_LEVELS stays the only copy of the
@@ -697,6 +711,8 @@ export class GameEngine {
     const had = s.multiplier.level;
     s.multiplier.level = 1;
     s.multiplier.bar = 0;
+    // Nothing to protect, so the hold goes with it rather than shielding an empty bar.
+    s.multiplier.hold = 0;
     return had;
   }
 
@@ -713,6 +729,9 @@ export class GameEngine {
     const m = s.multiplier;
     if (m.level >= MULT_LEVELS.length) return false;
     m.bar += 1;
+    // Re-armed on EVERY advance, not only on a level-up: the point is that the next segment
+    // has a full segment to land in, wherever in the bar this one did.
+    m.hold = MULT_HOLD_MS;
     if (m.bar < MULT_STEPS) return false;
     m.level += 1;
     m.bar = 0;
@@ -2057,8 +2076,14 @@ export class GameEngine {
     // consistently the player is trading; at INGAME_SPEED 60 a 15-second GAME window is a
     // quarter of a real second, which is not a window a hand can act in. Below the gate too:
     // a bar should not bleed away while the desk is not live or the player is in a menu.
-    if (s.multiplier.bar > 0) {
-      s.multiplier.bar = Math.max(0, s.multiplier.bar - dt / MULT_SEG_MS);
+    // The hold first: while it runs, the bar stands still. It is the same real-time clock as
+    // the drain (both above the time-scale multiply) so a debug time-scale change moves the
+    // grace and the bleed together rather than letting one outrun the other.
+    const m = s.multiplier;
+    if (m.hold > 0) {
+      m.hold = Math.max(0, m.hold - dt);
+    } else if (m.bar > 0) {
+      m.bar = Math.max(0, m.bar - dt / MULT_SEG_MS);
     }
 
     // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
@@ -2129,6 +2154,7 @@ export class GameEngine {
         // it, because losing it to the calendar is not the same news as losing it to a loss.
         s.multiplier.level = 1;
         s.multiplier.bar = 0;
+        s.multiplier.hold = 0;
         if (!s.flags['firstRegularClose']) this.setFlag('firstRegularClose');
       }
       this.lastSession = sess;
