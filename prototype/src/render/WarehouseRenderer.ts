@@ -1952,7 +1952,11 @@ export class WarehouseRenderer {
     this.addWall('z', 12, -17, -5, []); // south, dock side
     this.addWall('z', 12, -5, 17, [0, 12]); // south, work room side: doors into each annex room
     this.addWall('z', 19, -5, 17, []); // south, annex outer wall
-    this.addWall('x', -17, -12, 12, []); // west
+    // West — split at the storage/dock plane (z = -2) so the dock's section can be bare.
+    // The dock is the utilitarian end of the building and carries the delivery door; wood
+    // panelling there read as office, not loading bay. Storage keeps its dado.
+    this.addWall('x', -17, -12, -2, []); // west, storage — paneled
+    this.addWall('x', -17, -2, 12, [], false); // west, dock — NO panelling, see buildOverheadDoor
     this.addWall('x', -5, 12, 19, []); // west, annex
     // East — runs through the annex and carries the front door. Built by addFrontWall()
     // rather than addWall(): the opening must NOT get a swinging leaf and two room signs,
@@ -1960,6 +1964,7 @@ export class WarehouseRenderer {
     this.addFrontWall();
 
     this.buildFrontDoorFrame();
+    this.buildOverheadDoor();
     this.buildExterior();
     this.buildDesk();
     this.buildStations();
@@ -2066,7 +2071,14 @@ export class WarehouseRenderer {
   }
 
   /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
-  private addWall(axis: 'x' | 'z', plane: number, a: number, b: number, doors: number[]): void {
+  private addWall(
+    axis: 'x' | 'z',
+    plane: number,
+    a: number,
+    b: number,
+    doors: number[],
+    panel = true,
+  ): void {
     // Recorded as built, not read back out of WALLS: the perimeter is a list of addWall()
     // calls rather than table entries, and the annex doors only exist there. Reading WALLS
     // alone silently gave those two doorways no leaf and no sign.
@@ -2077,11 +2089,11 @@ export class WarehouseRenderer {
       const d0 = c - DOOR_W / 2;
       const d1 = c + DOOR_W / 2;
       if (d0 > cursor) segs.push([cursor, d0]);
-      this.wallBox(axis, plane, d0, d1, DOOR_H, WALL_H); // lintel above the opening
+      this.wallBox(axis, plane, d0, d1, DOOR_H, WALL_H, panel); // lintel above the opening
       cursor = Math.max(cursor, d1);
     }
     if (cursor < b) segs.push([cursor, b]);
-    for (const [s0, s1] of segs) this.wallBox(axis, plane, s0, s1, 0, WALL_H);
+    for (const [s0, s1] of segs) this.wallBox(axis, plane, s0, s1, 0, WALL_H, panel);
   }
 
   /**
@@ -2113,8 +2125,13 @@ export class WarehouseRenderer {
       // crouched camera (EYE_CROUCH 0.95) sits BELOW PANEL_H and would end up inside the wood
       // otherwise — the camera is a point, so it would see straight through the slab.
       // Only along the face normal: the run direction is untouched, so a doorway stays a doorway.
-      const along = axis === 'x' ? PANEL_T : 0;
-      const across = axis === 'x' ? 0 : PANEL_T;
+      //
+      // Gated on `panel` as well as on y0: an unpainted wall has no dado standing off its face,
+      // so growing the collider by PANEL_T would claim 5 cm of space that is not there. Same
+      // rule as the geometry — the collider follows whatever actually stands proud.
+      const stand = panel ? PANEL_T : 0;
+      const along = axis === 'x' ? stand : 0;
+      const across = axis === 'x' ? 0 : stand;
       this.wallBoxes.push({
         x0: cx - w / 2 - along,
         x1: cx + w / 2 + along,
@@ -2280,6 +2297,82 @@ export class WarehouseRenderer {
    * standing off the leaf. The last one is what says "push", and it is the only piece of
    * hardware a glass door actually needs.
    */
+  /**
+   * A roll-up delivery door on the dock's west wall — NON-FUNCTIONAL dressing.
+   *
+   * It exists to answer "where do the shipments come in?", which the map never said. Trucks
+   * back into the west face: the front of the building is east (the front door, the Outside
+   * Place), and the dock is the western room, so its back wall is the only exterior face a
+   * delivery route could use. DELIVERY_ZONE (-15..-7 x 0..10) already spawns crates inside
+   * the dock, roughly in front of this door.
+   *
+   * Deliberately NOT a doorway: no gap is cut in the wall, no collider changes, and nothing
+   * is interactive. It is a sign, not a door — an opening here would be a second way in and
+   * would need an invisible collider like the front door's.
+   *
+   * Boxes only, like everything else in this room. The read comes from the horizontal slats
+   * and their shadows, not from any curved surface.
+   */
+  private buildOverheadDoor(): void {
+    // Centre of the dock's z span (-2..12), which is also the centre of DELIVERY_ZONE.
+    const cz = 5;
+    const W = 3.4; // opening width along z
+    const H = 2.7; // opening height
+    const z0 = cz - W / 2;
+    const z1 = cz + W / 2;
+    // The west slab is axis 'x' at plane -17, WALL_T 0.2, so it spans x -17.1..-16.9 and its
+    // INNER face is x = -16.9. Everything below is placed off that face, not off the plane.
+    const face = -17 + WALL_T / 2; // -16.9
+
+    // Metalness capped at 0.35, same reason as the front door: with no environment map a
+    // metal has nothing to reflect and renders nearly black.
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8b9299, roughness: 0.45, metalness: 0.3 });
+    const slat = new THREE.MeshStandardMaterial({ color: 0x9aa1a8, roughness: 0.5, metalness: 0.28 });
+    const jamb = new THREE.MeshStandardMaterial({ color: 0x555c66, roughness: 0.55, metalness: 0.3 });
+
+    const g = new THREE.Group();
+    g.name = 'overhead-door';
+
+    const box = (
+      mat: THREE.Material,
+      sx: number,
+      sy: number,
+      sz: number,
+      x: number,
+      y: number,
+      z: number,
+    ): THREE.Mesh => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+      return m;
+    };
+
+    // Slats: 7 across the opening, each standing a hair proud so the gaps cast real shadows.
+    // 7 * 0.36 + 6 * 0.02 = 2.64, sitting under the 2.7 header with 0.06 to spare.
+    const nSlat = 7;
+    const sh = 0.36;
+    const gap = 0.02;
+    const top = H - 0.06;
+    const bottom = top - (nSlat * sh + (nSlat - 1) * gap);
+    for (let i = 0; i < nSlat; i++) {
+      const y = bottom + sh / 2 + i * (sh + gap);
+      box(slat, 0.07, sh, W, face + 0.035, y, cz);
+    }
+
+    // Jambs and header, proud of the slats so the opening reads as framed rather than painted.
+    box(jamb, 0.14, H + 0.2, 0.2, face + 0.05, (H + 0.2) / 2, z0 - 0.1);
+    box(jamb, 0.14, H + 0.2, 0.2, face + 0.05, (H + 0.2) / 2, z1 + 0.1);
+    box(jamb, 0.14, 0.2, W + 0.4, face + 0.05, H + 0.1, cz);
+
+    // A weather seal at the sill — the one horizontal line that says "this closes down".
+    box(jamb, 0.1, 0.08, W, face + 0.04, 0.04, cz);
+
+    this.scene.add(g);
+  }
+
   private buildFrontDoorFrame(): void {
     const z = DOOR_POS[1];
     const gap0 = z - DOOR_W / 2;
