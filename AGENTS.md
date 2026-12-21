@@ -105,6 +105,18 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   cause. **A build check is the exit status, or `tail` of the whole output — never a grep for one
   error class.** Same trap in `tickets-web.mjs`/`git commit -m`: backticks are hostile in three
   places and this is the third.
+- **A component-scoped override CANNOT beat a global rule by writing "more" — only by
+  specificity, and Angular's scoping attribute makes component rules WEAKER.** `startup.component.ts`
+  got `.boot-screen { filter: none }`, which compiles to `.boot-screen[_ngcontent-x]` = one class +
+  one attribute = **(0,2,0)**. The global rule it needed to beat, `html.crt-webkit .dos-crt`, is two
+  classes + an element = **(0,2,1)** and won. The splash stayed blurry in Safari, the override sat in
+  the served CSS looking correct, and the bug was invisible in every probe because that rule is gated
+  on a class `app.ts` adds only for Apple's vendor string. **Put the exclusion on the declaration that
+  needs excluding** (`.dos-crt:not(.boot-screen)` — `:not()` costs its argument's specificity, so the
+  exclusion can be carried at a specificity that beats the rule it excludes), and note the exclusion
+  has to BE the declaration: a bare `filter: blur(1px)` beside it still paints the screen. To test a
+  browser-gated rule you cannot run, **add the gating class by hand and read `getComputedStyle`** —
+  `/tmp/blurspec.mjs` reproduces the whole Safari cascade in Chromium.
 - **A failed `ng build` leaves `ng serve` serving the previous good bundle, which is
   indistinguishable from staleness.** Two edits to one file, the first committed to the served
   bundle and the second not, read exactly like the stale-server trap below — I restarted the dev
