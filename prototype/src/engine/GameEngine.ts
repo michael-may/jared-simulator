@@ -4,6 +4,7 @@ import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
 import rulesJson from '../assets/game/rules.json';
 import progressionJson from '../assets/game/progression.json';
+import { mailDef, fillMail } from './mail-content';
 import { GUN_CONTENT, GunSpawn, gunContentById, isKnownGunLabel, rollGun } from './gun-content';
 import {
   ConditionSpec,
@@ -955,13 +956,19 @@ export class GameEngine {
     const num = (v: unknown, d = 0) => (typeof v === 'number' ? v : d);
     switch (effect.effect) {
       case 'email': {
-        const mail = {
-          from: str(effect['from'], '???'),
-          subject: str(effect['subject']),
-          body: str(effect['body']),
-          delivery: (effect['delivery'] === 'silent' ? 'silent' : 'normal') as DeliveryMode,
-          tag: str(effect['tag']) || undefined,
-        };
+        // `"mail": "<key>"` pulls the prose from mail.json; the inline form still works so a
+        // hand-written rule is not forced through the catalog. `afterMs` stays in the rule
+        // either way — the delay is pacing tied to the trigger, not writing.
+        const key = str(effect['mail']);
+        const mail = key
+          ? fillMail(mailDef(key))
+          : {
+              from: str(effect['from'], '???'),
+              subject: str(effect['subject']),
+              body: str(effect['body']),
+              delivery: (effect['delivery'] === 'silent' ? 'silent' : 'normal') as DeliveryMode,
+              tag: str(effect['tag']) || undefined,
+            };
         // `afterMs` queues the letter instead of delivering it. The delay is content, so
         // it is authored per-rule rather than baked into the engine: the onboarding beat
         // ("an empty inbox, then Larry") is a pacing decision, not a mechanism.
@@ -1749,12 +1756,13 @@ export class GameEngine {
       s.brokerEarned += value;
     }
     this.tx('earnings', total, `Auction settlement — ${staged.length} gun${staged.length > 1 ? 's' : ''}`);
-    this.email(
-      'Auction House',
-      `Settlement statement — +$${total.toFixed(2)}`,
-      `Today's auction cleared ${staged.length} consignment${staged.length > 1 ? 's' : ''}. Proceeds of $${total.toFixed(2)} have been deposited to the business account. Fees were not disclosed.`,
-      'normal',
-    );
+    this.mail('auction-settlement', {
+      count: staged.length,
+      // the whole word, because JSON cannot pluralise: "{count} consignments" reads wrong
+      // for one and "{consignments}" reads wrong if someone edits the template
+      consignments: staged.length > 1 ? 'consignments' : 'consignment',
+      amount: `$${total.toFixed(2)}`,
+    });
   }
 
   gunValue(gun: Gun): number {
@@ -1911,12 +1919,12 @@ export class GameEngine {
       const pkg = spawnDelivery(s);
       this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
       // silent: the toast already announces it; the inbox keeps the record
-      this.email('Shipping & Receiving', 'Daily delivery arrived', `${pkg.count} guns in one crate, left at the loading dock. Sign for nothing.`, 'silent');
+      this.mail('delivery-full', { count: pkg.count });
       s.lastDeliveryDay = dayKey;
     } else if (dueNow && stockLeft && dayIndex(now) % TRICKLE_DAYS === 0) {
       const pkg = spawnDelivery(s);
       this.toast(`📦 One crate left at the dock — you have enough problem already`);
-      this.email('Shipping & Receiving', 'Partial delivery', `${pkg.count} guns. No further shipments until the existing stock moves.`, 'silent');
+      this.mail('delivery-partial', { count: pkg.count });
       s.lastDeliveryDay = dayKey;
     }
 
@@ -1976,7 +1984,10 @@ export class GameEngine {
   private fireBill(def: CalendarEventDef, entry: ScheduledEventState): boolean {
     const s = this.state;
     // silent: the toast announcements below carry the moment; the inbox keeps the record
-    this.email('Landlord Larry', `Rent due — $${s.billAmount.toFixed(2)}`, def.text ?? 'The landlord always collects.', 'silent');
+    // A calendar event's own `text` still wins — it is per-bill content in events.json.
+    // mail.json's body is the fallback, so the default letter is editable without touching code.
+    const rent = fillMail(mailDef('rent-due'), { amount: `$${s.billAmount.toFixed(2)}` });
+    this.email('Landlord Larry', rent.subject, def.text ?? rent.body, rent.delivery);
     if (s.billsPaid === 0) {
       this.toast(`First bill of the month: $${s.billAmount.toFixed(2)} due — it'll keep coming, and getting pricier.`);
     }
@@ -2154,6 +2165,12 @@ export class GameEngine {
     if (q.length === 0) return;
     this.state.pendingMail = [];
     for (const m of q) this.email(m.from, m.subject, m.body, m.delivery, m.tag);
+  }
+
+  /** Send a letter whose prose lives in mail.json. Numbers are passed in, never authored. */
+  private mail(key: string, values: Record<string, string | number> = {}): void {
+    const m = fillMail(mailDef(key), values);
+    this.email(m.from, m.subject, m.body, m.delivery, m.tag);
   }
 
   private email(

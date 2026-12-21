@@ -10,6 +10,8 @@
  * do Y", and every effect they call is an existing engine capability.
  */
 
+import { MAIL } from './mail-content';
+
 /** cascade guard — both are prototype tuning values, not design decisions */
 export const MAX_CHAIN_DEPTH = 16;
 export const FIRE_BUDGET = 64;
@@ -202,6 +204,30 @@ export function loadRules(json: unknown): RuleDef[] {
         console.warn(`[jared-sim] rules: ${where} has unknown effect "${e?.effect}"; skipping rule`);
         bad = true;
         break;
+      }
+      // An email effect's prose lives in mail.json (`"mail": "<key>"`) or inline. A key that
+      // does not exist is a content typo, and the alternative — a letter that silently never
+      // arrives, or arrives empty — is the one failure a player would report as a bug in the
+      // game rather than in the file.
+      if (e.effect === 'email') {
+        const key = typeof e['mail'] === 'string' ? (e['mail'] as string) : '';
+        if (key) {
+          if (!MAIL[key]) {
+            console.warn(
+              `[jared-sim] rules: ${where} references mail key "${key}", which mail.json does not ` +
+                `have (known: ${Object.keys(MAIL).join(', ')}); skipping rule`,
+            );
+            bad = true;
+            break;
+          }
+        } else if (typeof e['body'] !== 'string' || typeof e['subject'] !== 'string') {
+          console.warn(
+            `[jared-sim] rules: ${where} has an "email" effect with neither "mail" nor inline ` +
+              `"subject"/"body"; skipping rule`,
+          );
+          bad = true;
+          break;
+        }
       }
     }
     if (bad) continue;

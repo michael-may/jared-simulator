@@ -1,0 +1,54 @@
+{
+  "_comment": "Every letter the game can send, in one place. Referenced by key from a rule effect (\"effect\":\"email\",\"mail\":\"<key>\") or from the engine. {tokens} are filled at send time — the numbers stay in code, the writing stays here. A body may carry [[action:name|Label]] links (see parseEmailBody); an unrecognised action name renders as literal text, so a typo costs the link, not the run.",
+  "_tokens": {
+    "count": "a whole number (guns, consignments)",
+    "amount": "money, already formatted to 2dp without a currency symbol",
+    "consignments": "\"consignment\" or \"consignments\" — pluralised by the caller"
+  },
+  "mail": [
+    {
+      "key": "onboarding-landlord",
+      "from": "Larry (the landlord)",
+      "subject": "About the rent",
+      "body": "Jared,\n\nI know things have been rough since the government outlawed dark-ambient music. I'm not going to dress this up either: you're $2,000 behind. Two months.\n\nI've collected rent off worse men than you and I'm not going to be the one who does it this month. Get on your feet. No late notices, no escalation, nothing — until you've made up what you owe.\n\nUnderstand what that means for the place, though. The whole space is closed to you until the back rent is made up. Every door you can't open right now is a door I'm keeping shut, and it isn't me being difficult — it's the arrears. Bank it away and they open, in that order, and only then.\n\nWhen you're current again the rent starts back up on its normal schedule. No penalty, no interest, nothing I'll bring up later. You just start paying again.\n\n— Larry",
+      "delivery": "normal",
+      "tag": "landlord-back-rent"
+    },
+    {
+      "key": "onboarding-uncle",
+      "from": "Uncle Ray",
+      "subject": "For Jared",
+      "body": "Jared —\n\nDark-ambient isn't coming back. We're all disappointed, but you've got to pull it together and get back on your feet.\n\nI've watched you drift through three jobs and a failed food-truck idea, so I'm not going to pretend this is investment advice. It's not. It's a seed: $1,000.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. The desk is yours; what you do with it isn't my problem.\n\nLove,\nRay",
+      "delivery": "normal",
+      "tag": "uncle-seed"
+    },
+    {
+      "key": "delivery-full",
+      "from": "Shipping & Receiving",
+      "subject": "Daily delivery arrived",
+      "body": "{count} guns in one crate, left at the loading dock. Sign for nothing.",
+      "delivery": "silent"
+    },
+    {
+      "key": "delivery-partial",
+      "from": "Shipping & Receiving",
+      "subject": "Partial delivery",
+      "body": "{count} guns. No further shipments until the existing stock moves.",
+      "delivery": "silent"
+    },
+    {
+      "key": "auction-settlement",
+      "from": "Auction House",
+      "subject": "Settlement statement — +{amount}",
+      "body": "Today's auction cleared {count} {consignments}. Proceeds of {amount} have been deposited to the business account. Fees were not disclosed.",
+      "delivery": "normal"
+    },
+    {
+      "key": "rent-due",
+      "from": "Landlord Larry",
+      "subject": "Rent due — {amount}",
+      "body": "The landlord always collects.",
+      "delivery": "silent"
+    }
+  ]
+}
