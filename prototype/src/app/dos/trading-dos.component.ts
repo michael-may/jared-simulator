@@ -1663,9 +1663,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         : TIER_RAMP[(b.tone - 1) % TIER_RAMP.length];
     const lit = Math.round(Math.min(1, b.frac) * BW);
     for (let i = 0; i < BW; i++) {
-      t.str(X + LB + 1 + i, y, i < lit ? '█' : MULT_EMPTY, {
-        fg: i < lit ? col : C.dgrey,
-      });
+      // The UNLIT cells take the same colour as the lit ones, not a neutral dark grey. A grey
+      // track under a blue bar read as a different material rather than as the empty half of
+      // this one gauge; solid '█' against dithered '░' in one hue is what says "this much of
+      // the bar is filled". That is also what forces the ramp's first entry off dark grey —
+      // see TIER_RAMP.
+      t.str(X + LB + 1 + i, y, i < lit ? '█' : MULT_EMPTY, { fg: col });
     }
   }
 
