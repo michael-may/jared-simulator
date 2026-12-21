@@ -308,6 +308,13 @@ const EYE_CROUCH = 0.95; // crouched eye height vs PLAYER_HEIGHT
 const EYE_RISE_RATE = 3.2;
 const EYE_EASE_RATE = 12;
 const INTERACT_RANGE = 2.5;
+/**
+ * Line-of-sight boxes are inflated by this before the segment test, so a prop resting hard
+ * against a wall — whose centre the physics solver can leave a centimetre inside the collider
+ * — is still reachable. Small enough that no real wall opens a hole: the thinnest collider
+ * here is 0.20 m, and this takes 3 cm off each face of it.
+ */
+const LOS_INSET = 0.03;
 
 /**
  * Player containment backstop, in world units, derived from ROOMS rather than typed out.
@@ -1897,7 +1904,7 @@ export class WarehouseRenderer {
       const d = this.distXZ(gx, gz);
       // Sight is tested only once the candidate has won the distance comparison, so the frame
       // loop is not segment-testing every prop in the building to find the nearest one.
-      if (d < bestDist) {
+      if (d < bestDist && this.lineOfSight(gx, gz)) {
         bestDist = d;
         // staged guns on the sale floor can be retrieved (T04 settled behavior:
         // fouling timer resumes, fouling level is kept)
@@ -1909,7 +1916,7 @@ export class WarehouseRenderer {
     for (const holster of state.holsters) {
       if (holster.collected) continue;
       const d = this.distXZ(holster.x, holster.z);
-      if (d < bestDist) {
+      if (d < bestDist && this.lineOfSight(holster.x, holster.z)) {
         bestDist = d;
         best = { kind: 'holster', id: holster.id, label: 'Holster' };
       }
@@ -1918,14 +1925,14 @@ export class WarehouseRenderer {
       if (pkg.opened) continue;
       const [px, pz] = this.physPos(pkg.id, pkg.x, pkg.z);
       const d = this.distXZ(px, pz);
-      if (d < bestDist) {
+      if (d < bestDist && this.lineOfSight(px, pz)) {
         bestDist = d;
         best = { kind: 'package', id: pkg.id, label: `crate (${pkg.count} guns inside)` };
       }
     }
     for (const item of state.trash) {
       const d = this.distXZ(item.x, item.z);
-      if (d < bestDist) {
+      if (d < bestDist && this.lineOfSight(item.x, item.z)) {
         bestDist = d;
         best = { kind: 'trash', id: item.id, label: 'packing trash' };
       }
@@ -4722,6 +4729,59 @@ export class WarehouseRenderer {
 
   private distXZ(x: number, z: number): number {
     return Math.hypot(this.pos.x - x, this.pos.z - z);
+  }
+
+  /**
+   * Does the segment (ox,oz) + t*(dx,dz), t in [0,1], cross this box? Slab method: clip the
+   * parametric interval against each axis pair and report whether anything survives.
+   */
+  private static segHitsBox(ox: number, oz: number, dx: number, dz: number, b: WallBox): boolean {
+    let t0 = 0;
+    let t1 = 1;
+    const clip = (p: number, d: number, lo: number, hi: number): boolean => {
+      if (Math.abs(d) < 1e-9) return p >= lo && p <= hi; // parallel: only hits if already inside
+      let ta = (lo - p) / d;
+      let tb = (hi - p) / d;
+      if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta);
+      t1 = Math.min(t1, tb);
+      return t0 <= t1;
+    };
+    if (!clip(ox, dx, b.x0 - LOS_INSET, b.x1 + LOS_INSET)) return false;
+    return clip(oz, dz, b.z0 - LOS_INSET, b.z1 + LOS_INSET);
+  }
+
+  /**
+   * Can the player's hand reach a point, or is there a solid between them?
+   *
+   * Tested against `wallBoxes` — the SAME boxes the player collides with — rather than a
+   * second occluder list. Two things fall out of that for free:
+   *
+   *  - **A shut door blocks and an open one does not, with no door logic at all.** Opening a
+   *    leaf pushes its box into `wallBoxes` and closing pulls it back out, so the door is
+   *    occluded exactly while it is shut.
+   *  - **A doorway is a real gap.** `addWall` splits a run around its openings and only pushes
+   *    ground-level slabs (`y0 === 0`), so the lintel above a doorway is not in the list and
+   *    sight passes over/through it as it should.
+   *
+   * The cost of the shared list is that furniture blockers are occluders too: you cannot reach
+   * across the trading desk any more than you can walk through it. That is one rule with no
+   * exception rather than a special case that has to be maintained separately.
+   *
+   * Boxes containing the player are skipped. A camera that ends up clipped inside a collider —
+   * which physics jitter can do — would otherwise report the entire map as occluded instead of
+   * just the one box it is standing in.
+   */
+  private lineOfSight(tx: number, tz: number): boolean {
+    const ox = this.pos.x;
+    const oz = this.pos.z;
+    const dx = tx - ox;
+    const dz = tz - oz;
+    for (const b of this.wallBoxes) {
+      if (ox > b.x0 && ox < b.x1 && oz > b.z0 && oz < b.z1) continue;
+      if (WarehouseRenderer.segHitsBox(ox, oz, dx, dz, b)) return false;
+    }
+    return true;
   }
 
   private collides(x: number, z: number): boolean {
