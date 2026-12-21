@@ -6,30 +6,38 @@ positioning for the delirium ladder"* (full quote in **The ask** below)
 
 ## Checklist
 
-Nothing is started. The first seven are decisions, not work — they gate everything after them,
-and Q1 in particular decides whether phase 3 is cheap or expensive.
+Q1–Q7 are SETTLED (2026-12-21) — see "The seven answers". Item text here is ESCAPED, not rendered
+as markdown (tickets-web.mjs uses esc(), not md()), so no ** or ` in these lines.
 
-⚠ Item text here is ESCAPED, not rendered as markdown (tickets-web.mjs uses esc(), not md()),
-so no ** or ` in these lines — they would show as literal asterisks and backticks.
-
-- [ ] Q1 — May the layout change while the player is standing in a room, or only at a crossing? HIGHEST LEVERAGE: it decides whether a swap must fit inside the ~200-360 ms doorway window.
-- [ ] Q2 — Does the player's stuff move with a hallucinated room? No means dispose-and-respawn; yes means real physics migration.
-- [ ] Q3 — Is the Outside Place a module in the graph, or an exit edge with no module?
-- [ ] Q4 — Does the delirium layout persist in the save? Also settles module-vs-slot for roomThresholds, which is keyed by room name.
-- [ ] Q5 — Must the player be able to tell they are in a hallucinated room? Where on the legibility dial?
-- [ ] Q6 — Are the eight modules distinct, or reused across slots? Reused means a room's identity is its contents, not its walls.
-- [ ] Q7 — Four yaw states or true mirroring? An art constraint, so it must be settled before phase 1, not after.
-- [ ] Phase 0 — A driver for door edge state (close/open/lock). Nearly free: DoorLeaf.box and roomThresholds already exist.
-- [ ] Phase 1 — Room-local frames: convert PHOTO_POS, DESK_POS, the 24 light spots, couch/table and the buildCouch() AABBs into room-local. Derive the AABBs, do not retype them.
-- [ ] Phase 2 — Walls become edges between rooms, unifying the WALLS table with the imperative perimeter calls.
-- [ ] Phase 3 — Slot graph + layout permutation + the delirium driver.
-- [ ] Phase 4 — Physics policy: dispose-and-respawn for changed rooms; migration only where continuity matters.
-- [ ] Measure a one-room swap against the ~200-360 ms doorway crossing before building phase 3.
+- [x] Q1 — visibility-gated, not crossing-gated. A room may move with the player inside if their back is to the door or it is shut.
+- [x] Q2 — contents must not be lost; slight positional drift is fine. Dispose-and-respawn DECLINED.
+- [x] Q3 — Outside Place stays static; the door may change on the ladder, not the map location.
+- [x] Q4 — the layout persists to the save, deliberately, to minimise bugs.
+- [x] Q5 — no explanation or tell required. Out of scope.
+- [x] Q6 — eight modules, one per room; contents never move between rooms.
+- [x] Q7 — yaw, not mirroring. Settled.
+- [ ] ⚠ SETTLE: room permutation collides with the delivery workflow (dock -> storage adjacency) and with the savings-ladder room locks, both of which are SPATIAL. Nothing goes into DESIGN.md until this is resolved.
+- [ ] ⚠ SETTLE: does a persisted drifting layout need a bound, or may the building become unrecognisable over a session?
+- [ ] Measure a one-room swap for cost. Frequent swaps (Q1) have to be cheap, and reversible.
+- [ ] Phase 0 — door edge-state driver (close/open/lock). Nearly free: DoorLeaf.box and roomThresholds already exist.
+- [ ] Phase 1 — room-local frames: convert PHOTO_POS, DESK_POS, the 24 light spots, couch/table and the buildCouch() AABBs into room-local. Derive the AABBs, do not retype them.
+- [ ] Phase 1.5 — fix the slots: slots become data with FOOTPRINT CLASSES; walls and doorways belong to the slot, contents to the module. New, forced by Q1+Q2.
+- [ ] Phase 2 — walls become edges between slots, unifying the WALLS table with the imperative perimeter calls.
+- [ ] Phase 3 — layout permutation + the visibility oracle that gates it.
+- [ ] Phase 4 — physics AND engine-state migration, player carried. No longer optional.
+- [ ] Phase 5 — serialise the layout to the save + migrate pre-existing saves.
 
 ## Notes
 
 <!-- dated notes the user adds in the ticket viewer land here -->
 
+- 2026-12-21: 1. The layout may only change while a player is unable to see inside or outside a room. The room's location may change even if they are inside it if their back is to the door or the door is closed.
+2. Yes, it's okay if the position changes slightly, but the contents of the room must not be lost.
+3. The outside place is static for now. We may want to adjust the door as part of the delirium ladder, but not the actual map location.
+4. Yes, it should persist to minimize bugs especially.
+5. No, an explanation shouldn't be required.
+6. I don't understand the questions. The rooms should count as their own modules and shouldn't shift contents between others.
+7. I'm not married to a specific implementation. Yaw is acceptable if it works well, same with mirroring (but it sounds like mirroring is best avoided)
 ## The ask
 
 > we need the connected rooms to be modular, so we can flip their positioning for the delirium
@@ -205,7 +213,10 @@ Also note the front door sits in the **Main Work Room's** east wall, and the wor
 the user says stays put. If the work room never moves, the exit edge never moves, which removes
 the worst clipping case. Worth confirming as a design decision rather than assuming.
 
-### The free hiding window (an actual engine trick, and not a portal)
+### ~~The free hiding window~~ — SUPERSEDED by answer 1, but the measurement still matters
+
+⚠ Answer 1 replaced this: the gate is a continuous visibility predicate, not a crossing event.
+The crossing numbers below are still worth measuring, because frequent swaps have to be cheap.
 
 At `DOOR_W = 1.8` and `MOVE_SPEED = 5` (sprint ×1.75 ≈ 8.75), crossing a doorway takes roughly
 **0.2–0.36 s**, and the doorframe fills the view through it. That is a near-free occlusion window
@@ -234,36 +245,104 @@ Phase 1 is the expensive one and it is invisible. That is the phase to budget fo
 
 ---
 
-## Open design questions — **these need the user's word, not my guess**
+## The seven answers — SETTLED 2026-12-21
 
-Per the standing rule I have **not** written any of this into `DESIGN.md`. Nothing here is settled.
-
-1. **When may the layout change?** Only at a threshold/room crossing, or *while the player is
-   standing in a room*? This decides whether a rebuild must fit inside a ~250 ms crossing window or
-   can take a frame budget of several seconds. **This is the highest-leverage question** — it is
-   the difference between phase 3 being cheap and it not being.
-2. **Does the player's stuff move with a hallucinated room?** If not, physics is dispose-and-respawn
-   and phase 4 largely disappears. If yes, we need real migration and sleep-first discipline.
-3. **Is the Outside Place a module in the graph, or an exit edge with no module?** I have assumed
-   exit edge, from `addFrontWall()`, but it is a design choice.
-4. **Does the delirium layout persist in the save?** A layout that survives reload is game state;
-   a transient hallucination is presentation. This also collides with the standing gotcha that
-   **renaming a room key does not reach an existing save** — and `roomThresholds` and `roomLock()`
-   are keyed by room **name**, so name-vs-slot becomes ambiguous the moment modules are permuted.
-   Which does the save mean: the module ("this is a storage room") or the slot ("the north-west
-   room")?
-5. **Must the player be able to tell?** Full navigational legibility defeats delirium; total
-   illegibility makes the game unplayable. Where on that dial, and is there a tell (light colour,
-   sound, the CGA mode the user has already approved as a possible delirium effect)?
-6. **How many modules, and are rooms reused across slots?** Eight distinct modules give a
-   permutation space nobody will author. If modules are **smaller than rooms** and reused (the same
-   "storage" module in three slots), that is a materially different art pipeline — and it means a
-   room's identity is its *contents*, not its walls.
-
-Also worth settling early because it constrains art rather than code: **four yaws or true
-mirroring** (see above). Authoring for four yaws is cheap now and expensive to retrofit.
+| # | question | answer | consequence |
+|---|---|---|---|
+| 1 | when may the layout change | only when the player cannot see inside or outside a room; a room may move even with the player inside it, if their back is to the door or the door is shut | **not a crossing window — a continuous visibility predicate.** Supersedes the "free hiding window" framing below. |
+| 2 | does the player's stuff move | position may drift slightly, but contents must not be lost | **dispose-and-respawn is DECLINED.** Real migration, and phase 4 stays. |
+| 3 | Outside Place | static for now; the *door* may change on the ladder, not the map location | exit edge, not a module — my assumption was right. Doubly anchored: it is also in the work room, which does not move. |
+| 4 | does it persist | yes, "to minimize bugs especially" | the layout **is game state**. Needs serialising and a migration for pre-existing saves. |
+| 5 | must the player be able to tell | no, an explanation shouldn't be required | no tell UI. Drops out of scope entirely. |
+| 6 | modules distinct or reused | "the rooms should count as their own modules and shouldn't shift contents between others" | **8 modules, one per room, contents never cross rooms.** My reuse question was not the right question. |
+| 7 | yaw or mirroring | not married to it; yaw acceptable, mirroring "sounds like best avoided" | **rotations, not mirrors.** Settled, matches the winding-order argument above. |
 
 ---
+
+## What the answers change, including where they overrule me
+
+### DECLINED: dispose-and-respawn
+
+I recommended that a changed room's contents be destroyed and respawned, on the argument that a
+hallucination faithfully preserving the guns you scattered last visit "is not a hallucination."
+**The user overruled it: contents must not be lost.** Recorded because it was my recommendation and
+it is now wrong, and the next person should not re-derive it.
+
+The relief in the answer is the phrase *"it's okay if the position changes slightly."* So the
+requirement is **no loss, not exact preservation** — migration can clamp to the nearest legal
+position rather than solve for the true transformed pose. And because engine state is authoritative
+and physics only owns where props *look* (`:984`), the thing that must be rewritten is the engine's
+`x`/`z`; a mesh left in the wrong place is a bug, a missing `x`/`z` is **a gun deleted from the
+save**. Sleep the bodies first or they interpenetrate on the next step.
+
+### Q1 replaces my crossing-window model with a visibility oracle
+
+I framed the hiding opportunity as a ~200–360 ms doorway crossing. That is now wrong in an
+important way: the constraint is not "at the crossing" but **"whenever no doorway is watchable."**
+The predicate is continuous and much more permissive — back to the door, door shut, or the doorway
+outside the camera frustum. Three.js can test that per frame against a `Frustum` built from the
+camera, cheaply, against each doorway centre.
+
+Two consequences I did not have before:
+
+- **Swaps become frequent, not rare.** A player walking around with their back to a door offers a
+  swap opportunity constantly. So swaps must be cheap, and must be **reversible** — a layout that
+  can only move one way degenerates within a session.
+- **The map drifts over a session.** Which leads to the risk below.
+
+### Q1 + Q2 together force the slot graph — harder than what I wrote above
+
+Moving a room while keeping it *connected* is impossible if rooms translate freely: R's doorway
+stops lining up with its neighbour's. So the only coherent model is:
+
+> **Slots are fixed in the world. Modules occupy slots. A "room move" permutes which module sits in
+> which slot.** The slot's walls, doorways and edges never move — only what is *behind* the door.
+
+This is stronger than the "slot graph" I proposed, because I had not committed to slots being
+fixed. It also reconciles every answer: edges always line up; "change what is behind a door" is a
+re-point; contents travel with the module (Q2/Q6); the player, if inside, travels with it and does
+not fall into the void or into a stranger's room.
+
+**And a footprint constraint falls out of it.** Modules cannot permute freely, because the rooms
+are not the same shape: Loading Dock 12×14, Main Work Room 22×14, Cleaning / Mod 10×7. Putting the
+work room in the cleaning-room slot is exactly the clipping the ask anticipated. So **permutation
+is within footprint-compatible slots**, and the layout table needs a footprint class per module.
+The work room — the biggest, and the one the user says stays put — anchors the graph.
+
+### ⚠ The risk these answers create, and it is not resolved
+
+**Two existing systems are spatial, and room permutation breaks both.**
+
+1. **The delivery/logistics workflow.** `ROOMS` says of the current arrangement: *"the office now
+   sits over the sale floor beside the front door, and the storage room sits over the loading dock
+   — crates go dock → storage without crossing the work room."* That adjacency is the design. If
+   storage moves, the route the game teaches is meaningless.
+2. **The savings-ladder room locks.** `roomThresholds` gates Storage / Photo Room / Cleaning-Mod by
+   **name**. With modules as the identity (Q6), the lock travels with the module — which is
+   coherent, but means "unlock Storage" no longer tells the player *where to go*.
+
+Also unresolved: does a persisted, drifting layout need a **bound**? Over hours of play the building
+could become unrecognisable, and the player has tasks that depend on finding rooms.
+
+**This is why nothing has gone into DESIGN.md yet.** The seven answers are settled, but they
+collide with two designed systems, and speccing the collision away would be exactly the
+half-remembered intermediate state the workflow norms warn against.
+
+---
+
+## Revised phasing
+
+Phase 4 is no longer optional, and a new phase 1.5 appears.
+
+| phase | what | change from before |
+|---|---|---|
+| **0** | Door edge-state driver (close/open/lock) | unchanged — still nearly free |
+| **1** | Room-local frames; derive the `buildCouch()` AABBs | unchanged, still the expensive invisible phase |
+| **1.5** | **Fix the slots.** Slots become data with footprint classes; walls and doorways belong to the slot, contents to the module | **new**, and forced by Q1+Q2 |
+| **2** | Walls become edges between slots, unifying `WALLS` with the imperative perimeter | unchanged |
+| **3** | Layout permutation + the **visibility oracle** that gates it | the trigger is now a per-frame predicate, not a crossing event |
+| **4** | **Physics + engine-state migration**, with the player carried | **no longer optional** — Q2 declined dispose-and-respawn |
+| **5** | Save serialisation of the layout + migration for pre-existing saves | **new**, from Q4 |
 
 ## What I did NOT do
 
