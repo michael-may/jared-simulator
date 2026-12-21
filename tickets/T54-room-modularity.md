@@ -577,3 +577,49 @@ assumed instead of read:
 And the boot timeout was a red herring: `curl` of the served bundle confirmed the new code was live
 (`outgoingZoneIn` ×2, `SALE_FLOOR` ×4) before I believed anything else, per the stale-`ng serve`
 rule. The app simply needs >30 s to boot under swiftshader.
+
+---
+
+## Phase 2 done: the walls are data (`cc2de93`, `55cb0e7`)
+
+**The overhead door first** (`cc2de93`). The map never said where shipments come in —
+`DELIVERY_ZONE` (-15..-7 x 0..10) already spawns crates inside the dock but nothing on the wall
+explained it. Front of the building is east, so the dock's back wall is the west perimeter at
+x = -17. `buildOverheadDoor()` puts a roll-up door there: 7 slats with real shadow gaps, jambs,
+header, weather seal. **Non-functional** — no gap cut, no collider change, nothing interactive.
+An opening would be a second way in and would need an invisible collider like the front door's.
+
+The west perimeter split at z = -2 so only the dock's section goes bare; Storage keeps its dado.
+`addWall()` gained a `panel` flag, and `wallBox()` now gates the collider's `PANEL_T` growth on
+it too — an unpainted wall has no dado standing off its face, so the collider would otherwise
+claim 5 cm that is not there.
+
+**Then phase 2** (`55cb0e7`). Before, the interior was a table (`WALLS`) and the perimeter was
+seven imperative `addWall()` calls plus a hand-written `addFrontWall()`. "The map" existed in two
+places and the perimeter was the half nobody could read — the same split the earlier door-sign bug
+fell into.
+
+`WallRun` now describes a run, with three fields that did not exist before: `openings` (a gap with
+NO leaf and NO sign), `panel`, and `seal`. `INTERIOR_WALLS` + `PERIMETER_WALLS` hold every wall and
+`buildWalls()` is the only thing that turns a row into geometry.
+
+**`addFrontWall()` is deleted.** It was `addWall()` by hand. Once `addWall()` could cut a gap
+without registering a leaf, all of it folded into three ordinary east runs, the middle carrying
+`openings: [DOOR_POS[1]]`, `panel: false`, `seal: true`.
+
+### Verified behaviour-preserving
+
+`/tmp/wallsfp.mjs` fingerprints the SHIPPED scene and was captured before and after by stashing:
+**35 colliders, 31 wall slabs, 38 panel slabs, 38 rails, 6 leaves, 12 signs — all byte-identical**,
+including the seal collider's exact rect. `wallSpecs` grows 14 → 17, which is the point: the east
+runs now record themselves, and leaves/signs stayed 6/12, so the extra three specs minted **no**
+spurious doors.
+
+### Two things review would not have caught
+
+- **`buildWalls()` was defined but never called.** Replacing the imperative block with a comment
+  deleted the calls without adding the call. `ng build` was silent. The fingerprint read 4 colliders
+  and 0 wall slabs. This is the second time a comment-bounded replacement has done this.
+- **A total mesh count is useless as a regression signal here.** Two runs of the *same* build gave
+  636 and 652 meshes, because starting stock is seeded at random. Only the structural fields are
+  comparable; a count is not one of them.
