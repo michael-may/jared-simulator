@@ -1618,9 +1618,29 @@ export class GameEngine {
           return fail(`Unknown account "${cmd.from}"`);
         }
         if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
+        // BANKING THE BACK RENT IS A SPEND, NOT A MOVE.
+        //
+        // `transfer` is excluded from the P&L on purpose: moving money between accounts Jared
+        // already owns earns and spends nothing, and `cashOut` writes only its outgoing leg, so
+        // a transfer row cannot reconcile. That reasoning holds for a savings deposit.
+        //
+        // It does NOT hold while savings is negative. This is then not a move between accounts
+        // — it is paying down a debt, and the money does not come back. Written as `transfer`
+        // the payment left the account and the ledger column never recorded it, so the one
+        // transaction a new player is working toward wrote no row anywhere they could read.
+        // Captured BEFORE the debit, because after it `savings` may already be at or above zero.
+        const wasInDebt = s.accounts.savings < 0;
         s.accounts[cmd.from] -= cmd.amount;
-        this.tx('transfer', -cmd.amount, `Cash out ${cmd.from} → savings`);
-        this.toast(`Cashed out $${cmd.amount.toFixed(2)} to savings account`);
+        this.tx(
+          wasInDebt ? 'bill' : 'transfer',
+          -cmd.amount,
+          wasInDebt ? `Back rent paid — ${cmd.from}` : `Cash out ${cmd.from} → savings`,
+        );
+        this.toast(
+          wasInDebt
+            ? `Banked $${cmd.amount.toFixed(2)} toward the back rent`
+            : `Cashed out $${cmd.amount.toFixed(2)} to savings account`,
+        );
         this.creditSavings(cmd.amount);
         this.checkKick();
         return { ok: true };
@@ -1862,7 +1882,19 @@ export class GameEngine {
         bill.paid = Math.round((bill.paid + pay) * 100) / 100;
         const row = s.transactions.find(t => t.billId === bill.id && t.status === 'pending');
         if (row) {
-          row.amount = Math.round((row.amount - pay) * 100) / 100;
+          // RECOMPUTE from the bill; never adjust the stored figure.
+          //
+          // `row.amount` is NEGATIVE — money out — so `row.amount - pay` moved it AWAY from
+          // zero. Measured, not guessed: a $250 bill paid $100 then settled landed in the
+          // ledger at **-$500**, double what it cost, and the intermediate pending row read
+          // -$350 against an owed of $150.
+          //
+          // Outstanding while part-paid, what was actually PAID once it clears. `bill.paid`
+          // equals `bill.amount` at settlement, so the common one-shot payment writes exactly
+          // what it always did — this only changes the case that was wrong. The defer path
+          // already used this idiom (`-this.owed(bill)`); the two now agree on sign.
+          row.amount =
+            Math.round((this.owed(bill) > 0 ? -this.owed(bill) : -bill.paid) * 100) / 100;
           row.atMs = bill.dueMs;
         }
         if (this.owed(bill) <= 0) {

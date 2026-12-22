@@ -260,5 +260,86 @@ console.log('\nBILL QUEUE');
     (migrated[0] as { amount?: number })?.amount === 262.5);
 }
 
+// ── 10. the ledger row a payment writes ──────────────────────────────────────────
+//
+// Money leaving an account is only half a payment. The other half is a row the player can
+// read back, and the two were free to disagree: the pending row stores its amount NEGATIVE
+// (money out), so `row.amount - pay` moved it AWAY from zero. Measured: a $200 bill paid
+// $50 then settled landed in the ledger at **-$300**, and the pending row read -$250 against
+// an owed of $150. Nothing in the suite caught it, because nothing asserted the ROW — the
+// account balances were all correct.
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  const row = () => eng.state.transactions.find(t => t.billId === a.id);
+  check('spawning writes a pending ledger row', row() !== undefined);
+  check('the pending row is negative — money out', (row()?.amount ?? 0) < 0);
+  // Spawned at the content amount, BEFORE the face is restated below — the row is written
+  // with the bill, not with whatever the test decides the bill costs afterwards.
+  check('the pending row starts at what the bill owes', near(row()?.amount ?? 0, -a.amount));
+
+  a.amount = 200;
+  a.dueMs = eng.state.elapsedMs + LEAD;
+  eng.state.accounts.brokerage = 1000;
+
+  eng.dispatch({ type: 'payBill', billId: a.id, amount: 50 });
+  check('a partial payment leaves the row at what is OUTSTANDING',
+    near(row()?.amount ?? 0, -150), `got ${row()?.amount}`);
+  check('and it is still pending — a part-paid bill is not settled',
+    row()?.status === 'pending');
+
+  eng.dispatch({ type: 'payBill', billId: a.id });
+  check('settling records what was PAID, not double it',
+    near(row()?.amount ?? 0, -200), `got ${row()?.amount}`);
+  check('the row settles', row()?.status === 'settled');
+
+  // The common one-shot path must be untouched by the fix above.
+  const b = spawn(eng)!;
+  b.amount = 300;
+  b.dueMs = eng.state.elapsedMs + LEAD;
+  eng.state.accounts.brokerage = 1000;
+  const before = eng.state.transactions.find(t => t.billId === b.id)?.amount;
+  eng.dispatch({ type: 'payBill', billId: b.id });
+  check('a single full payment writes the same figure it always did',
+    near(eng.state.transactions.find(t => t.billId === b.id)?.amount ?? 0, before ?? 0));
+}
+
+// ── 11. banking the back rent is a SPEND, not a move ─────────────────────────────
+//
+// `transfer` is excluded from the P&L on purpose — moving money between accounts you own
+// earns and spends nothing. While savings is negative that reasoning does not hold: the
+// money is paying down a debt and does not come back. Written as a transfer the payment left
+// the account and wrote no readable row anywhere, so the one transaction a new player is
+// working toward was invisible in the ledger they were told to open.
+{
+  const eng = new GameEngine();
+  eng.dispatch({ type: 'newGame' });
+  eng.state.deskOpen = true;
+  const rows = () => eng.state.transactions.filter(t => t.label.startsWith('Back rent'));
+  check('the run starts in debt', eng.debtOutstanding > 0);
+
+  eng.state.accounts.brokerage = 3000;
+  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 700 });
+  check('banking back rent writes a ledger row', rows().length === 1,
+    `got ${rows().length}`);
+  check('and it is a spend the P&L counts, not a transfer it drops',
+    rows()[0]?.kind === 'bill', `got ${rows()[0]?.kind}`);
+  check('for the amount banked', near(rows()[0]?.amount ?? 0, -700));
+
+  // Above water the same command is an ordinary deposit and must stay OUT of the P&L.
+  // Funded first: the accounts above are spent by the two deposits, and a cashOut that is
+  // refused for want of funds leaves the ledger untouched — which reads as the wrong kind
+  // being written rather than as no write at all.
+  eng.state.accounts.brokerage = 3000;
+  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 2300 });
+  check('the deficit is cleared', eng.debtOutstanding === 0);
+  const n = rows().length;
+  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 50 });
+  check('a deposit above water is NOT written as back rent', rows().length === n);
+  check('and it stays a transfer, so the P&L drops it',
+    eng.state.transactions[eng.state.transactions.length - 1]?.kind === 'transfer',
+    `got ${eng.state.transactions[eng.state.transactions.length - 1]?.kind}`);
+}
+
 console.log(`\n  ${pass} passed, ${fail} failed\n`);
 if (fail > 0) process.exitCode = 1;
