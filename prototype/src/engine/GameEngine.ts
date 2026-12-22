@@ -1435,6 +1435,7 @@ export class GameEngine {
         const cap = this.buyCap(cmd.symbol);
         let qty = cmd.qty;
         let clamped = false;
+        let onboard = false;
         if (qty > cap) {
           if (cap <= 0) {
             // Two different reasons land here, and only one of them is about margin. Naming the
@@ -1447,7 +1448,27 @@ export class GameEngine {
               'unaffordable',
             );
           }
-          qty = cap;
+          // ONBOARDING (2026-12-23). The desk opens with the QTY field dialled to 10, and the
+          // first thing a new player does is press the buy key without touching it — so the
+          // first order that is too big is sized to ONE share rather than to the cap. The cap
+          // is the largest order the account carries; one is the smallest order that teaches
+          // anything, and the card that goes with it says the field was adjusted. Filling the
+          // cap here would hand a newcomer a position they never asked for and never sized.
+          //
+          // `deskTrades` is incremented synchronously in dispatch() off a book diff, so at the
+          // moment of the first buy it is still 0 and every buy after it is not. This fires ONCE
+          // per run: after the first trade the plain cap takes over, which is what the card
+          // promises ("in the future ... automatically capped for you").
+          //
+          // Deliberately NOT a cap of `min(cap, 1)` for everyone. An order that FITS is not an
+          // onboarding problem, and quietly filling 1 of 10 affordable shares would be the desk
+          // lying about what it did.
+          if (s.deskTrades === 0) {
+            qty = 1;
+            onboard = true;
+          } else {
+            qty = cap;
+          }
           clamped = true;
         }
         const cost = asset.price * qty;
@@ -1521,7 +1542,11 @@ export class GameEngine {
         } else {
           s.positions.push({ symbol: cmd.symbol, qty, avgCost: asset.price });
         }
-        return clamped ? { ok: true, filled: qty } : { ok: true };
+        // `onboard` rides along so the view can tell "we sized your first order down as a
+        // lesson" from "we sized your order down because the account is thin". They are the
+        // same shape of event and different things to say about it: the first one adjusts the
+        // QTY field to match, the second leaves the gap standing on purpose.
+        return clamped ? { ok: true, filled: qty, onboard } : { ok: true };
       }
       case 'sell': {
         const asset = s.assets.find(a => a.symbol === cmd.symbol);

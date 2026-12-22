@@ -384,7 +384,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private static readonly ESC_REPLY: Record<string, string> = {
     'finance-accounts': 'STAYING ON FINANCE.',
-    'desk-unaffordable': 'NO TRADE — SIZE THE ORDER DOWN WITH THE , KEY.',
+    'desk-unaffordable': 'NO TRADE — NOTHING WAS BOUGHT.',
     'desk-short': 'STILL SHORT.',
     // The card's own promise, kept: it said the clock was held, so the reply says it is now
     // running. "NOTED." would leave the player unable to tell whether reading cost them time.
@@ -1264,6 +1264,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Holdings BEFORE the order: the sell fills to what was held, and after the fill the
     // position no longer says what it said before.
     const heldBefore = Math.max(0, this.state.positions.find((p) => p.symbol === sym)?.qty ?? 0);
+    // What the account could carry BEFORE the order, for the same reason `heldBefore` exists:
+    // `buyCap` reads the balance, and the order has just spent from it. Asking afterwards
+    // reports the cap of the NEXT order — one share lower every time — so a card written "you
+    // can only afford {cap}" would quote a number the player never had. Measured, not assumed:
+    // on $1,000 at $128.50 the pre-trade cap is 7 and the post-trade one is 6.
+    const capBefore = side === 'buy' ? this.engine.engine.buyCap(sym) : 0;
     const res = this.engine.dispatch(
       side === 'buy'
         ? { type: 'buy', symbol: sym, qty: this.qty }
@@ -1286,19 +1292,22 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       `${side === 'buy' ? 'BOUGHT' : 'SOLD'} ${filled ?? this.qty} ${sym} @ ${this.priceOf(sym).toFixed(2)}` +
         (bonus && bonus > 0 ? `  +$${Math.round(bonus)} x${res.bonusRate} BONUS` : ''),
     );
-    // An unaffordable order is the one refusal whose remedy is not obvious from the sentence:
-    // the fix is a smaller order, and the key that does it is one row up in the key strip
-    // rather than anywhere near the order. So it gets a card. Row 24 still carries the refusal
-    // underneath it — the card is the remedy, not a replacement for saying no.
+    // The refusal in row 24 already quotes what is on the account, but a bare "Can't afford MOD"
+    // still reads as a dropped keypress, so the card states the plain fact: no size of this
+    // order fits, and nothing moved. Row 24 still carries the refusal underneath it — the card
+    // is not a replacement for saying no.
+    //
+    // NOT a remedy card, and it used to try to be. The old copy taught `,` and `.` here, on the
+    // reasoning that the fix was a smaller order. That is the wrong branch: `cap <= 0` means even
+    // ONE share is out of reach, so "size it down" sends the player to dial a number that cannot
+    // help. The too-big-but-affordable case is the clamp card's, and the clamp card is the one
+    // that owns `,` and `.`.
     //
     // Not latched, and that is deliberate: it re-raises every time the order is still too big,
-    // because a player who has not yet learned `,` will keep pressing the key that refuses.
+    // because a player watching the same refusal twice is more likely to read it.
     //
-    // It used to close on ANY key, on the reasoning that the very keystroke the card asks for
-    // was the one that retired it. That reasoning is why no card may be dismissable by a stray
-    // key: it made `,` change the quantity while the card explaining `,` was still up. The
-    // sequence is now ENTER, then `,` — two deliberate beats, and the card says ENTER on its
-    // own prompt row rather than promising a key that no longer does anything.
+    // It used to close on ANY key, on the reasoning that the very keystroke the card asks for was
+    // the one that retired it. That reasoning is why no card may be dismissable by a stray key.
     if (!res.ok && res.code === 'unaffordable' && side === 'buy') {
       this.raiseNote('desk-unaffordable');
       return;
@@ -1313,8 +1322,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         else this.clampBuySeen = true;
         this.raiseNote(
           sell ? 'desk-clamp-sell' : 'desk-clamp-buy',
-          { asked: this.qty, filled, held: heldBefore },
+          // `cap` is the engine's own getter, not arithmetic here: "what the account can
+          // carry" has one definition and it is `buyCap` — read BEFORE the order, above.
+          // `symbol` goes because the card names the asset the player was trying to buy.
+          { asked: this.qty, filled, held: heldBefore, symbol: sym, cap: capBefore },
         );
+        // The card says "The BUY/SELL quantity has automatically been adjusted to 1", so the
+        // field has to actually read 1 afterwards — a card promising an adjustment the
+        // readout contradicts is worse than no card. Buys only: the sell card makes no such
+        // promise, and a thin-account sell still leaves the gap standing on purpose.
+        if (!sell && res.onboard) this.qty = filled;
         return;
       }
       // Already taught: fall THROUGH rather than returning, so whatever follows still runs.

@@ -79,19 +79,14 @@
     },
     {
       "key": "desk-unaffordable",
-      "title": " TOO BIG FOR THE ACCOUNT ",
+      "title": " NOT ENOUGH CASH ",
       "prompt": "ENTER  CONTINUE",
       "width": 58,
       "lines": [
         "",
-        "That order is more than the account can carry.",
+        "You can't afford to buy the minimum order.",
         "",
-        "Size it down with the , key.",
-        "  ,   one share fewer",
-        "  .   one share more",
-        "",
-        "The QTY readout above the order line shows where",
-        "you are. Nothing was bought."
+        "Nothing was bought."
       ]
     },
     {
@@ -131,18 +126,23 @@
     },
     {
       "key": "desk-clamp-buy",
-      "title": " ORDER SIZED DOWN ",
+      "title": " NOT ENOUGH CASH ",
       "prompt": "ENTER  CONTINUE",
       "width": 58,
       "lines": [
         "",
-        "You asked for {asked}. The account carries {filled}.",
+        "You tried to buy {asked} {symbol}, but you",
+        "can only afford {cap}.",
         "",
-        "{filled} bought at the market price. The rest was",
-        "not filled — buying it would have borrowed past",
-        "the margin limit.",
+        "Raise or lower your  BUY/SELL quantities",
+        "with ,/. before placing an order.",
         "",
-        "Set the quantity with , and . before you buy."
+        "The BUY/SELL quantity has automatically",
+        "been adjusted to 1.",
+        "",
+        "In the future BUY/SELL orders will",
+        "automatically be capped for you if you",
+        "exceed your limits."
       ]
     },
     {

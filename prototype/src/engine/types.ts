@@ -640,6 +640,18 @@ export interface CommandResult {
    * re-reading the book, and the confirmation it prints cannot claim a fill that did not happen.
    */
   filled?: number;
+  /**
+   * Set alongside `filled` when the order was sized down by the ONBOARDING rule — the player's
+   * first trade, sized to one share rather than to the cap — rather than by the account simply
+   * being thin.
+   *
+   * The two look identical from `filled` alone and are not the same event. The onboarding one
+   * comes with a card that tells the player the QTY field was adjusted, so the view has to make
+   * that true; the thin-account one deliberately leaves the field disagreeing with the fill,
+   * because that gap is the lesson. A view that could not tell them apart would have to guess
+   * which of the two behaviours to apply.
+   */
+  onboard?: boolean;
 }
 
 export type EngineEvent =

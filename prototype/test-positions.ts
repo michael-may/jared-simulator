@@ -56,6 +56,12 @@ function fresh(cash: number, savings = 0): GameEngine {
   s.accounts.brokerage = cash;
   s.accounts.savings = savings;
   s.timeScale = 0; // no drift while we trade
+  // Past the onboarding trade. An order too big for the account is sized to the cap, EXCEPT on a
+  // player's first trade, which is sized to one share (see the ONBOARDING note in GameEngine's
+  // buy case). Every fixture here is about the book's arithmetic, not about that first order, so
+  // each desk declares itself past it — otherwise the opening buy fills 1 and the numbers below
+  // it are measured against a position nobody asked for.
+  s.deskTrades = 1;
   return eng;
 }
 

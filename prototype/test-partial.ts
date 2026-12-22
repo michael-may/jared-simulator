@@ -52,6 +52,12 @@ function desk(cash: number, price: number) {
   // List through the real command: `isListed` reads `state.slots`, not `state.assets`, so a
   // fixture that only pokes assets[0] leaves the desk refusing every order as "not listed".
   eng.dispatch({ type: 'listAsset', slot: 0 });
+  // This file is about the CLAMP, not about onboarding, and the two share one branch: an order
+  // too big for the account is sized to the cap — except on a player's very first trade, which
+  // is sized to ONE share instead (see the ONBOARDING note in GameEngine's buy case). Every desk
+  // below is therefore declared past its first trade, or each fixture's opening order silently
+  // fills 1 and the clamp under test never runs.
+  s.deskTrades = 1;
   return { eng, s };
 }
 
