@@ -2450,6 +2450,18 @@ export class GameEngine {
    * Savings is deliberately NOT the test. It starts at −STARTING_DEBT and `cashOut` is its
    * only writer, and cash-out lives inside FINANCE — gating on it would soft-lock the game:
    * the player could never unlock the screen they need in order to reach the threshold.
+   *
+   * **The `liquid >= STARTING_DEBT` term is the sandbox, and it is settled, not an oversight.**
+   * Confusing this screen with "the screen that pays the rent is locked until you can nearly
+   * pay it" reads like a funnel bug, and was raised as one. It is not. Until the player can
+   * cover the back rent there is no money decision to make on this screen — the accounts are
+   * one figure and the only route is the one the game is about to hand them anyway — so the
+   * opening minutes are deliberately the **basic loop** (read mail → list an asset → trade),
+   * with no money hub competing for attention. FINANCE appears at the moment it becomes
+   * actionable, which is also the moment `desk-debt-goal` fires and points at F4: the two are
+   * keyed on the same fact, so the screen and the advertisement arrive together by construction
+   * rather than by coincidence. Same principle as "a gate that unlocks nothing is not a gate"
+   * (§4.9), which is why finance is **hidden rather than greyed** here too.
    */
   get financeOpen(): boolean {
     const s = this.state;
