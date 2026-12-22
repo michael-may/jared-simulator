@@ -2806,6 +2806,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           'ENTER SEND',
           ',/. AMOUNT',
           'PGUP/DN LEDGER',
+          // ESC IS live here — it goes back to the desk — and the row listed no way out at
+          // all. That is the same lie in the other direction from advertising a key that
+          // refuses: a player who does not know ESC exists has no way to learn it without
+          // pressing it, and the one screen with no exit listed is the one they are most
+          // likely to get stuck reading.
+          'ESC BACK',
         ],
       };
     }
