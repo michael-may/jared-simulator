@@ -226,11 +226,15 @@ export interface GameState {
   /**
    * The desk's performance multiplier — a reward for consistent winning, not for being
    * right once. `level` is the BANKED multiplier (MULT_LEVELS index + 1) and only a losing
-   * close or the end of the trading day takes it away; `bar` is the unbanked progress
-   * toward the next level, 0..MULT_STEPS, and drains on real time while the player is not
-   * trading (MULT_SEG_MS per segment). `hold` is the grace after the last advance, during
-   * which the bar does not drain — it is re-armed by every advance, so it measures the gap
+   * close or the end of the trading day takes it away; `bar` is the unbanked progress toward
+   * the next level as a **0..1 FRACTION**, fed by the size of each winning close's RETURN (a
+   * +25% close fills a quarter of it), and it drains on real time while the player is not
+   * trading — the whole bar empties over MULT_BAR_MS. `hold` is the grace after the last fill,
+   * during which the bar does not drain — it is re-armed by every fill, so it measures the gap
    * since the last win rather than the gap since the last drain.
+   *
+   * The unit is a fraction, not the step count it used to be (0..5): a save carrying a bar
+   * above 1 can only predate the change and is converted in SaveSystem.migrate.
    *
    * Every winning close pays `gain * (level - 1)` on the PROFIT portion of the sale, never
    * on the proceeds — a multiplier on proceeds would turn a large order into an economy

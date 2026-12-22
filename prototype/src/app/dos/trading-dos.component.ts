@@ -19,7 +19,6 @@ import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
-  MULT_STEPS,
   STARTING_DEBT,
   multLevel,
 } from '../../engine/GameEngine';
@@ -2060,10 +2059,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       {
         label: 'MUL',
         level: `x${level}`,
-        // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with
-        // how many cells are drawn. The bar fills the space it is given at whatever resolution
-        // that space has, so the win count can be retuned without redrawing anything.
-        frac: m.bar / MULT_STEPS,
+        // `bar` is ALREADY a 0..1 fraction — the size of each winning close's return — so it
+        // needs no scaling. The number of cells drawn is a rendering choice with nothing to do
+        // with the math, so the fill rule can be retuned without redrawing anything.
+        frac: m.bar,
         // The colour is the TIER, not the fill: a bar at 3/12 is entirely the 2x colour, and
         // every cell changes together when the level does.
         tone: m.level,
@@ -2207,7 +2206,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       { fg: b.level === 'x1' ? C.dgrey : C.yellow },
     );
 
-    // MULT_STEPS is the MATH — how many wins a level-up takes — and has nothing to do with how
+    // How many cells a bar is drawn with is a rendering choice and has nothing to do with how
     // many cells are drawn. The bar fills the space it is given at whatever resolution that
     // space has, so the win count can be retuned without redrawing anything.
     //

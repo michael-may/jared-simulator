@@ -51,6 +51,12 @@ function migrate(state: GameState): GameState {
   // and the truth is that nothing JUST advanced — the bar was earned in an earlier session —
   // so 0 is the honest backfill rather than a gift of free drain time on load.
   if (typeof state.multiplier.hold !== 'number') state.multiplier.hold = 0;
+  // NOTE (2026-12-23): `bar` changed unit here — it was a STEP COUNT (0..5, one step per
+  // winning close) and is now a FILL FRACTION (0..1, fed by each close's return percentage).
+  // There is deliberately NO conversion for old saves: prototype saves are wiped, so a stale
+  // step count would only ever arrive as a bar that reads past 100% on the first render. If
+  // that ever needs fixing, the honest conversion is `bar / 5` — a value above 1 identifies an
+  // old save unambiguously, since the new unit cannot exceed 1.
   // Letters froze their prose at send time, and only later did they start carrying a
   // reference (mailKey) back to mail.json. A save from before that has letters with no
   // reference, so they render their stored snapshot forever and an edit to mail.json never

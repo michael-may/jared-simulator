@@ -316,10 +316,21 @@ console.log('\n— the multiplier bonus is real money and is booked once —');
     `realized=${eng.state.realizedPnl - b0} cash=${eng.state.accounts.brokerage - c0}`);
 
   // Bank a level through the debug path (the real code path, not a private copy) and repeat.
-  // A level banks after MULT_STEPS advances, not one — drive the real path until it does.
-  for (let i = 0; i < 5; i++) eng.dispatch({ type: 'debugMultStep' });
+  // The bar is a FILL FRACTION fed by a close's return percentage, and the debug button stands
+  // in for one good close at MULT_DEBUG_FILL (a quarter bar) — so FOUR presses bank a rung, and
+  // three must not. Pressed together that pins the unit: a step-count bar would bank on the
+  // fifth press instead, and neither number is a tuning knob here.
+  // Cleared first: the winning close just above already put 20 points on the bar (a +20% return
+  // on a $1,000 basis), and a block that started from an unknown fill measures nothing.
+  eng.dispatch({ type: 'debugMultClear' });
+  for (let i = 0; i < 3; i++) eng.dispatch({ type: 'debugMultStep' });
+  ok('three debug fills do NOT bank a level', eng.state.multiplier.level === 1
+    && near(eng.state.multiplier.bar, 0.75), `level=${eng.state.multiplier.level} bar=${eng.state.multiplier.bar}`);
+  eng.dispatch({ type: 'debugMultStep' });
   const lvl = eng.state.multiplier.level;
-  ok('the debug step banked a level', lvl > 1, `level=${lvl}`);
+  ok('the fourth fill banks a level', lvl === 2, `level=${lvl}`);
+  ok('and the overflow past 100% is dropped, not carried',
+    near(eng.state.multiplier.bar, 0), `bar=${eng.state.multiplier.bar}`);
   setPrice(eng, SYM, 10);
   eng.dispatch({ type: 'buy', symbol: SYM, qty: 100 });
   setPrice(eng, SYM, 12);

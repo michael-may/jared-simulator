@@ -544,12 +544,20 @@ function makeHolsters(): Holster[] {
  */
 /**
  * The performance multiplier (DESIGN.md). A reward for CONSISTENT performance, not for
- * being right once: five winning closes in a row level it up, and the bar drains while
- * you stand still.
+ * being right once, and the bar is FILL TOWARD THE NEXT RUNG measured in the SAME
+ * PERCENTAGE POINTS as the trade's own return: a close at +25% fills a quarter of the bar,
+ * a close at +100% fills it outright.
  *
- * MULTI_BAR_MS is how long the WHOLE bar takes to empty, on real time — see the drain in
- * tick(). At 5 steps that is one segment every 3 s, so a player has to keep trading to
- * hold a partial bar.
+ * That makes the bar a measure of the SIZE of a gain rather than the COUNT of wins. One good
+ * trade out-earns four indifferent ones, which is the whole point — the old rule paid every
+ * winning close the same 1/5, so a +2% scalp and a +100% run were the same event and a player
+ * who was trading well could never see it move.
+ *
+ * `bar` is therefore a 0..1 FRACTION, not a step count. Saves that stored the old step unit
+ * are converted on load — see SaveSystem.migrate.
+ *
+ * MULT_BAR_MS is how long the WHOLE bar takes to empty, on real time — see the drain in
+ * tick(). A player has to keep trading to hold a partial bar.
  *
  * MULT_LEVELS is data rather than arithmetic on purpose: the ladder is a tuning question
  * (1/2/3/4 versus 1/2/4/8) and the two should be a one-line edit, not a formula change.
@@ -557,23 +565,26 @@ function makeHolsters(): Holster[] {
  */
 export const MULT_LEVELS = [1, 2, 3, 4];
 export const MULT_BAR_MS = 15_000;
-export const MULT_STEPS = 5;
-/** ms one segment survives: the whole bar's drain, split across its steps. */
-export const MULT_SEG_MS = MULT_BAR_MS / MULT_STEPS;
 /**
- * ms of grace after the bar advances, before the drain resumes. One segment's worth.
+ * ms of grace after the bar fills, before the drain resumes.
  *
- * The drain is continuous, not stepped, so without this a segment earned is being eaten on
- * the very next frame — and a player who wins two trades close together watches the second
- * one start melting before they have done anything with it. The hold makes the bar a
- * STAY-ACTIVE meter rather than a countdown: trade again within MULT_SEG_MS and the progress
- * stands, go quiet and it starts bleeding.
+ * The drain is continuous, not stepped, so without this a fill is being eaten on the very next
+ * frame — and a player who makes two good trades back to back watches the second one start
+ * melting before they have done anything with it. The hold makes the bar a STAY-ACTIVE meter
+ * rather than a countdown: trade again within MULT_HOLD_MS and the progress stands, go quiet
+ * and it starts bleeding.
  *
- * Every advance RE-ARMS it, so the clock measures the gap since the last win and never the
- * gap since the last drain. Tuning number — it is the rhythm the mechanic runs on, and it
- * wants a hand on it rather than arithmetic.
+ * Every fill RE-ARMS it, so the clock measures the gap since the last win and never the gap
+ * since the last drain. Tuning number — it is the rhythm the mechanic runs on, and it wants a
+ * hand on it rather than arithmetic.
  */
-export const MULT_HOLD_MS = MULT_SEG_MS;
+export const MULT_HOLD_MS = 3_000;
+/**
+ * What the debug multiplier button adds: a quarter bar, standing in for one good close.
+ * Four presses bank a rung, so the button still shows the bar MOVING before it levels — a
+ * button that banked outright could never show the fill, which is the thing it exists to check.
+ */
+export const MULT_DEBUG_FILL = 0.25;
 
 /**
  * The multiplier a level index pays. One lookup, so MULT_LEVELS stays the only copy of the
@@ -720,8 +731,13 @@ export class GameEngine {
    * after it. The bonus goes to the brokerage account AND into realisedPnl: it is income
    * the broker paid, and leaving it out of the second would make the account total and the
    * P&L figure disagree about money that definitely moved.
+   *
+   * `basis` is what the closed shares COST, so the bar can be fed the trade's return as a
+   * percentage rather than its dollar profit — the bonus pays on dollars, the bar measures
+   * percent, and they are deliberately different quantities. A caller that cannot name a
+   * basis has nothing to measure and fills nothing.
    */
-  private settleMultiplier(s: GameState, gain: number): { bonus: number; rate: number } {
+  private settleMultiplier(s: GameState, gain: number, basis: number): { bonus: number; rate: number } {
     const m = s.multiplier;
     if (gain > 0) {
       // The rate is read BEFORE the bar advances. The close that earns a level-up is paid at
@@ -733,7 +749,7 @@ export class GameEngine {
         s.accounts.brokerage += bonus;
         s.realizedPnl += bonus;
       }
-      this.advanceMultBar(s);
+      this.advanceMultBar(s, basis > 0 ? gain / basis : 0);
       // Returned so the trade's confirmation can QUOTE it. The bonus is invisible otherwise: it
       // lands in brokerage and in realizedPnl, and a player watching neither can have no idea
       // whether the multiplier is doing anything for them. The RATE travels with it for the same
@@ -767,23 +783,33 @@ export class GameEngine {
   }
 
   /**
-   * Add one segment to the multiplier bar, banking a level when it fills. Shared by the close
-   * that earned the segment and by the debug button that fakes one, so the two cannot drift:
-   * a debug path with its own copy of the level-up would never fire the toast, which is the
-   * one thing the button exists to check.
+   * Add a trade's RETURN to the multiplier bar, banking a level when the bar fills. Shared by
+   * the close that earned the fill and by the debug button that fakes one, so the two cannot
+   * drift: a debug path with its own copy of the level-up would never fire the toast, which is
+   * the one thing the button exists to check.
    *
-   * Returns true if this segment banked a level, so a caller can say which of the two things
-   * just happened. At the cap the bar stops filling entirely — it does not overflow.
+   * `fill` is a 0..1 fraction of the bar — the close's return in percentage points, over 100.
+   * A fill of 0 (a flat close, or one with no basis to measure against) changes nothing at all,
+   * which is the same neutrality a breakeven close already had under the step rule.
+   *
+   * Returns true if this fill banked a level, so a caller can say which of the two things just
+   * happened. At the cap the bar stops filling entirely — it does not overflow.
    */
-  private advanceMultBar(s: GameState): boolean {
+  private advanceMultBar(s: GameState, fill: number): boolean {
     const m = s.multiplier;
     if (m.level >= MULT_LEVELS.length) return false;
-    m.bar += 1;
-    // Re-armed on EVERY advance, not only on a level-up: the point is that the next segment
-    // has a full segment to land in, wherever in the bar this one did.
+    if (fill <= 0) return false;
+    m.bar += fill;
+    // Re-armed on EVERY fill, not only on a level-up: the point is that the next fill has a
+    // full grace period to land in, wherever in the bar this one did.
     m.hold = MULT_HOLD_MS;
-    if (m.bar < MULT_STEPS) return false;
+    if (m.bar < 1) return false;
     m.level += 1;
+    // The overflow is DROPPED, not carried. A +140% close at an empty bar banks a rung and the
+    // extra 40% goes nowhere. Deliberate for now (2026-12-23): carrying would let one enormous
+    // trade hand over the next rung as well, and the multiplier is meant to reward a run of
+    // good trades rather than a single lucky one. Return to it if the bar starts to feel
+    // punishing — the fix is `m.bar -= 1`, not a new mechanic.
     m.bar = 0;
     // Untagged, so the DOS view puts it on row 24 — the same channel every other piece of
     // engine news uses. A level-up is rare enough not to be noise, and the per-trade bonus is
@@ -1478,7 +1504,9 @@ export class GameEngine {
             // exactly like selling a long above its cost.
             const coverGain = (pos.avgCost - asset.price) * closing;
             s.realizedPnl += coverGain;
-            this.settleMultiplier(s, coverGain);
+            // The basis is what those shares cost, so the bar sees the return PERCENTAGE —
+            // covering a short for 25% under entry fills a quarter of the bar either way.
+            this.settleMultiplier(s, coverGain, pos.avgCost * closing);
             const remaining = qty - closing;
             if (remaining === 0) {
               s.positions = s.positions.filter(p => p !== pos);
@@ -1550,7 +1578,7 @@ export class GameEngine {
           if (qty <= held) {
             const gain = (asset.price - pos.avgCost) * qty;
             s.realizedPnl += gain;
-            const settle = this.settleMultiplier(s, gain);
+            const settle = this.settleMultiplier(s, gain, pos.avgCost * qty);
             bonus = settle.bonus;
             if (bonus > 0) rate = settle.rate;
             pos.qty -= qty;
@@ -1559,7 +1587,7 @@ export class GameEngine {
             // close the long leg (realizes P&L), open a short for the remainder
             const legGain = (asset.price - pos.avgCost) * held;
             s.realizedPnl += legGain;
-            const settle = this.settleMultiplier(s, legGain);
+            const settle = this.settleMultiplier(s, legGain, pos.avgCost * held);
             bonus = settle.bonus;
             if (bonus > 0) rate = settle.rate;
             pos.qty = -(qty - held);
@@ -2235,13 +2263,13 @@ export class GameEngine {
           // multLevel is 1-BASED, so the top rung is length, not length - 1.
           return fail(`Multiplier is already capped at ${multLevel(MULT_LEVELS.length)}x — the bar stops filling there by design.`);
         }
-        // One SEGMENT, not one level. The bar is the unbanked half of the multiplier and the
+        // A QUARTER bar, not a level. The bar is the unbanked half of the multiplier and the
         // level is the banked half; a debug button that moved both would never show the
         // level-up arriving, which is the thing this button exists to check.
-        const banked = this.advanceMultBar(s);
+        const banked = this.advanceMultBar(s, MULT_DEBUG_FILL);
         const msg = banked
           ? `Banked ${multLevel(s.multiplier.level)}x.`
-          : `Multiplier bar ${s.multiplier.bar}/${MULT_STEPS} at ${multLevel(s.multiplier.level)}x.`;
+          : `Multiplier bar ${Math.round(s.multiplier.bar * 100)}% at ${multLevel(s.multiplier.level)}x.`;
         // Only toast when nothing else will: a banking press is announced by advanceMultBar,
         // and row 24 is one channel, so a second toast would overwrite the good news with the
         // bookkeeping.
@@ -2250,7 +2278,7 @@ export class GameEngine {
       }
       case 'debugMultClear': {
         const had = this.resetMult(s);
-        const msg = `Multiplier cleared (was ${multLevel(had)}x, bar 0/${MULT_STEPS}).`;
+        const msg = `Multiplier cleared (was ${multLevel(had)}x, bar empty).`;
         // No toast: this is bookkeeping, not game news, and row 24 is one shared channel.
         // The panel readout and the STATUS row itself both show it happening.
         return { ok: true, message: msg };
@@ -2708,7 +2736,7 @@ export class GameEngine {
     if (m.hold > 0) {
       m.hold = Math.max(0, m.hold - dt);
     } else if (m.bar > 0) {
-      m.bar = Math.max(0, m.bar - dt / MULT_SEG_MS);
+      m.bar = Math.max(0, m.bar - dt / MULT_BAR_MS);
     }
 
     // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
