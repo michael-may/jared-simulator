@@ -405,6 +405,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * than a save carrying a key that prose no longer has.
    */
   private shortNoteSeen = false;
+  /**
+   * Latches for the two ORDER SIZED DOWN cards — one each.
+   *
+   * Shown ONCE, then the bottom status carries it. The card's whole job is to teach that `,`
+   * and `.` set the quantity; once it has been read, a card on every clamped order is noise
+   * sitting on top of the trade the player is actually making. And the first clamp is a gift
+   * anyway: MOD at $128.50 against $1,000 of seed money cannot carry the desk's default 10
+   * shares, so the very first buy is the lesson arriving by itself.
+   *
+   * TWO latches rather than one, despite the shared title. The cards teach different mechanics
+   * — the buy card is the margin ceiling, the sell card is that a clamped sell did NOT short
+   * you — and a single latch would let whichever came first silence the other for the run.
+   *
+   * Session-local and NOT persisted, for the reason `shortNoteSeen` gives: a reload may show a
+   * teaching card once more, rather than a save carrying a key the prose no longer has.
+   */
+  private clampBuySeen = false;
+  private clampSellSeen = false;
   /** Positions the last time the note latch looked, so "first trade" is a transition. */
   private hadPosition = false;
   /** Guards the clock-in animation: a second keypress must not re-enter it. */
@@ -1289,11 +1307,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Sized down rather than refused: say so, with the numbers. A silent partial fill reads as
     // a dropped keypress, and the player has no way to learn that , and . set the quantity.
     if (res.ok && filled !== undefined && filled !== this.qty) {
-      this.raiseNote(
-        side === 'sell' ? 'desk-clamp-sell' : 'desk-clamp-buy',
-        { asked: this.qty, filled, held: heldBefore },
-      );
-      return;
+      const sell = side === 'sell';
+      const seen = sell ? this.clampSellSeen : this.clampBuySeen;
+      if (!seen) {
+        if (sell) this.clampSellSeen = true;
+        else this.clampBuySeen = true;
+        this.raiseNote(
+          sell ? 'desk-clamp-sell' : 'desk-clamp-buy',
+          { asked: this.qty, filled, held: heldBefore },
+        );
+        return;
+      }
+      // Already taught: fall THROUGH rather than returning, so whatever follows still runs.
+      // Row 24 carries `BOUGHT 7 MOD @ 128.50` — the fill, not the request, which is the
+      // honest number and the one that disagrees with the QTY readout above it. That gap is
+      // the lesson now, and it does not need a card to point at it.
     }
     // The first short is a different instrument wearing the same key as a sell: the position
     // pays out when the price FALLS, and the loss has no ceiling. Read off the book rather
