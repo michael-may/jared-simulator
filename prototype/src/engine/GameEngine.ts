@@ -1679,7 +1679,6 @@ export class GameEngine {
         s.marginDebt -= repay;
         s.accounts.cash += proceeds - repay;
         this.updateMargin();
-        this.checkKick();
         const r: CommandResult = { ok: true };
         if (clamped) r.filled = qty;
         if (bonus > 0) { r.bonus = bonus; r.bonusRate = rate; }
@@ -1723,7 +1722,6 @@ export class GameEngine {
             : `Cashed out $${cmd.amount.toFixed(2)} to savings account`,
         );
         this.creditSavings(cmd.amount);
-        this.checkKick();
         return { ok: true };
       }
       case 'pickupGun': {
@@ -1974,7 +1972,6 @@ export class GameEngine {
         } else {
           this.toast(`Paid $${pay.toFixed(2)} of ${bill.label} — $${this.owed(bill).toFixed(2)} left.`);
         }
-        this.checkKick();
         return { ok: true };
       }
       case 'deferBill': {
@@ -2780,14 +2777,17 @@ export class GameEngine {
     s.accounts.cash -= repay;
     s.marginCall = false;
     this.toast(`🔨 FORCED LIQUIDATION (${reason}) — all positions closed at market.`, 'margin');
-    // Raise the teaching trigger BEFORE checkKick: the kick can move the player to the
-    // warehouse, and a card raised after it would be raised against a phase that has already
-    // changed. The rules read state, and the state this card explains is the state just made.
+    // Raised here, after the positions and margin are already settled: the rules read state, and
+    // the state this card explains is the state just made.
+    //
+    // (This used to say "BEFORE checkKick", because the kick could move the player to the
+    // warehouse and a card raised after it would describe a phase that had already changed.
+    // The broke kick is gone — `firstRegularClose` is the onboarding reveal and `unpayableBill`
+    // the fail route — so the ordering note described a race that no longer exists.)
     // No payload: the card is static prose (`modals.json` carries no tokens), so the reason is
     // already in the toast and the STATUS box. A trigger that carried a field no rule could
     // match on would only be a second place for the wording to live.
     this.rules.raise({ trigger: 'liquidated' });
-    this.checkKick();
   }
 
   // ---- simulation tick (driven by GameClock) ----
@@ -3225,7 +3225,6 @@ export class GameEngine {
     s.bills = s.bills.filter(b => b !== bill);
     this.settleBillTx(bill, -due, bill.label);
     this.toast(`Paid the $${due.toFixed(2)} bill. Next one: $${s.billAmount.toFixed(2)}`);
-    this.checkKick();
   }
 
   /**
@@ -3358,19 +3357,6 @@ export class GameEngine {
     }
   }
 
-  private checkKick(): void {
-    const s = this.state;
-    // Not started yet: a fresh run is legitimately at $0 while the seed money is still
-    // unclaimed, or claimed but not yet put to work. Without this gate, starting broke
-    // would insta-kick the player to the warehouse before they ever traded.
-    if (!this.deskLive) return;
-    // "balance sheet hits zero or negative": broke everywhere = out of money
-    if (s.phase === 'trading' && s.accounts.cash <= 0 && s.positions.length === 0) {
-      s.phase = 'warehouse';
-      s.warehouseUnlocked = true; // business side revealed from here on
-      this.toast('You\u2019re broke! Time to hit the warehouse, Jared.');
-    }
-  }
 
   /**
    * @param tag optional routing hint for views. `'margin'` marks the broker's risk

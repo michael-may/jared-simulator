@@ -1346,15 +1346,21 @@ console.log('\n== 15. FINANCE access is earned once and never revoked ==');
   check('FINANCE stays open after the money is gone', eng.financeOpen === true);
   check('the latch is still held', s().flags['financeUnlocked'] === true);
 
-  // What ACTUALLY happens when a player pays the rent with their last dollar: `checkKick` sees
-  // `cash <= 0` and no positions and trips the broke kick, which also sets
-  // `warehouseUnlocked`. Asserted rather than worked around — an earlier draft of this section
-  // spawned a synthetic autopay bill instead, and `debugBillNow` silently spawned NOTHING once
-  // the phase had moved, which read as a broken scheduler rather than as a phase change.
-  check('banking the last dollar trips the broke kick', s().phase === 'warehouse',
+  // Banking the last dollar used to trip the BROKE KICK (`checkKick`: `cash <= 0` and no
+  // positions), which moved the phase to the warehouse and toasted "You're broke!" — one call
+  // after `creditSavings` had toasted that the back rent was CLEARED. `toast()` holds a single
+  // message, so the run's first real win was silently overwritten by news that it had failed.
+  //
+  // The kick is gone. `firstRegularClose` is the onboarding reveal and `unpayableBill` the fail
+  // route, so nothing is lost but the overwrite. ⚠ This assertion is the OPPOSITE of the one this
+  // section started with, and the reversal is the point: an earlier draft asserted the kick fired
+  // and had to work around it by spawning a synthetic autopay bill (which `debugBillNow` then
+  // silently failed to spawn once the phase had moved). The premise changed, so the claim inverts
+  // — clearing the debt with your last dollar now leaves you AT THE DESK.
+  check('banking the last dollar no longer bounces the player', s().phase === 'trading',
     `phase=${s().phase}`);
-  check('and FINANCE survives the phase change', eng.financeOpen === true);
-  check('the latch is still held after the kick', s().flags['financeUnlocked'] === true);
+  check('and FINANCE is still open', eng.financeOpen === true);
+  check('the latch is still held', s().flags['financeUnlocked'] === true);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
