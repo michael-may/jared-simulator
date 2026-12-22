@@ -129,6 +129,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   ) {
     this.coords = this.flags.coords;
     this.ignoreLock = this.flags.ignoreLock;
+    // T66: constructed HERE, not at the end of ngAfterViewInit where it was written.
+    // `drawDosHud` is reachable from five places, three of which run before that
+    // assignment — the 1 Hz clock timer set up right below, the bus subscription in
+    // ngOnInit, and onResize. It opens with `if (!this.dos) return` and then calls
+    // `this.mouse.beginFrame()`, and the `!` on the field is a promise to TypeScript,
+    // not a runtime check. DosMouse needs only the host element, so nothing about it
+    // is actually late; it was late only because it was written last. An ngAfterViewInit
+    // that aborts part-way used to leave this undefined with the timer and the bus
+    // subscription live, so every later dispatch threw inside drawDosHud.
+    this.mouse = new DosMouse(this.host.nativeElement);
     // CGA render mode (T51). An effect rather than a call inside syncCoords: this is a
     // uniform on a pass the renderer built, not something the frame loop re-reads, and the
     // effect re-runs on its own whenever the panel's checkbox moves. Guarded on the renderer
@@ -228,7 +238,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // The DOS font size is `min(1.9vw, 3.3vh)`, so a resize changes how many columns the
     // top bar has. Drop the measurement and let the next paint take a new one.
     window.addEventListener('resize', this.onResize);
-    this.mouse = new DosMouse(this.host.nativeElement);
     this.drawGate();
     this.onState();
     this.syncCoords();
@@ -249,6 +258,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     window.removeEventListener('resize', this.onResize);
     this.unsub();
     this.renderer?.dispose();
+    // T66: these pointed at THIS destroyed instance from then on, so a probe reading them
+    // at the desk saw `hasHud: true, canvas: false` and read it as "the warehouse is
+    // still up". A dev hook is teardown too — a global that outlives the object it names
+    // is a lie the next probe believes.
+    const w = window as unknown as Record<string, unknown>;
+    if (w['__warehouse'] === this.renderer) delete w['__warehouse'];
+    if (w['__warehouseHud'] === this) delete w['__warehouseHud'];
   }
 
   private onResize = (): void => {
@@ -361,7 +377,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   private drawDosHud(): void {
-    if (!this.dos) return;
+    // T66: the renderer too, not just the view flag. The DOS HUD draws room and door
+    // state (`doorVerb` reads `renderer.doorLock`), so with no renderer there is nothing
+    // true to paint — and a half-mounted component must not turn every later engine
+    // dispatch into a throw on someone else's behalf.
+    if (!this.dos || !this.renderer) return;
     const st = this.engine.state;
     this.mouse.beginFrame();
 
