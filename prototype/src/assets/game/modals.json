@@ -201,10 +201,10 @@
     "width": 58,
     "lines": [
         "",
-        "You have $2,000 in liquid cash. That is the back",
-        "rent. The landlord has been waiting a while.",
+        "You have {cash} in cash. {owed} of the back rent",
+        "stands, and the landlord has been waiting a while.",
         "",
-        "  F4  FINANCE  \u2014  CASH OUT $2,000 to savings",
+        "  F4  FINANCE  \u2014  CASH OUT {owed} to savings",
         "",
         "Banking it clears the debt for good. Nothing about",
         "the rent goes away, though: from here the landlord",

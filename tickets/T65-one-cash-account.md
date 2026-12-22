@@ -105,9 +105,44 @@ F4 into FINANCE:
   cash → 4000, savings → 0, **slot 2 opened**, ledger row `bill -2000 Back rent paid`.
 - The rewritten `finance-accounts` card fits inside the box.
 
-## Spotted, not fixed (out of scope)
+## Two strings the collapse left behind, found while checking the above
 
-The `desk-debt-goal` card says **"You have $2,000 in liquid cash. That is the back rent."** as
-hardcoded prose. At claim time the player has $1,000, so the figure was already wrong before this
-change; with debug funds it read $6,000 against a card claiming $2,000. Either a token or a
-rewrite.
+Both are the same failure: a prompt describing a choice the screen no longer offers.
+
+1. **`BACK RENT STAGED — CHOOSE AN ACCOUNT, THEN ENTER TO BANK IT.`** and its bill twin
+   `… STAGED — CHOOSE A SOURCE, THEN ENTER TO PAY.` Staging used to be half of a two-step choice —
+   *which* payable and *which* account. The account half went with the split, so both prompts sent
+   the player looking for a key that does nothing. Now `… STAGED — ENTER TO BANK IT.` /
+   `… STAGED — ENTER TO PAY.`
+2. **The `ENTER` verb disagreed with the row it labelled.** The key row said `ENTER PAY` on the
+   back-rent row while the message row said "ENTER TO BANK IT". A prompt naming a different action
+   than the one it just described reads as two controls. The verb is now per-row: `ENTER BANK` on
+   the debt, `ENTER PAY` on a bill, `ENTER SEND` on an account. Both branches measured.
+
+## The debt-goal card said a figure it could not know
+
+`desk-debt-goal` hardcoded **"You have $2,000 in liquid cash. That is the back rent."** The trigger
+is `liquid >= STARTING_DEBT`, so it fired on a player who arrived with a trading profit — the card
+told them a balance they did not have, and named $2,000 as the amount to bank even when only part
+of the debt stood.
+
+Fixed with tokens, which needed plumbing that did not exist:
+
+- **`state.modal` carries an id and nothing else**, so a rule-raised card reaches `fillModal` with
+  an empty value map — and `fillModal` **throws** on a token with no value. A rule-raised card
+  therefore could not carry a token at all. New `noteValues(note)` derives them at draw time,
+  keyed on the note so one card cannot inherit another's figures, merged *under* `introValues` so
+  a card whose numbers were chosen deliberately keeps them.
+- **`moneyPlain()`** — `$2,000`, no cents, for card prose. The cents are the difference between a
+  line that fits 54 columns and one that wraps under a six-figure balance. Screens that report a
+  BALANCE keep `money()`; a rounded balance disagrees with the ledger, and that is worse than a
+  long word.
+
+Measured across four balances ($2,000, $12,480, $99,999,999, and a partially-paid debt):
+**14 lines / cardH 18, zero lines over the measure, no wrap in any case.** Verified live at
+$13,480 against the status bar's `CASH $13480.00`.
+
+**Not changed, and worth knowing:** the trigger and the `financeOpen` gate both test
+`liquid >= STARTING_DEBT` — a constant — while the debt itself is a variable (`debtOutstanding`).
+So the card can fire when only part of the debt stands. The card is now *honest* about that; the
+threshold is still the constant. Changing it is a mechanic, not a fix.

@@ -226,6 +226,19 @@ function money(n: number): string {
 }
 
 /**
+ * Prose money: `$2,000`, no cents. For CARD text, where the figure is a number being argued
+ * about rather than a balance being read. The cents are the difference between a line that fits
+ * the measure and one that wraps under a six-figure balance, and nobody reads "twenty dollars"
+ * as "twenty dollars and forty cents".
+ *
+ * Screens that report a BALANCE keep `money()` — a balance with rounded cents disagrees with the
+ * ledger, and that disagreement is worse than a long word.
+ */
+function moneyPlain(n: number): string {
+  return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
+
+/**
  * The finance screen's three regions. TAB moves between them and each owns UP/DN, so the
  * arrows mean one thing at a time and the screen says which region is listening.
  */
@@ -1269,6 +1282,37 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
+   * The numbers a card needs that only the VIEW can supply, derived at DRAW time from live state.
+   *
+   * This exists because `state.modal` carries an ID and nothing else — the engine says *something
+   * is up* and never learns what fills it. `introValues` covers the cards this component raises
+   * itself, but a RULE-raised card arrives with an empty map, and `fillModal` THROWS on a token
+   * with no value. So a card raised by a rule could not carry a token at all without a second
+   * mechanism; deriving here is that mechanism, and it is keyed on the note so one card can never
+   * inherit another's figures.
+   *
+   * Derived rather than captured at raise because these figures are cheap to re-read and the card
+   * is content: a number baked into `introValues` at raise time is a number that can go stale
+   * under a card that outlives the moment it was raised in.
+   *
+   * `default` is an empty map, not a guess. A card with no tokens never reaches for a value, so
+   * this cannot change how any token-free card draws.
+   */
+  private noteValues(note: string): Record<string, string | number> {
+    const e = this.engine.engine;
+    switch (note) {
+      // The back-rent goal card states two figures, and both are variables: what the player has
+      // and what still stands. It used to hardcode $2,000 for the first, which was wrong on the
+      // day it fired — the trigger is `liquid >= STARTING_DEBT`, so a player who arrived with a
+      // trading profit was told a balance they did not have.
+      case 'desk-debt-goal':
+        return { cash: moneyPlain(e.liquid), owed: moneyPlain(e.debtOutstanding) };
+      default:
+        return {};
+    }
+  }
+
+  /**
    * The card that is up — read straight off engine state, with no view-side copy.
    *
    * One fact, one owner. Rules-raised cards (`liquidated`, `doorOpened`) and view-raised cards
@@ -1483,8 +1527,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (note) {
       const def = modalDef(note);
       // Filled here rather than at the raise: the card is content and the numbers are code,
-      // so the join happens at the one place that draws it.
-      if (def) this.drawNote(t, fillModal(def, this.introValues));
+      // so the join happens at the one place that draws it. `introValues` is the raise-time map
+      // for cards this component raises; `noteValues` derives the rest from live state, and the
+      // raise-time map wins so a card whose numbers were chosen deliberately keeps them.
+      if (def) this.drawNote(t, fillModal(def, { ...this.noteValues(note), ...this.introValues }));
       // An unknown id is NOT dropped here. The engine holds the clock on it, so silently
       // discarding it would freeze the game with no card on screen and no way to know why —
       // `modalDef` falls back to a dismissable card, which is the safe drawing of a typo.
@@ -2765,10 +2811,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // and ENTER pays in full when they meant to pay in part. Staging dials the sum it would
     // pay, which is the same money as FULL and a number the amount keys can actually move.
     this.xferAmount = this.payOwed(row);
+    // No "choose an account / choose a source" any more. Staging used to be half of a two-step
+    // choice — WHICH payable and WHICH account — and the account half went with the collapse. A
+    // prompt that names a choice the screen does not offer sends the player looking for a key
+    // that does nothing, which is the one promise a prompt must never break.
     this.message =
       row.kind === 'debt'
-        ? 'BACK RENT STAGED — CHOOSE AN ACCOUNT, THEN ENTER TO BANK IT.'
-        : `${this.payLabel(row).toUpperCase()} STAGED — CHOOSE A SOURCE, THEN ENTER TO PAY.`;
+        ? 'BACK RENT STAGED — ENTER TO BANK IT.'
+        : `${this.payLabel(row).toUpperCase()} STAGED — ENTER TO PAY.`;
   }
 
   /** ENTER in the bottom box: pay the staged bill, or cash out to savings. */
@@ -3297,12 +3347,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
                 ',/. AMOUNT',
                 // The bottom box does two things now and the row has to say which ENTER
                 // currently does — the same rule that stopped `ENTER PAY` and `ENTER SEND`
-                // being listed together. A staged bill is selected by paying it FROM the
-                // highlighted account, so the verb is the one that is live.
-                this.stagedRow() &&
-                this.xferDests()[this.finTo]?.kind !== 'account'
-                  ? 'ENTER PAY'
-                  : 'ENTER SEND',
+                // being listed together. The verb is the one that is LIVE, and on a payable
+                // it is also the verb the row itself uses: the back rent is BANKED, not paid,
+                // and the message row said "ENTER TO BANK IT" while this row said `ENTER PAY`.
+                // A prompt that names a different action than the one it just described reads
+                // as two different controls.
+                (() => {
+                  const staged = this.stagedRow();
+                  const on = this.xferDests()[this.finTo];
+                  if (!staged || on?.kind === 'account') return 'ENTER SEND';
+                  return staged.kind === 'debt' ? 'ENTER BANK' : 'ENTER PAY';
+                })(),
               ]
             : []),
           ...(this.finSec === 'ledger' ? ['UP/DN SCROLL'] : []),
