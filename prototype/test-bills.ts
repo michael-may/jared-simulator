@@ -1,0 +1,264 @@
+/**
+ * The bill QUEUE, checked as invariants rather than worked examples (DESIGN.md §4.5,
+ * T63). Everything here must hold whatever the content numbers are, so a tuning change
+ * to events.json cannot silently make a rule false.
+ *
+ *   1.  Spawning only ever adds.
+ *   2.  A deferral touches exactly ONE bill.
+ *   3.  A miss is a different, heavier path than a deferral.
+ *   4.  Escalation is per-BILL and capped by maxDeferrals.
+ *   5.  Autopay collects at due and never before; without it a due bill is MISSED.
+ *   6.  PAY draws brokerage first then business, and money leaves exactly once.
+ *   7.  A partial payment is allowed before due and refused after.
+ *   8.  The first bill of a run is never autopaid — it is the tutorial.
+ *   9.  An old save keeps its debt.
+ *
+ * Two facts about the model this test depends on, both learned by getting them wrong
+ * first:
+ *   - A settled bill LEAVES `state.bills`; the queue holds outstanding bills only and the
+ *     settled history lives in the ledger. There is no `status` field on a Bill, so
+ *     "was it paid" is asked as "is it still in the queue".
+ *   - `missBillCost()` / `deferBillCost()` are UI accessors that take NO argument and
+ *     look at the nearest bill. Per-bill arithmetic is tested observably instead.
+ */
+import { GameEngine, loadCalendarEvents } from './src/engine/GameEngine';
+
+// The LOADER, not the raw JSON: it is the loader that validates and drops malformed
+// entries, so reading the file directly could pass against content the engine never loads.
+const BILL = loadCalendarEvents().find(e => e.type === 'bill')!;
+const LEAD = (BILL as { leadMs?: number }).leadMs ?? 60_000;
+const MAX_DEF = (BILL as { maxDeferrals?: number }).maxDeferrals ?? 3;
+
+type Eng = GameEngine & {
+  sweepBills(): void;
+  migrateBills(s: GameEngine['state']): unknown[];
+};
+
+let pass = 0;
+let fail = 0;
+function check(name: string, ok: boolean, detail = ''): void {
+  if (ok) { pass++; console.log(`  ok   ${name}`); }
+  else { fail++; console.log(`  FAIL ${name}${detail ? `  — ${detail}` : ''}`); }
+}
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.005;
+
+/** Onboard far enough that the desk is live and the rent schedule is armed. */
+function liveEngine(): Eng {
+  const g = globalThis as Record<string, unknown>;
+  g.localStorage ??= { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
+  const eng = new GameEngine() as Eng;
+  eng.dispatch({ type: 'newGame' });
+  const s = eng.state;
+  // Savings at zero ARMS the landlord gate — a negative balance disarms the schedule, so
+  // the rent would never fire and every bill test below would be vacuous.
+  s.accounts.savings = 0;
+  s.accounts.business = 0;
+  s.accounts.brokerage = 0;
+  s.deskOpen = true;
+  eng.dispatch({ type: 'listAsset', slot: 0 });
+  return eng;
+}
+
+/** Force a spawn through the real scheduler path and return the new bill. */
+function spawn(eng: Eng) {
+  const before = eng.state.bills.length;
+  eng.dispatch({ type: 'debugBillNow' });
+  return before < eng.state.bills.length ? eng.state.bills[eng.state.bills.length - 1] : null;
+}
+const inQueue = (eng: Eng, id: string): boolean =>
+  eng.state.bills.some(b => b.id === id);
+
+console.log('\nBILL QUEUE');
+
+// ── 1. spawning only ever adds ───────────────────────────────────────────────────
+{
+  const eng = liveEngine();
+  check('a fresh run starts with no bills', eng.state.bills.length === 0);
+  const b = spawn(eng);
+  check('debugBillNow spawns a bill', b !== null);
+  check('the bill carries its content label', b?.label === BILL.label);
+  check('it is not due instantly — the queue needs a lead',
+    b !== null && b.dueMs >= eng.state.elapsedMs);
+  spawn(eng);
+  check('a second spawn adds a second bill', eng.state.bills.length === 2);
+  check('nothing removed any bill', eng.state.bills.length === 2);
+  check('two unpaid bills spawn at the same base amount — escalation is on PAYMENT',
+    eng.state.bills[1].amount === eng.state.bills[0].amount);
+  // Escalation is a consequence of paying, so earn one and watch the next spawn grow.
+  const base = eng.state.billAmount;
+  const a = eng.state.bills[0];
+  a.amount = 10; a.dueMs = eng.state.elapsedMs - 1; a.autopay = true;
+  eng.state.accounts.brokerage = 1000;
+  eng.sweepBills();
+  check('paying escalates the NEXT spawn', eng.state.billAmount > base,
+    `${base} -> ${eng.state.billAmount}`);
+}
+
+// ── 2. a deferral touches exactly one bill ───────────────────────────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  const b = spawn(eng)!;
+  a.dueMs = eng.state.elapsedMs + LEAD;   // make `a` the NEAREST bill
+  const amtA = a.amount, dueA = a.dueMs, amtB = b.amount, dueB = b.dueMs;
+  const nextSpawn = eng.state.billAmount;
+
+  const r = eng.dispatch({ type: 'deferBill' });
+  check('deferring succeeds', r.ok, r.message);
+  check('it took the NEAREST bill', a.deferrals === 1);
+  check('that bill grew', a.amount > amtA);
+  check('its own due date moved', a.dueMs > dueA);
+  check('the OTHER bill is untouched', b.amount === amtB && b.dueMs === dueB);
+  check('the NEXT SPAWN amount is untouched', eng.state.billAmount === nextSpawn);
+  check('a deferred bill stays in the queue', inQueue(eng, a.id));
+}
+
+// ── 3. a miss is not a deferral ──────────────────────────────────────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  a.autopay = false;
+  a.amount = 1000;
+  a.dueMs = eng.state.elapsedMs + LEAD;
+  eng.dispatch({ type: 'deferBill', billId: a.id });
+  const deferGrowth = a.amount - 1000;
+
+  // Now let it actually MISS, on a fresh copy of the same situation.
+  const eng2 = liveEngine();
+  const c = spawn(eng2)!;
+  c.autopay = false;
+  c.amount = 1000;
+  c.dueMs = eng2.state.elapsedMs - 1;
+  eng2.state.accounts.brokerage = 0;
+  eng2.state.accounts.business = 0;
+  eng2.sweepBills();
+  const missGrowth = c.amount - 1000;
+
+  check('a deferral costs money', deferGrowth > 0);
+  check('a miss costs money', missGrowth > 0);
+  check('and the miss is the HEAVIER path', missGrowth > deferGrowth,
+    `miss +${missGrowth.toFixed(2)} vs defer +${deferGrowth.toFixed(2)}`);
+  check('the content carries both penalties',
+    (BILL as { missPenalties?: number[] }).missPenalties !== undefined);
+}
+
+// ── 4. escalation is per-bill and capped ─────────────────────────────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  const b = spawn(eng)!;
+  for (let i = 0; i < MAX_DEF; i++) eng.dispatch({ type: 'deferBill', billId: a.id });
+  const over = eng.dispatch({ type: 'deferBill', billId: a.id });
+  check('maxDeferrals caps the bill', !over.ok, over.message);
+  check('the cap lands on THAT bill only', b.deferrals === 0);
+  check('it stopped at the cap', a.deferrals === MAX_DEF);
+}
+
+// ── 5. autopay collects at due and never before ──────────────────────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  a.autopay = true;
+  a.amount = 50;
+  a.dueMs = eng.state.elapsedMs + LEAD;
+  eng.state.accounts.brokerage = 1000;
+  eng.sweepBills();
+  check('not collected before its due date', inQueue(eng, a.id));
+  check('the money is still there', near(eng.state.accounts.brokerage, 1000));
+
+  a.dueMs = eng.state.elapsedMs - 1;
+  eng.sweepBills();
+  check('collected once due — it left the queue', !inQueue(eng, a.id));
+  check('and the money went', eng.state.accounts.brokerage < 1000);
+
+  // A bill WITHOUT autopay is never auto-collected; it is missed instead.
+  const b = spawn(eng)!;
+  b.autopay = false;
+  b.amount = 50;
+  b.dueMs = eng.state.elapsedMs - 1;
+  eng.state.accounts.brokerage = 1000;
+  eng.sweepBills();
+  check('a non-autopay bill is not auto-collected', inQueue(eng, b.id));
+  check('it was MISSED rather than silently paid', b.misses === 1);
+  check('and a miss cost money', b.amount > 50);
+}
+
+// ── 6. PAY draws brokerage first, and money leaves exactly once ──────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  a.amount = 100;
+  a.dueMs = eng.state.elapsedMs + LEAD;
+  eng.state.accounts.brokerage = 40;
+  eng.state.accounts.business = 500;
+  const before = eng.state.accounts.brokerage + eng.state.accounts.business;
+
+  const r = eng.dispatch({ type: 'payBill', billId: a.id });
+  check('paying succeeds', r.ok, r.message);
+  check('it drew from brokerage FIRST', eng.state.accounts.brokerage === 0);
+  check('then spilled into business', near(eng.state.accounts.business, 440));
+  check('the bill left the queue', !inQueue(eng, a.id));
+  const after = eng.state.accounts.brokerage + eng.state.accounts.business;
+  check('money left the world exactly once', near(before - after, 100),
+    `moved ${(before - after).toFixed(2)}`);
+}
+
+// ── 7. a partial payment: yes before due, no after ───────────────────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  a.amount = 200;
+  a.dueMs = eng.state.elapsedMs + LEAD;
+  eng.state.accounts.brokerage = 1000;
+
+  const part = eng.dispatch({ type: 'payBill', billId: a.id, amount: 50 });
+  check('a partial payment succeeds', part.ok, part.message);
+  check('the bill SURVIVES a partial payment', inQueue(eng, a.id));
+  check('the payment is recorded on the bill', a.paid === 50);
+  check('the FACE amount is untouched — a penalty is a %, not a reduction',
+    a.amount === 200);
+  check('only the part paid left the account', near(eng.state.accounts.brokerage, 950));
+
+  const over = eng.dispatch({ type: 'payBill', billId: a.id, amount: 5000 });
+  check('an overpayment is CLAMPED, not refused', over.ok, over.message);
+  check('clamped to the remainder', !inQueue(eng, a.id));
+
+  const late = spawn(eng)!;
+  late.amount = 200;
+  late.dueMs = eng.state.elapsedMs - 1;
+  late.autopay = false;
+  eng.state.accounts.brokerage = 1000;
+  const refused = eng.dispatch({ type: 'payBill', billId: late.id, amount: 50 });
+  check('a payment AFTER the due date is refused', !refused.ok, refused.message);
+}
+
+// ── 8. the first bill of a run is never autopaid ─────────────────────────────────
+{
+  const eng = liveEngine();
+  const first = spawn(eng)!;
+  const second = spawn(eng)!;
+  check('the content says autopay', (BILL as { autopay?: boolean }).autopay === true);
+  check('but the FIRST bill is forced off — it is the tutorial', first.autopay === false);
+  check('the second bill honours the content', second.autopay === true);
+}
+
+// ── 9. an old save keeps its debt ────────────────────────────────────────────────
+{
+  const eng = liveEngine();
+  const s = eng.state;
+  // A save from before the queue: a scalar amount and NO bills field at all. Setting
+  // `bills = []` would take the `Array.isArray` early-out and prove nothing.
+  s.billAmount = 262.5;
+  delete (s as { bills?: unknown }).bills;
+  const entry = s.scheduled.find(e => e.id === BILL.id) as { nextFireMs: number } | undefined;
+  check('the bill is on the schedule', entry !== undefined);
+  if (entry) entry.nextFireMs = s.elapsedMs + 1000;
+  const migrated = eng.migrateBills(s);
+  check('an old save seeds a bill from the scalar', migrated.length === 1,
+    `got ${JSON.stringify(migrated)}`);
+  check('the debt survives the migration',
+    (migrated[0] as { amount?: number })?.amount === 262.5);
+}
+
+console.log(`\n  ${pass} passed, ${fail} failed\n`);
+if (fail > 0) process.exitCode = 1;

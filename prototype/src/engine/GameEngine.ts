@@ -22,6 +22,7 @@ import { ladderRungs, levelFor, levelOf } from './ladder';
 import {
   AccountName,
   Asset,
+  Bill,
   CalendarEventDef,
   Command,
   CommandResult,
@@ -263,6 +264,7 @@ function freshState(slot: number): GameState {
     brokerEarned: 0,
     billAmount: BILL_EVENT?.effect.amount ?? 0,
     billsPaid: 0,
+    bills: [],
     scheduled: [],
     warehouseUnlocked: false,
     lastSettledDay: '',
@@ -613,7 +615,13 @@ export class GameEngine {
   /** calendar event scheduler (DESIGN.md §4.3.2) — fires catalog events on the game clock */
   readonly scheduler = new CalendarScheduler({
     fire: (def, entry) => {
-      if (def.type === 'bill') return this.fireBill(def, entry);
+      // T63: a bill firing BRINGS A BILL INTO EXISTENCE, it does not collect it. Collecting is
+      // the queue's job at the bill's own due date, which is `leadMs` later — so the scheduler
+      // stays "when does the next bill appear" and never touches money.
+      if (def.type === 'bill') {
+        this.spawnBill(def, this.state.elapsedMs);
+        return true;
+      }
       console.warn(`[jared-sim] no handler for event type "${def.type}"`);
       return false;
     },
@@ -1290,7 +1298,10 @@ export class GameEngine {
         this.state.lastDeliveryDay = isoDate(this.inGameNow());
         this.scheduler.sync(EVENTS, this.state);
         this.seedInbox();
-        this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT?.id)?.nextFireMs);
+        // No pending bill row here (T63). A new run has no bills yet — the scheduler spawns the
+        // first one on its interval, and that bill owns its own ledger row. Writing a pending
+        // row at t=0 left a "Rent & utilities" entry on the finance screen for a bill that did
+        // not exist and might never, depending on the back-rent gate.
         this.syncBillGate();
         // Rung 1 of the slot ladder is at −$2,000, which is exactly the balance a new
         // run starts on — so the first desk slot exists from the outset rather than
@@ -1314,6 +1325,12 @@ export class GameEngine {
           // no idea how the player got there, and `once` rules will not raise it again.
           modal: null,
           scheduled: loaded.scheduled ?? [],
+          // T63 migration. A save from before the queue has `billAmount` and no `bills`, and
+          // the lenient default (standing rule for old saves) is to KEEP the debt: seed one
+          // bill from the scalar so the money the player still owes is still owed, rather than
+          // silently forgiving it. Its due date is the schedule's next fire, so a bill that was
+          // already armed comes due when it was always going to.
+          bills: this.migrateBills(loaded),
           lastSettledDay: loaded.lastSettledDay ?? '',
           packages: loaded.packages ?? [],
           // T46: guns predate `contentId`. Repair deterministically to the catalog entry
@@ -1362,9 +1379,11 @@ export class GameEngine {
         // see flushMail(). Without this a reload mid-intro loses Larry's letter, and
         // Uncle Ray's rule waits on it, so the run soft-locks with no way forward.
         this.flushMail();
-        // older saves predate the ledger — make sure the owed bill has a pending row
-        if (BILL_EVENT && !this.state.transactions.some(t => t.kind === 'bill' && t.status === 'pending')) {
-          this.renewPendingBill(BILL_EVENT, this.state.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs);
+        // Older saves predate the ledger, and a migrated bill arrives without its row (T63).
+        for (const b of this.state.bills) {
+          if (!this.state.transactions.some(t => t.billId === b.id && t.status === 'pending')) {
+            this.tx('bill', -this.owed(b), b.label, b.dueMs, 'pending', 'brokerage', undefined, b.id);
+          }
         }
         // Top up any rungs this save never saw — a slot bought with the old money price
         // is kept, and one the ladder would have granted is simply added.
@@ -1775,35 +1794,104 @@ export class GameEngine {
         s.timeScale = Math.min(100, Math.max(0, cmd.value));
         return { ok: true };
       }
-      case 'deferBill': {
-        // player-initiated delay: bills auto-pay unless actively deferred or unpayable
-        // (DESIGN.md §4.3.2). Deferring pushes the bill one interval out and grows it.
+      case 'payBill': {
+        // T63 — pay a bill by id, in whole or in part.
+        //
+        // PARTIAL PAYMENTS ARE ALLOWED ONLY BEFORE THE BILL IS DUE. Past its date the bill has
+        // already been through the sweep: autopay has taken the remainder, or it has been
+        // missed and penalised. A half-paid bill sitting past its due date is a decision the
+        // player failed to make, and letting them settle it at face value afterwards would
+        // make missing cost nothing but attention.
         const s = this.state;
-        if (!BILL_EVENT?.canDelay) {
-          return { ok: false, message: 'This bill cannot be delayed.' };
+        const bill = s.bills.find(b => b.id === cmd.billId);
+        if (!bill) return fail('No such bill');
+        const owed = this.owed(bill);
+        if (owed <= 0) return fail(`${bill.label} is already paid`);
+        if (bill.dueMs <= s.elapsedMs) {
+          return fail(
+            `${bill.label} is past due — it has already been ${bill.autopay ? 'collected or missed' : 'missed'}.`,
+          );
         }
+        // No amount means the whole remainder. An amount is clamped to it rather than refused:
+        // a stale figure in the amount box is the normal case, and paying $300 against a $250
+        // bill should pay the bill, not bounce.
+        const want = cmd.amount ?? owed;
+        if (want <= 0) return fail('Quantity must be positive');
+        const pay = Math.min(owed, Math.round(want * 100) / 100);
+        const liquid = s.accounts.business + s.accounts.brokerage;
+        if (liquid < pay) {
+          return fail(`Not enough liquid cash — $${liquid.toFixed(2)} available`, 'unaffordable');
+        }
+        // brokerage first, overflow from business: the same order `collectBill` uses, so a
+        // part-paid bill and an autopaid one draw from the accounts identically.
+        let remaining = pay;
+        const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
+        s.accounts.brokerage -= fromBrokerage;
+        remaining -= fromBrokerage;
+        s.accounts.business -= remaining;
+
+        bill.paid = Math.round((bill.paid + pay) * 100) / 100;
+        const row = s.transactions.find(t => t.billId === bill.id && t.status === 'pending');
+        if (row) {
+          row.amount = Math.round((row.amount - pay) * 100) / 100;
+          row.atMs = bill.dueMs;
+        }
+        if (this.owed(bill) <= 0) {
+          // Fully paid early. Retired, and it counts as a bill paid — which is what carries the
+          // escalation onto the next spawn and clears the "first of the run" special case.
+          s.bills = s.bills.filter(b => b !== bill);
+          s.billsPaid++;
+          const def = this.billDef(bill);
+          s.billAmount = Math.round(s.billAmount * (def?.effect.escalation ?? 1) * 100) / 100;
+          if (row) {
+            row.status = 'settled';
+            row.atMs = s.elapsedMs;
+          }
+          this.toast(`Paid ${bill.label} in full — $${pay.toFixed(2)}.`);
+        } else {
+          this.toast(`Paid $${pay.toFixed(2)} of ${bill.label} — $${this.owed(bill).toFixed(2)} left.`);
+        }
+        this.checkKick();
+        return { ok: true };
+      }
+      case 'deferBill': {
+        // T63 — the player pushes a bill that has NOT yet been missed. Escalating fee per bill,
+        // capped by `maxDeferrals`; the bill keeps its identity and its place in the queue with
+        // a later due date, which is what lets a backlog build.
+        const s = this.state;
         if (s.phase === 'menu' || s.phase === 'gameover') {
-          return { ok: false, message: 'No game in progress.' };
+          return fail('No game in progress.');
         }
-        // Checked BEFORE the escalation below. scheduler.defer() refuses a held schedule,
-        // so growing billAmount first would charge a 3% fee for a deferral that never
-        // happened and still toast "Deferred the bill" — a silent half-application.
         if (this.billOnHold) {
-          return { ok: false, message: 'No rent is due yet — clear the back rent first.' };
+          return fail('No rent is due yet — clear the back rent first.');
         }
-        const penalty = BILL_EVENT.delayPenalty ?? 0;
-        s.billAmount = Math.round(s.billAmount * (1 + penalty) * 100) / 100;
-        this.scheduler.defer(s, BILL_EVENT.id, BILL_EVENT.schedule.everyMs ?? 0);
-        // the pending row follows the deferral: grown amount, pushed due date.
-        // Negative for the same reason renewPendingBill stores it negative — this line
-        // used to write the bare positive figure, so deferring a bill flipped it from
-        // "money out" back to "+$270.38" income on the ledger.
-        const owed = this.pendingBillTx();
-        if (owed) {
-          owed.amount = -s.billAmount;
-          owed.atMs = s.scheduled.find(e => e.id === BILL_EVENT.id)?.nextFireMs ?? owed.atMs;
+        // No id means "the bill I am looking at": the nearest one still ahead of its date. The
+        // D key and the mail's defer link-action both arrive without one.
+        const bill = cmd.billId ? s.bills.find(b => b.id === cmd.billId) : this.nearestBill();
+        if (!bill) return fail('No bill is due to defer');
+        if (bill.dueMs <= s.elapsedMs) {
+          return fail(`${bill.label} is already past due — defer it before the date, not after.`);
         }
-        this.toast(`Deferred the bill to $${s.billAmount.toFixed(2)} (+${Math.round(penalty * 100)}% fee).`);
+        if (!this.canDefer(bill)) {
+          const cap = this.billDef(bill)?.maxDeferrals;
+          return fail(
+            `${bill.label} has been deferred ${bill.deferrals}× — the landlord will not push it ` +
+              `again${cap === undefined ? '' : ` (max ${cap})`}.`,
+          );
+        }
+        const fee = this.deferralFee(bill);
+        bill.amount = Math.round((bill.amount + fee) * 100) / 100;
+        bill.deferrals++;
+        bill.dueMs += this.billDef(bill)?.schedule.everyMs ?? 0;
+        // the ledger row follows the bill: grown amount, pushed date
+        const row = s.transactions.find(t => t.billId === bill.id && t.status === 'pending');
+        if (row) {
+          row.amount = -this.owed(bill);
+          row.atMs = bill.dueMs;
+        }
+        this.toast(
+          `Deferred ${bill.label} to $${this.owed(bill).toFixed(2)} (+$${fee.toFixed(2)} fee).`,
+        );
         return { ok: true };
       }
       case 'debugBillNow': {
@@ -2342,6 +2430,35 @@ export class GameEngine {
   }
 
   /** margin interest, maintenance check, and forced liquidation — runs after price updates */
+  /**
+   * The landlord's grace period, expressed as mechanics instead of prose: while the
+   * back-rent deficit stands, the rent schedule is DISARMED (nextFireMs = Infinity) so the
+   * bill never fires and never escalates. Banking past zero arms it with the normal
+   * first-fire delay, which is what starts the economy running.
+   *
+   * Disarming rather than blocking-at-fire-time matters: a bill allowed to fire and be
+   * waived would eat its waiver and reset the amount, and the catch-up guard would keep
+   * re-entering. There is no rent to collect from someone who hasn't started paying rent.
+   *
+   * Savings has exactly one write path (cashOut), so this only has to run there plus at
+   * the two arm points — no polling needed to notice the crossing.
+   */
+  private syncBillGate(): void {
+    if (!BILL_EVENT) return;
+    const s = this.state;
+    const entry = s.scheduled.find(e => e.id === BILL_EVENT.id);
+    if (!entry) return;
+    if (s.accounts.savings < 0) {
+      entry.nextFireMs = Infinity;
+      return;
+    }
+    // Gate just opened and nothing has fired yet: arm it. Once occurrences > 0 the
+    // schedule is live and left alone, so this never resurrects a stopped bill.
+    if (entry.occurrences === 0 && !Number.isFinite(entry.nextFireMs)) {
+      entry.nextFireMs = s.elapsedMs + (BILL_EVENT.schedule.afterMs ?? BILL_EVENT.schedule.everyMs ?? 0);
+    }
+  }
+
   private updateMargin(): void {
     const s = this.state;
     const hasShorts = s.positions.some(p => p.qty < 0);
@@ -2537,6 +2654,9 @@ export class GameEngine {
       }
       this.lastSession = sess;
       this.updateMargin(); // interest + margin-call / liquidation check ride on price moves
+      // The bill queue rides the same beat (T63): one sweep per market minute sees every path
+      // that moves money, without a call site on each command that could change liquid.
+      this.sweepBills();
       // The debt-goal crossing rides the same beat: it is a fact about money the player just
       // moved, and checking it here catches every path that moves it without a second call
       // site on each command.
@@ -2558,79 +2678,14 @@ export class GameEngine {
     }
   }
 
-  /** calendar event handler: type 'bill' — auto-pays unless actively deferred or unpayable */
-  private fireBill(def: CalendarEventDef, entry: ScheduledEventState): boolean {
-    const s = this.state;
-    // silent: the toast announcements below carry the moment; the inbox keeps the record
-    // A calendar event's own `text` still wins — it is per-bill content in events.json.
-    // mail.json's body is the fallback, so the default letter is editable without touching code.
-    const rent = fillMail(mailDef('rent-due'), { amount: `$${s.billAmount.toFixed(2)}` });
-    this.email('Landlord Larry', rent.subject, def.text ?? rent.body, rent.delivery, undefined, {
-      key: 'rent-due', values: { amount: `$${s.billAmount.toFixed(2)}` }, bodyOverride: def.text,
-    });
-    if (s.billsPaid === 0) {
-      this.toast(`First bill of the month: $${s.billAmount.toFixed(2)} due — it'll keep coming, and getting pricier.`);
-    }
-    const liquid = s.accounts.business + s.accounts.brokerage;
-    if (liquid < s.billAmount) {
-      if (!s.warehouseUnlocked) {
-        // First collapse: don't die — get fired from trading and revealed to the warehouse.
-        // True waiver: the bill is forgiven, the amount resets to base, and the next one
-        // is a full grace period out — time to learn the warehouse before the pressure returns.
-        s.warehouseUnlocked = true;
-        s.phase = 'warehouse';
-        s.billAmount = def.effect.amount ?? s.billAmount;
-        entry.nextFireMs = s.elapsedMs + (def.schedule.afterMs ?? def.schedule.everyMs ?? Infinity);
-        // record the waiver, then the bill comes back a full grace period out
-        const owed = this.pendingBillTx();
-        if (owed) {
-          owed.status = 'settled';
-          owed.amount = 0;
-          owed.label = 'Rent & utilities — waived (warehouse kick)';
-          owed.atMs = s.elapsedMs;
-        }
-        this.renewPendingBill(def, entry.nextFireMs);
-        this.toast(
-          `Couldn't pay the $${s.billAmount.toFixed(2)} bill! The landlord changed the locks — ` +
-            `turns out Jared has a warehouse job after all.`,
-        );
-        return false; // a waived bill doesn't count toward maxOccurrences
-      }
-      // fail state: can't cover the bill (second+ time)
-      s.phase = 'gameover';
-      s.gameOverReason =
-        `Couldn't pay the $${s.billAmount.toFixed(2)} bill with only $${liquid.toFixed(2)} in liquid accounts.`;
-      return false;
-    }
-    // pay from brokerage first, overflow from business
-    let remaining = s.billAmount;
-    const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
-    s.accounts.brokerage -= fromBrokerage;
-    remaining -= fromBrokerage;
-    s.accounts.business -= remaining;
-
-    s.billsPaid++;
-    const paid = s.billAmount;
-    s.billAmount = Math.round(s.billAmount * (def.effect.escalation ?? 1) * 100) / 100;
-    const owed = this.pendingBillTx();
-    if (owed) {
-      owed.status = 'settled';
-      owed.amount = -paid;
-      owed.label = 'Rent & utilities';
-      owed.atMs = s.elapsedMs;
-    }
-    this.renewPendingBill(def);
-    this.toast(`Paid the $${paid.toFixed(2)} bill. Next one: $${s.billAmount.toFixed(2)}`);
-    this.checkKick(); // a bill draining the accounts to zero can trigger the warehouse kick
-    return true;
-  }
-
   /** ms until the next bill fires (UI countdown) */
   billDueInMs(): number {
-    if (!BILL_EVENT) return Infinity;
-    const entry = this.state.scheduled.find(e => e.id === BILL_EVENT.id);
-    if (!entry) return Infinity;
-    return Math.max(0, entry.nextFireMs - this.state.elapsedMs);
+    // The queue, not the scheduler (T63). The scheduler's next fire is when the NEXT bill
+    // appears, which is a different question — reading it here put a countdown on the screen
+    // for a bill that did not exist yet and was not the one the player was looking at.
+    const bill = this.nearestBill();
+    if (!bill) return Infinity;
+    return Math.max(0, bill.dueMs - this.state.elapsedMs);
   }
 
   /**
@@ -2656,13 +2711,284 @@ export class GameEngine {
   canDeferBill(): boolean {
     // A held bill cannot be deferred: there is no due date to push. Reporting it as
     // deferable would invite a command that inflates the bill and changes nothing else.
-    return !!BILL_EVENT?.canDelay && !this.billOnHold;
+    if (this.billOnHold) return false;
+    const bill = this.nearestBill();
+    return bill ? this.canDefer(bill) : false;
   }
 
-  /** what deferring the current bill would cost, in dollars (for UI) */
+  /** what deferring the bill on screen would cost, in dollars (for UI) */
   deferBillCost(): number {
-    const penalty = BILL_EVENT?.delayPenalty ?? 0;
-    return this.state.billAmount * penalty;
+    const bill = this.nearestBill();
+    return bill ? this.deferralFee(bill) : 0;
+  }
+
+  /** what MISSING the bill on screen would cost, in dollars (for UI) */
+  missBillCost(): number {
+    const bill = this.nearestBill();
+    return bill ? this.missFee(bill) : 0;
+  }
+
+  // ==========================================================================
+  // The bill queue (T63)
+  // ==========================================================================
+  //
+  // Bills are INSTANCES in `state.bills`, not a scalar. The scheduler still owns "when does
+  // the next bill come into existence" and stays one entry per event definition — putting a
+  // queue inside `CalendarScheduler` would mean reworking its catch-up guard and
+  // maxOccurrences for every event type in the game to serve one mechanic.
+  //
+  // Two penalties, deliberately different instruments:
+  //   DEFER — the player pushes a bill they have not yet missed. Escalating per bill, cheap
+ //            at first. A planned cost.
+  //   MISS  — the due date passed unpaid. Flat and heavy. Forgetting rent costs more than
+  //            planning to pay it late, or the distinction is decoration.
+  //
+  // Both are percentages of what is STILL OWED, not of the face amount: the fee is for pushing
+  // the money you have not handed over, so a bill paid down to $25 does not carry a $50 fee.
+
+  /**
+   * Rebuild `state.bills` for a save that predates the queue (T63).
+   *
+   * Returns `loaded.bills` untouched when it has them. Otherwise seeds ONE bill from the old
+   * scalar, but only if a bill was actually armed — a save sitting in the back-rent grace has
+   * `nextFireMs: Infinity` and no debt to owe, and inventing a bill there would hand the player
+   * a rent demand the design deliberately withheld.
+   */
+  private migrateBills(loaded: GameState): Bill[] {
+    if (Array.isArray(loaded.bills)) return loaded.bills;
+    if (!BILL_EVENT || loaded.billAmount <= 0) return [];
+    const entry = loaded.scheduled?.find(e => e.id === BILL_EVENT.id);
+    if (!entry || !Number.isFinite(entry.nextFireMs)) return [];
+    return [
+      {
+        id: `${BILL_EVENT.id}@migrated`,
+        defId: BILL_EVENT.id,
+        label: BILL_EVENT.label ?? 'Rent & utilities',
+        amount: loaded.billAmount,
+        paid: 0,
+        dueMs: entry.nextFireMs,
+        createdMs: entry.lastFireMs ?? loaded.elapsedMs,
+        deferrals: 0,
+        misses: 0,
+        autopay: BILL_EVENT.autopay !== false,
+      },
+    ];
+  }
+
+  /** the events.json definition a bill instance came from */
+  private billDef(bill: Bill): CalendarEventDef | undefined {
+    return EVENTS.find(e => e.id === bill.defId);
+  }
+
+  /** what is left to pay on a bill, never negative */
+  owed(bill: Bill): number {
+    return Math.max(0, Math.round((bill.amount - bill.paid) * 100) / 100);
+  }
+
+  /**
+   * What deferring THIS bill costs right now.
+   *
+   * Indexed by the deferrals this bill has already taken, so the fee escalates per bill rather
+   * than per run — deferring one bill twice is dearer than deferring two bills once, which is
+   * the difference between a price and a habit. `deferralPenalties` wins when present and
+   * `delayPenalty` is the flat fallback for content that has not been migrated; the last entry
+   * REPEATS, so a long-handed bill keeps its top fee instead of quietly falling back to 3%.
+   */
+  private deferralFee(bill: Bill): number {
+    const def = this.billDef(bill);
+    if (!def) return 0;
+    const owed = this.owed(bill);
+    const sched = def.deferralPenalties;
+    if (sched && sched.length > 0) {
+      return owed * sched[Math.min(bill.deferrals, sched.length - 1)];
+    }
+    return owed * (def.delayPenalty ?? 0);
+  }
+
+  /** What MISSING this bill costs right now — same escalation shape, higher numbers. */
+  private missFee(bill: Bill): number {
+    const def = this.billDef(bill);
+    const sched = def?.missPenalties;
+    if (!sched || sched.length === 0) return 0;
+    return this.owed(bill) * sched[Math.min(bill.misses, sched.length - 1)];
+  }
+
+  /**
+   * The bill the player is looking at: the one due soonest that is not yet past its date.
+   * Null when the queue is empty or everything in it has already been missed.
+   */
+  nearestBill(): Bill | null {
+    const s = this.state;
+    let best: Bill | null = null;
+    for (const b of s.bills) {
+      if (b.dueMs <= s.elapsedMs) continue;
+      if (!best || b.dueMs < best.dueMs) best = b;
+    }
+    return best;
+  }
+
+  /** may the player defer this bill? A cap the escalating fee has not reached yet. */
+  canDefer(bill: Bill): boolean {
+    const def = this.billDef(bill);
+    if (!def?.canDelay) return false;
+    const cap = def.maxDeferrals;
+    return cap === undefined || bill.deferrals < cap;
+  }
+
+  /**
+   * Bring a new bill into existence. Called by the scheduler on its interval.
+   *
+   * It comes due `leadMs` OUT rather than instantly. A bill due the moment it spawns has no
+   * "coming due", so nothing can be ordered by urgency and nothing can be decided about before
+   * the landlord takes it — the queue would be a receipt printer, and partial payments would
+   * have no window to happen in.
+   */
+  private spawnBill(def: CalendarEventDef, nowMs: number): Bill {
+    const s = this.state;
+    const lead = def.leadMs ?? def.schedule.everyMs ?? 0;
+    // The FIRST bill of a run is the one that teaches the mechanic, so it is never autopaid:
+    // autopaying the single bill designed to introduce rent would hide it. Decided here rather
+    // than in content, so the content file does not have to know it is the tutorial.
+    const firstOfRun = s.billsPaid === 0 && s.bills.length === 0;
+    const bill: Bill = {
+      id: `${def.id}@${Math.round(nowMs)}`,
+      defId: def.id,
+      label: def.label ?? 'Rent & utilities',
+      amount: s.billAmount,
+      paid: 0,
+      dueMs: nowMs + lead,
+      createdMs: nowMs,
+      deferrals: 0,
+      misses: 0,
+      autopay: firstOfRun ? false : def.autopay !== false,
+    };
+    s.bills.push(bill);
+    // The landlord's letter rides the SPAWN, not the collection: with a lead time the bill is
+    // known before it is due, and a statement that arrives after the money has already left is
+    // a receipt, not a notice. `def.text` still wins; mail.json's body is the fallback.
+    if (def.text || mailDef('rent-due')) {
+      const rent = fillMail(mailDef('rent-due'), { amount: `$${bill.amount.toFixed(2)}` });
+      this.email('Landlord Larry', rent.subject, def.text ?? rent.body, rent.delivery, undefined, {
+        key: 'rent-due', values: { amount: `$${bill.amount.toFixed(2)}` }, bodyOverride: def.text,
+      });
+    }
+    // One ledger row per bill, attached by id. The old single-pending-row lookup stops being
+    // unique the moment a queue exists.
+    this.tx('bill', -bill.amount, bill.label, bill.dueMs, 'pending', 'brokerage', undefined,
+            bill.id);
+    return bill;
+  }
+
+  /**
+   * Collect or miss everything that has come due. Rides the same beat as the margin sweep, so
+   * it sees every path that moves money without a call site per command.
+   */
+  private sweepBills(): void {
+    const s = this.state;
+    for (const bill of [...s.bills]) {
+      if (bill.dueMs > s.elapsedMs) continue;
+      if (bill.autopay && this.liquid >= this.owed(bill)) {
+        this.collectBill(bill);
+      } else {
+        this.missBill(bill);
+      }
+    }
+  }
+
+  /** take a bill's remainder and retire it */
+  private collectBill(bill: Bill): void {
+    const s = this.state;
+    const def = this.billDef(bill);
+    const due = this.owed(bill);
+    // brokerage first, overflow from business — the order `fireBill` always used, kept so the
+    // fail-state money still balances the same way.
+    let remaining = due;
+    const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
+    s.accounts.brokerage -= fromBrokerage;
+    remaining -= fromBrokerage;
+    s.accounts.business -= remaining;
+
+    s.billsPaid++;
+    // The NEXT bill spawns dearer; this bill's own amount is finished with.
+    s.billAmount = Math.round(s.billAmount * (def?.effect.escalation ?? 1) * 100) / 100;
+    s.bills = s.bills.filter(b => b !== bill);
+    this.settleBillTx(bill, -due, bill.label);
+    this.toast(`Paid the $${due.toFixed(2)} bill. Next one: $${s.billAmount.toFixed(2)}`);
+    this.checkKick();
+  }
+
+  /**
+   * A bill blew past its due date unpaid.
+   *
+   * The penalty lands and the bill comes back one interval out — it is NOT retired, which is
+   * what lets a backlog exist and makes the death spiral visible: each miss makes the next one
+   * dearer. The run only ends on the OLD rule, verbatim from DESIGN.md §4.5: unpayable is
+   * death. A miss with the money available is a cost; a miss without it is the end.
+   */
+  private missBill(bill: Bill): void {
+    const s = this.state;
+    const def = this.billDef(bill);
+    const fee = this.missFee(bill);
+    bill.amount = Math.round((bill.amount + fee) * 100) / 100;
+    bill.misses++;
+    const interval = def?.schedule.everyMs ?? 60000;
+    bill.dueMs = s.elapsedMs + interval;
+    this.settleBillTx(bill, -fee, `${bill.label} — MISSED`);
+    // keep the pending row alive for the rescheduled bill
+    this.tx('bill', -this.owed(bill), bill.label, bill.dueMs, 'pending', 'brokerage', undefined,
+            bill.id);
+
+    if (this.liquid >= this.owed(bill)) {
+      this.toast(
+        `Missed the $${bill.label} payment — $${fee.toFixed(2)} penalty. ` +
+          `Now due $${this.owed(bill).toFixed(2)}.`,
+      );
+      return;
+    }
+    this.unpayableBill(bill);
+  }
+
+  /**
+   * DESIGN.md §4.5, unchanged: the first collapse waives the bill and kicks the player to the
+   * warehouse rather than killing them, because escalating bills jump over $0 and a hard
+   * "broke = dead" rule could end a run before the player ever meets the warehouse.
+   */
+  private unpayableBill(bill: Bill): void {
+    const s = this.state;
+    const def = this.billDef(bill);
+    if (!s.warehouseUnlocked) {
+      s.warehouseUnlocked = true;
+      s.phase = 'warehouse';
+      s.billAmount = def?.effect.amount ?? s.billAmount;
+      const entry = s.scheduled.find(e => e.id === bill.defId);
+      if (entry) {
+        entry.nextFireMs = s.elapsedMs + (def?.schedule.afterMs ?? Infinity);
+      }
+      // the waiver retires THIS bill and renews the schedule a full grace period out
+      s.bills = s.bills.filter(b => b !== bill);
+      this.settleBillTx(bill, 0, `${bill.label} — waived (warehouse kick)`);
+      if (def) this.spawnBill(def, entry ? entry.nextFireMs : s.elapsedMs);
+      this.toast(
+        `Couldn't pay the $${s.billAmount.toFixed(2)} bill! The landlord changed the locks — ` +
+          `turns out Jared has a warehouse job after all.`,
+      );
+      return;
+    }
+    s.phase = 'gameover';
+    s.gameOverReason =
+      `Couldn't pay the $${this.owed(bill).toFixed(2)} bill with only $${this.liquid.toFixed(2)} in liquid accounts.`;
+  }
+
+  /** point a bill's pending ledger row at its new amount/due date, or settle it outright */
+  private settleBillTx(bill: Bill, delta: number, label?: string): void {
+    const row = this.state.transactions.find(t => t.billId === bill.id && t.status === 'pending');
+    if (!row) return;
+    if (delta !== 0) {
+      row.amount = Math.round((row.amount + delta) * 100) / 100;
+    }
+    if (label !== undefined) row.label = label;
+    row.status = 'settled';
+    row.atMs = this.state.elapsedMs;
   }
 
   private updatePrices(): void {
@@ -2818,62 +3144,13 @@ export class GameEngine {
     status: TxStatus = 'settled',
     account?: AccountName,
     to?: AccountName,
+    billId?: string,
   ): Transaction {
     const s = this.state;
     const id = s.transactions.reduce((m, t) => Math.max(m, t.id), 0) + 1;
-    const row: Transaction = { id, kind, status, amount, label, atMs, account, to };
+    const row: Transaction = { id, kind, status, amount, label, atMs, account, to, billId };
     s.transactions.push(row);
     return row;
-  }
-
-  /** the one pending bill row (the bill currently owed), if any */
-  private pendingBillTx(): Transaction | undefined {
-    return this.state.transactions.find(t => t.kind === 'bill' && t.status === 'pending');
-  }
-
-  /**
-   * (Re)new the pending bill row for the upcoming bill. Called at newGame, after a
-   * bill settles/waives, and to repair saves that predate the ledger. The due time
-   * mirrors the scheduler's nextAfter semantics (now + cadence).
-   */
-  /**
-   * The landlord's grace period, expressed as mechanics instead of prose: while the
-   * back-rent deficit stands, the rent schedule is DISARMED (nextFireMs = Infinity) so the
-   * bill never fires and never escalates. Banking past zero arms it with the normal
-   * first-fire delay, which is what starts the economy running.
-   *
-   * Disarming rather than blocking-at-fire-time matters: a bill allowed to fire and be
-   * waived would eat its waiver and reset the amount, and the catch-up guard would keep
-   * re-entering. There is no rent to collect from someone who hasn't started paying rent.
-   *
-   * Savings has exactly one write path (cashOut), so this only has to run there plus at
-   * the two arm points — no polling needed to notice the crossing.
-   */
-  private syncBillGate(): void {
-    if (!BILL_EVENT) return;
-    const s = this.state;
-    const entry = s.scheduled.find(e => e.id === BILL_EVENT.id);
-    if (!entry) return;
-    if (s.accounts.savings < 0) {
-      entry.nextFireMs = Infinity;
-      return;
-    }
-    // Gate just opened and nothing has fired yet: arm it. Once occurrences > 0 the
-    // schedule is live and left alone, so this never resurrects a stopped bill.
-    if (entry.occurrences === 0 && !Number.isFinite(entry.nextFireMs)) {
-      entry.nextFireMs = s.elapsedMs + (BILL_EVENT.schedule.afterMs ?? BILL_EVENT.schedule.everyMs ?? 0);
-    }
-  }
-
-  private renewPendingBill(def: CalendarEventDef | null | undefined, dueMs?: number): void {
-    if (!def) return;
-    const s = this.state;
-    const due = dueMs ?? s.elapsedMs + (def.schedule.everyMs ?? def.schedule.afterMs ?? 0);
-    // Negative, because `Transaction.amount` is signed money-in-positive and this row is
-    // money leaving. It used to be stored positive while pending and negated only at
-    // payment, so the finance ledger read the rent as "+$250.00" income until the moment
-    // it was paid, then flipped — the same debt drawn two opposite ways in one screen.
-    this.tx('bill', -s.billAmount, 'Rent & utilities', due, 'pending');
   }
 
   /**

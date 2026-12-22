@@ -9,6 +9,12 @@
     "maxOccurrences": null,
     "canDelay": true,
     "delayPenalty": 0.03,
+    "autopay": true,
+    "maxDeferrals": 3,
+    "deferralPenalties": [0.03, 0.06, 0.09],
+    "missPenalties": [0.2],
+    "leadMs": 60000,
+    "label": "Rent & utilities",
     "effect": {
       "amount": 250,
       "escalation": 1.05

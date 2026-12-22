@@ -170,6 +170,15 @@ export interface Transaction {
   /** elapsed-game-ms — for pending rows, when the bill is due */
   atMs: number;
   /**
+   * Which bill in `state.bills` this row stands for (T63).
+   *
+   * The ledger used to carry exactly one pending bill row, found by
+   * `transactions.find(kind === 'bill' && status === 'pending')` — a lookup that stops being
+   * unique the moment a queue exists. This is how a row stays attached to its own bill across
+   * a deferral or a miss, which move the amount and the due date underneath it.
+   */
+  billId?: string;
+  /**
    * Which account this row moved — the account whose balance changed, for
    * single-leg movements (grant, bill payment, broker earnings).
    * Unsettled for legacy rows; see docs/event-system.md §6.1.
@@ -240,6 +249,20 @@ export interface GameState {
   // bills / fail state (bill scheduling itself lives in `scheduled` via CalendarScheduler)
   billAmount: number;
   billsPaid: number;
+  /**
+   * The bills that exist right now, oldest first (T63).
+   *
+   * Deliberately SEPARATE from `scheduled`. The scheduler holds one entry per event
+   * *definition* with a single `nextFireMs`, so it answers "when does the next bill come
+   * into existence" and nothing else. Making it multi-instance would mean reworking the
+   * catch-up guard and `maxOccurrences` for every event type in the game to serve one
+   * mechanic; the queue gets its own state and its own due-date sweep instead.
+   *
+   * `billAmount` stays as the amount the NEXT bill spawns at (it carries the x1.05
+   * escalation per bill paid); a bill's own amount is per-instance and grows only from the
+   * deferral and miss penalties applied to that bill.
+   */
+  bills: Bill[];
   /** calendar event scheduler state (DESIGN.md §4.3.2) */
   scheduled: import('./CalendarScheduler').ScheduledEventState[];
   gameOverReason?: string;
@@ -415,7 +438,13 @@ export type Command =
   | { type: 'toMenu' }
   // ---- debug commands ----
   | { type: 'setTimeScale'; value: number }
-  | { type: 'deferBill' }
+  | { type: 'deferBill'; billId?: string }
+  /**
+   * Pay a bill by id, in whole or in part (T63). `amount` omitted means the whole
+   * remainder. Partial payment is refused once the bill is due — past its date the sweep
+   * has already collected or missed it.
+   */
+  | { type: 'payBill'; billId: string; amount?: number }
   | { type: 'debugBillNow' }
   /**
    * Top savings up to the next rung of the ladder (T40). There is no stored level to
@@ -484,10 +513,83 @@ export interface CalendarEventDef {
   /** scheduling bound — event stops firing after this many consumed occurrences (null = unbounded) */
   maxOccurrences?: number | null;
   canDelay?: boolean;
-  /** fraction the bill grows per player-initiated deferral, e.g. 0.03 = +3% */
+  /**
+   * fraction the bill grows per player-initiated deferral, e.g. 0.03 = +3%.
+   * Superseded by `deferralPenalties` when present; kept so an old save or an un-migrated
+   * content file still defers at the flat rate rather than refusing.
+   */
   delayPenalty?: number;
+  /**
+   * Whether the landlord takes this bill automatically at its due date (T63).
+   * Off means the player must PAY it themselves before `dueMs`, and letting it pass is a
+   * miss. The first landlord bill is the scripted exception and is forced off in code, not
+   * here — content should not have to know it is the tutorial.
+   */
+  autopay?: boolean;
+  /** how many times one bill may be pushed by the player before deferral is refused */
+  maxDeferrals?: number;
+  /**
+   * Deferral fees, indexed by how many times THIS bill has already been deferred; the last
+   * entry repeats. Escalating, so deferring again and again eventually answers itself.
+   * Falls back to `delayPenalty` when absent.
+   */
+  deferralPenalties?: number[];
+  /**
+   * Miss penalties, indexed by how many times THIS bill has already been missed; the last
+   * entry repeats. Held deliberately well above the deferral fees: forgetting rent has to
+   * cost more than planning to pay it late, or the distinction is decoration.
+   */
+  missPenalties?: number[];
+  /**
+   * How far ahead of the moment it spawns a bill comes due, in ms. Without a lead a spawned
+   * bill is due instantly, so nothing is ever "coming due" and there is no queue to order —
+   * the finance screen would have one row and no urgency. Defaults to one schedule interval.
+   */
+  leadMs?: number;
+  /** what a bill spawned from this definition is called on the ledger and the queue */
+  label?: string;
   effect: { amount?: number; escalation?: number };
   text?: string;
+}
+
+/**
+ * One bill that exists in the world (T63).
+ *
+ * A bill is an INSTANCE: it has its own amount, its own due date, and its own history of how
+ * many times it has been pushed or missed. That per-instance history is the whole reason the
+ * queue replaced the old scalar — the escalating deferral fee and the miss penalty are both
+ * functions of what has already happened to THIS bill, which a single `billAmount` on state
+ * cannot answer.
+ */
+export interface Bill {
+  /** unique instance id, stable across a deferral or a miss */
+  id: string;
+  /** which events.json bill definition spawned it */
+  defId: string;
+  label: string;
+  /** what the bill cost when spawned, grown by the deferral and miss penalties applied to it */
+  amount: number;
+  /**
+   * What has already been paid against it (T63). Partial payments are allowed **only while the
+   * bill is not yet due** — once it is due, autopay takes the remainder in full or the bill is
+   * missed, and a half-paid bill sitting past its date is a decision the player already failed
+   * to make.
+   *
+   * Kept SEPARATE from `amount` rather than by decrementing it, because the penalties are
+   * percentages: a bill that has been paid down still has a face it was issued at, and folding
+   * the two would make "what does deferring this cost" depend on the order of unrelated events.
+   */
+  paid: number;
+  /** absolute elapsed-ms it comes due */
+  dueMs: number;
+  /** absolute elapsed-ms it was spawned */
+  createdMs: number;
+  /** how many times the player has pushed this bill */
+  deferrals: number;
+  /** how many times this bill has blown past its due date unpaid */
+  misses: number;
+  /** resolved at spawn from the definition; the first landlord bill is forced off */
+  autopay: boolean;
 }
 
 export interface CommandResult {
