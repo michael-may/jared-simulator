@@ -238,7 +238,22 @@ type FinSec = 'pending' | 'ledger' | 'transfer';
  * view — somewhere the balance is going. Putting it there is what makes the bottom box one
  * interface for paying and transferring rather than two screens that happen to sit together.
  */
-type XferDest = { kind: 'bill'; bill: Bill } | { kind: 'account'; to: AccountName };
+type XferDest = Payable | { kind: 'account'; to: AccountName };
+
+/**
+ * A row the player can put money toward: a scheduled bill, or the back-rent deficit.
+ *
+ * Back rent is a payable row rather than a bill in `state.bills` on purpose. A queued bill
+ * is machinery — it has a due date, autopay collects it, deferring escalates it, missing it
+ * penalises it, and the scheduler spawns more. The deficit is none of those things: it is a
+ * one-time hole in savings with no date and nothing to escalate. Giving it a queue entry to
+ * hang off would make `debugBillNow`, autopay and the deferral counter all able to act on
+ * something that should never move on a timer.
+ *
+ * It is a PAYABLE row so the player meets it exactly like a bill — staged into the bottom
+ * box, paid from an account — and the engine difference stays inside `payRow`.
+ */
+type Payable = { kind: 'bill'; bill: Bill } | { kind: 'debt' };
 
 @Component({
   selector: 'app-trading-dos',
@@ -444,7 +459,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * Held by id and re-resolved through `stagedBill()`, never trusted directly: a staged bill
    * can be paid in full, miss, or leave the queue underneath the cursor.
    */
-  private finStaged: Bill | null = null;
+  private finStaged: Payable | null = null;
   /**
    * The shared amount field. **0 means FULL** — ENTER on a bill pays the whole remainder
    * unless the player has dialled a smaller figure.
@@ -1052,8 +1067,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    const bills = this.finBills();
-    if (this.finSel >= bills.length) this.finSel = 0;
+    const rows = this.finRows();
+    if (this.finSel >= rows.length) this.finSel = 0;
     const targets = this.xferDests(this.acct());
     if (this.finTo >= targets.length) this.finTo = 0;
     const up = e.key === 'ArrowUp';
@@ -1067,8 +1082,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       case 'ArrowDown': {
         const dir = up ? -1 : 1;
         if (this.finSec === 'pending') {
-          if (bills.length) {
-            this.finSel = (this.finSel + dir + bills.length) % bills.length;
+          if (rows.length) {
+            this.finSel = (this.finSel + dir + rows.length) % rows.length;
             this.xferAmount = 0;
           }
         } else if (this.finSec === 'transfer') {
@@ -1105,7 +1120,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       }
       case 'Enter':
         if (this.finSec === 'transfer') this.runTransferTo();
-        else if (this.finSec === 'pending') this.stageBill();
+        else if (this.finSec === 'pending') this.stageRow();
         e.preventDefault();
         return;
       // Same amount keys as the desk's quantity, so one pair of keys means one thing
@@ -1131,12 +1146,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         e.preventDefault();
         return;
       }
-      const bill = bills[this.finSel];
-      if (!bill) {
+      const row = rows[this.finSel];
+      // Back rent has no due date to push and no autopay to switch: D and A are true of a
+      // scheduled bill and false of a deficit, so the row they act on is withheld rather
+      // than answered with a refusal.
+      if (!row || row.kind !== 'bill') {
         this.message = k === 'd' ? 'NOTHING TO DEFER HERE.' : 'NOTHING TO SET AUTO ON HERE.';
         e.preventDefault();
         return;
       }
+      const bill = row.bill;
       const res =
         k === 'd'
           ? this.engine.dispatch({ type: 'deferBill', billId: bill.id })
@@ -1146,13 +1165,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  /**
-   * ENTER on the finance screen. On a bill this is PAY; on a transfer row it is SEND.
-   *
-   * A bill is paid in part whenever the shared amount field is SHORT of what is owed, and
-   * in full when it reaches it. The player never has to know the figure — dialling past
-   * the remainder simply pays the remainder, which is also what the engine's clamp does.
-   */
   // ---- symbols ----
 
   private get state(): GameState {
@@ -2575,6 +2587,35 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
+   * What the PENDING column lists and ENTER can stage: the back-rent deficit when one
+   * stands, then every scheduled bill in due order.
+   *
+   * The deficit goes FIRST and is tested on `debtOutstanding` rather than `billOnHold` —
+   * the question the player is asking is "how much do I owe", not "is the scheduler parked".
+   * In normal play the two are exclusive (a deficit holds the rent schedule shut, so no
+   * bills can spawn), but a loaded save can arrive with both, and a row that is unreachable
+   * is worse than one that is merely early.
+   */
+  private finRows(): Payable[] {
+    const out: Payable[] = [];
+    if (this.engine.engine.debtOutstanding > 0) out.push({ kind: 'debt' });
+    for (const bill of this.finBills()) out.push({ kind: 'bill', bill });
+    return out;
+  }
+
+  /** What a payable row is called on screen. */
+  private payLabel(r: Payable): string {
+    return r.kind === 'debt' ? 'Back rent' : r.bill.label;
+  }
+
+  /** What it would take to clear it — the deficit, or the bill's unpaid remainder. */
+  private payOwed(r: Payable): number {
+    return r.kind === 'debt'
+      ? this.engine.engine.debtOutstanding
+      : this.engine.engine.owed(r.bill);
+  }
+
+  /**
    * The staged bill, if it is still a bill worth staging: in the queue and still owed.
    *
    * Re-resolved by id every read rather than held as a live reference, because the bill can
@@ -2583,11 +2624,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * and none is needed, because staging ADDS a line above the accounts rather than replacing
    * them: moving down is how you get back to a plain transfer.
    */
-  private stagedBill(): Bill | null {
+  private stagedRow(): Payable | null {
     const held = this.finStaged;
     if (!held) return null;
-    const live = this.state.bills.find((b) => b.id === held.id);
-    return live && this.engine.engine.owed(live) > 0 ? live : null;
+    if (held.kind === 'debt') {
+      return this.engine.engine.debtOutstanding > 0 ? { kind: 'debt' } : null;
+    }
+    const live = this.state.bills.find((b) => b.id === held.bill.id);
+    return live && this.engine.engine.owed(live) > 0 ? { kind: 'bill', bill: live } : null;
   }
 
   /**
@@ -2599,8 +2643,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private xferDests(from: 'brokerage' | 'business'): XferDest[] {
     const out: XferDest[] = [];
-    const staged = this.stagedBill();
-    if (staged) out.push({ kind: 'bill', bill: staged });
+    const staged = this.stagedRow();
+    if (staged) out.push(staged);
     for (const to of this.xferTargets(from)) out.push({ kind: 'account', to });
     return out;
   }
@@ -2609,18 +2653,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * ENTER on a bill in PENDING. Stages it and moves the cursor down to it, rather than
    * paying — see `finStaged` for what that buys and what it costs.
    */
-  private stageBill(): void {
-    const bill = this.finBills()[this.finSel];
-    if (!bill) return;
-    this.finStaged = bill;
+  private stageRow(): void {
+    const row = this.finRows()[this.finSel];
+    if (!row) return;
+    this.finStaged = row;
     this.finSec = 'transfer';
     // The staged line is always first, so this lands the cursor on what was just staged.
     this.finTo = 0;
-    // FULL against a bill means the whole remainder, which is a real amount — so the shared
-    // amount field starts at the honest default instead of at the "refuse" value it means
-    // for an account transfer.
-    this.xferAmount = 0;
-    this.message = `${bill.label.toUpperCase()} STAGED — CHOOSE A SOURCE, THEN ENTER TO PAY.`;
+    // The field starts on the FIGURE, not on the word FULL. `,` steps DOWN from whatever is
+    // dialled, so a field parked at 0 — which displays as FULL — had nothing to step from and
+    // three presses of `,` moved nothing on screen: the player reads a dead key, dials nothing,
+    // and ENTER pays in full when they meant to pay in part. Staging dials the sum it would
+    // pay, which is the same money as FULL and a number the amount keys can actually move.
+    this.xferAmount = this.payOwed(row);
+    this.message =
+      row.kind === 'debt'
+        ? 'BACK RENT STAGED — CHOOSE AN ACCOUNT, THEN ENTER TO BANK IT.'
+        : `${this.payLabel(row).toUpperCase()} STAGED — CHOOSE A SOURCE, THEN ENTER TO PAY.`;
   }
 
   /** ENTER in the bottom box: pay the staged bill, or send an account transfer. */
@@ -2628,8 +2677,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const from = this.acct();
     const dest = this.xferDests(from)[this.finTo];
     if (!dest) return;
-    if (dest.kind === 'bill') {
-      this.payStaged(dest.bill, from);
+    if (dest.kind !== 'account') {
+      this.payRow(dest, from);
       return;
     }
     this.runTransfer({
@@ -2647,21 +2696,43 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * the other one — a refusal that names the number is a lesson, and a silent substitution
    * is a bug you find out about later.
    */
-  private payStaged(bill: Bill, from: AccountId): void {
-    const owed = this.engine.engine.owed(bill);
-    // FULL, or anything dialled at or past the remainder, pays it in full. The engine clamps
-    // an overpayment either way, but saying "in full" is the honest report.
+  private payRow(row: Payable, from: AccountId): void {
+    const owed = this.payOwed(row);
+    // FULL, or anything dialled at or past the remainder, clears it in full. The engine
+    // clamps an overpayment either way, but saying so is the honest report.
     const partial = this.xferAmount > 0 && this.xferAmount < owed;
+    const amount = partial ? this.xferAmount : owed;
+
+    if (row.kind === 'debt') {
+      // THE HACK, NAMED. Back rent is not paid to anyone; it is BANKED. `cashOut` is the
+      // engine's only write path to savings, and crediting savings is what lifts the deficit
+      // and arms the rent schedule — so the payment and the deposit are one transaction, not
+      // two. Nothing is invented here and no second ledger is consulted: the deficit IS
+      // `savings < 0`, and this is the only command that can move it.
+      //
+      // Partial payment works because savings is a ladder, not a switch: bank $500 of a
+      // $2,000 hole and it becomes a $1,500 hole, which is a real decision about when the
+      // rent clock starts rather than an on/off gate.
+      const res = this.engine.dispatch({ type: 'cashOut', from, amount });
+      const left = this.engine.engine.debtOutstanding;
+      this.message = res.ok
+        ? left <= 0
+          ? `BACK RENT CLEARED — $${amount.toFixed(2)} BANKED FROM ${from.toUpperCase()}.`
+          : `BANKED $${amount.toFixed(2)} — $${left.toFixed(2)} OF BACK RENT LEFT.`
+        : (res.message ?? 'PAYMENT REFUSED.');
+      return;
+    }
+
     const res = this.engine.dispatch({
       type: 'payBill',
-      billId: bill.id,
+      billId: row.bill.id,
       amount: partial ? this.xferAmount : undefined,
       from,
     });
     this.message = res.ok
       ? partial
-        ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${bill.label}.`
-        : `PAID $${owed.toFixed(2)} FROM ${from.toUpperCase()} — ${bill.label}.`
+        ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${row.bill.label}.`
+        : `PAID $${owed.toFixed(2)} FROM ${from.toUpperCase()} — ${row.bill.label}.`
       : (res.message ?? 'PAYMENT REFUSED.');
   }
 
@@ -2804,45 +2875,40 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.str(LX, HEAD, ' PENDING TRANSACTIONS ', head(this.finSec === 'pending'));
     t.str(RX, HEAD, ' LEDGER ', head(this.finSec === 'ledger'));
 
-    const bills = this.finBills();
-    if (this.finSel >= bills.length) this.finSel = 0;
-    const selBill: Bill | null = bills[this.finSel] ?? null;
+    const rows = this.finRows();
+    if (this.finSel >= rows.length) this.finSel = 0;
+    const selRow: Payable | null = rows[this.finSel] ?? null;
 
-    if (bills.length === 0) {
-      // While the back rent stands there IS no next bill, so a countdown would be a lie
-      // (billDueInMs() is Infinity, which renders as "InfinityD"). Say what the grace
-      // period actually is, and name the number that ends it.
-      if (this.engine.engine.billOnHold) {
-        // Styled as a bill row, not as an alert. It is the first thing a new player sees in
-        // PENDING TRANSACTIONS, so red here reads as the screen reporting an error — and
-        // there is no error: this is the normal state of an account that has not been banked
-        // yet. Same white label, amount right-aligned against the column, grey sub-line, as
-        // every row below it. The money is alarming enough on its own.
-        t.strFit(LX, TOP, 'BACK RENT', LW, { fg: C.white });
-        t.strRight(LX, TOP, `${money(this.engine.engine.debtOutstanding)} `, LW, {
-          fg: C.white,
-        });
-        t.strFit(LX, TOP + 1, 'Bank it to start paying rent.', LW, { fg: C.dgrey });
-      } else {
-        t.str(LX, TOP, 'No bills due.', { fg: C.dgrey });
-      }
+    if (rows.length === 0) {
+      // Nothing outstanding and nothing scheduled. The back rent used to be handled here as
+      // a special case with its own copy; it is now an ordinary payable row above, and this
+      // branch only ever means "nothing to do".
+      t.str(LX, TOP, 'No bills due.', { fg: C.dgrey });
     } else {
       // Two rows a bill: what it is and what it costs, then when and what state it is in.
       // Scroll so the selection is always on screen. The band stops above the transfer so
       // a long queue cannot push the choice off the column.
       const per = Math.ceil(ROWS / 2);
       let first = 0;
-      const selIdx = bills.findIndex(b => b === selBill);
+      const selIdx = rows.findIndex(r => r === selRow);
       if (selIdx >= per) first = selIdx - per + 1;
-      if (first > Math.max(0, bills.length - per)) first = Math.max(0, bills.length - per);
-      bills.slice(first, first + per).forEach((b, i) => {
+      if (first > Math.max(0, rows.length - per)) first = Math.max(0, rows.length - per);
+      rows.slice(first, first + per).forEach((r, i) => {
         const y = TOP + i * 2;
-        const sel = b === selBill;
+        const sel = r === selRow;
         const fg = sel ? C.yellow : C.white;
-        t.strFit(LX, y, `${sel ? '>' : ' '} ${b.label}`, LW, { fg });
-        t.strRight(LX, y, `${money(this.engine.engine.owed(b))} `, LW, { fg });
-        const when = this.shortDate(b.dueMs);
-        t.strFit(LX, y + 1, `   due ${when}`, LW, { fg: C.dgrey });
+        t.strFit(LX, y, `${sel ? '>' : ' '} ${this.payLabel(r)}`, LW, { fg });
+        t.strRight(LX, y, `${money(this.payOwed(r))} `, LW, { fg });
+        if (r.kind === 'debt') {
+          // Not a bill with a date. This is the one line of onboarding copy that explains
+          // what banking it STARTS, and it has no other home — the row above it says how
+          // much is owed, not why paying it matters. Styled like a bill's second line: the
+          // deficit is not an error, it is the first thing the account looks like.
+          t.strFit(LX, y + 1, '   bank it — starts the rent.', LW, { fg: C.dgrey });
+          return;
+        }
+        const b = r.bill;
+        t.strFit(LX, y + 1, `   due ${this.shortDate(b.dueMs)}`, LW, { fg: C.dgrey });
         const flags: string[] = [];
         if (b.autopay) flags.push('AUTO');
         if (b.deferrals > 0) flags.push(`DEFERRED x${b.deferrals}`);
@@ -2917,10 +2983,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // number on the row whose whole job is to warn. So FULL resolves to the figure it stands
     // for, on screen and in the test together.
     const dest = dests[this.finTo];
-    const billOwed = dest?.kind === 'bill' ? this.engine.engine.owed(dest.bill) : 0;
-    const spend = this.xferAmount > 0 ? this.xferAmount : billOwed;
+    const payOwedNow = dest && dest.kind !== 'account' ? this.payOwed(dest) : 0;
+    const spend = this.xferAmount > 0 ? this.xferAmount : payOwedNow;
     const amtLabel =
-      this.xferAmount > 0 ? money(this.xferAmount) : billOwed > 0 ? money(billOwed) : 'FULL';
+      this.xferAmount > 0 ? money(this.xferAmount) : payOwedNow > 0 ? money(payOwedNow) : 'FULL';
     t.strRight(LX, TY, `AMOUNT ${amtLabel}  AVAILABLE ${money(avail)} `, W - LX - 3, {
       fg: avail >= spend ? C.white : C.red,
     });
@@ -2928,13 +2994,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       const y = TY + 1 + i;
       const on = this.finSec === 'transfer' && this.finTo === i;
       const fg = on ? C.yellow : C.white;
-      const isBill = d.kind === 'bill';
-      const owed = isBill ? this.engine.engine.owed(d.bill) : 0;
-      const label = `${on ? '>' : ' '} ${isBill ? d.bill.label.toUpperCase() : d.to.toUpperCase()}`;
+      const isPay = d.kind !== 'account';
+      const owed = isPay ? this.payOwed(d) : 0;
+      const label = `${on ? '>' : ' '} ${isPay ? this.payLabel(d).toUpperCase() : d.to.toUpperCase()}`;
       // A bill's right-hand figure is what it OWES, not what it holds — the two questions are
       // opposite, and reading the wrong one is how a partial payment gets dialled. `OWE` goes
       // in front of the figure rather than `OWES` behind it only for room: see below.
-      const right = isBill ? `OWE ${money(owed)} ` : `${this.moneyShort(s.accounts[d.to])} `;
+      const right = isPay ? `OWE ${money(owed)} ` : `${this.moneyShort(s.accounts[d.to])} `;
       // BOTH strings are drawn into the same 30 columns — the label truncated from the left,
       // the figure right-aligned — so the label has to be told what the figure leaves. At the
       // full 30, `> RENT & UTILITIES` ended exactly where `OWE $300.00` began and the two ran
@@ -2943,7 +3009,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(LX, y, label, Math.max(8, 30 - right.length - 1), { fg });
       // What each row is worth, so a choice here is a decision about a number and not about
       // a word: a destination's balance, or a bill's remainder.
-      t.strRight(LX, y, right, 30, { fg: isBill && !on ? C.dgrey : fg });
+      t.strRight(LX, y, right, 30, { fg: isPay && !on ? C.dgrey : fg });
     });
   }
 
@@ -3134,8 +3200,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // section.
         keys: [
           ...(this.finSec === 'pending'
-            ? this.state.bills.length > 0
-              ? ['UP/DN SELECT', 'ENTER STAGE', 'D DEFER', 'A AUTO']
+            ? this.finRows().length > 0
+              ? [
+                  'UP/DN SELECT',
+                  'ENTER STAGE',
+                  // D and A act on a scheduled bill and are false of the back-rent deficit —
+                  // no due date to push, no autopay to switch. Withheld on that row rather
+                  // than listed and refused.
+                  ...(this.finRows()[this.finSel]?.kind === 'bill' ? ['D DEFER', 'A AUTO'] : []),
+                ]
               : ['UP/DN SELECT']
             : []),
           ...(this.finSec === 'transfer'
@@ -3150,8 +3223,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
                 // currently does — the same rule that stopped `ENTER PAY` and `ENTER SEND`
                 // being listed together. A staged bill is selected by paying it FROM the
                 // highlighted account, so the verb is the one that is live.
-                this.stagedBill() &&
-                this.xferDests(this.acct())[this.finTo]?.kind === 'bill'
+                this.stagedRow() &&
+                this.xferDests(this.acct())[this.finTo]?.kind !== 'account'
                   ? 'ENTER PAY'
                   : 'ENTER SEND',
               ]
