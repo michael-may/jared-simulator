@@ -737,8 +737,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // silently does nothing reads as a dead keyboard, which is the same complaint the F-key
     // refusals above already answer.
     if (k === 'Escape') {
+      // Locked exit is a NOOP, not a refusal. The key row already withholds `ESC EXIT` in
+      // this state, so there is no promise to contradict — and a "NOT YET" for a key the
+      // screen never advertised is the screen scolding a guess. The hint and the key move
+      // together: shown when it works, silent when it does not.
       if (!this.canLeaveTerminal()) {
-        this.message = 'NOT YET. There is more to this operation than the desk.';
         e.preventDefault();
         return;
       }
@@ -901,12 +904,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
             // The end of the back chain is the same trip the desk's Escape takes: out of
             // the terminal and into the warehouse — not out of the DOS presentation.
             this.leaveDesk();
-          } else {
-            // The same lock as the desk's Escape. This is the last ESC in the chain, so
-            // gating only the desk would leave the back door open for a player who reads
-            // their mail and then presses Escape instead of going to the desk.
-            this.message = 'NOT YET. There is more to this operation than the desk.';
           }
+          // Otherwise a noop, like the desk's locked ESC: no hint is shown in this state, so
+          // there is nothing for a message to answer.
           break;
         default:
           return;
@@ -943,7 +943,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private onFinanceKey(e: KeyboardEvent): void {
     if (e.key === 'Escape') {
-      this.setApp('desk');
+      // ESC CLOSES THE COMPUTER here, the same trip the desk's ESC takes — it used to step
+      // back to the desk app instead, which is why this row had to say BACK. One key, one
+      // meaning, on every screen: ESC leaves the terminal. Locked exit is a noop, matching
+      // the desk, and the row withholds the hint in that state.
+      if (this.canLeaveTerminal()) this.leaveDesk();
       e.preventDefault();
       return;
     }
@@ -2806,12 +2810,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           'ENTER SEND',
           ',/. AMOUNT',
           'PGUP/DN LEDGER',
-          // ESC IS live here — it goes back to the desk — and the row listed no way out at
-          // all. That is the same lie in the other direction from advertising a key that
-          // refuses: a player who does not know ESC exists has no way to learn it without
-          // pressing it, and the one screen with no exit listed is the one they are most
-          // likely to get stuck reading.
-          'ESC BACK',
+          // ESC is live here and closes the computer, so it is listed as EXIT — and only
+          // listed when it will actually close it. The row used to list no way out at all,
+          // which is the same lie in the other direction from advertising a key that
+          // refuses: a player who does not know ESC exists cannot learn it without pressing
+          // it, and the screen with no exit listed is the one most likely to be read for a
+          // while.
+          ...(this.canLeaveTerminal() ? ['ESC EXIT'] : []),
         ],
       };
     }
