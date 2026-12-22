@@ -2740,8 +2740,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // (billDueInMs() is Infinity, which renders as "InfinityD"). Say what the grace
       // period actually is, and name the number that ends it.
       if (this.engine.engine.billOnHold) {
-        t.strFit(LX, TOP, `BACK RENT ${money(this.engine.engine.debtOutstanding)} OWED`, LW, {
-          fg: C.red,
+        // Styled as a bill row, not as an alert. It is the first thing a new player sees in
+        // PENDING TRANSACTIONS, so red here reads as the screen reporting an error — and
+        // there is no error: this is the normal state of an account that has not been banked
+        // yet. Same white label, amount right-aligned against the column, grey sub-line, as
+        // every row below it. The money is alarming enough on its own.
+        t.strFit(LX, TOP, 'BACK RENT', LW, { fg: C.white });
+        t.strRight(LX, TOP, `${money(this.engine.engine.debtOutstanding)} `, LW, {
+          fg: C.white,
         });
         t.strFit(LX, TOP + 1, 'Bank it to start paying rent.', LW, { fg: C.dgrey });
       } else {
