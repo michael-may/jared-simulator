@@ -13,6 +13,23 @@
   }
 }
 
+/* The night between one day and the next. Fades rather than cuts: the blackout is the part
+   that says time passed, and an instant black frame reads as a crash. */
+.night-fade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.7s ease-in-out;
+  /* Above the HUD grid as well as the room: a blackout with a live prompt still reading
+     "[F] SLEEP AT ..." on top of it is a screen offering a key it will not take. */
+  z-index: 40;
+}
+.night-fade.on {
+  opacity: 1;
+}
+
 .crosshair {
   position: absolute;
   top: 50%;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Ambience } from './ambience';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { PALETTE } from '../palette';
+import { wakeLabel } from '../engine/Env';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { takeGlb } from './glb-cache';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -321,6 +322,21 @@ const EYE_CROUCH = 0.95; // crouched eye height vs PLAYER_HEIGHT
 // they just walked away from.
 const EYE_RISE_RATE = 3.2;
 const EYE_EASE_RATE = 12;
+/**
+    Postures. Each is an eye height and the rate the eye travels at to get there — the same
+    ease the arrival rise uses, because "the opposite of getting up" has to read as the same
+    motion played backwards, not as a different kind of movement.
+    SIT sits ABOVE crouch: slumped at a monitor is not a crouch, and using the crouch height
+    for it would make sitting down look like hiding.
+    LIE is below the cot mattress (0.55) because the eye on a pillow is under the top sheet's
+    plane, and looking up at the ceiling from standing height is not lying down.
+*/
+const EYE_SIT = 1.3;
+const EYE_LIE = 0.4;
+const EYE_SIT_RATE = 2.6;
+const EYE_LIE_RATE = 2.0;
+/** Waking is slower than going to sleep: getting up in the morning is not a snap. */
+const EYE_WAKE_RATE = 1.6;
 const INTERACT_RANGE = 2.5;
 /**
  * Line-of-sight boxes are inflated by this before the segment test, so a prop resting hard
@@ -1047,7 +1063,13 @@ export class WarehouseRenderer {
   // Arrives crouched: the player is standing up from the desk they were just at. The ease in
   // the frame loop takes it the rest of the way to PLAYER_HEIGHT.
   pos = new THREE.Vector3(SPAWN[0], EYE_CROUCH, SPAWN[1]);
-  private standingUp = true;
+  /** 'stand' is the resting posture; 'sit'/'lie' are held postures with their own eye height. */
+  private posture: 'stand' | 'sit' | 'lie' = 'stand';
+  private eyeTarget = PLAYER_HEIGHT;
+  private eyeRate = EYE_RISE_RATE;
+  /** True while the eye is still travelling to a posture — the component eats keys on it. */
+  private settling = false;
+  private settleDone: (() => void) | null = null;
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
   private hemi!: THREE.HemisphereLight;
@@ -1266,13 +1288,24 @@ export class WarehouseRenderer {
       const dt = Math.min((t - this.last) / 1000, 0.1);
       this.last = t;
       if (this.locked) this.movePlayer(dt);
-      // Crouch eye height eases toward target (works even standing still).
-      // The physics capsule doesn't shrink while crouched — fine for a prototype.
-      const targetEye = this.keys.has('KeyC') ? EYE_CROUCH : PLAYER_HEIGHT;
-      this.pos.y += (targetEye - this.pos.y) * Math.min(dt * (this.standingUp ? EYE_RISE_RATE : EYE_EASE_RATE), 1);
-      // Exponential never lands, so the rise is declared over on proximity. Without this the
-      // slow constant would keep applying to the crouch key for the life of the visit.
-      if (this.standingUp && Math.abs(targetEye - this.pos.y) < 0.01) this.standingUp = false;
+      // Eye height eases toward the posture's target (works even standing still). The
+      // physics capsule doesn't shrink while crouched — fine for a prototype.
+      // C is a snap and always stays one: a held posture outranks it, but once you are
+      // standing again the fast constant is handed back, or the crouch key would feel
+      // like an injury for the rest of the visit.
+      const crouching = this.posture === 'stand' && this.keys.has('KeyC');
+      const targetEye = crouching ? EYE_CROUCH : this.eyeTarget;
+      const rate = crouching ? EYE_EASE_RATE : this.eyeRate;
+      this.pos.y += (targetEye - this.pos.y) * Math.min(dt * rate, 1);
+      // Exponential never lands, so arrival is declared on proximity. Without this the slow
+      // constant would keep applying to the crouch key for the life of the visit — and a
+      // posture change that never "arrives" would eat the keyboard forever.
+      if (this.settling && Math.abs(targetEye - this.pos.y) < 0.012) {
+        this.settling = false;
+        const done = this.settleDone;
+        this.settleDone = null;
+        done?.();
+      }
       if (this.planView) {
         // Plan view: whole footprint in one frame. Layout is checked from above, not by
         // walking every room and hoping nothing is welded to a wall.
@@ -1892,6 +1925,44 @@ export class WarehouseRenderer {
     }
   }
 
+  /**
+    Whether the eye is still travelling between postures. The component gates the keyboard on
+    this: a posture change is a commitment, and a key pressed mid-sink belongs to nobody.
+   */
+  get busy(): boolean {
+    return this.settling;
+  }
+
+  private settleTo(posture: 'stand' | 'sit' | 'lie', eye: number, rate: number): Promise<void> {
+    this.posture = posture;
+    this.eyeTarget = eye;
+    this.eyeRate = rate;
+    this.settling = true;
+    return new Promise<void>((resolve) => {
+      this.settleDone = resolve;
+    });
+  }
+
+  /** Take the chair at the computer — the arrival rise played backwards. */
+  sitDown(): Promise<void> {
+    return this.settleTo('sit', EYE_SIT, EYE_SIT_RATE);
+  }
+
+  /** Get onto the cot and lie there. */
+  lieDown(): Promise<void> {
+    return this.settleTo('lie', EYE_LIE, EYE_LIE_RATE);
+  }
+
+  /** Get up out of a chair. */
+  standUp(): Promise<void> {
+    return this.settleTo('stand', PLAYER_HEIGHT, EYE_RISE_RATE);
+  }
+
+  /** Wake: slower than standing up, because getting up in the morning is not a snap. */
+  wake(): Promise<void> {
+    return this.settleTo('stand', PLAYER_HEIGHT, EYE_WAKE_RATE);
+  }
+
   /** Nearest interactable within range, or null. */
   nearby(state: GameState): NearbyTarget | null {
     let best: NearbyTarget | null = null;
@@ -1913,7 +1984,10 @@ export class WarehouseRenderer {
     }
     const cotD = this.distXZ(COT_INTERACT[0], COT_INTERACT[1]);
     if (cotD < INTERACT_RANGE) {
-      return { kind: 'cot', id: 'cot', label: 'the cot (sleep till morning)' };
+      // The label IS the time, because the prompt reads `[F] SLEEP UNTIL <label>` and "sleep
+      // till morning" is the one phrasing that tells a player nothing about what sleeping
+      // costs them. The hour comes from the engine's one definition of the wake.
+      return { kind: 'cot', id: 'cot', label: wakeLabel() };
     }
     // carrying a crate: opening wins over everything else (T05); Q drops it
     const carriedPkg = state.packages.find(p => p.carried);

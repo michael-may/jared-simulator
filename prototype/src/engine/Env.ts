@@ -58,3 +58,33 @@ export const BASE_GAME_EPOCH_MS = parseStart().getTime();
 
 /** Calendar speed: game-ms per real-ms (1 real second = 1 game minute; a game day ≈ 24 real minutes). */
 export const INGAME_SPEED = 60;
+/**
+    The regular session opens at 09:30 (see `DEFAULT_START` above and the warning that
+    guards it). Waking is expressed as a LEAD before that open rather than as a clock time,
+    so moving the open moves the wake with it and the two cannot drift apart.
+
+    The lead is a TUNING NUMBER, not a designed one — DESIGN §4.8 sleep mechanics are still
+    TBD. It lives here, and both the engine that advances the clock and the prompt that
+    advertises the wake time read this one definition: a cot that says "SLEEP UNTIL 07:30 AM"
+    and then wakes you at some other hour is a lie the player has no way to check.
+*/
+export const MARKET_OPEN_MIN = 9 * 60 + 30;
+export const WAKE_LEAD_MIN = 120; // 2 h before the open
+
+/** The hour and minute the cot wakes you at, as minutes from midnight. */
+export function wakeMinutes(): number {
+  return MARKET_OPEN_MIN - WAKE_LEAD_MIN;
+}
+
+/**
+    The wake time as the player reads it: `07:30 AM`. One copy, because three places need the
+    same string — the cot's prompt, the sleep's toast, and the line played on waking.
+*/
+export function wakeLabel(): string {
+  const m = wakeMinutes();
+  const h24 = Math.floor(m / 60);
+  const mins = m % 60;
+  const h12 = ((h24 + 11) % 12) + 1;
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${pad(h12)}:${pad(mins)} ${h24 < 12 ? 'AM' : 'PM'}`;
+}

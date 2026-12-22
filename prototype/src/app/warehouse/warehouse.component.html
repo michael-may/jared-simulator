@@ -24,6 +24,10 @@
     <div class="crosshair">+</div>
   }
 
+  <!-- The night. Over the HUD as well as the room: a blackout with a live prompt still
+       reading "[F] SLEEP AT ..." on top of it is a screen offering a key it will not take. -->
+  <div class="night-fade" [class.on]="fade()" aria-hidden="true"></div>
+
   @if (dos) {
     <!-- Character-cell HUD over the live 3D view. Each panel is its own buffer, positioned
          independently by CSS rather than by grid coordinates: one 80x25 grid is width-bound,

@@ -1,5 +1,5 @@
 import { EventBus } from './EventBus';
-import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './Env';
+import { BASE_GAME_EPOCH_MS, INGAME_SPEED, wakeMinutes, wakeLabel } from './Env';
 import investablesJson from '../assets/game/investables.json';
 import eventsJson from '../assets/game/events.json';
 import rulesJson from '../assets/game/rules.json';
@@ -1766,12 +1766,15 @@ export class GameEngine {
         // skip to 07:30 on the next business day. No delirium, no wakefulness counter.
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
         const target = this.inGameNow();
+        const wake = wakeMinutes();
         do {
           target.setDate(target.getDate() + 1);
-          target.setHours(7, 30, 0, 0);
+          target.setHours(Math.floor(wake / 60), wake % 60, 0, 0);
         } while (!isBusinessDay(target));
         s.elapsedMs = (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
-        this.toast('Slept on the cot — up at 7:30 AM. No dreams, just the ceiling.');
+        // The hour is quoted from the same definition the cot's prompt advertises, so the
+        // morning the player is told about is the morning they were promised.
+        this.toast(`Slept on the cot — up at ${wakeLabel()}. No dreams, just the ceiling.`);
         return { ok: true };
       }
       case 'exitOutside': {

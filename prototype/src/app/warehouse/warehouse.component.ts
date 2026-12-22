@@ -9,6 +9,7 @@ import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
 import { BROKER_GOAL } from '../../engine/GameEngine';
+import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 import { C, Term } from '../dos/term';
@@ -516,13 +517,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----
     // A refusal holds the band long enough to be read, because it is the only answer the
     // player gets for a key that will not do the thing the label promised.
-    if (this.refusal && performance.now() < this.refusalUntil) {
-      const line = ` ${this.refusal.toUpperCase()} `;
+    if (this.band && performance.now() < this.bandUntil) {
+      const line = ` ${this.band.toUpperCase()} `;
       const r = new Term(line.length, 1);
       r.str(0, 0, line, { fg: C.black, bg: C.yellow });
       this.paint(this.hudPrompt, r);
     } else {
-      this.refusal = null;
+      this.band = null;
       const target = this.nearby();
       if (target && this.locked()) {
       // E acts on what you are HOLDING, not on what you are looking at (T16). Standing
@@ -552,7 +553,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                         : target.kind === 'trash'
                           ? 'CLEAN UP'
                           : target.kind === 'cot'
-                            ? 'SLEEP AT'
+                            ? 'SLEEP UNTIL'
                             : target.kind === 'door'
                               ? this.doorVerb(target.id, money)
                               : target.kind === 'outside'
@@ -593,25 +594,78 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     el.innerHTML = t ? t.toHTML() : '';
   }
 
-  /** A refused command, held on the prompt band. See `run()`. */
-  private refusal: string | null = null;
-  private refusalUntil = 0;
+  /** A line held on the prompt band: a refusal, or news the room has to deliver. See `say`. */
+  private band: string | null = null;
+  private bandUntil = 0;
+
+  /**
+    Put a line where this view actually paints. The bus toast is the shell's channel, and
+    `app.html` renders `.toast` under `@if (!dosView())` only -- DOS is the default
+    presentation, so in the view the game is played in a toast went nowhere and the key read
+    as dead. The prompt band is this component's own and is already the line that answers a
+    keypress, so it carries both the reason a command refused and the news a command made.
+   */
+  private say(msg: string, ms = 2600): void {
+    this.band = msg;
+    this.bandUntil = performance.now() + ms;
+    // The band is only repainted by onState/onNearbyChange, so a line that lands while the
+    // player stands still would otherwise stay forever. Repaint when it expires. (paint()
+    // no-ops on a destroyed component, so a late timer is harmless.)
+    window.setTimeout(() => this.drawDosHud(), this.bandUntil - performance.now() + 40);
+    this.drawDosHud();
+  }
+
+  /** Black out the viewport for the night. The HUD stays under it; the room does not. */
+  private fade = signal(0);
+
+  private static wait(ms: number): Promise<void> {
+    return new Promise((r) => window.setTimeout(r, ms));
+  }
+
+  /**
+    Lie down → black out → the night passes → wake up.
+    `sleepAtCot` moves the clock to 07:30 on the next business day. When that was instant the
+    player could stand at the cot and spam F, losing a week of market time without watching a
+    single day go by — the clock is the scarce resource in this game and the skip was free.
+    Playing it is the commitment device: one F is one night, the keys are eaten while it runs
+    (`busy`), and the morning arrives with a line saying what day it is now.
+   */
+  private async sleepSequence(): Promise<void> {
+    await this.renderer.lieDown();
+    this.fade.set(1);
+    // The CSS transition is 700 ms, so a hold shorter than that means the screen is still
+    // brightening toward black when it starts coming back — a dim, never a night. Fade, then
+    // HOLD in the dark while the clock actually moves, then come up.
+    await WarehouseComponent.wait(750);
+    const res = this.engine.dispatch({ type: 'sleepAtCot' });
+    if (!res.ok) {
+      // Nothing happened, so nothing should look like it did.
+      this.fade.set(0);
+      this.say(res.message ?? 'Could not sleep');
+      await this.renderer.standUp();
+      return;
+    }
+    await WarehouseComponent.wait(550); // solid black: the night passes in here
+    this.fade.set(0);
+    await WarehouseComponent.wait(750); // eyes adjust before the room is legible
+    await this.renderer.wake();
+    // The engine's own toast is the shell's channel and does not render in the DOS view, so
+    // the morning has to be stated here too. It names the DAY, not just the hour: the thing
+    // the player is losing is market days, and "7:30 AM" alone does not tell them how many
+    // went by.
+    const now = this.engine.engine.inGameNow();
+    const day = now
+      .toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+      .toUpperCase();
+    this.say(`UP AT ${wakeLabel()} — ${day}`, 4200);
+    this.onState();
+  }
 
   private run(fn: () => { ok: boolean; message?: string }): void {
     const res = fn();
     if (!res.ok && res.message) {
       this.engine.engine.bus.emit({ type: 'toast', message: res.message });
-      // AND put it where this view actually paints. The toast above is the shell's channel,
-      // and `app.html` renders `.toast` under `@if (!dosView())` only -- DOS is the default
-      // presentation, so in the view the game is played in the refusal went nowhere and the
-      // key read as dead. The prompt band is this component's own, and it is already the line
-      // that answers a keypress, so the reason belongs on it.
-      this.refusal = res.message;
-      this.refusalUntil = performance.now() + 2600;
-      // The band is only repainted by onState/onNearbyChange, so a refusal that lands while
-      // the player stands still would otherwise stay on screen forever. Repaint when it
-      // expires. (paint() no-ops on a destroyed component, so a late timer is harmless.)
-      window.setTimeout(() => this.drawDosHud(), this.refusalUntil - performance.now() + 40);
+      this.say(res.message);
     }
     this.onState();
   }
@@ -623,8 +677,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     switch (target.kind) {
       // gun/package pickups are the E toggle's job (onKey), not interact's
       case 'computer':
-        // 3D→2D transition (T02): broker-goal gate lives in the engine command
-        this.run(() => this.engine.dispatch({ type: 'returnToTrading' }));
+        // Sit before the cut. The rise on arrival says you stood up from this chair; the sink
+        // says you are taking it again, so the two halves of the trip are one motion each way
+        // rather than a cut and a camera glitch.
+        void this.renderer
+          .sitDown()
+          .then(() => this.run(() => this.engine.dispatch({ type: 'returnToTrading' })));
         break;
       case 'bench':
         this.scrub(target.id);
@@ -659,8 +717,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         this.run(() => this.engine.dispatch({ type: 'exitOutside' }));
         break;
       case 'cot':
-        // sleep stub (T07) — mechanics TBD, this is a feel probe
-        this.run(() => this.engine.dispatch({ type: 'sleepAtCot' }));
+        // Sleep is PLAYED, not cut (T07 stub; mechanics still TBD in DESIGN §4.8). See
+        // sleepSequence(): the sequence is what stops F-spam eating the week.
+        void this.sleepSequence();
         break;
       case 'door': {
         // Door state itself stays renderer-local — the leaf swings here and nowhere else.
@@ -796,6 +855,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (enter) this.onCanvasClick();
       return;
     }
+    // A posture change owns the keyboard while it plays. `sleepAtCot` moves the clock a whole
+    // business day, so a key that lands mid-sink is a key that skips a night nobody watched.
+    if (this.renderer.busy) return;
     if (this.photo()) {
       if (e.code === 'KeyF' || e.code === 'Space') this.capturePhoto();
       return;
