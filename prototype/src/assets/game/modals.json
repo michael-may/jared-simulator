@@ -33,18 +33,17 @@
     },
     {
       "key": "desk-seed",
-      "title": " YOUR SEED MONEY ",
+      "title": " WELCOME TO THE TRADE DESK ",
       "prompt": "ENTER  CONTINUE",
       "width": 58,
       "lines": [
         "",
-        "Your uncle's money is in your brokerage account.",
+        "You've just added $1,000 to your brokerage account.",
         "",
-        "You get ONE slot. That is the whole desk",
-        "until you bank some of the back rent away.",
+        "The trade desk starts you off with one inventory slot.",
+        "Level up to unlock more assets.",
         "",
-        "Pick an asset, then buy or sell against it.",
-        "You cannot buy what you cannot pay for.",
+        "Add your first asset, then buy or sell against it.",
         ""
       ]
     },
