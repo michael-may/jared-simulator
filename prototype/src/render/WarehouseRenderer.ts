@@ -360,6 +360,14 @@ const EYE_SIT_RATE = 2.6;
 const EYE_LIE_RATE = 2.0;
 /** Waking is slower than going to sleep: getting up in the morning is not a snap. */
 const EYE_WAKE_RATE = 1.6;
+/**
+    The longest a posture change is allowed to take before it is FORCED to arrive.
+    The slowest pose is waking at 1.6/s, which converges in about 3.5 s from a full turn;
+    6 s is generous for that and short enough that a stuck controller is a hiccup, not a
+    quit. Every key and every mouse movement is eaten while a settle runs, so without this
+    a settle that never arrived would be a permanently dead player.
+*/
+const SETTLE_MAX_MS = 6000;
 const INTERACT_RANGE = 2.5;
 /** Shortest signed turn from `from` to `to`, so easing a heading never takes the long way. */
 function angDelta(from: number, to: number): number {
@@ -1108,6 +1116,8 @@ export class WarehouseRenderer {
   /** True while the eye is still travelling to a posture — the component eats keys on it. */
   private settling = false;
   private settleDone: (() => void) | null = null;
+  /** Hard deadline on a posture change. See the arrival block in the frame loop. */
+  private settleDeadline = 0;
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
   private hemi!: THREE.HemisphereLight;
@@ -1359,7 +1369,18 @@ export class WarehouseRenderer {
         Math.abs(angDelta(this.yaw, this.goal.yaw)) < 0.01 &&
         Math.abs(this.goal.pitch - this.pitch) < 0.01 &&
         Math.abs(this.goal.roll - this.roll) < 0.01;
-      if (this.settling && arrived) {
+      // Out of time: snap to the goal rather than hold the controller. The ease is
+      // exponential, so it approaches tolerance forever without quite landing, and a slow
+      // rate can sit just outside it for a long time — and every key and mouse movement the
+      // player has is eaten while this is running.
+      const outOfTime = this.settling && performance.now() > this.settleDeadline;
+      if (outOfTime) {
+        this.pos.set(this.goal.x, this.goal.y, this.goal.z);
+        this.yaw = this.goal.yaw;
+        this.pitch = this.goal.pitch;
+        this.roll = this.goal.roll;
+      }
+      if (this.settling && (arrived || outOfTime)) {
         this.settling = false;
         const done = this.settleDone;
         this.settleDone = null;
@@ -2008,6 +2029,9 @@ export class WarehouseRenderer {
     this.goal = { ...this.goal, ...goal };
     this.poseRate = rate;
     this.settling = true;
+    // Every input the player has is eaten while this runs, so a settle that never arrives is
+    // not a glitch, it is a dead controller. The deadline guarantees the lockout ends.
+    this.settleDeadline = performance.now() + SETTLE_MAX_MS;
     return new Promise<void>((resolve) => {
       this.settleDone = resolve;
     });
@@ -2042,21 +2066,35 @@ export class WarehouseRenderer {
     });
   }
 
-  /** Get up out of a chair: rise in place, level the head. */
+  /**
+    Get up. RISES IN PLACE, and pins feet and heading to where the player actually is.
+
+    Both halves of that matter. Leaving x/z/yaw out of the goal used to leave the PREVIOUS
+    posture's target sitting in it — the chair after a sit, the cot's head after a lie — and
+    since settling re-arms the travel, standing up yanked the player back to that stale point.
+    That is the magnet: "magnetised back to the chair", and then the same drag out of bed.
+    A pose that does not mean to move you must say so, because `goal` outlives the posture.
+
+    Getting off the cot is the player's own walking now, not a slide the renderer performs.
+   */
   standUp(): Promise<void> {
-    return this.settleTo('stand', EYE_RISE_RATE, { y: PLAYER_HEIGHT, pitch: 0, roll: 0 });
+    return this.settleTo('stand', EYE_RISE_RATE, {
+      x: this.pos.x,
+      y: PLAYER_HEIGHT,
+      z: this.pos.z,
+      yaw: this.yaw,
+      pitch: 0,
+      roll: 0,
+    });
   }
 
-  /**
-    Wake, and get OFF the cot: the rise and the step down are one motion, because lying down
-    moved the player onto the bed and standing back up where they lay would leave them
-    standing in it. The step is east, back to where the cot is worked from.
-   */
+  /** Wake: the slow rise out of the cot. Feet and heading pinned — see `standUp`. */
   wake(): Promise<void> {
     return this.settleTo('stand', EYE_WAKE_RATE, {
-      x: COT_INTERACT[0],
+      x: this.pos.x,
       y: PLAYER_HEIGHT,
-      z: COT_INTERACT[1],
+      z: this.pos.z,
+      yaw: this.yaw,
       pitch: 0,
       roll: 0,
     });
@@ -4825,6 +4863,10 @@ export class WarehouseRenderer {
   }
 
   private movePlayer(dt: number): void {
+    // While the rig is being flown to a posture, WASD is a NOOP. The component already eats
+    // the keydown, but it does not own this listener — the renderer adds to `keys` on its own
+    // — and steering a camera that is simultaneously being eased to the chair is two drivers.
+    if (this.busy) return;
     const forward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
@@ -4944,7 +4986,10 @@ export class WarehouseRenderer {
   };
 
   private onMouseMove = (e: MouseEvent): void => {
-    if (!this.locked) return;
+    // Same rule as WASD: while a posture is playing the heading is the animation's, not the
+    // player's. Left live it fought the ease on every axis it owns, which is also how a settle
+    // could be pushed off its arrival for as long as the player kept moving the mouse.
+    if (!this.locked || this.busy) return;
     this.yaw -= e.movementX * 0.0022;
     this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022, -1.4, 1.4);
   };
