@@ -1,26 +1,26 @@
 [
   {
-    "symbol": "JRC",
-    "name": "JaredCoin",
-    "category": "crypto",
-    "startPrice": 42.0,
-    "volatility": 0.05,
-    "flavor": "The next big thing in crypto."
-  },
-  {
     "symbol": "MOD",
     "name": "ModStock",
     "category": "tech",
     "startPrice": 128.5,
-    "volatility": 0.02,
+    "volatility": 0.004,
     "flavor": "Stable, boring, and somehow still the safest ride on the floor."
+  },
+  {
+    "symbol": "JRC",
+    "name": "JaredCoin",
+    "category": "crypto",
+    "startPrice": 42.0,
+    "volatility": 0.008,
+    "flavor": "The next big thing in crypto. Again."
   },
   {
     "symbol": "GUN",
     "name": "GunCo Industries",
     "category": "industrial",
     "startPrice": 17.25,
-    "volatility": 0.07,
+    "volatility": 0.012,
     "flavor": "Moves in lockstep with whatever warehouse Jared is standing in."
   },
   {
@@ -28,7 +28,7 @@
     "name": "AmmoRUs",
     "category": "consumer",
     "startPrice": 5.6,
-    "volatility": 0.09,
+    "volatility": 0.018,
     "flavor": "Penny-stock energy. Mostly pennies."
   },
   {
@@ -36,7 +36,7 @@
     "name": "MemeCorp",
     "category": "meme",
     "startPrice": 0.95,
-    "volatility": 0.18,
+    "volatility": 0.03,
     "flavor": "Worth less than the time Jared spent buying it. So far."
   }
 ]

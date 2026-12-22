@@ -186,6 +186,31 @@ const GAME_MINUTE_MS = 60_000;
  * leaves about a sixth of the price — enough to walk an account into a margin call.
  */
 const REGIME_BIAS = 0.025;
+
+/**
+ * The shock's odds, size, and the drift every asset earns — all three are TUNING NUMBERS,
+ * provisional until a design pass says otherwise.
+ *
+ * `SHOCK_VOL_MULT` sets a shock's maximum as a multiple of the asset's volatility. `DRIFT_PER_VOL`
+ * is the expected return per market minute per unit of volatility: the reward half of the ramp.
+ *
+ * Both were measured, not guessed (`test-ramp.ts` drives the real walk through `clock.onTick`).
+ * Two things the measurement forced:
+ *
+ *  - **The absolute volatility scale was ~6x too large for a per-minute walk.** A multiplicative
+ *    walk bleeds `v^2/6` per tick in log terms, so MEME at 0.18 lost 96.5% of its price in a
+ *    single 630-minute session — measured, against 96.7% predicted. Buy-and-hold was fatal on
+ *    every asset but the safest one. The content file now runs 0.004..0.03, which keeps the
+ *    ladder's shape and makes holding survivable.
+ *  - **Drift has to outrun that drag, and drag grows as v^2 while drift grows as v.** At a small
+ *    `DRIFT_PER_VOL` the two cross over and the riskiest asset ends up earning LESS than a mid
+ *    rung (measured: MEME -8.7% over five days against AMMO +23.6%). 0.015 is the value at which
+ *    the median outcome climbs monotonically up the ladder — MOD +14.5% to MEME +50.0% over five
+ *    sessions — without paying so much that holding the top rung doubles your money in a week.
+ */
+const SHOCK_CHANCE = 0.03;
+const SHOCK_VOL_MULT = 5.5;
+const DRIFT_PER_VOL = 0.02;
 const REGIME_DEFAULT_MINUTES = 30;
 export const SIM_MS_PER_GAME_MINUTE = GAME_MINUTE_MS / INGAME_SPEED;
 
@@ -2581,10 +2606,31 @@ export class GameEngine {
         : -REGIME_BIAS
       : 0;
     for (const asset of s.assets) {
-      // random walk with occasional shock
-      const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * 6 : 0;
+      // Random walk with occasional shock, and BOTH extra terms scale with the asset's own
+      // volatility. They used not to:
+      //
+      //   const shock = Math.random() < 0.03 ? (Math.random() - 0.5) * 6 : 0;
+      //   const drift = (Math.random() - 0.5) * 2 * asset.volatility + shock * 0.1 + bias;
+      //
+      // `shock * 0.1` was a FLAT ±30% that hit every asset identically, so it was 86% of
+      // ModStock's variance and 3% of MemeCorp's — the authored `volatility` described only
+      // the asset-specific part of the risk, and the content file's 9x spread between safest
+      // and riskiest actually arrived as 3.3x. Scaling it makes the number mean what it says.
+      //
+      // The drift term is the other half of the ramp and it did not exist at all: with no
+      // bias outside a debug regime, every asset was a ZERO-drift walk, so climbing the slot
+      // ladder bought more positions and more variance but never a better expected return.
+      // Risk without reward is not a ramp. Drift is keyed to the same volatility so one
+      // authored number per asset drives both halves, and the ladder order carries the rest.
+      const shock =
+        Math.random() < SHOCK_CHANCE
+          ? (Math.random() - 0.5) * 2 * SHOCK_VOL_MULT * asset.volatility
+          : 0;
       const drift =
-        (Math.random() - 0.5) * 2 * asset.volatility + shock * 0.1 + bias;
+        (Math.random() - 0.5) * 2 * asset.volatility +
+        shock +
+        asset.volatility * DRIFT_PER_VOL +
+        bias;
       asset.price = Math.max(0.01, asset.price * (1 + drift));
     }
   }

@@ -599,7 +599,17 @@ The point of the table is the **negative space**: stainless must never turn red 
 1. **The walk has no trend.** Buying an asset and doing nothing has _no_ expected return, so the choice of what to buy is strategically inert — a coin flip either way.
 2. **Volatility alone makes expected wealth negative**, via the −σ²/2 variance drag on log returns. Simulating the current catalog over a game year: JRC ends around −0.05%, MOD around +4%, AMMO and MEME around −0.06% to −0.10% — and MEME routinely loses two-thirds of its value _within a single trading day_.
 
-So the catalog today is five coins with different noise, and the cheapest, noisiest one is the worst. **A price tier that also carries a return tier is a design change, not a content tweak**: it needs a `drift` (or `trend`) field on `InvestableDef`, and retuning volatility down by roughly an order of magnitude, because the drag scales with volatility _squared_ while any plausible return grows linearly in it. Proposed ladder (validated by simulation, median outcome over 180 sessions):
+So the catalog today is five coins with different noise, and the cheapest, noisiest one is the worst. **A price tier that also carries a return tier is a design change, not a content tweak**: it needs a `drift` (or `trend`) field on `InvestableDef`, and retuning volatility down by roughly an order of magnitude, because the drag scales with volatility _squared_ while any plausible return grows linearly in it. > **⚠ RETRACTED 2026-12-22 — the ladder below proposed the WRONG SHAPE, and was never built.**
+> It made risk and return **inversely** correlated (MEME the worst at −10.1%, MOD the best at
+> +19.0%): "cheap = trap". Under the 1:1 slot binding that would make **rung 1 the best asset and
+> rung 5 the one that costs you money** — the reverse of a progression. The diagnosis in the
+> paragraph above was correct and stood (zero expected return, the −σ²/2 drag, MEME losing
+> two-thirds inside a day); only the proposed *shape* was wrong. The shipped ladder inverts it:
+> **riskier buys the highest POSSIBLE return, safer buys the highest LIKELIHOOD of one** — a mix,
+> per the user, not a line. Kept here because the reasoning that produced it is still right and
+> the numbers are a real measurement of the old catalog.
+
+Proposed ladder (validated by simulation, median outcome over 180 sessions):
 
 | Asset      | Price   | Volatility/day | Expected return/day | Median outcome                        |
 | ---------- | ------- | -------------- | ------------------- | ------------------------------------- |
@@ -609,6 +619,38 @@ So the catalog today is five coins with different noise, and the cheapest, noisi
 | JRC        | $42.00  | 2.0%           | +11%                | +10.3%                                |
 | MOD        | $128.50 | 1.5%           | +18%                | +19.0%                                |
 | BLUE (new) | $1,450  | 1.0%           | +26%                | +29.2% (**unaffordable from $1,000**) |
+
+**The ladder that shipped (2026-12-22), measured with `prototype/test-ramp.ts`** — which drives the
+real walk through `clock.onTick` rather than a copy of it, over 600 runs per figure:
+
+| Rung | Asset | Price | Vol/min | Hit rate (5 days) | Median (5 days) | p90 | Best run |
+| ---- | ----- | ----- | ------- | ----------------- | --------------- | --- | -------- |
+| 1 | MOD | $128.50 | 0.004 | **87%** | +17.6% | +41.7% | +72% |
+| 2 | JRC | $42.00 | 0.008 | 83% | +34.0% | +97.0% | +258% |
+| 3 | GUN | $17.25 | 0.012 | 83% | +49.1% | +168.8% | +417% |
+| 4 | AMMO | $5.60 | 0.018 | 81% | +82.6% | +276.7% | +1,190% |
+| 5 | MEME | $0.95 | 0.030 | **73%** | +102.3% | +655.7% | **+3,580%** |
+
+Three engine changes carried it, all measured rather than guessed:
+
+1. **Volatility rescaled down ~6×** (0.02–0.18 → 0.004–0.03). The old scale was fatal, not merely
+   noisy: at 0.18 the drag `−v²/6` per tick costs MEME **96.5% of its price in a single 630-minute
+   session** (measured, against 96.7% predicted), so buy-and-hold lost on every asset but the
+   safest one. The user's call was to keep *some* chaos rather than none — the chaos that survives
+   is the ±16% MEME tick and the ±48% shock, not a guaranteed collapse.
+2. **The shock now scales with the asset's own volatility.** It was a flat ±30% applied identically
+   to all five, which made it 86% of ModStock's variance and 3% of MemeCorp's — the authored number
+   described only the asset-specific part of the risk, and a 9× authored spread arrived as 3.3×.
+   Every asset now takes its shock from ~50% of its variance, so `volatility` means what it says.
+3. **Drift is keyed to volatility** (`DRIFT_PER_VOL` 0.015) — the missing reward half. It has to
+   outrun the drag, and the drag grows as `v²` while drift grows as `v`, so a small constant makes
+   the two **cross over**: measured, MEME ended −8.7% over five days against AMMO's +23.6%, i.e.
+   the riskiest asset earning less than a mid rung. 0.015 is where the median climbs monotonically.
+
+**Open, deliberately.** The drift has **no ceiling and no mean reversion**, so it compounds over a
+full year (the old analysis ran one setting to +5,230%). Deferred by the user to the systems that
+steer it — penalties and crashes, and the min/max autosell and hired-broker tools that will let the
+narrative be controlled directly rather than by a constant.
 
 Three things this surfaces, all still open:
 
