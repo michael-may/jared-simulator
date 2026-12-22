@@ -38,6 +38,36 @@ const CHIME_NOTES: readonly [hz: number, ms: number][] = [
 const NOTE_GAP_MS = 25;
 
 /**
+ * The two answers a command can get.
+ *
+ * A desk keypress either does the thing or is told no, and until now both arrived
+ * as text on row 24 — so the ear had no way to tell them apart without reading, and
+ * a player scanning for "did that work?" had to. These are the shortest possible
+ * versions of the two oldest computer sounds, and they are deliberately NOT new
+ * ideas: `reject` is the descending di-dah the chime's own comment warns off, and
+ * `accept` is that same shape run the other way.
+ *
+ * Both are ONE note shorter than the mail chime and quieter. Anything here fires on
+ * a keypress — dozens a session — and a confirmation you hear every time has to sit
+ * under an announcement you hear rarely.
+ */
+const ACCEPT_NOTES: readonly [hz: number, ms: number][] = [
+  [1046, 35], // C6
+  [1568, 55], // G6 — up a fifth, the shortest possible "yes"
+];
+
+/** The refusal, descending. Two notes, the second lower and longer, which is the
+ *  shape of a machine saying no rather than a machine asking. */
+const REJECT_NOTES: readonly [hz: number, ms: number][] = [
+  [392, 60], // G4
+  [261, 130], // C4 — down, and held: the beat that reads as "no"
+];
+
+/** Under the chime's 0.18. See the note above. */
+const ANSWER_VOLUME = 0.11;
+const ANSWER_GAP_MS = 18;
+
+/**
  * Beeper volume.
  *
  * Was 0.06, which is about -24 dBFS, and the player could not hear it at all — so
@@ -136,6 +166,56 @@ export class PcSpeaker implements OnDestroy {
     this.play(ctx);
   }
 
+  /** The command worked. */
+  accept(): void {
+    this.answer(ACCEPT_NOTES, NOTE_GAP_MS);
+  }
+
+  /** The command was refused, or the key did nothing there. */
+  reject(): void {
+    this.answer(REJECT_NOTES, ANSWER_GAP_MS);
+  }
+
+  /** One short run of notes at the answer level. Same resume-then-play handling as
+   *  `chime`, for the same reason: a sound scheduled into a suspended context is
+   *  queued against a clock that is not moving. */
+  private answer(notes: readonly [number, number][], gapMs: number): void {
+    this.stats.attempted++;
+    const ctx = this.ensure();
+    if (!ctx) {
+      this.stats.noAudio++;
+      return;
+    }
+    if (ctx.state !== 'running') {
+      this.stats.refusedSuspended++;
+      void ctx
+        .resume()
+        .then(() => this.notes(ctx, notes, gapMs))
+        .catch(() => {
+          this.stats.noAudio++;
+        });
+      return;
+    }
+    this.notes(ctx, notes, gapMs);
+  }
+
+  private notes(
+    ctx: AudioContext,
+    notes: readonly [number, number][],
+    gapMs: number,
+  ): void {
+    if (ctx.state !== 'running') {
+      this.stats.noAudio++;
+      return;
+    }
+    let at = ctx.currentTime + LOOKAHEAD_S;
+    for (const [hz, ms] of notes) {
+      this.beep(ctx, hz, ms / 1000, at, ANSWER_VOLUME);
+      at += (ms + gapMs) / 1000;
+    }
+    this.stats.played++;
+  }
+
   private play(ctx: AudioContext): void {
     if (ctx.state !== 'running') {
       this.stats.noAudio++;
@@ -143,13 +223,19 @@ export class PcSpeaker implements OnDestroy {
     }
     let at = ctx.currentTime + LOOKAHEAD_S;
     for (const [hz, ms] of CHIME_NOTES) {
-      this.beep(ctx, hz, ms / 1000, at);
+      this.beep(ctx, hz, ms / 1000, at, CHIME_VOLUME);
       at += (ms + NOTE_GAP_MS) / 1000;
     }
     this.stats.played++;
   }
 
-  private beep(ctx: AudioContext, hz: number, seconds: number, at: number): void {
+  private beep(
+    ctx: AudioContext,
+    hz: number,
+    seconds: number,
+    at: number,
+    level = CHIME_VOLUME,
+  ): void {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = WAVEFORM;
@@ -158,8 +244,8 @@ export class PcSpeaker implements OnDestroy {
     // `linearRampToValueAtTime`, because a ramp is an envelope and an envelope is
     // not a beeper. The click at each end is part of the instrument.
     gain.gain.setValueAtTime(0, at);
-    gain.gain.setValueAtTime(CHIME_VOLUME, at);
-    gain.gain.setValueAtTime(CHIME_VOLUME, at + seconds);
+    gain.gain.setValueAtTime(level, at);
+    gain.gain.setValueAtTime(level, at + seconds);
     gain.gain.setValueAtTime(0, at + seconds);
     osc.connect(gain).connect(this.master ?? ctx.destination);
     osc.start(at);
