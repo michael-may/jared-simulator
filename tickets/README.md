@@ -110,6 +110,16 @@ playtest observes a system rather than a hardcoded onboarding script.
 - Sleep/delirium full mechanics (DESIGN §4.8) — T07 is only a stub probe
 - Options trading (DESIGN §4.1.2) — needs design pass before build
 - Trading UI workspace redesign (DESIGN §7.2e) — gated on tab telemetry
+- **Revise ALL modal copy before alpha.** (launch gate, not a design pass) Ten cards in
+  `modals.json`, written at ten different moments and never read back as a set. Specifically:
+  the margin story is now told **twice** (`desk-margin` on the LIQ bar's first appearance,
+  `desk-liquidation` on the close-out) and the second is supposed to *refer back* rather than
+  re-explain — check that it actually reads that way in play; `desk-unaffordable` used to
+  promise "ANY KEY" and its prose still assumes the `,` key is reachable *through* the card
+  when it is now reachable *after* it; every card's `prompt` is a promise about keys and must
+  match what the views actually accept (ENTER/ESCAPE only). Also unresolved: whether the
+  liquidation card should fire on the margin **call** as well as the liquidation, and whether
+  `desk-seed` earns its place now the desk unlocks itself.
 - Catalog growth for the slot constraint (DESIGN §4.8) — slots-with-choice needs the catalog
   to outgrow the max slot count. **It does not today: 5 assets against 5 slots**, so every
   rung of the ladder fills with no choice at all. DESIGN.md §4.4 has the worked answer (a
