@@ -2084,8 +2084,27 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       if (y > 12) break;
       const price = this.priceOf(p.symbol);
       const pnl = (price - p.avgCost) * p.qty;
+      // The RETURN, alongside the ticker. The dollars on the row below are the same fact scaled
+      // by the size of the bet and they say nothing on their own: +2.45 is +0.3% on a $900
+      // position and +3% on a $90 one, and the panel showed the first number and not the second.
+      //
+      // It goes on the TICKER row rather than beside the dollars because that row cannot hold
+      // both — the panel is 19 columns and `AVG 128.90` plus `+2.45 (+1.9%)` is 23 of them.
+      // Ticker-and-percentage on one line is also what a trading screen already reads as.
+      const qty = `${p.qty} SH`;
+      const cost = p.avgCost * p.qty;
+      const pct = cost > 0 ? (pnl / cost) * 100 : 0;
+      const pctText = `${pnl >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+      const pctX = X + p.symbol.length + 2;
+      // Drawn only while it cannot reach the right-aligned quantity. `strRight(X, …, qty, W)`
+      // ends at X + W - 1, so the percentage has to stop one column before the quantity starts;
+      // a four-character ticker and a four-figure return come close enough that an overlap would
+      // paint two numbers into the same cells with no error anywhere to report it.
       t.str(X, y, p.symbol, { fg: C.white });
-      t.strRight(X, y, `${p.qty} SH`, W, { fg: C.grey });
+      if (pctX + pctText.length <= X + W - qty.length) {
+        t.str(pctX, y, pctText, { fg: pnl >= 0 ? C.lgreen : C.lred });
+      }
+      t.strRight(X, y, qty, W, { fg: C.grey });
       y++;
       t.strFit(X, y, `AVG ${p.avgCost.toFixed(2)}`, 12, { fg: C.dgrey });
       t.strRight(X, y, `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`, W, {
