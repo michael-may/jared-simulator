@@ -100,23 +100,6 @@
   }
 }
 
-// The DOS terminal's palette, so the card belongs to the screen it covers rather than
-// floating over it in the modern view's colours.
-.pause-overlay.dos-pause {
-  background: rgba(0, 0, 0, 0.9);
-
-  h1 {
-    color: #33ff33;
-    font-family: monospace;
-  }
-  p {
-    color: #a8a8a8;
-    font-family: monospace;
-  }
-  .pause-hint {
-    color: #55ff55;
-  }
-}
 // T02 v0 transition: brief black fade covering trading<->warehouse phase swaps
 /*
   Leaving the desk switches the monitor off instead of fading the screen. The image
