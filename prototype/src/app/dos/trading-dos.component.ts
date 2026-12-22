@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { modalDef, fillModal, ModalDef } from '../../engine/modal-content';
-import { AccountId, AccountName, EmailItem, GameState } from '../../engine/types';
+import { AccountId, AccountName, Bill, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
 import { DosMouse } from './dos-mouse';
@@ -225,6 +225,11 @@ function money(n: number): string {
   })}`;
 }
 
+/** One row of the finance screen's actionable list: a bill you can pay, or a transfer. */
+type FinAction =
+  | { kind: 'bill'; bill: Bill }
+  | { kind: 'xfer'; route: { label: string; from: AccountId; to: AccountName } };
+
 @Component({
   selector: 'app-trading-dos',
   standalone: true,
@@ -364,8 +369,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private closeNoteSeen: boolean | null = null;
 
   /** Finance: which transfer route is selected, and the amount to send. */
-  private xferSel = 0;
-  private xferAmount = 100;
+  /** Index into the finance screen's ACTIONABLE list (bills, then transfer routes). */
+  private finSel = 0;
+  /**
+   * The shared amount field. **0 means FULL** — ENTER on a bill pays the whole remainder
+   * unless the player has dialled a smaller figure.
+   *
+   * It used to default to $100, which made ENTER on a $250 bill pay in PART: the player
+   * selects a bill, presses PAY, and half of it quietly stays owed. The common case has to
+   * be the default, and paying in part is the exception you opt into by dialling down.
+   */
+  private xferAmount = 0;
+  /** Page offset into the settled-ledger column, which scrolls independently. */
+  private ledPage = 0;
 
   private readonly sel = { desk: 0 };
   private qty = 10;
@@ -927,31 +943,42 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       return;
     }
-    const routes = this.xferRoutes();
-    // Keep the selection inside the route list as it changes: locking or unlocking the
-    // warehouse adds or removes rows, and a stale index would otherwise select nothing.
-    if (this.xferSel >= routes.length) this.xferSel = 0;
+    const acts = this.finActions();
+    // The list changes under us when a bill is paid or the warehouse locks, and a stale
+    // index would otherwise select nothing.
+    if (this.finSel >= acts.length) this.finSel = 0;
 
     switch (e.key) {
       case 'ArrowUp':
-        this.xferSel = (this.xferSel - 1 + routes.length) % routes.length;
+        if (acts.length) this.finSel = (this.finSel - 1 + acts.length) % acts.length;
         e.preventDefault();
         return;
       case 'ArrowDown':
-        this.xferSel = (this.xferSel + 1) % routes.length;
+        if (acts.length) this.finSel = (this.finSel + 1) % acts.length;
+        e.preventDefault();
+        return;
+      // The settled column scrolls on its own keys: it is read-only history, so it does
+      // not share a cursor with the list you can ACT on.
+      case 'PageUp':
+        this.ledPage -= 1;
+        e.preventDefault();
+        return;
+      case 'PageDown':
+        this.ledPage += 1;
         e.preventDefault();
         return;
       case 'Enter':
-        this.runTransfer();
+        this.finAct();
         e.preventDefault();
         return;
       // Same amount keys as the desk's quantity, so one pair of keys means one thing
-      // wherever it is pressed.
+      // wherever it is pressed. The field is SHARED with a partial bill payment: the
+      // amount you dialled is what ENTER spends, on whichever row is selected.
       case ',':
-        // Floored at one step, not at $1: the control only ever produces multiples of
-        // 100, so a floor below that is reachable by no key and would make the smallest
-        // reachable transfer $1 after a step down from $200 — a 99-unit step.
-        this.xferAmount = Math.max(100, this.xferAmount - 100);
+        // Floored at 0, which is FULL — so stepping down past the smallest dialled step
+        // returns to paying the whole thing rather than stranding the field on a figure
+        // no key can reach again.
+        this.xferAmount = Math.max(0, this.xferAmount - 100);
         e.preventDefault();
         return;
       case '.':
@@ -960,15 +987,52 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         return;
     }
 
-    if (e.key.toLowerCase() === 'd') {
-      if (!this.engine.engine.canDeferBill()) {
-        this.message = 'BILL CANNOT BE DEFERRED.';
-      } else {
-        this.engine.dispatch({ type: 'deferBill' });
-        this.message = 'BILL DEFERRED — FEE CHARGED.';
+    const k = e.key.toLowerCase();
+    if (k === 'd' || k === 'a') {
+      const act = this.finActions()[this.finSel];
+      if (!act || act.kind !== 'bill') {
+        this.message = k === 'd' ? 'NOTHING TO DEFER HERE.' : 'NOTHING TO SET AUTO ON HERE.';
+        e.preventDefault();
+        return;
       }
+      const res =
+        k === 'd'
+          ? this.engine.dispatch({ type: 'deferBill', billId: act.bill.id })
+          : this.engine.dispatch({ type: 'toggleBillAutopay', billId: act.bill.id });
+      this.message = res.ok ? (res.message ?? 'DONE.') : (res.message ?? 'REFUSED.');
       e.preventDefault();
     }
+  }
+
+  /**
+   * ENTER on the finance screen. On a bill this is PAY; on a transfer row it is SEND.
+   *
+   * A bill is paid in part whenever the shared amount field is SHORT of what is owed, and
+   * in full when it reaches it. The player never has to know the figure — dialling past
+   * the remainder simply pays the remainder, which is also what the engine's clamp does.
+   */
+  private finAct(): void {
+    const act = this.finActions()[this.finSel];
+    if (!act) return;
+    if (act.kind === 'xfer') {
+      this.runTransfer(act.route);
+      return;
+    }
+    // `act` is the bill branch from here; the early return above is what tells TS.
+    const owed = this.engine.engine.owed(act.bill);
+    // 0 is FULL. Anything dialled at or past the remainder also pays in full — the
+    // engine clamps an overpayment, but saying "paid in full" is the honest report.
+    const partial = this.xferAmount > 0 && this.xferAmount < owed;
+    const res = this.engine.dispatch({
+      type: 'payBill',
+      billId: act.bill.id,
+      amount: partial ? this.xferAmount : undefined,
+    });
+    this.message = res.ok
+      ? partial
+        ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${act.bill.label}.`
+        : `PAID $${owed.toFixed(2)} — ${act.bill.label}.`
+      : (res.message ?? 'PAYMENT REFUSED.');
   }
 
   // ---- symbols ----
@@ -2311,144 +2375,201 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Send the selected route. Savings goes through `cashOut`, never `transfer`:
-   * cashOut is the only writer to the ladder, so it also syncs slots and fires the
-   * back-rent beat. Routing savings through `transfer` would move the money and skip
-   * both — the engine refuses it now, so this is the only way through.
+   * The finance screen's ACTIONABLE list: every outstanding bill in due order, then the
+   * transfer routes.
+   *
+   * One list rather than two focus modes. A screen with a hidden mode switch is a screen
+   * the player has to discover, and the two things here are the same gesture anyway —
+   * move to a row, press ENTER. The settled ledger is read-only and scrolls on its own.
    */
-  private runTransfer(): void {
-    const routes = this.xferRoutes();
-    const r = routes[this.xferSel % routes.length];
-    if (!r) return;
+  private finActions(): FinAction[] {
+    const bills = [...this.state.bills].sort((a, b) => a.dueMs - b.dueMs);
+    const out: FinAction[] = bills.map(bill => ({ kind: 'bill', bill }));
+    for (const route of this.xferRoutes()) out.push({ kind: 'xfer' as const, route });
+    return out;
+  }
+
+  /**
+   * Send a route. Savings goes through `cashOut`, never `transfer`: cashOut is the only
+   * writer to the ladder, so it also syncs slots and fires the back-rent beat. Routing
+   * savings through `transfer` would move the money and skip both — the engine refuses
+   * it now, so this is the only way through.
+   */
+  private runTransfer(route: { label: string; from: AccountId; to: AccountName }): void {
     const amount = this.xferAmount;
-    const res =
-      r.to === 'savings'
-        ? this.engine.dispatch({ type: 'cashOut', from: r.from, amount })
-        : this.engine.dispatch({ type: 'transfer', from: r.from, to: r.to, amount });
-    this.message = res.ok ? `SENT $${amount.toFixed(2)}  ${r.label}` : (res.message ?? 'FAILED.');
-  }
-
-  private txTime(atMs: number): string {
-    const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
-    return d.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    });
-  }
-
-  private drawFinance(t: Term, s: GameState): void {
-    const W = TradingDosComponent.W;
-    t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE — ACCOUNTS & TRANSFERS ');
-
-    const rows: [string, string, number][] = [
-      ['BROKERAGE', money(s.accounts.brokerage), s.accounts.brokerage],
-      ['SAVINGS', money(s.accounts.savings), s.accounts.savings],
-      ['EQUITY', money(this.engine.engine.equity()), this.engine.engine.equity()],
-    ];
-    if (s.warehouseUnlocked) {
-      rows.splice(2, 0, ['BUSINESS', money(s.accounts.business), s.accounts.business]);
-    }
-    rows.forEach(([label, value, amount], i) => {
-      const y = 2 + i;
-      t.str(2, y, label, { fg: C.cyan });
-      // A negative balance is the point of the tutorial, not an error — red says
-      // "this needs attention" without pretending the run is broken.
-      t.strRight(0, y, `${value} `, 30, { fg: amount < 0 ? C.red : C.white });
-    });
-    const after = 2 + rows.length;
-    if (s.marginDebt > 0) {
-      t.str(2, after, 'MARGIN DEBT', { fg: C.cyan });
-      t.strRight(0, after, `${money(s.marginDebt)} `, 30, { fg: C.red });
-    }
-
-    // Transfers sit directly under the accounts rather than on a second page: finance is
-    // the place you move money, so it should be on the screen you land on, not behind a
-    // mode switch. Two rows only — the ledger below is the other thing this screen is
-    // for, and six rows of route list would cost it half its history.
-    const ty = after + (s.marginDebt > 0 ? 2 : 1);
-    const routes = this.xferRoutes();
-    if (this.xferSel >= routes.length) this.xferSel = 0;
-    const route = routes[this.xferSel];
-    t.hline(1, ty, W - 2, '─', { fg: C.dgrey });
-    t.str(2, ty, ' TRANSFERS ', { fg: C.cyan });
-    // Inset by the frame, not flush to column 0/79: `strRight` paints the string's own
-    // padding, so a full-width run here erases the box's right border on that row.
-    t.strRight(
-      1,
-      ty,
-      `UP/DN ROUTE   ,/. AMOUNT   ENTER SEND   AMOUNT ${money(this.xferAmount)} `,
-      W - 2,
-      { fg: C.dgrey },
-    );
-    if (route) {
-      // The source balance rides along on the selected row, so "insufficient funds" is
-      // something the player can see coming instead of discovering on ENTER.
-      // accounts is keyed by AccountName; an AccountId is a subset of it, so widen to read.
-      const avail = this.state.accounts[route.from as AccountName];
-      t.str(2, ty + 1, `▸ ${route.label}`, { fg: C.yellow });
-      t.strRight(0, ty + 1, `AVAILABLE ${money(avail)} `, 44, {
-        fg: avail >= this.xferAmount ? C.white : C.red,
-      });
-    }
-
-    // Bill block sits under the transfers, on its own so the fail state stays visible.
-    const by = ty + 2;
-    t.hline(1, by, W - 2, '─', { fg: C.dgrey });
-    // While the back rent stands there IS no next bill, so printing a countdown would be
-    // a lie (and billDueInMs() is Infinity, which renders as "InfinityD"). Say what the
-    // grace period actually is instead, and name the number that ends it.
-    if (this.engine.engine.billOnHold) {
-      const owed = this.engine.engine.debtOutstanding;
-      t.str(2, by + 1, `BACK RENT  ${money(owed)} OWED — bank it to start paying rent`, {
-        fg: C.red,
-      });
-    } else {
-      t.str(
-        2,
-        by + 1,
-        `NEXT BILL  ${money(s.billAmount)}  DUE IN ${this.engine.engine.billDueInMs() === 0 ? 'NOW' : this.dueString()}`,
-        {
-          fg: C.yellow,
-        },
-      );
-    }
-    if (this.engine.engine.canDeferBill()) {
-      t.str(2, by + 2, `DEFER FEE ${money(this.deferCost())}  [D]`, { fg: C.green });
-    }
-
-    t.hline(1, by + 3, W - 2, '─', { fg: C.dgrey });
-    t.str(2, by + 3, ' LEDGER ', { fg: C.cyan, bg: C.black });
-
-    // Moves between Jared's own accounts are not P&L (see ledger.ts).
-    const pnl = s.transactions.filter(isPnl);
-    const pending = pnl.filter((x) => x.status === 'pending').reverse();
-    const settled = pnl.filter((x) => x.status === 'settled').reverse();
-    const all = [
-      ...pending.map((x) => ({ ...x, pending: true })),
-      ...settled.map((x) => ({ ...x, pending: false })),
-    ];
-    const top = by + 4;
-    const room = 20 - top;
-    if (all.length === 0) {
-      t.str(3, top, 'No transactions yet.', { fg: C.dgrey });
+    // 0 means FULL, which is not a transfer. Refuse in words rather than moving nothing:
+    // a screen that swallows ENTER looks broken, and a screen that says why is a lesson.
+    if (amount === 0) {
+      this.message = 'SET AN AMOUNT WITH , / .';
       return;
     }
-    for (let i = 0; i < room && i < all.length; i++) {
-      const tx = all[i];
-      const y = top + i;
-      // Sign follows the ledger's contract: positive is money in, negative is money
-      // out. Zero (a waived bill) carries no sign, so it cannot read as a deposit.
-      const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
-      t.strFit(2, y, this.txTime(tx.atMs), 18, { fg: C.dgrey });
-      t.strFit(20, y, `${tx.label}${tx.pending ? ' (PENDING)' : ''}`, 38, {
-        fg: tx.pending ? C.dgrey : C.grey,
-      });
-      t.strRight(0, y, `${amt} `, W, {
-        fg: tx.amount > 0 ? C.green : tx.amount < 0 ? C.red : C.grey,
+    const res =
+      route.to === 'savings'
+        ? this.engine.dispatch({ type: 'cashOut', from: route.from, amount })
+        : this.engine.dispatch({ type: 'transfer', from: route.from, to: route.to, amount });
+    this.message = res.ok ? `SENT $${amount.toFixed(2)}  ${route.label}` : (res.message ?? 'FAILED.');
+  }
+
+  /**
+   * Compact stamp: `12/21 09:40`. The long form ("Dec 21, 9:40 AM", 15 chars) does not
+   * fit a two-column screen next to a label and an amount, and a truncated amount is
+   * worse than a compressed date.
+   */
+  private shortDate(atMs: number): string {
+    const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
+    const p = (n: number): string => String(n).padStart(2, '0');
+    return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  /**
+   * FINANCE, two columns: everything you can ACT on on the left, everything already
+   * SETTLED on the right. Both scroll.
+   *
+   * The old single stack gave the ledger whatever rows were left over — eight before the
+   * warehouse unlocked, four after — and dropped the rest silently. Splitting the screen
+   * is what makes the backlog visible at all: a queue you cannot see a length in is not
+   * a queue.
+   */
+  private drawFinance(t: Term, s: GameState): void {
+    const W = TradingDosComponent.W;
+    // The ledger gets the wider column: a date, a label and an amount in 38 columns meant
+    // the label was truncated to a stub and still collided with the amount. The bills
+    // column only ever holds a name and a figure, so it can give the width up.
+    const LX = 2;          // bills column origin
+    const LW = 30;         // bills column width
+    const DIV = 33;        // vertical rule between the columns
+    const RX = 35;         // ledger column origin
+    const RW = 42;         // ledger column width
+    const TOP = 4;         // first content row
+    const ROWS = 15;       // content rows per column
+
+    t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE ');
+
+    // Accounts on one row. A negative balance is the point of the tutorial, not an error —
+    // red says "this needs attention" without pretending the run is broken.
+    const accts: [string, number][] = [
+      ['BROKERAGE', s.accounts.brokerage],
+      ['SAVINGS', s.accounts.savings],
+    ];
+    if (s.warehouseUnlocked) accts.push(['BUSINESS', s.accounts.business]);
+    const cell = 25;
+    accts.forEach(([label, amount], i) => {
+      const x = 1 + i * cell;
+      t.strFit(x, 2, label, cell - 11, { fg: C.cyan });
+      t.strRight(x, 2, `${money(amount)} `, cell, { fg: amount < 0 ? C.red : C.white });
+    });
+    if (s.marginDebt > 0) {
+      t.strRight(1 + accts.length * cell, 2, `MARGIN ${money(s.marginDebt)} `, cell, { fg: C.red });
+    }
+
+    // Column titles sit ON the rule, which is what makes them read as column heads
+    // rather than as a third divider.
+    t.hline(1, 3, W - 2, '─', { fg: C.dgrey });
+    t.str(LX, 3, ' BILLS ', { fg: C.cyan, bg: C.black });
+    t.str(RX, 3, ' LEDGER ', { fg: C.cyan, bg: C.black });
+
+    const acts = this.finActions();
+    if (this.finSel >= acts.length) this.finSel = 0;
+    const bills: Bill[] = acts
+      .filter((a): a is Extract<FinAction, { kind: 'bill' }> => a.kind === 'bill')
+      .map(a => a.bill);
+    // Narrowed once, here, rather than at every comparison below.
+    const selAct = acts[this.finSel];
+    const selBill: Bill | null = selAct && selAct.kind === 'bill' ? selAct.bill : null;
+
+    if (bills.length === 0) {
+      // While the back rent stands there IS no next bill, so a countdown would be a lie
+      // (billDueInMs() is Infinity, which renders as "InfinityD"). Say what the grace
+      // period actually is, and name the number that ends it.
+      if (this.engine.engine.billOnHold) {
+        t.strFit(LX, TOP, `BACK RENT ${money(this.engine.engine.debtOutstanding)} OWED`, LW, {
+          fg: C.red,
+        });
+        t.strFit(LX, TOP + 1, 'Bank it to start paying rent.', LW, { fg: C.dgrey });
+      } else {
+        t.str(LX, TOP, 'No bills due.', { fg: C.dgrey });
+      }
+    } else {
+      // Two rows a bill: what it is and what it costs, then when and what state it is in.
+      // Scroll so the selection is always on screen.
+      const per = Math.ceil(ROWS / 2);
+      let first = 0;
+      const selIdx = bills.findIndex(b => b === selBill);
+      if (selIdx >= per) first = selIdx - per + 1;
+      if (first > Math.max(0, bills.length - per)) first = Math.max(0, bills.length - per);
+      bills.slice(first, first + per).forEach((b, i) => {
+        const y = TOP + i * 2;
+        const sel = b === selBill;
+        const fg = sel ? C.yellow : C.white;
+        t.strFit(LX, y, `${sel ? '>' : ' '} ${b.label}`, LW, { fg });
+        t.strRight(LX, y, `${money(this.engine.engine.owed(b))} `, LW, { fg });
+        const when = this.shortDate(b.dueMs);
+        t.strFit(LX, y + 1, `   due ${when}`, LW, { fg: C.dgrey });
+        const flags: string[] = [];
+        if (b.autopay) flags.push('AUTO');
+        if (b.deferrals > 0) flags.push(`DEFERRED x${b.deferrals}`);
+        if (b.misses > 0) flags.push(`MISSED x${b.misses}`);
+        if (flags.length) t.strRight(LX, y + 1, flags.join(' '), LW, { fg: C.green });
       });
     }
+
+    // The rule between the columns, drawn over the content rows only.
+    for (let y = TOP; y < TOP + ROWS; y++) t.str(DIV, y, '│', { fg: C.dgrey });
+
+    // Settled ledger: pending rows first (they are news), then history, newest first.
+    const pnl = s.transactions.filter(isPnl);
+    const all = [
+      ...pnl.filter(x => x.status === 'pending').reverse(),
+      ...pnl.filter(x => x.status === 'settled').reverse(),
+    ];
+    const pages = Math.max(0, Math.ceil(all.length / ROWS) - 1);
+    if (this.ledPage > pages) this.ledPage = pages;
+    if (this.ledPage < 0) this.ledPage = 0;
+    const slice = all.slice(this.ledPage * ROWS, this.ledPage * ROWS + ROWS);
+    if (all.length === 0) {
+      t.str(RX, TOP, 'No transactions yet.', { fg: C.dgrey });
+    }
+    slice.forEach((tx, i) => {
+      const y = TOP + i;
+      // A column of spaces after the date: `strFit` pads to the exact width, so an 11-char
+      // stamp butts straight against the label and reads as one word.
+      t.strFit(RX, y, this.shortDate(tx.atMs), 11, { fg: C.dgrey });
+      const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
+      t.strFit(RX + 12, y, `${tx.label}${tx.status === 'pending' ? ' (PENDING)' : ''}`, RW - 24, {
+        fg: tx.status === 'pending' ? C.dgrey : C.grey,
+      });
+      t.strRight(RX, y, `${amt} `, RW, {
+        fg: tx.amount > 0 ? C.green : tx.amount < 0 ? C.red : C.grey,
+      });
+    });
+    if (pages > 0) {
+      t.strRight(RX, TOP + ROWS - 1, `PGUP/PGDN ${this.ledPage + 1}/${pages + 1} `, RW, {
+        fg: C.dgrey,
+      });
+    }
+
+    // Transfer block, full width along the bottom.
+    t.hline(1, 19, W - 2, '─', { fg: C.dgrey });
+    t.str(LX, 19, ' TRANSFER ', { fg: C.cyan, bg: C.black });
+    const routes = this.xferRoutes();
+    const sel = acts[this.finSel];
+    const route = sel?.kind === 'xfer' ? sel.route : routes[0];
+    if (route) {
+      // The source balance rides along on the row, so "insufficient funds" is something
+      // the player can see coming instead of discovering on ENTER.
+      const avail = this.state.accounts[route.from as AccountName];
+      t.strFit(LX, 20, `> ${route.label}`, 38, { fg: C.yellow });
+      t.strRight(
+        LX,
+        20,
+        `AMOUNT ${this.xferAmount === 0 ? 'FULL' : money(this.xferAmount)}  AVAILABLE ${money(avail)} `,
+        55,
+        { fg: avail >= this.xferAmount ? C.white : C.red },
+      );
+    } else {
+      t.strFit(LX, 20, 'No transfers yet.', 55, { fg: C.dgrey });
+    }
+
   }
 
   private dueString(): string {
@@ -2610,11 +2731,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // No navKeys() here. The menu bar already carries every app switch, and this row is
         // the finance row: it says what you can do ON the finance screen. F2 MAIL / F3 DESK
         // at the end of it read as finance controls that happen to be called F-keys.
+        // ONE control list for this screen, and it lives down here rather than repeated
+        // inside the panel: two lists drift, and the one in the panel was already listing
+        // keys the screen no longer has.
         keys: [
-          ...(this.engine.engine.canDeferBill() ? ['D DEFER BILL'] : []),
-          'UP/DN ROUTE',
-          ',/. AMOUNT',
+          ...(this.state.bills.length > 0 ? ['UP/DN SELECT', 'ENTER PAY', 'D DEFER', 'A AUTO'] : []),
           'ENTER SEND',
+          ',/. AMOUNT',
+          'PGUP/DN LEDGER',
         ],
       };
     }

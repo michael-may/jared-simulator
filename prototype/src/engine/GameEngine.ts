@@ -1894,6 +1894,19 @@ export class GameEngine {
         );
         return { ok: true };
       }
+      case 'toggleBillAutopay': {
+        const bill = this.state.bills.find(b => b.id === cmd.billId);
+        if (!bill) return { ok: false, message: `No bill "${cmd.billId}" in the queue.` };
+        bill.autopay = !bill.autopay;
+        this.notify();
+        return {
+          ok: true,
+          message: bill.autopay
+            ? `Autopay ON for ${bill.label}.`
+            : `Autopay OFF for ${bill.label} — it will be MISSED if unpaid at due.`,
+        };
+      }
+
       case 'debugBillNow': {
         // tick() is gated on deskLive (the onboarding rule: billing time must not
         // accrue before the first listing). Forcing the schedule and then having tick()

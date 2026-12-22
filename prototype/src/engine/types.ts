@@ -445,6 +445,8 @@ export type Command =
    * has already collected or missed it.
    */
   | { type: 'payBill'; billId: string; amount?: number }
+  /** Flip a bill's autopay. A player setting, not content — the content only sets the default. */
+  | { type: 'toggleBillAutopay'; billId: string }
   | { type: 'debugBillNow' }
   /**
    * Top savings up to the next rung of the ladder (T40). There is no stored level to
