@@ -289,6 +289,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * rather than drifting in and out of phase.
    */
   private static readonly TAB_BLINK_MS = 550;
+  /** Three-letter month names, for the menu bar's MON DD date. */
+  private static readonly MONTHS = [
+    'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+    'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+  ] as const;
   /**
    * How close a bill has to be before FINANCE starts flashing, in elapsed ms.
    *
@@ -1583,12 +1588,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // source of truth for "what time is it" — the same call the modern view's clock makes.
     const now = this.engine.engine.inGameNow();
     const p2 = (n: number): string => String(n).padStart(2, '0');
-    // A DATE, not `DAY 2`. The ledger and the bill queue are both stamped MM/DD, so a
-    // running day count could not be compared to either without arithmetic — "is this
-    // bill due before or after that sale" meant counting up from a day one had to know
-    // the number of. Same format shortDate() prints in the columns, so the bar and the
-    // rows it is read against agree.
-    const date = `${p2(now.getMonth() + 1)}/${p2(now.getDate())}`;
+    // A DATE, not `DAY 2` — a running day count cannot be compared to the ledger or the
+    // bill queue without arithmetic, and "is this bill due before or after that sale" meant
+    // counting up from a day one had to know the number of.
+    //
+    // MON DD, not MM/DD. `01/05` is 5 January to an American and 1 May to most of the rest
+    // of the world, and a run crosses month boundaries, so the ambiguity is not theoretical
+    // — it is on the row the player reads every other column against. The month name costs
+    // ONE column, and the right block is right-aligned, so the cost lands on the gap rather
+    // than on the width.
+    //
+    // NOTE the columns still stamp MM/DD (`shortDate`). They are a separate 11-column slot
+    // in the ledger; moving them to MON DD needs that slot widened to 12 and the label
+    // offset with it. Left alone until that is wanted.
+    const date = `${TradingDosComponent.MONTHS[now.getMonth()]} ${p2(now.getDate())}`;
     const clock = this.clockString(now);
     const unread = s.emails.filter((m) => !m.read).length;
 
