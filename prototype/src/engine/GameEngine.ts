@@ -566,6 +566,26 @@ function makeHolsters(): Holster[] {
 export const MULT_LEVELS = [1, 2, 3, 4];
 export const MULT_BAR_MS = 15_000;
 /**
+ * The return, in PERCENTAGE POINTS, that fills the bar outright.
+ *
+ * This is the knob, and it was missing. Feeding the bar the raw return made it measure the
+ * right quantity on the wrong scale: a close's return is 1-3% in a market that moves that much,
+ * so "100% fills the bar" meant FIFTY consecutive winning closes per rung — and a loss wipes the
+ * bar, so in practice it never banked at all. It was also invisible: the MUL bar is 12 cells and
+ * `frac` was 0.02, which rounds to zero cells, so a player could win three trades in a row and
+ * watch nothing move. Two symptoms, one cause.
+ *
+ * At 10 points a +2% close is a fifth of the bar (2.4 of the 12 cells — visible) and five good
+ * closes bank a rung. A +10% close banks one outright. The shape the design asked for is
+ * unchanged — size of a gain, not count of wins, one good trade out-earning four indifferent
+ * ones — this only puts the top of the scale where trades actually live.
+ *
+ * Tuning number, deliberately: it is the difference between the mechanic reading as alive and
+ * reading as broken, and the right value is a feel question. Raise it and the bar becomes a
+ * reward for rare outsized wins; lower it and every scalp feeds it.
+ */
+export const MULT_FULL_PCT = 10;
+/**
  * ms of grace after the bar fills, before the drain resumes.
  *
  * The drain is continuous, not stepped, so without this a fill is being eaten on the very next
@@ -749,7 +769,11 @@ export class GameEngine {
         s.accounts.brokerage += bonus;
         s.realizedPnl += bonus;
       }
-      this.advanceMultBar(s, basis > 0 ? gain / basis : 0);
+      // The return in percentage points, over the scale that fills the bar. `gain / basis` is a
+      // FRACTION (a +2% close is 0.02), so it is put on the percentage scale first and then
+      // divided by MULT_FULL_PCT — see that constant for why the raw fraction cannot be fed
+      // straight through.
+      this.advanceMultBar(s, basis > 0 ? ((gain / basis) * 100) / MULT_FULL_PCT : 0);
       // Returned so the trade's confirmation can QUOTE it. The bonus is invisible otherwise: it
       // lands in brokerage and in realizedPnl, and a player watching neither can have no idea
       // whether the multiplier is doing anything for them. The RATE travels with it for the same
