@@ -37,6 +37,7 @@ import {
   GunModel,
   Holster,
   Package,
+  TrashItem,
   InvestableDef,
   Position,
   Transaction,
@@ -189,6 +190,76 @@ const GAME_DAY_MS = 86_400_000 / INGAME_SPEED;
  * 1 March, pay on 5 January and it is also 1 March, because 1 February is inside the month.
  */
 const BILL_FIRST_GRACE_DAYS = 30;
+
+// ---------------------------------------------------------------------------
+// DELIRIUM (T67) — first iteration. ALL FOUR NUMBERS BELOW ARE INVENTED.
+// Nothing has been played; they exist so the ramp has a shape to be judged against.
+// See tickets/T67-delirium-first-iteration.md §8, which lists every guess.
+// ---------------------------------------------------------------------------
+
+/**
+ * Four tiers, up to 4x. `level` runs 0..1 and the tier is `1 + floor(level * 4)`, so tier 4
+ * starts at 0.75. The bar and the tier are the same fact read two ways, which is why there is
+ * one field and not two.
+ */
+export const DELIRIUM_TIERS = 4;
+
+/**
+ * Hours awake before the ramp starts caring. A night is the pressure and the morning the
+ * release (DESIGN §4.4), so the first ~14 hours cost nothing — you are merely tired, which is
+ * not a mechanic. After that it climbs.
+ */
+const DELIRIUM_WAKE_GRACE_H = 14;
+
+/**
+ * Game hours of wakefulness that take the WAKE half of the ramp from 0 to 1. 40 hours is two
+ * missed nights: reachable, but only by someone choosing not to sleep.
+ */
+const DELIRIUM_WAKE_FULL_H = 40;
+
+/**
+ * How much of the ramp the warehouse's filth can carry, against the wake half. Filth is capped
+ * at the same threshold the FILTH meter uses, so a filthy warehouse alone cannot delirium you —
+ * it adds pressure to a night, it does not replace one.
+ */
+const DELIRIUM_FILTH_WEIGHT = 0.45;
+
+/** The wake half's share. The two shares sum to 1, so `level` stays 0..1 whatever the mix. */
+const DELIRIUM_WAKE_WEIGHT = 1 - DELIRIUM_FILTH_WEIGHT;
+
+/**
+ * Effect pools, one per tier. A tier DRAWs from its pool when it is crossed rather than
+ * applying all of it, so the same tier reads differently across runs.
+ *
+ * These are ids, not prose: the seam that will show them is `statusBars` → `activeEffects`,
+ * which currently returns `[]`. Naming ids now means the presentation layer can decide later
+ * what each one looks like without the engine knowing.
+ *
+ * ASSUMPTION (T67 §8.3): a drawn effect does NOT expire in this pass. Expiry is unbuilt and
+ * listed as not-done, so the pools are deliberately small.
+ */
+export const DELIRIUM_POOLS: string[][] = [
+  ['grain', 'jitter'],
+  ['whispers', 'color-drift'],
+  ['time-stutter', 'hud-bleed'],
+  ['full-auto', 'walls-breathe'],
+];
+
+/**
+ * The filth ceiling, and ONE place says it. The warehouse FILTH meter and the delirium ramp both
+ * measure `trash.length` against this, so the bar the player sees and the pressure the ramp feels
+ * cannot disagree. It was a bare `12` inside the component's `dirtPct()`.
+ */
+export const FILTH_MAX = 12;
+
+/**
+ * Game ms per game hour, in `elapsedMs` units. NOTE the unit: `elapsedMs` is NOT real ms and is
+ * not even game ms — `INGAME_SPEED` divides it, so a whole game day is
+ * `GAME_DAY_MS = 86_400_000 / 60`. A game hour is therefore 60,000 of these, not 3,600,000.
+ * Reading `sinceSleepMs` as a wall-clock hour count would make the ramp 60x too fast.
+ */
+const DELIRIUM_GAME_HOUR_MS = GAME_DAY_MS / 24;
+
 // calendar / trading hours (prototype: 1 real second = 1 game minute,
 // so a full game day ≈ 24 real minutes; the in-game calendar follows the
 // US federal schedule regardless of when the player actually sits down)
@@ -290,6 +361,9 @@ function freshState(slot: number): GameState {
     holsters: makeHolsters(),
     packages: [],
     trash: [],
+    // Delirium opens at zero. It is INERT until the player has been kicked into the warehouse
+    // (`warehouseUnlocked`), and a fresh save has not been.
+    delirium: { level: 0, tier: 0, sinceSleepMs: 0, effects: [] },
     lastDeliveryDay: '',
     brokerEarned: 0,
     billAmount: BILL_EVENT?.effect.amount ?? 0,
@@ -469,6 +543,30 @@ const START_TRASH_COUNT = 14;
 const DOCK_INNER = { x0: -16.3, x1: -5.7, z0: -1.3, z1: 11.3 };
 
 /**
+ * Interior of the Main Work Room, inset the same way. T67 needed it because filth was one room:
+ * every scrap clustered on the dock heaps, so "clean the warehouse" was a single trip through
+ * one doorway and the rest of the floor read as spotless. The brief asked for trash spread
+ * through the loading dock AND the main room, which is two rects.
+ *
+ * Typed, like DOCK_INNER above, and for the same reason: the renderer's `ROOMS` says x -5..17,
+ * z -2..12 and the engine cannot import upward from `render/`. This is the second typed copy of
+ * a room rect and it is a known debt, not a clean design.
+ */
+const WORK_INNER = { x0: -4.3, x1: 16.3, z0: -1.3, z1: 11.3 };
+
+/**
+ * The kinds of mess, in the order they are dealt out at start-up. Weighted toward plain waste so
+ * the floor reads as generally filthy rather than as a museum of one novelty item; `pee` is rare
+ * because it is the one that SMELLS, and a room that stinks everywhere stops meaning anything.
+ */
+const START_TRASH_KINDS: TrashItem['kind'][] = [
+  'waste', 'waste', 'waste', 'waste',
+  'box', 'box', 'box',
+  'droppings', 'droppings',
+  'pee',
+];
+
+/**
  * Heap centres. The dock is read as ABANDONED STOCK, not a sprinkling, so guns are placed
  * in clumps around these rather than uniformly. Each heap clears both doorways —
  * Dock|Storage at (-11, -2) and Dock|Work-room at (-5, 5) — so the player is never boxed
@@ -528,15 +626,33 @@ function seedStartingStock(s: GameState): void {
     }
   });
 
-  // Debris clusters around the same heaps — packaging waste ends up where the unpacking
-  // happened — with a wider radius, since trash is sprawled rather than stacked.
+  // Debris is SPREAD ACROSS TWO ROOMS now (T67), not piled on the dock. The old version put
+  // every scrap around the dock heaps, which made the main work room read as clean and made
+  // cleaning a one-doorway trip. Half the count lands in each room; within a room it still
+  // clusters, because litter that is perfectly uniform reads as texture rather than as mess.
+  //
+  // The kind is dealt from START_TRASH_KINDS in order rather than at random, so the mix is the
+  // same every run — a random deal could ship a start-up with no pee in it at all, and the stink
+  // cue would look like a bug rather than a rarity.
+  const half = Math.ceil(START_TRASH_COUNT / 2);
   for (let i = 0; i < START_TRASH_COUNT; i++) {
-    const heap = START_HEAPS[i % START_HEAPS.length];
-    const a = Math.random() * Math.PI * 2;
-    const r = HEAP_RADIUS * 1.6 * Math.random();
-    const p = { x: heap.x + Math.cos(a) * r, z: heap.z + Math.sin(a) * r };
-    clampToDock(p);
-    s.trash.push({ id: `start-trash-${i}`, x: p.x, z: p.z });
+    const inDock = i < half;
+    const kind = START_TRASH_KINDS[i % START_TRASH_KINDS.length];
+    let p: { x: number; z: number };
+    if (inDock) {
+      const heap = START_HEAPS[i % START_HEAPS.length];
+      const a = Math.random() * Math.PI * 2;
+      const r = HEAP_RADIUS * 1.6 * Math.random();
+      p = { x: heap.x + Math.cos(a) * r, z: heap.z + Math.sin(a) * r };
+      clampToDock(p);
+    } else {
+      // Main Work Room: uniform scatter inside the inset rect. No heaps there to cluster on.
+      p = {
+        x: WORK_INNER.x0 + Math.random() * (WORK_INNER.x1 - WORK_INNER.x0),
+        z: WORK_INNER.z0 + Math.random() * (WORK_INNER.z1 - WORK_INNER.z0),
+      };
+    }
+    s.trash.push({ id: `start-trash-${i}`, x: p.x, z: p.z, kind });
   }
 }
 
@@ -1850,7 +1966,23 @@ export class GameEngine {
         // Deliberately no payout. The toast says so out loud rather than letting the
         // player pick one up and wonder whether the game ignored them — a pickup that
         // silently does nothing reads as a broken game, not an unfinished one.
-        this.toast('Found a holster. Nothing happens yet — their payoff needs the delirium system.');
+        // T67: THE PAYOFF. The toast that used to promise this said "their payoff needs the
+        // delirium system", which was true and is now past tense — the system is here, so the
+        // holster is the thing that spends it. Half a BAR, literally half of the 0..1 level, not
+        // a fixed number of effects: the bar is the mechanic's one visible quantity.
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const before = d.level;
+        d.level = Math.max(0, d.level - 0.5);
+        // Re-derive the tier and drop what the spent half drew, so relief is visible in the
+        // effects and not only in a number. Same rule the ramp uses on the way down.
+        d.tier = Math.min(DELIRIUM_TIERS, Math.max(0, Math.ceil(d.level * DELIRIUM_TIERS)));
+        const allowed = DELIRIUM_POOLS.slice(0, d.tier).flat();
+        d.effects = d.effects.filter((e, i) => allowed.includes(e) || d.effects.indexOf(e) !== i);
+        this.toast(
+          d.level < before
+            ? `Down half a bar. The room holds still for a minute.`
+            : `Nothing to come down from — the bar was already flat.`,
+        );
         return { ok: true };
       }
       case 'returnToTrading': {
@@ -1864,8 +1996,10 @@ export class GameEngine {
         return { ok: true };
       }
       case 'sleepAtCot': {
-        // T07 stub — sleep mechanics are TBD (DESIGN §4.8); this is a feel probe:
-        // skip to 07:30 on the next business day. No delirium, no wakefulness counter.
+        // T07 stub — sleep mechanics are still TBD (DESIGN §4.8); this remains a feel probe:
+        // skip to 07:30 on the next business day. What T67 added is that SLEEP IS THE RESET —
+        // the night after the close is the pressure and the morning is the release, so waking up
+        // clears the ramp outright rather than shaving it.
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
         const target = this.inGameNow();
         const wake = wakeMinutes();
@@ -1874,9 +2008,21 @@ export class GameEngine {
           target.setHours(Math.floor(wake / 60), wake % 60, 0, 0);
         } while (!isBusinessDay(target));
         s.elapsedMs = (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
+        // SLEEP RESETS DELIRIUM (T67). Zeroed rather than eased: you slept, so the pressure is
+        // gone, and a partially-relieved player who sleeps again gets no credit for it.
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const wasLevel = d.level;
+        d.level = 0;
+        d.tier = 0;
+        d.sinceSleepMs = 0;
+        d.effects = [];
         // The hour is quoted from the same definition the cot's prompt advertises, so the
         // morning the player is told about is the morning they were promised.
-        this.toast(`Slept on the cot — up at ${wakeLabel()}. No dreams, just the ceiling.`);
+        this.toast(
+          wasLevel > 0
+            ? `Slept on the cot — up at ${wakeLabel()}. Clean slate, for now.`
+            : `Slept on the cot — up at ${wakeLabel()}. No dreams, just the ceiling.`,
+        );
         return { ok: true };
       }
       case 'exitOutside': {
@@ -2515,6 +2661,67 @@ export class GameEngine {
    * A save from before the latch needs no migration: `financeOpen` still returns true through
    * `financeEarned()` while the conditions hold, and the next tick writes the flag.
    */
+  /**
+   * The delirium ramp (T67). Two inputs, both already-existing facts, and NO new state to keep
+   * in sync: time since the last cot sleep, and how much litter is on the floor.
+   *
+   * **It is inert until the player has been kicked into the warehouse.** `warehouseUnlocked` is
+   * the durable flag for that, and DESIGN §5 already names "first warehouse kick happened" as a
+   * condition. So a player who never loses never goes delirious — which is right, because the
+   * filth the ramp reads lives in the warehouse.
+   *
+   * Crossing a tier DRAWS one effect from that tier's pool, so the same tier reads differently
+   * across runs. Dropping back a tier removes the effects the higher tiers drew, which is what
+   * makes sleep and a holster feel like relief rather than a partial demotion.
+   *
+   * ⚠ `level` is set to the target, not eased toward it. That is deliberate for the first
+   * iteration: an eased ramp would need a rate constant nobody has chosen, and a JUMP is honest
+   * about the inputs while the numbers are still guesses (T67 §8.2).
+   */
+  private rampDelirium(dt: number): void {
+    const s = this.state;
+    if (!s || s.phase === 'menu' || s.phase === 'gameover') return;
+    // THE GATE. Before the first kick there is no delirium at all — no ramp, no bar, no effects.
+    // ⚠ The FIELD, not the rule flag. There are two things called `warehouseUnlocked` in this
+    // engine: `state.warehouseUnlocked` (the real boolean, and what `goToWarehouse` gates on)
+    // and `state.flags['warehouseUnlocked']` (a rule-trigger namespace entry raised by
+    // `rules.raise({trigger:'flagSet', …})` for content conditions). The first version of this
+    // gate read the FLAG, and the flag is only set on the `flagSet` path — so the debug unlock
+    // and the unpayable-bill path, which write the field directly, left delirium permanently
+    // inert. Two ways to say one thing is exactly the trap; read the one with a type on it.
+    if (s.warehouseUnlocked !== true) return;
+    const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+    d.sinceSleepMs += dt;
+
+    const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
+    const span = DELIRIUM_WAKE_FULL_H - DELIRIUM_WAKE_GRACE_H;
+    const wake = Math.min(1, Math.max(0, (hoursAwake - DELIRIUM_WAKE_GRACE_H) / span));
+    const filth = Math.min(1, s.trash.length / FILTH_MAX);
+    d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
+
+    // 0..4. Tier 0 is "flat", and it is NOT reserved for the gate: a player who cleans the floor
+    // and sleeps has to come back to it, or the tier sticks and the effect it drew never leaves.
+    //
+    // ⚠ The first version clamped `Math.max(1, …)` on the reasoning that the gate owns tier 0.
+    // That was wrong and the probe caught it: a flat bar computed tier 1, so `tier === d.tier`
+    // short-circuited, the drop-back never ran, and the tier-1 effect stayed on a clean, well
+    // rested player forever. `ceil(0 * 4)` is already 0 — the clamp was fighting the arithmetic.
+    const tier = d.level <= 0 ? 0 : Math.min(DELIRIUM_TIERS, Math.ceil(d.level * DELIRIUM_TIERS));
+    if (tier === d.tier) return;
+
+    const up = tier > d.tier;
+    d.tier = tier;
+    if (up) {
+      // Draw ONE from the tier just entered. A pool of two means a run sees half of it.
+      const pool = DELIRIUM_POOLS[tier - 1] ?? [];
+      if (pool.length) d.effects.push(pool[Math.floor(Math.random() * pool.length)]);
+      return;
+    }
+    // Falling: keep only what tiers at or below the new one could have drawn.
+    const allowed = DELIRIUM_POOLS.slice(0, tier).flat();
+    d.effects = d.effects.filter((e, i) => allowed.includes(e) || d.effects.indexOf(e) !== i);
+  }
+
   private syncFinanceGate(): void {
     if (this.financeEarned()) this.setFlag('financeUnlocked');
   }
@@ -2886,6 +3093,11 @@ export class GameEngine {
       gun.rust = Math.min(1, gun.rust + dt / RUST_FULL_MS);
       if (gun.rust !== before) rusted = true;
     }
+
+    // Delirium ramps on the same continuous beat as rust (T67): it is a function of how long
+    // it has been, not of anything the player does, so it needs one call site rather than one
+    // per command that could change sleep or filth.
+    this.rampDelirium(dt);
 
     // calendar events (bills etc.) fire in every phase — the landlord doesn't care where you are
     this.scheduler.update(s);

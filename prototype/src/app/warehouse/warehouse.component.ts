@@ -5,7 +5,7 @@ import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
-import { BROKER_GOAL } from '../../engine/GameEngine';
+import { BROKER_GOAL, FILTH_MAX } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -343,7 +343,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   /** dirtiness meter (T05): uncashed packing trash; infestation coupling is backlog */
   protected dirtPct(): number {
-    return Math.min(100, (this.s().trash.length / 12) * 100);
+    // FILTH_MAX, not a typed 12 (T67). The delirium ramp measures the same floor against the
+    // same ceiling, so the bar the player sees and the pressure the engine feels cannot drift.
+    return Math.min(100, (this.s().trash.length / FILTH_MAX) * 100);
   }
 
   private onState = (): void => {
@@ -557,13 +559,19 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // only once it starts costing something.
     const mw = 30;
     const s = new Term(mw, 3);
-    panel(s, mw, 3, ' SHIFT ');
+    // STATUS, not SHIFT (T67). "SHIFT" named the sprint key, which this panel has nothing to do
+    // with — two SHIFTs on one screen, one a control and one a readout.
+    panel(s, mw, 3, ' STATUS ');
     const dirt = st.trash.length;
     const dirtFrac = this.dirtPct() / 100;
     // Meter starts at 9, not 8: FILTH is five letters where GOAL and DIRT were four.
+    //
+    // THE COUNT IS GONE (T67). The bar stays and the number went: filth is tracked internally
+    // against a maximum the player is not told about, and an exact integer next to a meter turns
+    // a felt condition into a quota to be ground to zero. The ramp still reads it either way —
+    // `state.trash.length` against FILTH_MAX, whether or not this panel is drawn.
     s.str(2, 1, 'FILTH', label);
-    s.meter(9, 1, mw - 17, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
-    s.strRight(2, 1, String(dirt), mw - 4, dirt > 0 ? { fg: C.lred } : val);
+    s.meter(9, 1, mw - 11, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
     this.paint(this.hudShift, s);
 
     // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----

@@ -2040,6 +2040,20 @@ export class WarehouseRenderer {
         this.scene.add(mesh);
       }
     }
+    // PRUNE (T67 — the bug). This loop only ever ADDED. `collectTrash` was always correct: it
+    // filtered the item out of `state.trash`. But nothing removed the mesh whose id had left the
+    // array, so the prop stayed in the scene forever and the map entry kept it alive across every
+    // later frame. The engine said the litter was gone and the screen said it was not, which is
+    // why the report read as "the trash can stays when you pick it up" rather than as a leak.
+    //
+    // Mesh and map entry go together, or the next spawn of that id finds a stale entry.
+    for (const [id, mesh] of [...this.trashMeshes]) {
+      if (!state.trash.some(t => t.id === id)) {
+        this.scene.remove(mesh);
+        mesh.geometry?.dispose?.();
+        this.trashMeshes.delete(id);
+      }
+    }
   }
 
   /**
@@ -2222,7 +2236,19 @@ export class WarehouseRenderer {
       const d = this.distXZ(item.x, item.z);
       if (d < bestDist && this.lineOfSight(item.x, item.z)) {
         bestDist = d;
-        best = { kind: 'trash', id: item.id, label: 'packing trash' };
+        // Named per kind (T67). One label for four shapes meant the prompt said "CLEAN UP
+        // PACKING TRASH" while you were looking at a puddle. `undefined` is pre-T67 waste.
+        best = {
+          kind: 'trash',
+          id: item.id,
+          label: item.kind === 'box'
+            ? 'empty box'
+            : item.kind === 'droppings'
+              ? 'rodent droppings'
+              : item.kind === 'pee'
+                ? 'pee puddle'
+                : 'packing trash',
+        };
       }
     }
     // Doors are checked only once nothing closer was found: standing in a doorway should
@@ -4652,13 +4678,75 @@ export class WarehouseRenderer {
   }
 
   /** crumpled packing waste — the dirtiness meter's visual side (T05) */
+  /**
+   * One piece of floor mess (T67). Four kinds, and the shape does the naming: a crumpled dodeca
+   * for packing waste, an OPEN BOX (cones are banned, so a box — and it is an empty one, so it
+   * reads as the thing a crate left behind), small dark clumps for rodent droppings, and a flat
+   * dark disc for a pee puddle.
+   *
+   * `kind` is optional because a save written before T67 has no kind, and `undefined` means the
+   * original waste shape. That is what keeps this a presentation change rather than a migration.
+   */
   private makeTrashProp(item: TrashItem): THREE.Mesh {
-    const mesh = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.16, 0),
-      new THREE.MeshStandardMaterial({ color: 0xb8b4a8, roughness: 1 })
-    );
-    mesh.position.set(item.x, 0.14, item.z);
-    mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    const kind = item.kind ?? 'waste';
+    let mesh: THREE.Mesh;
+    if (kind === 'box') {
+      // Empty carton, squashed. Sits flat because a crate that has been emptied does not stand.
+      mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.22, 0.4),
+        new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 1 }),
+      );
+      mesh.position.set(item.x, 0.11, item.z);
+      mesh.rotation.y = Math.random() * 3;
+    } else if (kind === 'droppings') {
+      // Small and dark, and deliberately clustered low: this is the prop that §4.8's health
+      // lever will hang off, so it should read as something to walk around rather than as
+      // another lump of paper.
+      const g = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({ color: 0x2a211a, roughness: 1 });
+      for (let i = 0; i < 4; i++) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), mat);
+        m.position.set((Math.random() - 0.5) * 0.3, 0.015, (Math.random() - 0.5) * 0.3);
+        g.add(m);
+      }
+      g.position.set(item.x, 0, item.z);
+      this.scene.add(g);
+      return g as unknown as THREE.Mesh;
+    } else if (kind === 'pee') {
+      // A puddle: flat, dark, and WIDER than the rest, because liquid spreads. It carries the
+      // gun stink cue so it smells like the fouled guns rather than inventing a second smell.
+      mesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.42, 0.012, 10),
+        new THREE.MeshStandardMaterial({ color: 0x4a441f, roughness: 0.35 }),
+      );
+      mesh.position.set(item.x, 0.006, item.z);
+      // ⚠ PARTIAL (T67): this reuses the stink AURA — same texture, same `STINK_COLOR`, same
+      // additive blend the gun haze uses — but NOT the animated motes. The mote pipeline lives
+      // inside the gun-dressing sync (`animateFouling`, driven off `this.dressings`), so hanging
+      // a puddle on it means extracting that builder out of a 100-line loop. Left as a named
+      // gap rather than a duplicated second particle system: a puddle that hazes green is
+      // recognisably the same smell, and the ticket says the motes are not wired.
+      const aura = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.stinkAuraTex, color: new THREE.Color(...STINK_COLOR),
+        transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false,
+      }));
+      aura.scale.set(0.9, 0.45, 1);
+      aura.position.set(item.x, 0.22, item.z);
+      aura.name = 'aura';
+      aura.layers.set(LAYER_OVERLAY);
+      const grp = new THREE.Group();
+      grp.add(mesh);
+      grp.add(aura);
+      return grp as unknown as THREE.Mesh;
+    } else {
+      mesh = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.16, 0),
+        new THREE.MeshStandardMaterial({ color: 0xb8b4a8, roughness: 1 }),
+      );
+      mesh.position.set(item.x, 0.14, item.z);
+      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    }
+    // The pee branch returns its own group above, so everything reaching here casts a shadow.
     mesh.castShadow = true;
     return mesh;
   }

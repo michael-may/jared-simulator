@@ -98,6 +98,18 @@ export interface TrashItem {
   id: string;
   x: number;
   z: number;
+  /**
+   * What kind of mess this is. T67.
+   *
+   * Optional, and `undefined` means packing waste — the shape every save written before T67
+   * holds. A save migration for a NEW optional field is exactly what the project does not do;
+   * the readers treat a missing kind as the old kind instead of guessing.
+   *
+   * `pee` is the one with a side effect beyond looks: it carries the GUN stink cue, so it is
+   * the only kind that smells. `droppings` is the visual half of §4.8's health lever — the
+   * prop is here, the damage is not.
+   */
+  kind?: 'waste' | 'box' | 'droppings' | 'pee';
 }
 
 export interface Holster {
@@ -105,6 +117,26 @@ export interface Holster {
   x: number;
   z: number;
   collected: boolean;
+}
+
+/**
+ * Delirium, T67. Four tiers, each owning a POOL of effects; entering a tier draws from the pool
+ * rather than applying all of it, so the same tier reads differently across runs.
+ *
+ * `sinceSleepMs` is the ramp's other input and it is in GAME milliseconds, because the clock is
+ * the thing being measured against. `filth` is not stored — it is read off `trash.length` when
+ * the ramp runs, so there is one truth about how dirty the place is rather than a copy that can
+ * drift from it.
+ */
+export interface Delirium {
+  /** 0..1 across all four tiers. The bar the warehouse STATUS panel draws. */
+  level: number;
+  /** Tier 1..4 derived from `level`; kept so a drawn effect can name the tier that drew it. */
+  tier: number;
+  /** Game ms since the last cot sleep. Resets with the rest of the struct. */
+  sinceSleepMs: number;
+  /** Ids of the effects currently applied, drawn from each tier's pool as tiers are crossed. */
+  effects: string[];
 }
 
 export type Phase = 'menu' | 'trading' | 'warehouse' | 'gameover' | 'credits';
@@ -260,8 +292,15 @@ export interface GameState {
   holsters: Holster[];
   /** daily shipments at the loading dock (T05) */
   packages: Package[];
-  /** packing waste left on the floor — feeds the dirtiness meter (infestation coupling is backlog) */
+  /** floor mess — feeds the dirtiness meter (infestation coupling is backlog) */
   trash: TrashItem[];
+  /**
+   * Delirium (T67). Inert until `warehouseUnlocked`, ramped by time since the last cot sleep and
+   * by how filthy the warehouse is, reset by sleeping, and spent down by consuming a holster.
+   * Optional so a save written before T67 loads without a migration — the readers treat a
+   * missing struct as a fresh zeroed one.
+   */
+  delirium?: Delirium;
   lastDeliveryDay: string;
   /** lifetime broker earnings — used for the "return to trading" goal */
   brokerEarned: number;

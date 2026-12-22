@@ -1,0 +1,125 @@
+# T67 — Delirium: first iteration, and the warehouse filth it is fed by
+
+**Status: IN PROGRESS.** First pass — the requirements are all landed in code but the *feel* is
+unjudged, and several numbers are invented. Every assumption is listed at the bottom to review
+together, per the request.
+
+The user's brief, in their words:
+
+> Delirium shouldn't kick in until the user has first been kicked from the computer. From there it
+> should ramp up slowly based on time since last sleep and the general filth level in the warehouse.
+> Needs random pools of effects for each tier, up to 4x. Warehouse "SHIFT" bar should become
+> "STATUS". Filth tracked internally against a max threshold but not revealed. Trash can stays when
+> picked up — should be removed. Spread trash through the loading dock and main room, add empty
+> boxes and rodent droppings. Pee puddles reusing the same stink effect as the guns. All cleanable
+> with a simple F. Sleeping resets the delirium. Consuming a holster takes the user down half a bar.
+
+## 1. The gate: no delirium before the first kick
+
+`warehouseUnlocked` is the durable flag for "the player has been kicked from the computer" —
+DESIGN.md §5 already lists *"first warehouse kick happened"* as a condition example, and after
+`84ac3f0` the only designed routes in are `unpayableBill` and `firstRegularClose`, both of which
+set it. **So delirium is inert until `warehouseUnlocked`.**
+
+Consequence worth stating: a player who never loses can never go delirious, which is right — the
+warehouse is where the filth is.
+
+## 2. The ramp: time since sleep, plus filth
+
+Two inputs, both already-existing facts:
+
+- **Time since last sleep.** Measured in game hours. A sleep is `sleepAtCot`; the wake time is
+  `wakeMinutes()` (the same constant the cot prompt advertises), so the clock is the one the
+  player was promised.
+- **Warehouse filth.** `state.trash.length` against a **maximum threshold**, which is the existing
+  `dirtPct()` divisor (12). This is a *limit*, not a score — DESIGN's own comment on the panel.
+
+## 3. Tiers: random effect pools, up to 4×
+
+The bar is **four tiers**. Each tier owns a **pool** of effects; entering a tier draws from that
+pool rather than applying all of it, so the same tier can read differently across runs.
+
+## 4. What is revealed, and what is not
+
+**Assumption, and it was revised mid-flight.** The brief first said filth should not be revealed at
+all; the clarification was *the meter stays, the number goes*. So the FILTH bar remains and the
+trailing integer count is deleted. Filth is still **tracked against a maximum internally** — the
+delirium ramp reads it whether or not the bar is on screen.
+
+## 5. The filth itself
+
+- **Empty boxes** and **rodent droppings** join packing trash as kinds. Rodent droppings matter
+  beyond decoration: DESIGN §4.8 already names droppings as a **health** lever via pest control,
+  so this is the visual half of a mechanic that is still open.
+- **Trash is spread through the loading dock AND the main room**, not stacked in one pile. The old
+  single spawn point made "clean the warehouse" one trip.
+- **Pee puddles** reuse the **gun stink** effect (`STINK_COLOR`, `STINK_MOTES`, `stinkMote`) — same
+  cue, no new particle system.
+- **Everything is cleanable with F.** The `trash` target kind already maps to `CLEAN UP` on F and
+  `collectTrash` removes it, so new kinds ride the existing route rather than adding a key.
+
+## 6. The bug: the trash can stayed when picked up
+
+`collectTrash` was **correct** — it filtered the item out of `state.trash`. The renderer's trash
+loop **created** a mesh per id and **never removed** one whose id had left the array, so the prop
+stayed in the scene forever and the map entry kept it alive. Fixed by pruning ids that are no
+ longer in state, mesh and map entry together.
+
+**This is the shape to watch:** the engine said the thing was gone and the screen said it was not.
+A "the pickup doesn't work" report was, in fact, a render-sync leak.
+
+## 6a. Two more the probe caught, both worth recording
+
+**The gate read the wrong `warehouseUnlocked`.** The engine has two things by that name:
+`state.warehouseUnlocked` (the real boolean, and what `goToWarehouse` gates on) and
+`state.flags['warehouseUnlocked']` (a rule-trigger namespace entry, raised only on the `flagSet`
+path). The first version of the gate read the **flag**, so the debug unlock and the unpayable-bill
+path — both of which write the field directly — left delirium permanently inert. AGENTS.md already
+has the rule: *two ways to set the same flag must funnel through one place.* Read the one that has
+a type on it.
+
+**Tier 0 was clamped away.** The ramp computed `Math.max(1, ceil(level * 4))` on the reasoning
+that the gate owns "no delirium", so tier 0 was unreachable. A player who cleaned the floor and
+sleeped landed on tier 1, `tier === d.tier` short-circuited, the drop-back never ran, and the
+tier-1 effect stayed on a clean, well-rested player **forever**. `ceil(0 * 4)` is already 0 — the
+clamp was fighting the arithmetic it was guarding.
+
+**And one thing that was NOT a bug.** The first browser probe reported the ramp dead at level 0
+with 50 hours of wakefulness on the clock. The cause was a `desk-debt-goal` card on screen, and a
+card **holds the clock** — so it holds the ramp too, which is the intended invariant. Dismissing
+the card the way the player does brought the ramp straight up to 1.00/tier 4. Worth writing down:
+a frozen delirium bar is not evidence of a broken ramp while a modal is up.
+
+## 7. Sleep resets it; the holster is a consumable
+
+- **`sleepAtCot` resets the delirium** — sleep is the release, the night after the close is the
+  pressure (DESIGN already says the ramp "attaches" at `SETTLEMENT_HOUR`).
+- **Consuming a holster takes the player down half a bar.** `collectHolster` exists and its toast
+  already promised the payoff: *"their payoff needs the delirium system."* That system is now
+  here, so the toast's promise is the spec this satisfies.
+
+## 8. Assumptions made, to review together
+
+These are **invented numbers**, not design decisions. Each is a candidate for a playtest.
+
+1. **The kick gate is `warehouseUnlocked`.** Chosen because DESIGN names it as the kick condition
+   and both real routes set it. If "kicked from the computer" means something narrower, the gate
+   moves.
+2. **Ramp rates, tier thresholds and the filth→delirium weighting are first guesses.** Nothing has
+   been played.
+3. **Effects are applied as tiers with drawn pools, not as a per-effect clock.** The seam
+   (`statusBars` → `activeEffects`) already returns `[]`, so the shape is compatible, but whether
+   a drawn effect *expires* is un-built.
+4. **"Half a bar" is a literal fraction of the tier bar**, not a fixed effect count.
+5. **Filth decays only by being cleaned.** No slow rot-in is implemented, so an empty warehouse
+   stays clean forever — which makes cleaning permanently valuable rather than a treadmill.
+6. **Pee puddles are trash items**, so they inherit `CLEAN UP` and the count. If they are meant to
+   be uncleanable, they need to leave `trash`.
+7. **Droppings do not yet damage health.** The prop exists; §4.8's health model is still TBD.
+
+## 9. Not done in this pass
+
+- Effect *expiry* — a drawn effect that never lapses.
+- The health/death half of §4.8.
+- CGA-as-a-delirium-effect (an older open item this ticket could have absorbed).
+- Anything about how a tier *feels*. Judgment is the whole next step.
