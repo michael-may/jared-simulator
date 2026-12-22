@@ -406,7 +406,7 @@ screens included.
   letter is — see DESIGN.md §4.3.3.
 - **A spent link-action renders disabled, in both views.** The
   mail reader picks its style from `engine.linkActionAvailable(name, payload)` — grey and bracketed
-  (`[ Claim your $1,000 ]`) when the command behind it would refuse, yellow only while it's live.
+  (`[ Accept $1,000 ]`) when the command behind it would refuse, yellow only while it's live.
   The modern view applies the same predicate to `[disabled]` + `.spent` on the chip, so the two
   presentations can't disagree about what "used" looks like. Full rationale in
   `docs/event-system.md` §7.
