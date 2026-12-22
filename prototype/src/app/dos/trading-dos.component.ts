@@ -10,6 +10,8 @@ import {
   output,
 } from '@angular/core';
 import { EngineService } from '../engine.service';
+import { PcSpeaker } from '../pc-speaker';
+import { CrtAudio } from '../crt-audio';
 import { modalDef, fillModal, ModalDef } from '../../engine/modal-content';
 import { AccountName, Bill, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
@@ -24,6 +26,7 @@ import {
   multLevel,
 } from '../../engine/GameEngine';
 import { levelFor, levelOf } from '../../engine/ladder';
+import { clockText } from '../clock-text';
 import { isPnl } from '../ledger';
 import {
   APP_KEYS,
@@ -547,7 +550,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private mailSel = 0;
   // Which letter is open is `state.openEmailId`, not a field here. It used to be local,
   // and a reload (or a warehouse round-trip) tore the view down before `closeEmail` could
-  // be dispatched — stranding the intro on Larry's letter, since Uncle Ray's rule is
+  // be dispatched — stranding the intro on Larry's letter, since Uncle Cornelius's rule is
   // `once: true` and waits on that close. Engine state comes back with the save.
   private mailScroll = 0;
   private actionSel = 0;
@@ -571,6 +574,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   constructor(
     private readonly engine: EngineService,
     private readonly host: ElementRef<HTMLElement>,
+    private readonly speaker: PcSpeaker,
+    private readonly crt: CrtAudio,
   ) {
     // Resume the screen the player left. Checked against the real screen list rather than
     // cast, because a save is user-editable localStorage and an unknown name would leave the
@@ -1248,16 +1253,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // scheduled bill and false of a deficit, so the row they act on is withheld rather
       // than answered with a refusal.
       if (!row || row.kind !== 'bill') {
-        this.message = k === 'd' ? 'NOTHING TO DEFER HERE.' : 'NOTHING TO SET AUTO ON HERE.';
+        this.refuse(
+          k === 'd' ? 'NOTHING TO DEFER HERE.' : 'NOTHING TO SET AUTO ON HERE.',
+        );
         e.preventDefault();
         return;
       }
       const bill = row.bill;
-      const res =
+      this.note(
         k === 'd'
           ? this.engine.dispatch({ type: 'deferBill', billId: bill.id })
-          : this.engine.dispatch({ type: 'toggleBillAutopay', billId: bill.id });
-      this.message = res.ok ? (res.message ?? 'DONE.') : (res.message ?? 'REFUSED.');
+          : this.engine.dispatch({ type: 'toggleBillAutopay', billId: bill.id }),
+        'DONE.',
+      );
       e.preventDefault();
     }
   }
@@ -1355,16 +1363,34 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private note(res: { ok: boolean; message?: string } | null, fallback: string): void {
     this.message = res ? (res.ok ? fallback : (res.message ?? 'REFUSED.')) : fallback;
+    // Row 24 already carries the words. The sound is for the moment BEFORE anyone reads
+    // them — a keypress that did something and a keypress that was told no have to be
+    // tellable apart without stopping to parse a sentence.
+    if (res) {
+      if (res.ok) this.speaker.accept();
+      else this.speaker.reject();
+    }
+  }
+
+  /**
+   * A refusal that never reached the engine: the key did nothing because there was
+   * nothing there to do. `note()` covers everything the engine answers; this is the
+   * other half, and without it a local refusal is silent while its engine-borne twin
+   * buzzes — two identical-looking lines on row 24 sounding different.
+   */
+  private refuse(text: string): void {
+    this.message = text;
+    this.speaker.reject();
   }
 
   private trade(side: 'buy' | 'sell'): void {
     const sym = this.selectedSymbol(this.state);
     if (!sym) {
-      this.message = 'NO SYMBOL SELECTED.';
+      this.refuse('NO SYMBOL SELECTED.');
       return;
     }
     if (!this.engine.engine.isListed(sym)) {
-      this.message = `${sym} IS NOT LISTED ON THE DESK.`;
+      this.refuse(`${sym} IS NOT LISTED ON THE DESK.`);
       return;
     }
     // Holdings BEFORE the order: the sell fills to what was held, and after the fill the
@@ -1467,7 +1493,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private toggleWatch(): void {
     const sym = this.selectedSymbol(this.state);
     if (!sym) {
-      this.message = 'NO SYMBOL SELECTED.';
+      this.refuse('NO SYMBOL SELECTED.');
       return;
     }
     const watching = this.state.watchlist.includes(sym);
@@ -1493,7 +1519,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const slot = this.sel.desk;
     const taken = this.state.slots[slot];
     if (taken !== undefined && taken !== null) {
-      this.message = `SLOT ${slot + 1} IS ${taken} — LISTINGS ARE PERMANENT.`;
+      this.refuse(`SLOT ${slot + 1} IS ${taken} — LISTINGS ARE PERMANENT.`);
       return;
     }
     const asset = this.engine.engine.assetForSlot(slot);
@@ -1647,6 +1673,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private leaveDesk(): void {
     if (this.leaving) return;
     this.leaving = true;
+    // The monitor goes off WITH the picture, not after it. Same rule the collapse
+    // animation follows (see above): this component owns the moment it is leaving,
+    // because by the time the phase has changed there is no desk here to switch off.
+    this.crt.powerOff();
     this.host.nativeElement.classList.add('crt-collapse');
     this.crtOff.emit();
     setTimeout(() => {
@@ -1843,7 +1873,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // In-game wall time straight from the engine's clock (inGameNow), NOT from the real-ms
     // `elapsedMs` the sim accumulates — the two run at INGAME_SPEED (60x) apart. Formatting
     // `elapsedMs` here used to show a clock 60x slower than the world it was reporting on.
-    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    //
+    // The FORMAT is not this file's to choose: the warehouse draws the same instant, and the
+    // two used to disagree (24-hour here, 12-hour with a meridiem there). See clock-text.ts.
+    return clockText(now);
   }
 
   private drawFrame(t: Term): void {
@@ -2697,7 +2730,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Dismiss the open message. One method, because the close is an *event*: Uncle Ray's
+   * Dismiss the open message. One method, because the close is an *event*: Uncle Cornelius's
    * letter is queued off `emailClosed`, so forgetting to report it would strand the intro
    * on the landlord's letter. The engine clears `openEmailId` as part of the command —
    * there is no local copy to fall out of sync with.
@@ -2730,11 +2763,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private runLink(act: EmailAction): void {
     if (!this.engine.engine.isKnownLinkAction(act.name)) {
-      this.message = `ACTION "${act.name}" NOT AVAILABLE.`;
+      this.refuse(`ACTION "${act.name}" NOT AVAILABLE.`);
       return;
     }
-    const res = this.engine.engine.runLinkAction(act.name, act.payload);
-    this.message = res.ok ? 'DONE.' : (res.message ?? 'FAILED.');
+    this.note(this.engine.engine.runLinkAction(act.name, act.payload), 'DONE.');
   }
 
   // ---- finance (F2) ----
@@ -2878,11 +2910,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // rent clock starts rather than an on/off gate.
       const res = this.engine.dispatch({ type: 'cashOut', amount });
       const left = this.engine.engine.debtOutstanding;
-      this.message = res.ok
-        ? left <= 0
+      this.note(
+        res,
+        left <= 0
           ? `BACK RENT CLEARED — $${amount.toFixed(2)} BANKED.`
-          : `BANKED $${amount.toFixed(2)} — $${left.toFixed(2)} OF BACK RENT LEFT.`
-        : (res.message ?? 'PAYMENT REFUSED.');
+          : `BANKED $${amount.toFixed(2)} — $${left.toFixed(2)} OF BACK RENT LEFT.`,
+      );
       return;
     }
 
@@ -2891,11 +2924,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       billId: row.bill.id,
       amount: partial ? this.xferAmount : undefined,
     });
-    this.message = res.ok
-      ? partial
+    this.note(
+      res,
+      partial
         ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${row.bill.label}.`
-        : `PAID $${owed.toFixed(2)} — ${row.bill.label}.`
-      : (res.message ?? 'PAYMENT REFUSED.');
+        : `PAID $${owed.toFixed(2)} — ${row.bill.label}.`,
+    );
   }
 
   /**
@@ -2908,11 +2942,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // engine can act on without being told the number. Refuse in words rather than moving
     // nothing: a screen that swallows ENTER looks broken, and one that says why is a lesson.
     if (amount === 0) {
-      this.message = 'SET AN AMOUNT WITH , / .';
+      this.refuse('SET AN AMOUNT WITH , / .');
       return;
     }
-    const res = this.engine.dispatch({ type: 'cashOut', amount });
-    this.message = res.ok ? `SENT $${amount.toFixed(2)}  ${route.label}` : (res.message ?? 'FAILED.');
+    this.note(
+      this.engine.dispatch({ type: 'cashOut', amount }),
+      `SENT $${amount.toFixed(2)}  ${route.label}`,
+    );
   }
 
   /**
@@ -3330,14 +3366,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // with an empty queue it printed `BILL $250.00  D —`: a bill with no due date, which
         // is not a thing. It also put a bare "D" in front of a value, which reads as the DEFER
         // key rather than as the word it meant.
-        state: this.engine.engine.billOnHold
-          ? `BACK RENT ${money(this.engine.engine.debtOutstanding)} OWED`
-          : (() => {
-              const bill = this.engine.engine.nearestBill();
-              return bill
-                ? `BILL ${money(this.engine.engine.owed(bill))} DUE ${this.dueString(this.engine.engine.billDueInMs())}`
-                : `NEXT BILL ${money(s.billAmount)} IN ${this.dueString(this.engine.engine.nextBillSpawnInMs())}`;
-            })(),
+        // The bill, always. This used to short-circuit to `BACK RENT $x OWED` whenever a
+        // bill was on hold, which said the same figure the payable list directly below it
+        // already carried as its "Back rent" row — one number, twice on one screen, and the
+        // tab's own state stopped describing the thing the tab is named for.
+        state: (() => {
+          const bill = this.engine.engine.nearestBill();
+          return bill
+            ? `BILL ${money(this.engine.engine.owed(bill))} DUE ${this.dueString(this.engine.engine.billDueInMs())}`
+            : `NEXT BILL ${money(s.billAmount)} IN ${this.dueString(this.engine.engine.nextBillSpawnInMs())}`;
+        })(),
         // No navKeys() here. The menu bar already carries every app switch, and this row is
         // the finance row: it says what you can do ON the finance screen. F2 MAIL / F3 DESK
         // at the end of it read as finance controls that happen to be called F-keys.

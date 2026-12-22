@@ -13,6 +13,7 @@ import { MenuDosComponent } from './dos/menu-dos.component';
 import { StartupComponent } from './dos/startup.component';
 import { DebugComponent } from './debug/debug.component';
 import { DeskMusic } from './desk-music';
+import { CrtAudio } from './crt-audio';
 
 /** Length of the scanline overlay. Keep in sync with `crt-line` in app.scss. */
 const CRT_FLASH_MS = 620;
@@ -131,6 +132,7 @@ export class App {
   constructor(
     protected readonly engine: EngineService,
     private readonly music: DeskMusic,
+    private readonly crt: CrtAudio,
   ) {
     // dev hook for Playwright smoke tests / console debugging (prototype-only)
     (window as unknown as Record<string, unknown>)['__engine'] = this.engine;
@@ -176,6 +178,10 @@ export class App {
       // TradingDosComponent itself, before the phase changes (see clockIn).
       if (this.dosView()) {
         if (phase === 'trading') {
+          // The mirror of the power-off TradingDosComponent plays as it leaves. The
+          // ARRIVAL is the shell's to make, for the same asymmetry the animation has:
+          // the arriving screen is mounted by the time this effect runs.
+          this.crt.powerOn();
           this.crtAnim.set('on');
           setTimeout(() => this.crtAnim.set(null), 640);
         }
