@@ -92,6 +92,27 @@ const DESK_YAW = Math.PI;
 // cot in the Office (T07) — glb origin at base center, 1.93 m long along +x
 const COT_POS: [number, number] = [4.4, -7];
 const COT_INTERACT: [number, number] = [5.7, -7];
+/**
+    Where the rig travels for each interaction, because sliding the eye down where the player
+    happens to be standing reads as a camera failing, not as a person sitting.
+
+    CHAIR is the typist's side of the turned desk: DESK_YAW is π, so the side a person sat on
+    is NORTH of DESK_POS, and DESK_INTERACT already marks it. The chair sits a little further
+    in, under the desk edge, so the sit ends with the player AT the desk rather than near it.
+    Heading is south (π) — "the chair looks toward the door", and the door is at (10, -2).
+
+    COT_HEAD is the north end of the cot, a hand's width in from the frame: the measured prop
+    spans z -7.96..-6.04, so the head goes at the far end and the body runs south down the
+    mattress. WHICH end is the head is a choice, not a fact — the GLB has no pillow mesh to
+    read, and both of its meshes span the full length. Flip the sign to turn the player around.
+*/
+const CHAIR_POS: [number, number] = [10.7, -9.35];
+const CHAIR_YAW = Math.PI;
+const COT_HEAD: [number, number] = [4.4, -7.72];
+/** Looking up and slightly turned: straight up shows only ceiling, which is true but reads
+    as a dead camera. The roll is the head tilt that says "lying down" rather than "crouched". */
+const LIE_PITCH = 1.3;
+const LIE_ROLL = 0.16;
 // Bench against the south wall of the cleaning/mod room, so the door at x=0 does not
 // open straight onto it and there is floor to work on in front of the bench.
 const BENCH_POS: [number, number] = [0, 18];
@@ -332,12 +353,21 @@ const EYE_EASE_RATE = 12;
     plane, and looking up at the ceiling from standing height is not lying down.
 */
 const EYE_SIT = 1.3;
-const EYE_LIE = 0.4;
+// Measured off the placed prop, not guessed: the cot's mattress top is at world y 0.41, so
+// the eye on a pillow sits ~0.11 over it. The old 0.4 put the eye INSIDE the mattress.
+const EYE_LIE = 0.52;
 const EYE_SIT_RATE = 2.6;
 const EYE_LIE_RATE = 2.0;
 /** Waking is slower than going to sleep: getting up in the morning is not a snap. */
 const EYE_WAKE_RATE = 1.6;
 const INTERACT_RANGE = 2.5;
+/** Shortest signed turn from `from` to `to`, so easing a heading never takes the long way. */
+function angDelta(from: number, to: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
 /**
  * Line-of-sight boxes are inflated by this before the segment test, so a prop resting hard
  * against a wall — whose centre the physics solver can leave a centimetre inside the collider
@@ -1059,14 +1089,22 @@ export class WarehouseRenderer {
 
   private yaw = SPAWN_YAW;
   private pitch = 0;
+  /** Head tilt. Eased toward `goal.roll` like the other two axes; the corruption shake adds
+      to it rather than replacing it, or a tilt would snap flat whenever the drums hit. */
+  private roll = 0;
   // public: the component reads it for position-parameterized commands (open/drop packages)
   // Arrives crouched: the player is standing up from the desk they were just at. The ease in
   // the frame loop takes it the rest of the way to PLAYER_HEIGHT.
   pos = new THREE.Vector3(SPAWN[0], EYE_CROUCH, SPAWN[1]);
   /** 'stand' is the resting posture; 'sit'/'lie' are held postures with their own eye height. */
   private posture: 'stand' | 'sit' | 'lie' = 'stand';
-  private eyeTarget = PLAYER_HEIGHT;
-  private eyeRate = EYE_RISE_RATE;
+  /**
+    Where the whole rig is heading: feet, eye, heading, tilt. An earlier version eased only the
+    eye height, which is why sitting and lying both read as crouching in place -- a person who
+    sits walks to the chair first, and the camera had no way to say that.
+   */
+  private goal = { x: SPAWN[0], y: PLAYER_HEIGHT, z: SPAWN[1], yaw: SPAWN_YAW, pitch: 0, roll: 0 };
+  private poseRate = EYE_RISE_RATE;
   /** True while the eye is still travelling to a posture — the component eats keys on it. */
   private settling = false;
   private settleDone: (() => void) | null = null;
@@ -1277,6 +1315,7 @@ export class WarehouseRenderer {
     this.resize();
     window.addEventListener('resize', this.resize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    window.addEventListener('blur', this.onBlur);
     document.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -1294,13 +1333,33 @@ export class WarehouseRenderer {
       // standing again the fast constant is handed back, or the crouch key would feel
       // like an injury for the rest of the visit.
       const crouching = this.posture === 'stand' && this.keys.has('KeyC');
-      const targetEye = crouching ? EYE_CROUCH : this.eyeTarget;
-      const rate = crouching ? EYE_EASE_RATE : this.eyeRate;
-      this.pos.y += (targetEye - this.pos.y) * Math.min(dt * rate, 1);
-      // Exponential never lands, so arrival is declared on proximity. Without this the slow
-      // constant would keep applying to the crouch key for the life of the visit — and a
-      // posture change that never "arrives" would eat the keyboard forever.
-      if (this.settling && Math.abs(targetEye - this.pos.y) < 0.012) {
+      const rate = crouching ? EYE_EASE_RATE : this.poseRate;
+      const k = Math.min(dt * rate, 1);
+      const targetEye = crouching ? EYE_CROUCH : this.goal.y;
+      // The EYE eases always — crouching is a key, not a trip. But feet, heading and tilt
+      // travel ONLY while a posture change is playing. Easing them every frame left the goal
+      // pinned at the chair after the first sit, and the rig was dragged back to it the
+      // instant the player tried to walk away: magnetised to the desk.
+      this.pos.y += (targetEye - this.pos.y) * k;
+      if (this.settling) {
+        this.pos.x += (this.goal.x - this.pos.x) * k;
+        this.pos.z += (this.goal.z - this.pos.z) * k;
+        this.yaw += angDelta(this.yaw, this.goal.yaw) * k;
+        this.pitch += (this.goal.pitch - this.pitch) * k;
+        this.roll += (this.goal.roll - this.roll) * k;
+      }
+      // Exponential never lands, so arrival is declared on proximity -- on EVERY component, not
+      // just the eye: a rig that has arrived at the right height but is still sliding sideways
+      // would hold the keyboard for a move nobody can see finish, and a posture change that
+      // never "arrives" would eat the keyboard for the life of the visit.
+      const arrived =
+        Math.abs(targetEye - this.pos.y) < 0.012 &&
+        Math.abs(this.goal.x - this.pos.x) < 0.02 &&
+        Math.abs(this.goal.z - this.pos.z) < 0.02 &&
+        Math.abs(angDelta(this.yaw, this.goal.yaw)) < 0.01 &&
+        Math.abs(this.goal.pitch - this.pitch) < 0.01 &&
+        Math.abs(this.goal.roll - this.roll) < 0.01;
+      if (this.settling && arrived) {
         this.settling = false;
         const done = this.settleDone;
         this.settleDone = null;
@@ -1313,7 +1372,7 @@ export class WarehouseRenderer {
         this.camera.rotation.set(-Math.PI / 2, 0, 0);
       } else {
         this.camera.position.copy(this.pos);
-        this.camera.rotation.set(this.pitch, this.yaw, 0);
+        this.camera.rotation.set(this.pitch, this.yaw, this.roll);
       }
       this.animateDoors(dt);
       this.applyDoorEscalation(dt);
@@ -1786,6 +1845,7 @@ export class WarehouseRenderer {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -1930,37 +1990,76 @@ export class WarehouseRenderer {
     this: a posture change is a commitment, and a key pressed mid-sink belongs to nobody.
    */
   get busy(): boolean {
-    return this.settling;
+    // Settling is only HALF of it. A held posture is a state, not a moment: between arriving
+    // on the cot and waking off it the keyboard has to stay eaten, or the player walks away
+    // flat on their back at mattress height with the eye pinned to the pillow. Getting out of
+    // 'sit' or 'lie' is standUp()/wake()'s job, so until one of those runs the rig is not the
+    // player's to drive.
+    return this.settling || this.posture !== 'stand';
   }
 
-  private settleTo(posture: 'stand' | 'sit' | 'lie', eye: number, rate: number): Promise<void> {
+  /** Send the whole rig at `goal`. Anything left unspecified keeps where it already is. */
+  private settleTo(
+    posture: 'stand' | 'sit' | 'lie',
+    rate: number,
+    goal: Partial<typeof this.goal> = {},
+  ): Promise<void> {
     this.posture = posture;
-    this.eyeTarget = eye;
-    this.eyeRate = rate;
+    this.goal = { ...this.goal, ...goal };
+    this.poseRate = rate;
     this.settling = true;
     return new Promise<void>((resolve) => {
       this.settleDone = resolve;
     });
   }
 
-  /** Take the chair at the computer — the arrival rise played backwards. */
+  /**
+    Take the chair at the computer — the arrival rise played backwards, and the walk to the
+    chair it is the other half of. Sinking the eye where the player happened to be standing
+    read as a camera failing rather than as sitting down.
+   */
   sitDown(): Promise<void> {
-    return this.settleTo('sit', EYE_SIT, EYE_SIT_RATE);
+    return this.settleTo('sit', EYE_SIT_RATE, {
+      x: CHAIR_POS[0],
+      y: EYE_SIT,
+      z: CHAIR_POS[1],
+      yaw: CHAIR_YAW,
+      // A touch down: the monitor is on the desk in front of a seated person, not at eye level.
+      pitch: -0.12,
+      roll: 0,
+    });
   }
 
-  /** Get onto the cot and lie there. */
+  /** Get ONTO the cot: travel to the head end, then go down and over. */
   lieDown(): Promise<void> {
-    return this.settleTo('lie', EYE_LIE, EYE_LIE_RATE);
+    return this.settleTo('lie', EYE_LIE_RATE, {
+      x: COT_HEAD[0],
+      y: EYE_LIE,
+      z: COT_HEAD[1],
+      yaw: CHAIR_YAW,
+      pitch: LIE_PITCH,
+      roll: LIE_ROLL,
+    });
   }
 
-  /** Get up out of a chair. */
+  /** Get up out of a chair: rise in place, level the head. */
   standUp(): Promise<void> {
-    return this.settleTo('stand', PLAYER_HEIGHT, EYE_RISE_RATE);
+    return this.settleTo('stand', EYE_RISE_RATE, { y: PLAYER_HEIGHT, pitch: 0, roll: 0 });
   }
 
-  /** Wake: slower than standing up, because getting up in the morning is not a snap. */
+  /**
+    Wake, and get OFF the cot: the rise and the step down are one motion, because lying down
+    moved the player onto the bed and standing back up where they lay would leave them
+    standing in it. The step is east, back to where the cot is worked from.
+   */
   wake(): Promise<void> {
-    return this.settleTo('stand', PLAYER_HEIGHT, EYE_WAKE_RATE);
+    return this.settleTo('stand', EYE_WAKE_RATE, {
+      x: COT_INTERACT[0],
+      y: PLAYER_HEIGHT,
+      z: COT_INTERACT[1],
+      pitch: 0,
+      roll: 0,
+    });
   }
 
   /** Nearest interactable within range, or null. */
@@ -3251,14 +3350,14 @@ export class WarehouseRenderer {
     if (tier === 3) {
       this.camera.position.x += (Math.random() - 0.5) * 0.06;
       this.camera.position.y += (Math.random() - 0.5) * 0.05;
-      this.camera.rotation.z = (Math.random() - 0.5) * 0.03;
+      this.camera.rotation.z = this.roll + (Math.random() - 0.5) * 0.03;
       this.stabAcc += dt;
       if (this.stabAcc > 0.9) {
         this.stabAcc = 0;
         this.playStab();
       }
     } else {
-      this.camera.rotation.z = 0;
+      this.camera.rotation.z = this.roll;
     }
   }
 
@@ -4824,7 +4923,24 @@ export class WarehouseRenderer {
 
   private onPointerLockChange = (): void => {
     this.locked = document.pointerLockElement === this.canvas;
+    if (!this.locked) this.releaseKeys();
     this.onLockChange?.(this.locked);
+  };
+
+  /**
+    Drop every held key. `keys` is only ever added to on keydown and removed on keyup, so a key
+    held when the lock drops — the debug panel opening, an alt-tab, Escape — never gets its
+    keyup and stays "held" for the rest of the page's life. Walking then resumes on its own the
+    moment control comes back, in whatever direction the player stopped pressing, which reads
+    exactly like being dragged somewhere. It only looks like the drag stops while the debug
+    panel is up because `movePlayer` is gated on `locked`, so an unlocked stuck key is inert.
+   */
+  private releaseKeys(): void {
+    this.keys.clear();
+  }
+
+  private onBlur = (): void => {
+    this.releaseKeys();
   };
 
   private onMouseMove = (e: MouseEvent): void => {
