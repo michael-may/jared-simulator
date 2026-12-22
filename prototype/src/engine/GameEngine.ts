@@ -2702,6 +2702,19 @@ export class GameEngine {
   }
 
   /**
+   * Until the next bill SPAWNS — a different question from `billDueInMs()`, which is the
+   * nearest bill already IN the queue. With an empty queue the status line has to say
+   * "next bill in …"; printing a due date for a bill that does not exist yet is a lie, and
+   * printing "—" next to an amount reads as "this bill has no due date".
+   */
+  nextBillSpawnInMs(): number {
+    if (!BILL_EVENT) return Infinity;
+    const entry = this.state.scheduled.find(e => e.id === BILL_EVENT.id);
+    if (!entry || !Number.isFinite(entry.nextFireMs)) return Infinity;
+    return Math.max(0, entry.nextFireMs - this.state.elapsedMs);
+  }
+
+  /**
    * Is rent held back by the back-rent deficit? The UI must read this rather than infer
    * it from billDueInMs() === Infinity: "no date" also means "no bill catalog entry",
    * and printing a countdown from Infinity is how a readout ends up saying "InfinityD".

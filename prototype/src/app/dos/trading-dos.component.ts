@@ -949,12 +949,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (this.finSel >= acts.length) this.finSel = 0;
 
     switch (e.key) {
+      // Moving resets the amount to FULL. The field is shared across every row, so a
+      // sticky partial would make ONE dialled-down bill turn every later bill into a
+      // partial payment without anything on screen saying so. Adjust per row, on purpose.
       case 'ArrowUp':
-        if (acts.length) this.finSel = (this.finSel - 1 + acts.length) % acts.length;
+        if (acts.length) {
+          this.finSel = (this.finSel - 1 + acts.length) % acts.length;
+          this.xferAmount = 0;
+        }
         e.preventDefault();
         return;
       case 'ArrowDown':
-        if (acts.length) this.finSel = (this.finSel + 1) % acts.length;
+        if (acts.length) {
+          this.finSel = (this.finSel + 1) % acts.length;
+          this.xferAmount = 0;
+        }
         e.preventDefault();
         return;
       // The settled column scrolls on its own keys: it is read-only history, so it does
@@ -2572,8 +2581,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   }
 
-  private dueString(): string {
-    const ms = this.engine.engine.billDueInMs();
+  private dueString(ms: number = this.engine.engine.billDueInMs()): string {
     // Mirrors trading.component.ts. Without this a disarmed schedule (back-rent grace,
     // or a maxOccurrences stop) formats Infinity as "InfinityD" on screen.
     if (!Number.isFinite(ms)) return '—';
@@ -2727,7 +2735,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // to defer, and advertising a key that refuses is the same lie as a dead button.
       return {
         label: ' FINANCE ',
-        state: `BILL $${s.billAmount.toFixed(2)}  D ${this.dueString()}`,
+        // ONE true statement at a time. This line used to read the NEXT bill's amount — a
+        // scalar, a bill that has not spawned — beside the NEAREST QUEUED bill's due date, so
+        // with an empty queue it printed `BILL $250.00  D —`: a bill with no due date, which
+        // is not a thing. It also put a bare "D" in front of a value, which reads as the DEFER
+        // key rather than as the word it meant.
+        state: this.engine.engine.billOnHold
+          ? `BACK RENT ${money(this.engine.engine.debtOutstanding)} OWED`
+          : (() => {
+              const bill = this.engine.engine.nearestBill();
+              return bill
+                ? `BILL ${money(this.engine.engine.owed(bill))} DUE ${this.dueString(this.engine.engine.billDueInMs())}`
+                : `NEXT BILL ${money(s.billAmount)} IN ${this.dueString(this.engine.engine.nextBillSpawnInMs())}`;
+            })(),
         // No navKeys() here. The menu bar already carries every app switch, and this row is
         // the finance row: it says what you can do ON the finance screen. F2 MAIL / F3 DESK
         // at the end of it read as finance controls that happen to be called F-keys.
