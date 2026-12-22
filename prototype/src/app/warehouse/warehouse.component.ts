@@ -1,11 +1,8 @@
 import { AfterViewInit, Component, ElementRef, OnDestroy, ViewChild, signal, WritableSignal, effect } from '@angular/core';
-import { DecimalPipe } from '@angular/common';
-import { Input } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { DebugFlags } from '../debug-flags';
 import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
-import { MoneyPipe } from '../money.pipe';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
 import { BROKER_GOAL } from '../../engine/GameEngine';
@@ -20,13 +17,9 @@ import { clockText } from '../clock-text';
   selector: 'app-warehouse',
   templateUrl: './warehouse.component.html',
   styleUrl: './warehouse.component.scss',
-  imports: [DecimalPipe, MoneyPipe],
+  imports: [],
 })
 export class WarehouseComponent implements AfterViewInit, OnDestroy {
-  /** DOS terminal mode (T13): the HUD is re-skinned to match the machine, but the
-   *  3D view itself stays real-time — only the overlay is text-mode. */
-  @Input() dos = false;
-
   // method, not computed: engine state is mutated in place (see trading.component.ts)
   protected s(): GameState {
     this.engine.version();
@@ -391,7 +384,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // state (`doorVerb` reads `renderer.doorLock`), so with no renderer there is nothing
     // true to paint — and a half-mounted component must not turn every later engine
     // dispatch into a throw on someone else's behalf.
-    if (!this.dos || !this.renderer) return;
+    if (!this.renderer) return;
     const st = this.engine.state;
     this.mouse.beginFrame();
 
@@ -657,11 +650,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private bandUntil = 0;
 
   /**
-    Put a line where this view actually paints. The bus toast is the shell's channel, and
-    `app.html` renders `.toast` under `@if (!dosView())` only -- DOS is the default
-    presentation, so in the view the game is played in a toast went nowhere and the key read
-    as dead. The prompt band is this component's own and is already the line that answers a
-    keypress, so it carries both the reason a command refused and the news a command made.
+    Put a line where this view actually paints. There is no shell toast channel any more:
+    the modern view, which owned `.toast`, has been removed, so this prompt band is the
+    ONLY place the game answers a keypress. It is already the line that answers one, so it
+    carries both the reason a command refused and the news a command made.
    */
   private say(msg: string, ms = 2600): void {
     this.band = msg;

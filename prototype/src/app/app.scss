@@ -4,75 +4,12 @@
   height: 100vh;
 }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 8px 16px;
-  background: #141821;
-  border-bottom: 1px solid #232a36;
-  font-size: 0.9em;
-
-  .title {
-    font-weight: 700;
-    letter-spacing: 0.15em;
-    color: #7c8595;
-  }
-
-  .acct {
-    font-variant-numeric: tabular-nums;
-    color: #aab3c2;
-
-    &.savings {
-      color: #4caf7d;
-    }
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  button {
-    background: #2c3e5d;
-    color: #dde3ec;
-    border: 1px solid #3a5177;
-    border-radius: 4px;
-    padding: 4px 12px;
-    cursor: pointer;
-
-    &:hover {
-      background: #35496e;
-    }
-  }
-}
-
 .content {
   flex: 1;
   min-height: 0;
-  // The DOS toast anchors to this box so it lands on the screen, not the window.
+  // The CRT overlays (.crt-flash, .crt-collapse) are positioned against this box rather
+  // than the window, so they collapse with the screen instead of floating over it.
   position: relative;
-}
-
-.toast {
-  position: fixed;
-  bottom: 24px;
-  right: 24px;
-  background: #26324a;
-  border: 1px solid #3a5177;
-  padding: 10px 18px;
-  border-radius: 6px;
-  animation: fadein 0.2s ease-out;
-}
-
-@keyframes fadein {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 /*
@@ -82,25 +19,6 @@
   already has somewhere to say things is a second, worse channel.
 */
 
-.pause-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(8, 10, 14, 0.85);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  z-index: 100;
-
-  h1 {
-    letter-spacing: 0.3em;
-  }
-  p {
-    color: #8a93a3;
-  }
-}
-
-// T02 v0 transition: brief black fade covering trading<->warehouse phase swaps
 /*
   Leaving the desk switches the monitor off instead of fading the screen. The image
   collapses to a bright scanline, the scanline shrinks to a dot, and the dot goes out —
@@ -218,30 +136,6 @@
     transform: scale(1, 1);
     filter: brightness(1);
     opacity: 1;
-  }
-}
-
-.fade-overlay {
-  position: fixed;
-  inset: 0;
-  background: #05070a;
-  z-index: 200;
-  pointer-events: none;
-  animation: desk-fade 0.55s ease-in-out forwards;
-}
-
-@keyframes desk-fade {
-  0% {
-    opacity: 0;
-  }
-  35% {
-    opacity: 1;
-  }
-  65% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
   }
 }
 

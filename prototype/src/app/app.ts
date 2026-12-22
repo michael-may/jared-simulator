@@ -1,10 +1,6 @@
 import { Component, HostListener, effect, signal } from '@angular/core';
-import { DecimalPipe } from '@angular/common';
 import { GameState } from '../engine/types';
 import { EngineService } from './engine.service';
-import { MoneyPipe } from './money.pipe';
-import { MenuComponent } from './menu/menu.component';
-import { TradingComponent } from './trading/trading.component';
 import { WarehouseComponent } from './warehouse/warehouse.component';
 import { GameoverComponent } from './gameover/gameover.component';
 import { CreditsComponent } from './credits/credits.component';
@@ -21,8 +17,6 @@ const CRT_FLASH_MS = 620;
 @Component({
   selector: 'app-root',
   imports: [
-    MenuComponent,
-    TradingComponent,
     WarehouseComponent,
     GameoverComponent,
     CreditsComponent,
@@ -30,8 +24,6 @@ const CRT_FLASH_MS = 620;
     TradingDosComponent,
     MenuDosComponent,
     StartupComponent,
-    DecimalPipe,
-    MoneyPipe,
   ],
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -42,9 +34,6 @@ export class App {
     this.engine.version();
     return this.engine.state;
   }
-
-  /** v0 transition treatment (T02): brief fade covering trading↔warehouse swaps */
-  protected readonly fading = signal(false);
 
   /**
    * DOS-view-only screen transition, for the ARRIVING screen: `on` expands the terminal in
@@ -61,23 +50,6 @@ export class App {
   /** The DOS boot sequence plays once per page load, in place of the menu (view-level,
    *  not an engine phase — a reload replays it; see startup.component.ts). */
   protected readonly booted = signal(false);
-
-  /**
-   * The baseline presentation (T13): the whole game runs on an MS-DOS terminal, and
-   * the modern UI is the future smartphone unlock rather than the default. `?modern=1`
-   * overrides for development, and the choice is remembered so a reload does not
-   * silently move the player to a different machine.
-   */
-  protected readonly dosView = signal(
-    (() => {
-      const q = new URLSearchParams(location.search);
-      // Either URL flag forces a view explicitly, so a smoke test never depends on what
-      // the default happens to be. Otherwise the stored choice decides.
-      if (q.has('dos')) return true;
-      if (q.has('modern')) return false;
-      return typeof localStorage === 'undefined' || localStorage.getItem('dosView') !== '0';
-    })(),
-  );
 
   /** Debug panel, owned here so the top bar button and the keyboard shortcut drive
    *  the same instance. Lost when the DOS view became the default — the top bar, which
@@ -121,13 +93,6 @@ export class App {
    * the same signal through the panel's two-way binding, and a release wired to this handler
    * would miss that route.
    */
-
-  protected toggleDos(): void {
-    this.dosView.update((v) => {
-      localStorage.setItem('dosView', v ? '0' : '1');
-      return !v;
-    });
-  }
 
   constructor(
     protected readonly engine: EngineService,
@@ -176,19 +141,13 @@ export class App {
 
       // Only the ARRIVAL gets a CRT gesture here. Leaving the desk is animated by
       // TradingDosComponent itself, before the phase changes (see clockIn).
-      if (this.dosView()) {
-        if (phase === 'trading') {
-          // The mirror of the power-off TradingDosComponent plays as it leaves. The
-          // ARRIVAL is the shell's to make, for the same asymmetry the animation has:
-          // the arriving screen is mounted by the time this effect runs.
-          this.crt.powerOn();
-          this.crtAnim.set('on');
-          setTimeout(() => this.crtAnim.set(null), 640);
-        }
-        return;
-      }
-      this.fading.set(true);
-      setTimeout(() => this.fading.set(false), 550);
+      if (phase !== 'trading') return;
+      // The mirror of the power-off TradingDosComponent plays as it leaves. The
+      // ARRIVAL is the shell's to make, for the same asymmetry the animation has:
+      // the arriving screen is mounted by the time this effect runs.
+      this.crt.powerOn();
+      this.crtAnim.set('on');
+      setTimeout(() => this.crtAnim.set(null), 640);
     });
   }
 
@@ -196,17 +155,5 @@ export class App {
   onDeskCrtOff(): void {
     this.crtFlash.set(true);
     setTimeout(() => this.crtFlash.set(false), CRT_FLASH_MS);
-  }
-
-  saveNow(): void {
-    this.engine.saveNow();
-  }
-
-  toMenu(): void {
-    this.engine.dispatch({ type: 'toMenu' });
-  }
-
-  leaveDesk(): void {
-    this.engine.dispatch({ type: 'goToWarehouse' });
   }
 }

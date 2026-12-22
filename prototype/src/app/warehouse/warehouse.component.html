@@ -1,4 +1,4 @@
-<div class="warehouse" [class.dos-hud]="dos">
+<div class="warehouse dos-hud">
   <canvas id="warehouse-canvas"></canvas>
 
   <!-- Debug coords (G). Always in the DOM so the ViewChild never has to be re-found across
@@ -28,8 +28,7 @@
        reading "[F] SLEEP AT ..." on top of it is a screen offering a key it will not take. -->
   <div class="night-fade" [class.on]="fade()" aria-hidden="true"></div>
 
-  @if (dos) {
-    <!-- Character-cell HUD over the live 3D view. Each panel is its own buffer, positioned
+  <!-- Character-cell HUD over the live 3D view. Each panel is its own buffer, positioned
          independently by CSS rather than by grid coordinates: one 80x25 grid is width-bound,
          so on a wide window the bottom bar and meters floated around the middle of the
          screen instead of pinning to the edges.
@@ -60,88 +59,6 @@
         <div class="hud-bar">#{{ keyLegend }}</div>
       </div>
     </div>
-  }
-
-  @if (!dos) {
-    <div class="hud">
-      <div class="stats">
-        <span>Cash: {{ s().accounts.cash | number: '1.2-2' }}</span>
-        <span>Savings: {{ s().accounts.savings | money }}</span>
-      </div>
-      <div class="clock">{{ gameClock() }}</div>
-      <div class="room">{{ room() }} <span class="hdg">{{ heading().deg }}° {{ heading().card }}</span></div>
-      @if (carrying(); as gun) {
-        <div class="carrying">
-          Carrying: <strong>{{ gun.name }}</strong> · fouling
-          {{ gun.rust * 100 | number: '1.0-0' }}%
-          @if (gun.photo !== null) {
-            · photo {{ gun.photo * 100 | number: '1.0-0' }}%
-          }
-          <span class="hint">bench → clean · photo station → shoot · outgoing → stage (F, or E with a gun in hand)</span>
-        </div>
-      }
-      @if (carryingPkg(); as pkg) {
-        <div class="carrying">
-          Carrying: <strong>crate</strong> · {{ pkg.count }} guns inside
-          <span class="hint">F — open here (leaves trash) · E — set down</span>
-        </div>
-      }
-      <div class="dirt">
-        Dirt: {{ s().trash.length }}
-        <div class="bar">
-          <div class="fill" [style.width.%]="dirtPct()"></div>
-        </div>
-      </div>
-      <div class="goal">
-        <span
-          >Broker goal: {{ s().brokerEarned | number: '1.2-2' }} /
-          {{ brokerGoal | number: '1.2-2' }}</span
-        >
-        <div class="bar">
-          <div class="fill" [style.width.%]="goalPct()"></div>
-        </div>
-        @if (s().brokerEarned >= brokerGoal) {
-          <button (click)="returnToTrading()">Return to Trading</button>
-        }
-      </div>
-    </div>
-  }
-
-  @if (!dos && locked() && nearby(); as target) {
-    <div class="prompt">
-      @if (target.kind === 'openpkg') {
-        Press <kbd>F</kbd> — open {{ target.label }} · <kbd>E</kbd> to set down
-      } @else if (target.kind === 'package') {
-        Press <kbd>E</kbd> — pick up {{ target.label }} · <kbd>F</kbd> to open here
-      } @else if (target.kind === 'stage' && dropConsigns()) {
-        Press <kbd>E</kbd> or <kbd>F</kbd> — stage {{ target.label }} for auction
-      } @else if (target.kind === 'stage') {
-        Press <kbd>F</kbd> — stage {{ target.label }} for auction
-      } @else {
-        Press <kbd>{{ promptKey(target.kind) }}</kbd> —
-        {{
-          target.kind === 'gun'
-            ? 'pick up'
-            : target.kind === 'computer'
-              ? 'use'
-              : target.kind === 'bench'
-                ? 'scrub (hold F)'
-                : target.kind === 'photo'
-                  ? 'photograph'
-                    : target.kind === 'unstage'
-                      ? 'retrieve'
-                      : target.kind === 'trash'
-                        ? 'clean up'
-                        : target.kind === 'outside'
-                          ? 'walk through'
-                          : target.kind === 'cot'
-                            ? 'sleep at'
-                            : 'collect'
-        }}
-        {{ target.label }}
-      }
-    </div>
-  }
 
   @if (photo(); as p) {
     <div class="photo-overlay" (click)="capturePhoto()">

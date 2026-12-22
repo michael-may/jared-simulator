@@ -1,69 +1,35 @@
-@if (!dosView() && s().phase !== 'menu' && s().phase !== 'gameover' && s().phase !== 'credits') {
-  <header class="topbar">
-    <span class="title">JARED SIM</span>
-    <span class="acct">Cash: {{ s().accounts.cash | money }}</span>
-    <span class="acct savings">Savings: {{ s().accounts.savings | money }}</span>
-    <span class="spacer"></span>
-    <app-debug [(open)]="debugOpen" />
-    @if (s().warehouseUnlocked && s().phase === 'trading') {
-      <button (click)="leaveDesk()">Leave desk</button>
-    }
-    @if (s().phase === 'trading') {
-      <!-- Only shown in the modern view: in DOS mode the topbar is gone and Escape
-           from the desk app is the way back out, so there is nothing to toggle here. -->
-      <button
-        class="dos-toggle"
-        (click)="toggleDos()"
-        title="Swap the desk for the MS-DOS terminal"
-      >
-        DOS view
-      </button>
-    }
-    <button (click)="saveNow()">Save</button>
-    <button (click)="toMenu()">Menu</button>
-  </header>
-}
-
 <main
   class="content"
-  [class.crt-expand]="dosView() && crtAnim() === 'on'"
+  [class.crt-expand]="crtAnim() === 'on'"
 >
   @switch (s().phase) {
     @case ('menu') {
-      @if (dosView()) {
-        <!-- Boot REPLACES the menu rather than overlaying it: menu-dos binds window
-             keydown, and an overlay would let one Enter dismiss the boot and load
-             slot 1 underneath in the same keystroke. -->
-        @if (booted()) {
-          <app-menu-dos />
-        } @else {
-          <app-startup (started)="booted.set(true)" />
-        }
+      <!-- Boot REPLACES the menu rather than overlaying it: menu-dos binds window
+           keydown, and an overlay would let one Enter dismiss the boot and load
+           slot 1 underneath in the same keystroke. -->
+      @if (booted()) {
+        <app-menu-dos />
       } @else {
-        <app-menu />
+        <app-startup (started)="booted.set(true)" />
       }
     }
     @case ('trading') {
-      @if (dosView()) {
-        <app-trading-dos
-          (crtOff)="onDeskCrtOff()"
-        />
-      } @else {
-        <app-trading />
-      }
+      <app-trading-dos
+        (crtOff)="onDeskCrtOff()"
+      />
     }
     @case ('warehouse') {
-      <app-warehouse [dos]="dosView()" />
+      <app-warehouse />
     }
     @case ('gameover') {
-      <app-gameover [class.dos-crt]="dosView()" />
+      <app-gameover class="dos-crt" />
     }
     @case ('credits') {
-      <app-credits [class.dos-crt]="dosView()" />
+      <app-credits class="dos-crt" />
     }
   }
 
-  @if (dosView() && crtFlash()) {
+  @if (crtFlash()) {
     <!-- Drawn over the collapsing terminal, not inside it: the collapse scales the screen
          vertically, which would flatten any line drawn as its child. -->
     <div class="crt-flash"></div>
@@ -71,32 +37,6 @@
 
 </main>
 
-@if (dosView()) {
-  <!-- Debug is a tool, not a screen, so it floats over the terminal rather than
-       becoming an application in the menu bar. -->
-  <app-debug class="dos-debug" [(open)]="debugOpen" />
-}
-
-@if (!dosView()) {
-  @if (engine.toast(); as message) {
-    <div class="toast">{{ message }}</div>
-  }
-
-  @if (fading()) {
-    <div class="fade-overlay"></div>
-  }
-
-  <!-- Stays INSIDE the !dosView() gate, and that is now a decision rather than an
-       oversight: the warehouse draws its own pause card (gatePaused, the SYSTEM / [ PAUSED ]
-       panel keyed on the pointer lock), so an ungated overlay here stacks a second card over
-       it — two pauses, one on top of the other, each saying a different thing. The warehouse
-       owns its pause screen; this one is for the views that have none. -->
-  @if (engine.paused()) {
-    <div class="pause-overlay">
-      <div>
-        <h1>PAUSED</h1>
-        <p>The world waits for no Jared — but it will wait for you.</p>
-      </div>
-    </div>
-  }
-}
+<!-- Debug is a tool, not a screen, so it floats over the terminal rather than
+     becoming an application in the menu bar. -->
+<app-debug class="dos-debug" [(open)]="debugOpen" />

@@ -3366,15 +3366,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // with an empty queue it printed `BILL $250.00  D —`: a bill with no due date, which
         // is not a thing. It also put a bare "D" in front of a value, which reads as the DEFER
         // key rather than as the word it meant.
-        // The bill, always. This used to short-circuit to `BACK RENT $x OWED` whenever a
+        // The bill, or nothing. This used to short-circuit to `BACK RENT $x OWED` whenever a
         // bill was on hold, which said the same figure the payable list directly below it
         // already carried as its "Back rent" row — one number, twice on one screen, and the
         // tab's own state stopped describing the thing the tab is named for.
+        //
+        // It also fell back to `NEXT BILL $250.00 IN —`, read off `state.billAmount`, the
+        // single-bill SCALAR that predates the bill queue. With no queued bill the schedule
+        // is disarmed, `nextBillSpawnInMs()` is Infinity and `dueString` renders `—`, so the
+        // line promised a bill and then had no answer for when — a promise with a hole in it.
+        // That was the last thing in any view reading the legacy scalar; the queue is the
+        // billing system, and when the queue is empty the tab says nothing rather than
+        // describing a bill that does not exist. drawBarRows skips an empty state, so this
+        // leaves a clean row rather than a row of spaces.
         state: (() => {
           const bill = this.engine.engine.nearestBill();
           return bill
             ? `BILL ${money(this.engine.engine.owed(bill))} DUE ${this.dueString(this.engine.engine.billDueInMs())}`
-            : `NEXT BILL ${money(s.billAmount)} IN ${this.dueString(this.engine.engine.nextBillSpawnInMs())}`;
+            : '';
         })(),
         // No navKeys() here. The menu bar already carries every app switch, and this row is
         // the finance row: it says what you can do ON the finance screen. F2 MAIL / F3 DESK

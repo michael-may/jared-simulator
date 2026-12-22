@@ -226,11 +226,15 @@ not an alternative mode. The modern UI survives only as the future smartphone un
 (DESIGN.md §4.8b), so the terminal has to be complete on its own terms, main menu and end
 screens included.
 
-- **Which view is active is resolved in one place.** `App.dosView` checks the URL, then falls back
-  to a stored `dosView` key: `?dos=1` and `?modern=1` both **force** a view, and the stored choice
-  decides only when neither is given. Forcing explicitly matters because every smoke suite used to
-  depend on the default — flipping the default silently invalidated four of them. The URL flags now
-  let each suite state which UI it means to test instead of inheriting whatever is current.
+- **There is no view resolution, because there is one view.** `App.dosView`, the `?dos=1` / `?modern=1`
+  flags and the stored `dosView` key are all deleted; `app/trading/` and `app/menu/` are gone and the
+  warehouse's `@Input() dos` went with them, since a flag that can only ever be true is two ways to say
+  one thing. This replaced a mechanism that existed to let a suite state which UI it meant — the URL
+  flags were added after flipping the default silently invalidated four suites. **The lesson survives the
+  mechanism**: a probe must not depend on which presentation is current. What is gone is the ability to
+  *express* that, so a suite now has to be honest about testing the only view there is. Removing a
+  presentation is not free either way — the topbar hosted the only Save, Menu and Leave-desk buttons,
+  so those routes no longer exist for a player (§4.1.1).
 - **The DOS view boots like the machine it pretends to be** (`dos/startup.component.ts`): an A:
   floppy prompt with a blinking cursor, `JAREDSIM.EXE` typed character by character — then the boot
   **waits for a keypress or click** (no on-screen prompt; the blinking cursor is the affordance),
