@@ -188,3 +188,22 @@ for (const days of [1, 5]) {
     );
   }
 }
+
+/**
+ * Can the player climb out of the back rent? Savings starts at -STARTING_DEBT ($2,000) and
+ * `cashOut` is its only writer, so rung 2 needs 3x the $1,000 seed: $3,000 liquid. This holds
+ * the rung-1 asset and reports how many sessions until a majority of runs get there — the
+ * progression gate the whole first act is built on.
+ */
+function timeToTarget(target: number, reps: number): string {
+  const parts: string[] = [];
+  for (const days of [5, 10, 20, 35]) {
+    const res = hold(630 * days, reps);
+    const [sym, v] = [...res.entries()][0];
+    const hit = (v.filter((x) => x >= (target - 1) * 100).length / v.length) * 100;
+    parts.push(`${days}d ${hit.toFixed(0)}%`);
+  }
+  return parts.join('   ');
+}
+console.log('\nRung 1 (MOD) holding, fraction of runs that reach 3x the seed:');
+console.log('  ' + timeToTarget(3, 400));
