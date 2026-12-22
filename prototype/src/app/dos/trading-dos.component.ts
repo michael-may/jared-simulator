@@ -2846,20 +2846,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // broker only says no when the player tries to borrow. Saying it up front turns a
       // refusal into a fact about the account — and the flag is the one column that already
       // means "here is what you cannot do right now".
-      // Out-of-hours is NOT a flag. It was `· BUYS LOCKED OUT OF HOURS` here, always on for a
-      // new player — the after-hours gate opens at level 2, so the flag was on screen the whole
-      // first day — and it duplicated row 22, which already says `AFTER HOURS  UNLOCKS LV. 1`
-      // from deskOrderLabel(). Two rows saying one thing, and the flag was the weaker of the
-      // two: it named the lock and not the way past it.
+      // The bottom-right of the desk is for ONE thing: the market being shut. It used to carry
+      // two more flags and both were wrong to be there.
       //
-      // The flag column is for FACTS ABOUT THE ACCOUNT (MARGIN LOCKED). A time-of-day session
-      // state belongs in the free status line, which is the one column that is a noun-phrase
-      // about the screen and has room to say more than a fragment.
-      flags: closed
-        ? ['· MARKET CLOSED']
-        : this.engine.engine.margin.unlocked
-          ? []
-          : ['· MARGIN LOCKED'],
+      // `· BUYS LOCKED OUT OF HOURS` was on for the whole first day — the after-hours gate opens
+      // at level 2 — so it was wallpaper, and it duplicated row 22, which already reads
+      // `AFTER HOURS  UNLOCKS LV. 1` from deskOrderLabel().
+      //
+      // `· MARGIN LOCKED` was a fact about the account, but parked beside the keys it read as
+      // part of the screen's furniture rather than news. Margin has its own card and its own
+      // refusal; the desk does not need to announce a lock the player has not earned yet.
+      flags: closed ? ['· MARKET CLOSED'] : [],
       accounts: `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)}`,
     };
   }
