@@ -320,6 +320,80 @@ function valueOf(node) {
   return undefined; // object / array — not directly editable in this pass
 }
 
+/* ---------- a card's `lines` array as one text area ----------
+ *
+ * A card body was one input PER LEAF, so `lines` became LINES.0, LINES.1, LINES.7.REDACTED,
+ * LINES.7.INDENT, LINES.7.BLOCKS — sixteen boxes for thirteen rows, and no way at all to add
+ * or remove a row, which is most of what editing a card means. The array is now one text area:
+ * one row per card line, a redacted row shown as its own indent followed by the block glyph.
+ *
+ * The glyph never reaches the file. modals.json says a line is blacked out and how wide; the
+ * block character and its ink stay in code. Showing it here is the editor rendering the card,
+ * not the editor inventing syntax — and it makes the block count directly editable, because the
+ * number of glyphs IS the number.
+ */
+const REDACT_GLYPH = "\u2588";
+
+/** One card line -> one text row. */
+function lineToText(node) {
+  if (node.kind === "string") return valueOf(node) ?? "";
+  if (node.kind !== "object") return String(valueOf(node) ?? "");
+  const get = (key) => valueOf(node.kids.find((k) => k.key === key));
+  const blocks = Number(get("blocks")) || 0;
+  return String(get("indent") ?? "") + REDACT_GLYPH.repeat(blocks);
+}
+
+/** The whole array -> the text area's value. */
+const linesToText = (node) => node.kids.map(lineToText).join("\n");
+
+/** The indentation of whatever line a byte offset sits on. */
+const lineIndent = (raw, at) => raw.slice(raw.lastIndexOf("\n", at) + 1).match(/^\s*/)[0];
+
+/** Escape non-ASCII the way the catalogs do: `\u2014`, not the character. */
+const toAscii = (t) =>
+  t.replace(/[\u0080-\uffff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+
+/**
+ * Serialise a new array in the file's OWN hand, which is read off the array being replaced
+ * rather than assumed. Three things are measured, because guessing all three reformatted
+ * nine of the eleven cards on the first fidelity run:
+ *
+ *  - ELEMENT indent comes from the first element's line, not from the key's indent + 2.
+ *    modals.json is not internally consistent: warehouse-intro puts `"lines"` at 6 with
+ *    elements at 8, desk-debt-goal puts the key at 4 and the elements at 8.
+ *  - the CLOSING bracket sits under the KEY (6 and 4 respectively), not under the elements.
+ *  - ESCAPING follows the array being written. Some cards store an em dash as `\u2014` and
+ *    others store the character; rewriting one with the other's convention is a diff, and a
+ *    diff here is a reformat.
+ *
+ * A compact array stays compact, so progression.json's `[-2000, 0, 500, 1500, 3000]` on one
+ * line does not unfold.
+ */
+function serialiseArray(raw, node, value) {
+  if (!value.length) return "[]";
+  const first = node.kids[0];
+  const escaped = !/[^\x00-\x7f]/.test(raw.slice(node.start, node.end));
+  const enc = (v, space) => {
+    const t = JSON.stringify(v, null, space);
+    return escaped ? toAscii(t) : t;
+  };
+  if (!first || !raw.slice(node.start + 1, first.start).includes("\n")) {
+    return enc(value);
+  }
+  const keyIndent = lineIndent(raw, node.start);
+  const elemIndent = lineIndent(raw, first.start);
+  const body = value
+    .map((v) => {
+      const t = typeof v === "object" && v !== null ? enc(v, 2) : enc(v);
+      return t
+        .split("\n")
+        .map((l) => elemIndent + l)
+        .join("\n");
+    })
+    .join(",\n");
+  return "[\n" + body + "\n" + keyIndent + "]";
+}
+
 /** Apply edits as byte splices. Returns the new text, or throws with a readable reason. */
 function spliceEdits(raw, edits) {
   const root = scanJson(raw);
@@ -327,16 +401,25 @@ function spliceEdits(raw, edits) {
   const found = edits.map((e) => {
     const node = nodeAt(root, e.path);
     if (!node) throw Object.assign(new Error(`no field at ${e.path.join(".")}`), { status: 422 });
+    // An array is editable only as a WHOLE, and only when the client says so explicitly.
+    // Replacing one element's bytes cannot change the row count, which is the entire point of
+    // the text-area editor — so the array node's own span is what gets spliced.
+    if (e.kind === "array") {
+      if (node.kind !== "array")
+        throw Object.assign(new Error(`${e.path.join(".")} is not a list`), { status: 422 });
+      if (!Array.isArray(e.value))
+        throw Object.assign(new Error(`${e.path.join(".")} needs an array`), { status: 422 });
+      return { node, text: serialiseArray(raw, node, e.value) };
+    }
     if (node.kind === "object" || node.kind === "array")
       throw Object.assign(new Error(`${e.path.join(".")} is not a plain value`), { status: 422 });
-    return { node, value: e.value };
+    return { node, text: JSON.stringify(e.value) };
   });
   found.sort((a, b) => b.node.start - a.node.start);
 
   let out = raw;
   for (const f of found) {
-    const replacement = JSON.stringify(f.value);
-    out = out.slice(0, f.node.start) + replacement + out.slice(f.node.end);
+    out = out.slice(0, f.node.start) + f.text + out.slice(f.node.end);
   }
   // A splice that produces unparseable JSON has failed, and the file must not be written.
   try { JSON.parse(out); } catch (err) {
@@ -412,19 +495,35 @@ async function api(req, res, url) {
       // differs and has to be prepended here rather than guessed at in the browser.
       const listPrefix = root.kind === "array" ? [] : [listNode?.key];
       const entries = (listNode?.kids ?? []).map((e, i) => {
-        const fields = pathsOf(e, [], []).map((p) => {
-          const n = nodeAt(e, p);
-          const v = valueOf(n);
-          return {
-            path: [...listPrefix, i, ...p],
-            // The full trail, not just the leaf. A card's lines are an array of
-            // strings-and-objects, so two redacted lines both end in "indent" and the form
-            // showed two identical "indent" boxes with no way to tell which was which.
-            name: p.length > 1 ? p.join('.') : p[p.length - 1],
-            kind: n.kind,
-            value: v,
-          };
-        });
+        const fields = pathsOf(e, [], [])
+          // A card's `lines` array is ONE field, not thirteen leaves. Its rows are addressed
+          // as a whole because the row count is what changes when you edit a card.
+          .filter((p) => !(p[0] === "lines" && p.length > 1))
+          .map((p) => {
+            const n = nodeAt(e, p);
+            const v = valueOf(n);
+            return {
+              path: [...listPrefix, i, ...p],
+              // The full trail, not just the leaf. A card's lines are an array of
+              // strings-and-objects, so two redacted lines both end in "indent" and the form
+              // showed two identical "indent" boxes with no way to tell which was which.
+              name: p.length > 1 ? p.join('.') : p[p.length - 1],
+              kind: n.kind,
+              value: v,
+            };
+          });
+        const linesNode = nodeAt(e, ["lines"]);
+        if (linesNode && linesNode.kind === "array") {
+          fields.push({
+            path: [...listPrefix, i, "lines"],
+            name: "lines",
+            kind: "lines",
+            value: linesToText(linesNode),
+            // modal-content.ts throws AT IMPORT on a line wider than width - 4, so the editor
+            // can say so before the app refuses to start rather than after.
+            limit: (valueOf(nodeAt(e, ["width"])) ?? 0) - 4,
+          });
+        }
         const label =
           fields.find((f) => ["key", "id", "name", "subject", "grade", "ticker", "symbol"].includes(f.name))?.value ??
           // no conventional label: say something true rather than an index nobody recognises
@@ -602,6 +701,12 @@ const PAGE = `<!doctype html>
   #cEdit textarea { min-height:230px; white-space:pre-wrap; overflow-wrap:break-word;
                  line-height:1.45; }
   #cEdit input[type=number] { width:120px; }
+  /* A card body is monospace and never wraps: the thing being edited is a fixed-width box on
+     screen, and a wrapped view would hide the overflow that makes modal-content.ts throw. */
+  #cEdit textarea.lines { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px;
+                 min-height:0; white-space:pre; overflow-x:auto; line-height:1.35; tab-size:4; }
+  #cEdit .linewidth { font:11px ui-monospace,Menlo,monospace; color:var(--dim); margin-top:4px; }
+  #cEdit .linewidth.over { color:var(--warn); }
   .fieldwrap { position:relative; }
   .dirty { border-color:var(--warn) !important; }
   .nested { color:var(--dim); font-size:11px; margin-top:10px; }
@@ -640,6 +745,7 @@ const PAGE = `<!doctype html>
   <div id="cEdit"><p class="hint">pick an entry.</p></div>
 </div>
 <script>
+const REDACT_GLYPH = "\u2588"; // the card's block glyph — see the comment above the API
 let ALL = [], cur = null, detail = null;
 // Mirror of the server's STATUSES; the detail view offers these PLUS whatever the
 // ticket already says, so an unusual status is never a dead end.
@@ -898,12 +1004,31 @@ function renderEdit(keep) {
   const e = cData.entries[cSel];
   const scalars = e.fields.filter(function (f) { return f.kind === 'string' || f.kind === 'scalar'; });
   const nested = e.fields.filter(function (f) { return f.kind === 'object' || f.kind === 'array'; });
+  // Searched against e.fields, NOT against scalars.concat(nested): a lines field is neither a
+  // string/scalar nor an object/array, so it is in neither of those two lists and the find
+  // came back undefined — the card rendered with no editor at all and no error.
 
   let h = '<div id="cHead"><b>' + esc(cFile) + '</b> · entry ' + (cSel + 1) + '/' +
     cData.entries.length + ' · ' + esc(String(e.label)) +
     ' — a save rewrites only the bytes of the values that changed, so the formatting of the file survives.</div>';
 
+  // A card's lines first, and as ONE text area. Everything else keeps the per-field form below.
+  const linesField = e.fields.find(function (f) { return f.kind === 'lines'; });
+  if (linesField) {
+    const pstr = linesField.path.map(function (x) { return JSON.stringify(x); }).join(',');
+    // The value goes in an ATTRIBUTE, not between the tags: the HTML parser eats one newline
+    // immediately after <textarea>, and most cards OPEN with a blank line — that first row
+    // would silently vanish on every load. Assigned from data-val below instead.
+    h += '<label>' + esc(linesField.name) +
+      ' — one row per card line · a blacked-out row is its indent then ' + REDACT_GLYPH + 's</label>';
+    h += '<textarea class="lines" spellcheck="false" data-path="' + attr(pstr) +
+      '" data-name="' + attr(linesField.name) + '" data-kind="array"' +
+      ' data-orig="' + attr(linesField.value) + '" data-val="' + attr(linesField.value) + '">' +
+      '</textarea><div class="linewidth" id="linewidth"></div>';
+  }
+
   scalars.forEach(function (f) {
+    if (f.kind === 'lines') return;
     const pstr = f.path.map(function (x) { return JSON.stringify(x); }).join(',');
     const val = f.value === undefined ? '' : String(f.value);
     const big = f.name === 'body' || val.length > 70;
@@ -931,9 +1056,49 @@ function renderEdit(keep) {
   box.innerHTML = h;
 
   box.querySelectorAll('input,textarea').forEach(function (el) {
+    // See the note above: a value in the element's own text loses its first newline.
+    if (el.dataset.val !== undefined) el.value = el.dataset.val;
     const mark = function () { el.classList.toggle('dirty', el.value !== el.dataset.orig); };
     el.oninput = mark;
     mark();
+  });
+
+  const la = box.querySelector('textarea.lines');
+  if (la) {
+    la.style.height = Math.max(6, la.value.split('\\n').length) * 1.35 + 1.35 + 'em';
+    const check = function () {
+      const el = document.getElementById('linewidth');
+      if (!el) return;
+      const lim = linesField.limit;
+      const rows = la.value.split('\\n');
+      const over = rows.filter(function (r) { return r.length > lim; });
+      el.textContent = rows.length + ' rows · widest ' +
+        rows.reduce(function (m, r) { return Math.max(m, r.length); }, 0) + ' cols' +
+        (lim ? ' · limit ' + lim : '') +
+        (over.length ? '  ·  ' + over.length + ' OVER — modal-content.ts throws at import' : '');
+      el.className = 'linewidth' + (over.length ? ' over' : '');
+    };
+    la.oninput = function () {
+      la.classList.toggle('dirty', la.value !== la.dataset.orig);
+      la.style.height = Math.max(6, la.value.split('\\n').length) * 1.35 + 1.35 + 'em';
+      check();
+    };
+    check();
+  }
+}
+
+/** A text area's rows back to the file's shape: a plain string, or a redacted line object.
+ *  Kept here rather than on the server so the server keeps taking plain values. */
+function parseLines(text) {
+  return text.split('\\n').map(function (row) {
+    // The glyph is EXCLUDED from the prefix class: a dot matches it, so a greedy prefix group
+    // ate all but one block and wrote the row back as a 1-wide redaction with the other 23
+    // shoved into the indent. Measured, not guessed — it reformatted warehouse-intro on the
+    // first fidelity run, which is why this line carries the note. (No backticks in here: this
+    // whole page is one template literal, and a backtick ends it.)
+    const m = row.match(/^([^\u2588]*)([\u2588]+)\s*$/);
+    if (m) return { redacted: true, indent: m[1], blocks: m[2].length };
+    return row;
   });
 }
 
@@ -941,8 +1106,9 @@ async function saveEdits() {
   const edits = [];
   document.querySelectorAll('#cEdit [data-path]').forEach(function (el) {
     if (el.value === el.dataset.orig) return;
-    edits.push({ path: JSON.parse('[' + el.dataset.path + ']'),
-                 value: el.type === 'number' ? Number(el.value) : el.value });
+    const path = JSON.parse('[' + el.dataset.path + ']');
+    if (el.dataset.kind === 'array') edits.push({ path: path, kind: 'array', value: parseLines(el.value) });
+    else edits.push({ path: path, value: el.type === 'number' ? Number(el.value) : el.value });
   });
   const msg = $('#cmsg');
   if (!edits.length) { msg.textContent = 'nothing changed'; msg.className = 'hint'; return; }

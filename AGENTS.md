@@ -118,7 +118,14 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   file* (`app.ts` importing the component whose styles broke), so the error pointed away from the
   cause. **A build check is the exit status, or `tail` of the whole output — never a grep for one
   error class.** Same trap in `tickets-web.mjs`/`git commit -m`: backticks are hostile in three
-  places and this is the third.
+  places and this is the third. **The fourth trap in the same file is `\n`:** `tickets-web.mjs`
+  serves the whole page as ONE template literal, so a client-side `'\n'` is unescaped *by the
+  server* into a real newline inside a browser string literal — an unterminated string, and the
+  page's JS dies with no server-side error. Write `'\\n'`. Same for a value that goes INTO a
+  `<textarea>`: the HTML parser eats one newline immediately after the opening tag, and most cards
+  OPEN with a blank line, so pass it as a `data-val` attribute and assign `el.value` — putting it
+  between the tags silently deletes the first row. **Verify the EMITTED page, not the source:**
+  `curl -s :7788/ | extract <script> | node --check` is the only check that sees any of this.
 - **A component-scoped override CANNOT beat a global rule by writing "more" — only by
   specificity, and Angular's scoping attribute makes component rules WEAKER.** `startup.component.ts`
   got `.boot-screen { filter: none }`, which compiles to `.boot-screen[_ngcontent-x]` = one class +
