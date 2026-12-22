@@ -403,7 +403,12 @@ export type Command =
    * falling back: a picker that fills a different row than the one the player opened is
    * worse than a refusal, and the client must not guess an index the engine owns.
    */
-  | { type: 'listAsset'; symbol: string; slot?: number }
+  /**
+   * List the asset that BELONGS to a rung. `symbol` is now optional and, when given, must match
+   * the rung's own asset or the command is refused — the asset is no longer a choice, so a
+   * caller naming a different one is asking for something the desk cannot do.
+   */
+  | { type: 'listAsset'; symbol?: string; slot?: number }
   | { type: 'watchAsset'; symbol: string }
   | { type: 'unwatchAsset'; symbol: string }
   | { type: 'goToWarehouse' }

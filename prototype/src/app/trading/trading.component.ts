@@ -238,6 +238,21 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** list from the browser, then jump the chart to it */
   listFromBrowser(symbol: string): void {
+    // The rung names the asset, so the browser cannot choose one: this lists the next earned
+    // rung's own asset and refuses anything else, rather than filling whichever row was free.
+    const next = this.engine.state.slots.indexOf(null);
+    const bound = next === -1 ? undefined : this.engine.engine.assetForSlot(next);
+    // TS18048 again: a `?.`-derived number is not comparable, so test for undefined.
+    if (bound === undefined || bound.symbol !== symbol) {
+      this.engine.engine.bus.emit({
+        type: 'toast',
+        message:
+          bound === undefined
+            ? 'NO EMPTY SLOTS — BANK MORE TO EARN ANOTHER'
+            : `SLOT ${next + 1} IS ${bound.symbol} — ONE ASSET PER RUNG`,
+      });
+      return;
+    }
     const r = this.engine.dispatch({ type: 'listAsset', symbol });
     if (r.ok) {
       this.closeBrowser();
@@ -255,10 +270,17 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     return { owned, next: this.engine.engine.nextSlot };
   });
 
-  /** catalog assets that could be listed: not already on the desk */
+  /**
+   * What the next earned rung would list — one asset per rung, so this is never a menu.
+   * Null when every earned rung is filled, which is the state the browser's list button
+   * has to refuse on rather than silently filling a different row.
+   */
   readonly listableAssets = computed(() => {
     const st = this.s();
-    return st.assets.filter((a) => !st.slots.includes(a.symbol));
+    const next = st.slots.indexOf(null);
+    if (next === -1) return [];
+    const a = this.engine.engine.assetForSlot(next);
+    return a && !st.slots.includes(a.symbol) ? [a] : [];
   });
 
   /** assets that are on the desk (tradable) */

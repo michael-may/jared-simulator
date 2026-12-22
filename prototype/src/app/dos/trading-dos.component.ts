@@ -142,7 +142,7 @@ interface StatusRow {
  *   24 — the message line.
  *
  * `keys` is a list rather than a string on purpose. T24 established that a footer must never
- * advertise a key the engine will refuse (the picker replaces the desk's, a closed market drops
+ * advertise a key the engine will refuse (a closed market drops
  * B and S, locked after-hours drops B). Modelling hints as a filtered list makes that rule
  * structural — each app lists what is live — instead of a convention every new branch has to
  * remember to honour.
@@ -364,13 +364,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private xferAmount = 100;
 
   private readonly sel = { desk: 0 };
-  /**
-   * The asset picker: `null` when it is shut, otherwise the desk row being filled and the
-   * picker's own cursor. It replaced the MARKET list in the left panel (T18) — you slot
-   * from the desk, so browsing happens from the slot you are filling rather than from a
-   * catalog parked under it.
-   */
-  private picker: { slot: number; sel: number } | null = null;
   private qty = 10;
   private message = 'READY.';
 
@@ -677,14 +670,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    // The picker owns every key while it is up, including Escape — a modal that lets
-    // Escape fall through to "leave the terminal" throws the player out of a half-chosen
-    // listing. Only the keys it prints act; anything else answers.
-    if (this.picker) {
-      this.onPickerKey(e);
-      return;
-    }
-
     // Desk app: Escape leaves the DOS view. Inside mail it means "back" instead —
     // see onMailKey — so the nesting is message -> inbox -> desk -> exit.
     //
@@ -713,7 +698,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
     if (k === 'Enter') {
-      this.openPicker();
+      this.listSlot();
       e.preventDefault();
       return;
     }
@@ -1103,54 +1088,26 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * opened is the row that gets filled — a client guessing which empty slot the engine
    * will use is how the wrong row gets filled.
    */
-  private openPicker(): void {
+  /**
+   * List the asset that BELONGS to the selected rung. One asset per rung now, so there is
+   * nothing to choose: the picker that offered all five is gone. The inventory panel already
+   * names every rung, locked ones included, and a menu with exactly one valid answer is a
+   * confirmation dialog pretending to be one.
+   */
+  private listSlot(): void {
     const slot = this.sel.desk;
     const taken = this.state.slots[slot];
     if (taken !== undefined && taken !== null) {
       this.message = `SLOT ${slot + 1} IS ${taken} — LISTINGS ARE PERMANENT.`;
       return;
     }
-    this.picker = { slot, sel: 0 };
-    this.message = 'CHOOSE WHAT TO LIST. ENTER LIST, ESC CANCEL.';
-  }
-
-  private onPickerKey(e: KeyboardEvent): void {
-    const p = this.picker!;
-    const k = e.key;
-    if (k === 'ArrowDown' || k === 'ArrowUp') {
-      const dir = k === 'ArrowDown' ? 1 : -1;
-      const n = this.state.assets.length;
-      if (n) p.sel = (p.sel + dir + n) % n;
-      e.preventDefault();
-      return;
-    }
-    if (k === 'Escape' || k === 'Backspace') {
-      this.picker = null;
-      this.message = 'SLOT LEFT EMPTY.';
-      e.preventDefault();
-      return;
-    }
-    if (k === 'Enter') {
-      const a = this.state.assets[p.sel];
-      if (!a) {
-        this.message = 'NOTHING TO LIST.';
-        e.preventDefault();
-        return;
-      }
-      // The slot travels with the command: the engine owns the slot list, so the client
-      // names the row it opened instead of trusting an indexOf().
-      this.note(
-        this.engine.dispatch({ type: 'listAsset', symbol: a.symbol, slot: p.slot }),
-        `${a.symbol} LISTED IN SLOT ${p.slot + 1}. LISTINGS ARE PERMANENT.`,
-      );
-      this.picker = null;
-      this.sel.desk = p.slot;
-      e.preventDefault();
-      return;
-    }
-    // A blocked keypress under a modal still answers (the main-menu rule).
-    this.message = 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL.';
-    e.preventDefault();
+    const asset = this.engine.engine.assetForSlot(slot);
+    this.note(
+      this.engine.dispatch({ type: 'listAsset', slot }),
+      asset
+        ? `${asset.symbol} LISTED IN SLOT ${slot + 1}. LISTINGS ARE PERMANENT.`
+        : 'NOTHING TO LIST.',
+    );
   }
 
   private priceOf(symbol: string): number {
@@ -1186,9 +1143,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         break;
       default:
         this.drawDesk(t, s);
-        // Over the desk, not instead of it: the ladder rows and the slot being filled stay
-        // visible behind the picker, which is the thing the picker is about.
-        if (this.picker) this.drawPicker(t, s);
         break;
     }
     // One note path for every card. The note is raised alongside the setApp() that puts it
@@ -1558,9 +1512,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         //
         // One line, label left, level right, dots across whatever is between them. The level
         // is the currency the rest of the game speaks; the dollar figure is a tuning number
-        // and belongs in the picker, not on the desk.
+        // and belongs in the content file, not on the desk.
         const lv = rung.threshold === null ? null : levelFor(rung.threshold);
-        const label = `${i + 1} LOCKED`;
+        // The rung names the asset it holds. A locked row that says only `2 LOCKED` is a
+        // price list with no goods on it; naming the instrument turns the ladder into five
+        // specific things to climb toward, which is what the 1:1 binding buys.
+        const locked = this.engine.engine.assetForSlot(i);
+        const label = locked ? `${i + 1} ${locked.symbol}` : `${i + 1} LOCKED`;
         const tail = lv === null ? 'BANK' : `LV ${lv}`;
         const grey: Style = { fg: C.dgrey };
         t.str(X, y, label, grey);
@@ -1582,7 +1540,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // overwrote each other's last glyph (`1 -- EMPTPRESS ENTER`). The empty row has
         // no price columns to align against anyway.
         const st = on ? { fg: C.black, bg: C.lcyan } : { fg: C.dgrey };
-        t.strFit(X, y, `${i + 1} PRESS ENTER`, W, st);
+        // Earned but empty: name what ENTER will list, so the key's consequence is legible
+        // before it is pressed rather than discovered by pressing it.
+        const up = this.engine.engine.assetForSlot(i);
+        t.strFit(X, y, `${i + 1} ${up ? `${up.symbol} ` : ''}PRESS ENTER`, W, st);
         y++;
         rule();
         continue;
@@ -1611,78 +1572,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * for desk symbols, and the picker was the one surface that knew a price with no
    * context at all.
    */
-  private drawPicker(t: Term, s: GameState): void {
-    const p = this.picker!;
-    const W = TradingDosComponent.W;
-    const cardW = 52;
-    const X = Math.floor((W - cardW) / 2);
-    const PRICE_W = 38; // right edge of the price column, inside the card
-    const CHG_W = 49;
-    const n = Math.max(1, s.assets.length);
-    const sel = s.assets[Math.min(p.sel, n - 1)];
-    // Detail block: title line + flavor wrapped to the card's inner width. Sized from the
-    // wrapped line count so a short flavor doesn't reserve a blank row forever.
-    const flavor = sel ? Term.wrap(this.engine.engine.catalogFlavor(sel.symbol), cardW - 4) : [];
-    const L = Math.max(1, flavor.length);
-    // top border + column header + rows + detail (title + flavor) + gap + prompt + bottom border
-    const cardH = 6 + n + L;
-    const Y = Math.max(2, Math.floor((TradingDosComponent.H - cardH) / 2) - 2);
-    t.fill(X, Y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
-    t.box(X, Y, cardW, cardH, { fg: C.black, bg: C.white }, ` LIST INTO SLOT ${p.slot + 1} `);
-    t.hit(X, Y, cardW, cardH, 'picker-card');
-    this.mouse.on('picker-card', () => {
-      this.message = 'UP/DN CHOOSE  ENTER LIST  ESC CANCEL.';
-    });
-
-    t.str(X + 2, Y + 1, 'SYM', { fg: C.black });
-    t.strRight(X, Y + 1, 'PRICE', PRICE_W, { fg: C.black });
-    t.strRight(X, Y + 1, 'CHG%', CHG_W, { fg: C.black });
-
-    s.assets.forEach((a, i) => {
-      const y = Y + 2 + i;
-      const on = i === p.sel;
-      const listed = this.engine.engine.isListed(a.symbol);
-      const st = on ? { fg: C.white, bg: C.blue } : { fg: C.black };
-      t.str(X + 2, y, `${on ? '▸' : ' '} ${listed ? '*' : ' '}${a.symbol}`, st);
-      t.strRight(X, y, this.priceOf(a.symbol).toFixed(2), PRICE_W, st);
-      const chg = this.changePct(a.symbol);
-      t.strRight(X, y, `${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%`, CHG_W, st);
-      t.hit(X + 2, y, cardW - 4, 1, `picker-row-${i}`);
-      this.mouse.on(`picker-row-${i}`, () => {
-        this.picker = { slot: p.slot, sel: i };
-        const res = this.engine.dispatch({
-          type: 'listAsset',
-          symbol: a.symbol,
-          slot: p.slot,
-        });
-        this.note(
-          res,
-          `${a.symbol} LISTED IN SLOT ${p.slot + 1}. LISTINGS ARE PERMANENT.`,
-        );
-        if (res?.ok) {
-          this.picker = null;
-          this.sel.desk = p.slot;
-        }
-      });
-    });
-
-    // Detail block, following the cursor: `Name — CATEGORY · VOL x.x%` over the wrapped
-    // flavor. Same reading as the chart panel's header for a desk symbol.
-    if (sel) {
-      const dy = Y + 2 + n;
-      t.str(
-        X + 2,
-        dy,
-        `${sel.name} — ${sel.category.toUpperCase()} · VOL ${(sel.volatility * 100).toFixed(1)}%`,
-        { fg: C.black },
-      );
-      flavor.forEach((line, k) => {
-        t.strFit(X + 2, dy + 1 + k, line, cardW - 4, { fg: C.dgrey });
-      });
-    }
-
-    t.str(X + 2, Y + cardH - 2, 'ENTER LIST   ESC CANCEL', { fg: C.black });
-  }
 
   /** Samples in the visible chart window — keeps CHG% tied to what the picture shows. */
   private static readonly CHG_WINDOW = 29;
@@ -2694,20 +2583,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     return {
       label: ' DESK  ORDER ',
       state: this.deskOrderLabel(closed, this.engine.engine.session(), sym, cost),
-      keys: this.picker
-        ? ['UP/DN CHOOSE', 'ENTER LIST', 'ESC CANCEL']
-        : [
-            'UP/DN MOVE',
-            'ENTER LIST',
-            ...(closed || buysLocked ? [] : ['B BUY']),
-            ...(closed ? [] : ['S SELL']),
-            'W WATCH',
-            ',/. QTY',
-            // The exit is locked until the warehouse is met, so the row must not advertise
-            // it — a key that does nothing when pressed is the same lie as a key listed that
-            // was never wired up.
-            ...(this.canLeaveTerminal() ? ['ESC EXIT'] : []),
-          ],
+      keys: [
+        'UP/DN MOVE',
+        'ENTER LIST',
+        ...(closed || buysLocked ? [] : ['B BUY']),
+        ...(closed ? [] : ['S SELL']),
+        'W WATCH',
+        ',/. QTY',
+        // The exit is locked until the warehouse is met, so the row must not advertise
+        // it — a key that does nothing when pressed is the same lie as a key listed that
+        // was never wired up.
+        ...(this.canLeaveTerminal() ? ['ESC EXIT'] : []),
+      ],
       // The red bar already carries "you cannot trade", but colour alone is not a signal —
       // so the desk still says it in words, in the reserved flag column (T27).
       //
@@ -2716,14 +2603,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // broker only says no when the player tries to borrow. Saying it up front turns a
       // refusal into a fact about the account — and the flag is the one column that already
       // means "here is what you cannot do right now".
-      flags: this.picker
-        ? []
-        : closed
-          ? ['· MARKET CLOSED']
-          : [
-              ...(buysLocked ? ['· BUYS LOCKED OUT OF HOURS'] : []),
-              ...(this.engine.engine.margin.unlocked ? [] : ['· MARGIN LOCKED']),
-            ],
+      flags: closed
+        ? ['· MARKET CLOSED']
+        : [
+            ...(buysLocked ? ['· BUYS LOCKED OUT OF HOURS'] : []),
+            ...(this.engine.engine.margin.unlocked ? [] : ['· MARGIN LOCKED']),
+          ],
       accounts: `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)}`,
     };
   }

@@ -881,6 +881,19 @@ export class GameEngine {
     return out;
   }
 
+  /**
+   * The asset that BELONGS to a rung, or undefined past the end of the catalog. This is the
+   * 1:1 binding and it is an accessor rather than `assets[i].symbol` scattered across the views
+   * so that three clients cannot each invent their own off-by-one on it.
+   *
+   * Rungs are earned in order and the catalog is in ladder order, so the slot index IS the asset
+   * index. Reordering `investables.json` therefore reorders the progression — which is the
+   * intended lever, not a side effect to guard against.
+   */
+  assetForSlot(slot: number) {
+    return this.state.assets[slot];
+  }
+
   get nextSlot(): { threshold: number; have: number; missing: number } | null {
     const threshold = this.nextSlotThreshold();
     if (threshold === null) return null;
@@ -1924,15 +1937,14 @@ export class GameEngine {
         return fail('Desk slots unlock on their own as your savings grow.');
       }
       case 'listAsset': {
-        const asset = s.assets.find(a => a.symbol === cmd.symbol);
-        if (!asset) return fail('Unknown asset');
-        if (s.slots.includes(cmd.symbol)) {
-          this.toast(`${cmd.symbol} is already on your desk`);
-          return fail(`${cmd.symbol} is already listed`);
-        }
-        // A named slot is honoured, not treated as a hint. Out of range or already filled
-        // is a refusal naming the row, because silently choosing another row is how a
-        // picker ends up filling the wrong one.
+        // ONE ASSET PER RUNG (DESIGN.md §4.8). The slot is named; the instrument is not chosen.
+        // Slot N holds `assets[N]`, so the picker that let any asset fill any empty row is gone:
+        // climbing the ladder now means climbing toward specific names, which is the whole point
+        // of showing them on the locked rows.
+        //
+        // A named slot is still honoured rather than treated as a hint — out of range or already
+        // filled is a refusal naming the row, because silently choosing another row is how a
+        // caller ends up filling the wrong one.
         let empty: number;
         if (cmd.slot === undefined) {
           empty = s.slots.indexOf(null);
@@ -1957,9 +1969,22 @@ export class GameEngine {
           this.toast(why);
           return fail(why);
         }
+        // The rung decides the asset, so a caller that names a different one is asking for
+        // something the desk cannot do. Refuse rather than silently substituting: a line that
+        // says "MOD listed" over a JRC fill is the desk lying about a trade, the same rule the
+        // order confirmation follows.
+        const asset = s.assets[empty];
+        if (!asset) return fail(`No asset is assigned to slot ${empty + 1}`);
+        if (cmd.symbol !== undefined && cmd.symbol !== asset.symbol) {
+          return fail(`Slot ${empty + 1} is ${asset.symbol} — one asset per rung`);
+        }
+        if (s.slots.includes(asset.symbol)) {
+          this.toast(`${asset.symbol} is already on your desk`);
+          return fail(`${asset.symbol} is already listed`);
+        }
         // Permanent by design (DESIGN.md §4.8): a listing is a decision, not a filter.
-        s.slots[empty] = cmd.symbol;
-        this.toast(`${cmd.symbol} listed — the market clock starts now`);
+        s.slots[empty] = asset.symbol;
+        this.toast(`${asset.symbol} listed — the market clock starts now`);
         return { ok: true };
       }
       case 'watchAsset': {
