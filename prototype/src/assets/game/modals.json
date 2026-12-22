@@ -135,7 +135,7 @@
         "",
         "You tried to buy {asked} {symbol}, but you can only afford {cap}.",
         "",
-        "Raise or lower your  BUY/SELL quantities with ,/.",
+        "Raise or lower your BUY/SELL quantities with ,/.",
         "before placing an order.",
         "",
         "The BUY/SELL quantity has automatically been",
