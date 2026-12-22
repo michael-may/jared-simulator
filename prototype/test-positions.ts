@@ -72,7 +72,12 @@ const pos = (eng: GameEngine, symbol: string) =>
 
 // ---- open a desk with a real symbol ----
 const probe = fresh(100000);
-const SYM = probe.state.assets.slice().sort((a, b) => a.price - b.price)[0].symbol;
+// The symbol is the one SLOT 0 HOLDS, not "a real symbol". It used to pick the cheapest asset on
+// the tape, which was harmless while any asset could fill any slot; since the 1:1 binding a rung
+// IS its asset, so naming a different one is refused ("Slot 1 is MOD — one asset per rung") and
+// every block below silently traded nothing. Reordering the risk ladder moved the cheapest asset
+// off slot 0 and turned the whole audit red for a reason that had nothing to do with arithmetic.
+const SYM = probe.state.assets[0].symbol;
 probe.state.accounts.savings = 5000; // clear the margin + short rungs so nothing is gated
 
 // =================================================================== 1. equity is unchanged

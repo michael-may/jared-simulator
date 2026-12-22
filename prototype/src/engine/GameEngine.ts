@@ -1390,8 +1390,13 @@ export class GameEngine {
         let clamped = false;
         if (qty > cap) {
           if (cap <= 0) {
+            // Two different reasons land here, and only one of them is about margin. Naming the
+            // leverage cap to a player who cannot borrow and simply cannot afford a share sends
+            // them looking for a feature that has nothing to do with the refusal.
             return fail(
-              `Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`,
+              this.margin.unlocked
+                ? `Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`
+                : `Can't afford ${cmd.symbol} — $${s.accounts.brokerage.toFixed(2)} on the account`,
               'unaffordable',
             );
           }
@@ -2205,7 +2210,13 @@ export class GameEngine {
     const s = this.state;
     const asset = s.assets.find(a => a.symbol === symbol);
     if (!asset || asset.price <= 0) return 0;
-    const room = s.accounts.brokerage + MARGIN_LEVERAGE * this.equity() - s.marginDebt;
+    // The borrowing leg counts only while the player is ALLOWED to borrow. This number is the
+    // ceiling the clamp sizes an order against, so including leverage while the gate is shut
+    // lets an oversized order sail past the clamp and then die at the borrowing gate — a
+    // PERMISSION refusal standing in for a SIZE clamp. The player asks for 20 with cash for
+    // 10 and is told about a locked feature instead of being handed the 10.
+    const borrow = this.margin.unlocked ? MARGIN_LEVERAGE * this.equity() : 0;
+    const room = s.accounts.brokerage + borrow - s.marginDebt;
     return Math.max(0, Math.floor(room / asset.price));
   }
 
