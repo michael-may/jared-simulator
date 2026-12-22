@@ -75,6 +75,44 @@ export const CARD_WIDTH_DEFAULT = 58;
  */
 export const CARD_HEIGHT_MAX = 19;
 
+/** A `{token}` in the authored line. Anything carrying one is measured at fill time, not load. */
+const TOKEN = /\{\w+\}/;
+
+/**
+ * Greedy word wrap to `cols`, preserving a leading indent verbatim.
+ *
+ * WHY WRAPPING IS CODE AND NOT AUTHORING. A card that carries `{tokens}` cannot be hand-wrapped:
+ * its width is not known until the numbers arrive. `desk-clamp-buy` was authored as four short
+ * hand-broken lines so the template would clear the load check, and the player saw the result —
+ * prose breaking at 34 columns inside a 54-column card, which reads like a phone held at an
+ * angle rather than like a terminal. Worse, the check could not have caught the other direction:
+ * it measures the TEMPLATE, so a long enough `{asked}` filled straight past the measure and the
+ * terminal ellipsised it — the exact truncation the load check exists to prevent, arriving after
+ * the check had already passed.
+ *
+ * So the measure belongs to the one place that knows the real width: `fillModal`. Authored prose
+ * may now run long on purpose and be broken here, on word boundaries, at draw time.
+ */
+export function wrapText(text: string, cols: number): string[] {
+  if (cols <= 0 || text.length <= cols) return [text];
+  const m = /^\s*/.exec(text)?.[0] ?? '';
+  const words = text.slice(m.length).split(/\s+/).filter((w) => w.length > 0);
+  const out: string[] = [];
+  let line = m;
+  for (const w of words) {
+    // A word longer than the measure gets its own line rather than being split: the terminal
+    // ellipsises a hard break, and a broken symbol is worse than a short line.
+    if (line === m || line.length + 1 + w.length <= cols) {
+      line += (line === m ? '' : ' ') + w;
+    } else {
+      out.push(line);
+      line = m + w;
+    }
+  }
+  if (line !== m) out.push(line);
+  return out.length > 0 ? out : [text];
+}
+
 const raw = modalJson as unknown as { modals?: RawLine[] } & Record<string, unknown>;
 
 function normalise(key: string, line: RawLine, where: string): ModalLine {
@@ -143,6 +181,12 @@ function load(): Record<string, ModalDef> {
       const text = l.redacted
         ? (l.indent ?? '') + 'x'.repeat(l.blocks ?? 0)
         : (l.text ?? '');
+      // A token line is EXEMPT, because this check cannot measure it: `{asked}` is one char in
+      // the file and however many the player dialled in play. Those lines are wrapped by
+      // `fillModal` against the width they will really be drawn at, so the guarantee still
+      // holds — it is just made at fill time instead of load time. Static prose keeps the
+      // hard check, which is where the 55-columns-into-54 briefing was caught.
+      if (!l.redacted && TOKEN.test(l.text ?? '')) return;
       if (text.length > cols - 4) {
         throw new Error(
           `[jared-sim] modal "${key}" line ${j} is ${text.length} columns and the card is ` +
@@ -208,13 +252,20 @@ export function fillModal(
       }
       return String(v);
     });
+  const cols = (def.width ?? CARD_WIDTH_DEFAULT) - 4;
   return {
     key: def.key,
     title: fill(def.title, 'title'),
     prompt: fill(def.prompt, 'prompt'),
-    lines: def.lines.map((l, i) =>
-      l.redacted ? l : { text: fill(l.text ?? '', `line ${i}`) },
-    ),
+    // Wrapped AFTER substitution and not before, so the break falls on the width the numbers
+    // actually produced. Blank and short lines pass through untouched — this only ever breaks a
+    // line that would not fit, which is why a card authored to the measure looks the same here
+    // as it did before.
+    lines: def.lines.flatMap((l, i) => {
+      if (l.redacted) return [l];
+      const text = fill(l.text ?? '', `line ${i}`);
+      return wrapText(text, cols).map((t) => ({ text: t }));
+    }),
     ...(def.width === undefined ? {} : { width: def.width }),
   };
 }

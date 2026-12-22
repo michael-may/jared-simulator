@@ -131,18 +131,16 @@
       "width": 58,
       "lines": [
         "",
-        "You tried to buy {asked} {symbol}, but you",
-        "can only afford {cap}.",
+        "You tried to buy {asked} {symbol}, but you can only afford {cap}.",
         "",
-        "Raise or lower your  BUY/SELL quantities",
-        "with ,/. before placing an order.",
+        "Raise or lower your  BUY/SELL quantities with ,/.",
+        "before placing an order.",
         "",
-        "The BUY/SELL quantity has automatically",
-        "been adjusted to 1.",
+        "The BUY/SELL quantity has automatically been",
+        "adjusted to 1.",
         "",
-        "In the future BUY/SELL orders will",
-        "automatically be capped for you if you",
-        "exceed your limits."
+        "In the future BUY/SELL orders will automatically",
+        "be capped for you if you exceed your limits."
       ]
     },
     {
