@@ -325,13 +325,13 @@ export interface GameState {
    *
    * On state rather than in a closure so it survives a save: a letter still in the queue
    * at reload would otherwise be lost forever, and the onboarding chain is keyed on it
-   * (`emailClosed{landlord-back-rent}` → Uncle Ray), so losing the landlord's letter is a
+   * (`emailClosed{landlord-back-rent}` → Uncle Cornelius), so losing the landlord's letter is a
    * soft-lock, not a missed beat.
    */
   pendingMail: PendingMail[];
   /**
    * The letter the player is currently reading, or null. Engine-owned for the same reason
-   * `pendingMail` is: Uncle Ray's letter is keyed on `emailClosed`, and the view that
+   * `pendingMail` is: Uncle Cornelius's letter is keyed on `emailClosed`, and the view that
    * reports that close is torn down by a page reload (or a warehouse round-trip). While
    * this lived only in the component it died with the component, the close was never
    * dispatched, and — because the rule is `once: true` — the seed offer became permanently

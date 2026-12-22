@@ -74,6 +74,23 @@ export const STARTING_DEBT = 2_000;
 export const START_CAPITAL = SEED_GRANT;
 /** inbox tag tying the uncle's letter to the claim (rules.json + claimSeed agree on this) */
 const UNCLE_TAG = 'uncle-seed';
+
+/**
+ * The sender's name out of a mail catalog's `from`, which is written as "Name (Role)".
+ *
+ * The LETTER is the source of truth for who sent it. The seed claim used to carry its own
+ * hardcoded "Uncle Ray", which named a person who appears in no catalog anywhere — the
+ * letter it credits is from Uncle Cornelius, so the ledger and the toast contradicted the
+ * mail the player had just read. Reading `from` means renaming the uncle in mail.json
+ * moves the ledger, the toast and the letter together, and they cannot drift again.
+ *
+ * Falls back to the whole string if a `from` ever stops following the convention, because
+ * a missing name in a ledger row is worse than a role in parentheses.
+ */
+function senderName(from: string): string {
+  const m = /^\s*([^(]+)/.exec(from);
+  return (m ? m[1] : from).trim() || from;
+}
 // HOLSTER_VALUE (a $500 business-account pickup) was removed deliberately: holsters are
 // being recontextualized as a gag whose payoff is delirium relief, and the delirium system
 // does not exist yet (DESIGN §4.8 sleep is TBD; sleepAtCot is a stub). Removing the cash
@@ -705,7 +722,7 @@ export class GameEngine {
       // it forgets is the one that matters. The payload is ~4 KB and commands are
       // human-rate, so there is no cost worth trading for that drift.
       //
-      // This is placed after rules.raise() on purpose: rules add state (Uncle Ray's
+      // This is placed after rules.raise() on purpose: rules add state (Uncle Cornelius's
       // letter) and saving before they fire would lose it.
       //
       // The running-game test is a property of the *state*, not a list of commands to
@@ -842,7 +859,7 @@ export class GameEngine {
   }
 
   /**
-   * Has the seed money been *offered*? True once Uncle Ray's letter is in the inbox —
+   * Has the seed money been *offered*? True once Uncle Cornelius's letter is in the inbox —
    * note that is deliberately earlier than claiming it. The desk and finance apps stay
    * hidden until the offer exists, so the player cannot wander into an empty terminal
    * before the onboarding has said anything.
@@ -1419,7 +1436,7 @@ export class GameEngine {
         this.scheduler.sync(EVENTS, this.state);
         // A letter still in the queue arrives now rather than resuming its countdown —
         // see flushMail(). Without this a reload mid-intro loses Larry's letter, and
-        // Uncle Ray's rule waits on it, so the run soft-locks with no way forward.
+        // Uncle Cornelius's rule waits on it, so the run soft-locks with no way forward.
         this.flushMail();
         // Older saves predate the ledger, and a migrated bill arrives without its row (T63).
         for (const b of this.state.bills) {
@@ -2245,9 +2262,12 @@ export class GameEngine {
         const offer = s.emails.find(e => e.tag === UNCLE_TAG);
         if (!offer) return fail('No seed-money offer in your inbox');
         s.accounts.cash += SEED_GRANT;
-        this.tx('grant', SEED_GRANT, 'Seed money \u2014 Uncle Ray', s.elapsedMs, 'settled', 'cash');
+        // Named off the letter that offered it, not off a string in this file: the grant is
+        // *because of* that email, so the email is what knows who to thank.
+        const who = senderName(offer.from);
+        this.tx('grant', SEED_GRANT, `Seed money \u2014 ${who}`, s.elapsedMs, 'settled', 'cash');
         this.setFlag('seedClaimed'); // fires flagSet -> onboarding-desk-unlock
-        this.toast(`Claimed $${SEED_GRANT.toLocaleString()} from Uncle Ray.`);
+        this.toast(`Claimed $${SEED_GRANT.toLocaleString()} from ${who}.`);
         return { ok: true };
       }
       case 'debugMultStep': {
@@ -3267,7 +3287,7 @@ export class GameEngine {
   /**
    * Deliver everything still queued, now. Used on load: the deadline is wall-clock and
    * does not survive a reload, and the onboarding chain is keyed on the letter it
-   * carries (`emailClosed{landlord-back-rent}` → Uncle Ray), so dropping queued mail
+   * carries (`emailClosed{landlord-back-rent}` → Uncle Cornelius), so dropping queued mail
    * would soft-lock the run rather than merely repeating a beat.
    */
   private flushMail(): void {
@@ -3336,7 +3356,7 @@ export class GameEngine {
   /**
    * The opening inbox is deliberately EMPTY. Every opening message is now content in
    * rules.json, sequenced by the trigger system: the landlord's back-rent letter fires on
-   * `newGame`, and Uncle Ray's seed letter fires when that letter is *read*. Flavour mail
+   * `newGame`, and Uncle Cornelius's seed letter fires when that letter is *read*. Flavour mail
    * (Broker Bob, MemeCorp, Mom) is saved for later — shipping it alongside the onboarding
    * letters would compete with the one thing the player has to read.
    *

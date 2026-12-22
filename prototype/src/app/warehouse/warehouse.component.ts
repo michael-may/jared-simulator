@@ -14,6 +14,7 @@ import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 import { C, Term } from '../dos/term';
 import { DosMouse } from '../dos/dos-mouse';
+import { clockText } from '../clock-text';
 
 @Component({
   selector: 'app-warehouse',
@@ -290,7 +291,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return (
       d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
       ' · ' +
-      d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      // The shared formatter, not `toLocaleTimeString`: the desk used to print this same
+      // instant in 24-hour, so the two screens disagreed about what hour it was.
+      clockText(d)
     );
   }
 
