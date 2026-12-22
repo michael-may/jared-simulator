@@ -53,7 +53,7 @@ function fresh(cash: number, savings = 0): GameEngine {
   // Push every scheduled bill out: a time-jump fires the whole missed schedule at once and
   // would compound escalation into the numbers under test.
   for (const e of s.scheduled) e.nextFireMs += 1e13;
-  s.accounts.brokerage = cash;
+  s.accounts.cash = cash;
   s.accounts.savings = savings;
   s.timeScale = 0; // no drift while we trade
   // Past the onboarding trade. An order too big for the account is sized to the cap, EXCEPT on a
@@ -127,14 +127,14 @@ console.log('\n— equity is unchanged by trading —');
   ok('the debt equals exactly cost minus the cash there was',
     near(eng.state.marginDebt, cost - 1000),
     `debt=${eng.state.marginDebt} want ${cost - 1000}`);
-  ok('and brokerage is drawn to exactly zero', near(eng.state.accounts.brokerage, 0),
-    `brokerage=${eng.state.accounts.brokerage}`);
+  ok('and brokerage is drawn to exactly zero', near(eng.state.accounts.cash, 0),
+    `cash=${eng.state.accounts.cash}`);
   // The position must be worth what was paid for it, which is the whole question.
   ok('the position is carried at the price paid', near(pos(eng, SYM)!.avgCost, 50),
     `avgCost=${pos(eng, SYM)!.avgCost}`);
   ok('and cash + debt + position value still equals the equity it started with',
-    near(eng.state.accounts.brokerage + (pos(eng, SYM)!.qty * 50) - eng.state.marginDebt, before),
-    `sum=${eng.state.accounts.brokerage + pos(eng, SYM)!.qty * 50 - eng.state.marginDebt}`);
+    near(eng.state.accounts.cash + (pos(eng, SYM)!.qty * 50) - eng.state.marginDebt, before),
+    `sum=${eng.state.accounts.cash + pos(eng, SYM)!.qty * 50 - eng.state.marginDebt}`);
 }
 
 // =================================================================== 2. cost basis = paid
@@ -217,17 +217,17 @@ console.log('\n— cash moves by exactly the trade —');
   const eng = fresh(100000);
   listSlot(eng, SYM);
   setPrice(eng, SYM, 8);
-  const c0 = eng.state.accounts.brokerage;
+  const c0 = eng.state.accounts.cash;
   eng.dispatch({ type: 'buy', symbol: SYM, qty: 125 });
   ok('a buy debits exactly price x qty',
-    near(c0 - eng.state.accounts.brokerage, 8 * 125),
-    `debited=${c0 - eng.state.accounts.brokerage} want ${8 * 125}`);
+    near(c0 - eng.state.accounts.cash, 8 * 125),
+    `debited=${c0 - eng.state.accounts.cash} want ${8 * 125}`);
   setPrice(eng, SYM, 9);
-  const c1 = eng.state.accounts.brokerage;
+  const c1 = eng.state.accounts.cash;
   eng.dispatch({ type: 'sell', symbol: SYM, qty: 125 });
   ok('a sell credits exactly price x qty',
-    near(eng.state.accounts.brokerage - c1, 9 * 125),
-    `credited=${eng.state.accounts.brokerage - c1} want ${9 * 125}`);
+    near(eng.state.accounts.cash - c1, 9 * 125),
+    `credited=${eng.state.accounts.cash - c1} want ${9 * 125}`);
 }
 
 // A sell that repays margin must not credit the repaid part twice.
@@ -242,7 +242,7 @@ console.log('\n— cash moves by exactly the trade —');
     near(eng.state.marginDebt, filled * 50 - 500),
     `debt=${eng.state.marginDebt} want ${filled * 50 - 500}`);
   setPrice(eng, SYM, 50);
-  const cash0 = eng.state.accounts.brokerage;
+  const cash0 = eng.state.accounts.cash;
   const debt0 = eng.state.marginDebt;
   const proceeds = 50 * 10;
   eng.dispatch({ type: 'sell', symbol: SYM, qty: 10 });
@@ -251,12 +251,12 @@ console.log('\n— cash moves by exactly the trade —');
   // more: proceeds repay debt FIRST, and nothing else moves cash.
   const INTEREST_TOL = debt0 * 0.001; // ten times the per-tick rate, still far below a share
   ok('proceeds repay debt first and leave cash alone',
-    near(eng.state.accounts.brokerage, cash0) &&
+    near(eng.state.accounts.cash, cash0) &&
       Math.abs(eng.state.marginDebt - (debt0 - proceeds)) < INTEREST_TOL,
-    `debt=${eng.state.marginDebt} (was ${debt0}, proceeds ${proceeds}); cash=${eng.state.accounts.brokerage} want ${cash0}`);
+    `debt=${eng.state.marginDebt} (was ${debt0}, proceeds ${proceeds}); cash=${eng.state.accounts.cash} want ${cash0}`);
   // Equity after = cash + position value - debt. Anything outside the interest tolerance means
   // the trade moved money it had no business moving.
-  const wantEq = eng.state.accounts.brokerage + pos(eng, SYM)!.qty * 50 - eng.state.marginDebt;
+  const wantEq = eng.state.accounts.cash + pos(eng, SYM)!.qty * 50 - eng.state.marginDebt;
   ok('equity is exactly cash + position value - debt', near(eng.equity(), wantEq),
     `equity=${eng.equity()} recomputed=${wantEq}`);
   ok('and the only thing the round trip cost is interest',
@@ -314,12 +314,12 @@ console.log('\n— the multiplier bonus is real money and is booked once —');
   // At 1x the bonus is gain * (1 - 1) = 0, so a fresh account books the spread and nothing else.
   setPrice(eng, SYM, 12);
   const b0 = eng.state.realizedPnl;
-  const c0 = eng.state.accounts.brokerage;
+  const c0 = eng.state.accounts.cash;
   const eq0 = eng.equity();
   eng.dispatch({ type: 'sell', symbol: SYM, qty: 100 });
   ok('at 1x a winning close books the spread and no bonus',
-    near(eng.state.realizedPnl - b0, 200) && near(eng.state.accounts.brokerage - c0, 1200),
-    `realized=${eng.state.realizedPnl - b0} cash=${eng.state.accounts.brokerage - c0}`);
+    near(eng.state.realizedPnl - b0, 200) && near(eng.state.accounts.cash - c0, 1200),
+    `realized=${eng.state.realizedPnl - b0} cash=${eng.state.accounts.cash - c0}`);
 
   // Bank a level through the debug path (the real code path, not a private copy) and repeat.
   // The bar is a FILL FRACTION fed by a close's return percentage, and the debug button stands
@@ -341,7 +341,7 @@ console.log('\n— the multiplier bonus is real money and is booked once —');
   eng.dispatch({ type: 'buy', symbol: SYM, qty: 100 });
   setPrice(eng, SYM, 12);
   const b1 = eng.state.realizedPnl;
-  const c1 = eng.state.accounts.brokerage;
+  const c1 = eng.state.accounts.cash;
   const eq1 = eng.equity();
   const res = eng.dispatch({ type: 'sell', symbol: SYM, qty: 100 });
   const spread = 200;
@@ -358,8 +358,8 @@ console.log('\n— the multiplier bonus is real money and is booked once —');
   // The bonus is CREDITED to brokerage as well as booked to realizedPnl, so equity must rise
   // by the bonus alone — the round trip is otherwise flat by construction.
   ok('the bonus lands in cash, not only in the ledger',
-    near(eng.state.accounts.brokerage - c1, 1200 + bonus),
-    `cash=${eng.state.accounts.brokerage - c1} want ${1200 + bonus}`);
+    near(eng.state.accounts.cash - c1, 1200 + bonus),
+    `cash=${eng.state.accounts.cash - c1} want ${1200 + bonus}`);
   ok('and equity rose by exactly the bonus', near(eng.equity() - eq1, bonus),
     `dEquity=${eng.equity() - eq1} bonus=${bonus}`);
 
@@ -369,11 +369,11 @@ console.log('\n— the multiplier bonus is real money and is booked once —');
   eng.dispatch({ type: 'buy', symbol: SYM, qty: 100 });
   setPrice(eng, SYM, 15);
   const b2 = eng.state.realizedPnl;
-  const c2 = eng.state.accounts.brokerage;
+  const c2 = eng.state.accounts.cash;
   eng.dispatch({ type: 'sell', symbol: SYM, qty: 100 });
   ok('a losing close books the loss with no bonus on either side',
-    near(eng.state.realizedPnl - b2, -500) && near(eng.state.accounts.brokerage - c2, 1500),
-    `realized=${eng.state.realizedPnl - b2} cash=${eng.state.accounts.brokerage - c2}`);
+    near(eng.state.realizedPnl - b2, -500) && near(eng.state.accounts.cash - c2, 1500),
+    `realized=${eng.state.realizedPnl - b2} cash=${eng.state.accounts.cash - c2}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

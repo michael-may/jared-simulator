@@ -130,7 +130,7 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   const s = () => engine.state;
 
   engine.dispatch({ type: 'newGame', slot: 1 });
-  check('fresh run starts broke', s().accounts.brokerage === 0, `brokerage=${s().accounts.brokerage}`);
+  check('fresh run starts broke', s().accounts.cash === 0, `cash=${s().accounts.cash}`);
   check('desk starts closed', s().deskOpen === false);
   // The arc is sequenced, not dumped, and sequenced on the WALL clock: the player lands on
   // an empty inbox, Larry's letter arrives 2 s later, and Ray's arrives 1 s after the
@@ -201,23 +201,23 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
 
   // reading alone changes nothing
   engine.dispatch({ type: 'readEmail', id: letter!.id });
-  check('reading the letter does not grant money', s().accounts.brokerage === 0);
+  check('reading the letter does not grant money', s().accounts.cash === 0);
   check('desk still closed after reading', s().deskOpen === false);
 
   // claiming does the work
   const claim = engine.dispatch({ type: 'claimSeed' });
   check('claim succeeds', claim.ok, claim.message);
-  check('grant lands in brokerage', s().accounts.brokerage === SEED_GRANT, `brokerage=${s().accounts.brokerage}`);
+  check('grant lands in cash', s().accounts.cash === SEED_GRANT, `cash=${s().accounts.cash}`);
   const grantRow = s().transactions.find(t => t.kind === 'grant');
   check('grant writes a ledger row', grantRow !== undefined);
-  check('grant row records the destination account', grantRow?.account === 'brokerage', `account=${grantRow?.account}`);
+  check('grant row records the destination account', grantRow?.account === 'cash', `account=${grantRow?.account}`);
   check('claim sets the seedClaimed flag', s().flags['seedClaimed'] === true);
   check('desk unlocked by the flagSet rule', s().deskOpen === true);
 
   // once-only: a second claim is refused and does not double-grant
   const again = engine.dispatch({ type: 'claimSeed' });
   check('second claim is refused', !again.ok, again.message);
-  check('no double grant', s().accounts.brokerage === SEED_GRANT, `brokerage=${s().accounts.brokerage}`);
+  check('no double grant', s().accounts.cash === SEED_GRANT, `cash=${s().accounts.cash}`);
 
   // --- slots: earned on savings, never bought ---
   // Rung 1 is -$2,000 and a new run starts exactly there, so the desk opens with its
@@ -266,17 +266,17 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   // the arc survives a reload. Save explicitly: relying on autosave here would make the
   // assertion ride on a side-effect, which is exactly how this test used to pass for the
   // wrong reason.
-  const brokerageBefore = s().accounts.brokerage;
+  const cashBefore = s().accounts.cash;
   engine.save.save(1, engine.state);
   engine.dispatch({ type: 'loadSlot', slot: 1 });
-  check('balance survives a reload', s().accounts.brokerage === brokerageBefore,
-    `was ${brokerageBefore}, now ${s().accounts.brokerage}`);
+  check('balance survives a reload', s().accounts.cash === cashBefore,
+    `was ${cashBefore}, now ${s().accounts.cash}`);
   check('deskOpen survives a reload', s().deskOpen === true);
   check('slots survive a reload', s().slots.length === 1 && s().slots[0] === s().assets[0]?.symbol,
     JSON.stringify(s().slots));
   const afterReload = engine.dispatch({ type: 'claimSeed' });
   check('claim still refused after reload', !afterReload.ok);
-  check('reload did not double-grant', s().accounts.brokerage === brokerageBefore);
+  check('reload did not double-grant', s().accounts.cash === cashBefore);
 }
 
 // ---------------------------------------------------------------------------
@@ -313,7 +313,7 @@ console.log('\n== 5. legacy save repair ==');
     elapsedMs: 1000,
     phase: 'trading',
     slot: 2,
-    accounts: { business: 0, brokerage: 500, savings: 0 },
+    accounts: { cash: 500, savings: 0 },
     assets: [],
     positions: [],
     realizedPnl: 0,
@@ -376,8 +376,8 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   // Banking is the only crossing that arms the schedule. Fund first: this run never
   // claimed the seed, so brokerage is empty and a cashOut would fail for want of money
   // rather than testing the gate at all.
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 500 });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 500 });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: 500 });
+  engine.dispatch({ type: 'cashOut', amount: 500 });
   check('banking against the debt leaves it short', s().accounts.savings === -STARTING_DEBT + 500,
     `savings=${s().accounts.savings}`);
   check('still on hold while short', engine.billOnHold === true);
@@ -387,9 +387,9 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   // STARTING_DEBT would overshoot to a positive balance and the crossing would be
   // proven by a number that never was zero.
   const remaining = STARTING_DEBT - 500;
-  const top = engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: remaining });
+  const top = engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: remaining });
   check('debug funds land', top.ok);
-  const out = engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: remaining });
+  const out = engine.dispatch({ type: 'cashOut', amount: remaining });
   check('banking the rest clears the debt', out.ok && s().accounts.savings === 0, `savings=${s().accounts.savings}`);
   check('clearing the debt lifts the hold', engine.billOnHold === false);
   check('debtOutstanding is zero once clear', engine.debtOutstanding === 0, `${engine.debtOutstanding}`);
@@ -480,8 +480,8 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   check('the rung lists its own asset', engine.dispatch({ type: 'listAsset', slot: 0 }).ok);
   check('desk is live so tick() runs', engine.deskLive === true);
   // Clear the debt or the schedule stays disarmed and the bill never fires.
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: STARTING_DEBT });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: STARTING_DEBT });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: STARTING_DEBT });
+  engine.dispatch({ type: 'cashOut', amount: STARTING_DEBT });
   check('the rent is live', engine.billOnHold === false);
 
   // Fire the armed schedule. What it spawns is due `leadMs` (60 s) OUT, not instantly —
@@ -518,8 +518,8 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
     settled !== undefined && Math.sign(settled.amount) === signBefore,
     `${signBefore} -> ${settled?.amount}`);
   check('the settled row records what was paid', settled?.amount === -250, `amount=${settled?.amount}`);
-  check('the rent left the account', s().accounts.brokerage < STARTING_DEBT - 250 + 0.01,
-    `brokerage=${s().accounts.brokerage}`);
+  check('the rent left the account', s().accounts.cash < STARTING_DEBT - 250 + 0.01,
+    `cash=${s().accounts.cash}`);
 
   // The next bill is renewed on the same contract, so the bug cannot come back a
   // cycle later. Keyed on its own billId, not "the last bill row in the ledger".
@@ -579,15 +579,15 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
     `missing=${rung?.missing}`);
 
   // Banking moves the readout but does NOT grant early — the rung is a gate, not a hint.
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 500 });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 500 });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: 500 });
+  engine.dispatch({ type: 'cashOut', amount: 500 });
   check('half-banked does not open slot 2', s().slots.length === 1, JSON.stringify(s().slots));
   check('the readout still counts down', engine.nextSlot?.missing === 1500,
     `missing=${engine.nextSlot?.missing}`);
 
   // Bank the rest. Exactly on the threshold is enough (>=, not >).
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 1500 });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 1500 });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: 1500 });
+  engine.dispatch({ type: 'cashOut', amount: 1500 });
   check('clearing the debt opens slot 2', s().slots.length === 2, JSON.stringify(s().slots));
   check('savings sits exactly on the rung', s().accounts.savings === 0, `savings=${s().accounts.savings}`);
   // Two rungs is no longer the top: the desk carries one slot per catalog asset.
@@ -604,8 +604,8 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
   // Climb the rest of the ladder. Each rung is one threshold, so banking to the top opens
   // every slot rather than one per command.
   const top = (progressionJson as { slotThresholds: number[] }).slotThresholds[SLOT_RUNGS - 1];
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: top });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: top });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: top });
+  engine.dispatch({ type: 'cashOut', amount: top });
   check('banking to the top rung opens every slot', s().slots.length === SLOT_RUNGS,
     `${s().slots.length} of ${SLOT_RUNGS}`);
   check('every rung reads earned at the top',
@@ -614,8 +614,8 @@ console.log('\n== 8. the slot ladder (slots are earned on savings, not bought) =
     JSON.stringify(engine.nextSlot));
 
   // Banking past the top must not keep minting slots off a null rung.
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 10_000 });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 10_000 });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: 10_000 });
+  engine.dispatch({ type: 'cashOut', amount: 10_000 });
   check('banking past the top grants nothing further', s().slots.length === SLOT_RUNGS,
     JSON.stringify(s().slots));
 
@@ -677,8 +677,8 @@ console.log('\n== 9. the short-sell gate (personal-account ladder, T23) ==');
   check('nothing was opened', !s().positions.some(p => p.symbol === 'MOD'));
 
   // Clear the rent (the rung) through the real money path, and the gate opens.
-  engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 2000 });
-  engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: 2000 });
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: 2000 });
+  engine.dispatch({ type: 'cashOut', amount: 2000 });
   check('savings sits on the rung', s().accounts.savings === SHORT_GATE, `savings=${s().accounts.savings}`);
   check('the gate unlocks on the rung', engine.shortSell.unlocked === true,
     JSON.stringify(engine.shortSell));
@@ -1036,17 +1036,24 @@ console.log('\n== 14. ladder levels + save net worth ==');
   check('save meta carries the 0-indexed level',
     meta.level === levelOf(s().accounts.savings), `meta.level=${meta.level}`);
 
-  s().accounts.brokerage = 1000;
+  s().accounts.cash = 1000;
   s().marginDebt = 400;
   engine.save.save(2, s());
   const nw = engine.save.netWorth(s());
+  // ONE cash term, not two. It used to be `brokerage + business`, which is the same account
+  // twice now — a fixture that adds the balance to itself overstates net worth by exactly the
+  // balance and then passes against a netWorth() that was silently doing the same thing.
   const expected =
-    s().accounts.business + s().accounts.brokerage - s().marginDebt +
-    s().accounts.savings; // no positions yet
+    s().accounts.cash - s().marginDebt + s().accounts.savings; // no positions yet
   check('netWorth subtracts margin debt (no double-count of leveraged shares)',
     Math.abs(nw - expected) < 1e-9, `nw=${nw} expected=${expected}`);
+  // netWorth is equity PLUS SAVINGS — savings is not in equity() because equity is the
+  // trading book, while netWorth is the whole run. With one spendable account that gap is
+  // exactly the savings balance, so it is a check worth keeping: it fails if the two sums
+  // ever start or stop counting the same thing.
   check('netWorth stays consistent with the engine\'s own equity()',
-    Math.abs(nw - (engine.equity() + s().accounts.business + s().accounts.savings)) < 1e-9);
+    Math.abs(nw - (engine.equity() + s().accounts.savings)) < 1e-9,
+    `nw=${nw} eq+sv=${engine.equity() + s().accounts.savings}`);
 
   // A save from before marginDebt existed must not read NaN through the whole sum.
   const old = JSON.parse(JSON.stringify(s())) as { marginDebt?: number };
@@ -1100,7 +1107,7 @@ console.log('\n== 14. ladder levels + save net worth ==');
   const sym = g.assets[0].symbol;
   const price = g.assets[0].price;
   g.positions = [{ symbol: sym, qty: 10, avgCost: price * 0.5 }];
-  g.accounts.brokerage = 0;
+  g.accounts.cash = 0;
   g.marginDebt = 0;
   const before = g.realizedPnl;
   // Reach in rather than waiting for a price move: the notice is about what the broker

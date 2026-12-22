@@ -47,7 +47,7 @@ function run(minutes: number): Map<string, Row> {
   const s = eng.state;
   // Bills would fire through a 50-game-day run and kick the player out mid-measurement.
   for (const e of s.scheduled) e.nextFireMs += 1e13;
-  s.accounts.brokerage = 1_000_000;
+  s.accounts.cash = 1_000_000;
   // tick() returns above the simulation for menu/gameover/credits, and a fresh engine is
   // in 'menu' — so without this the clock never advances and nothing is measured at all.
   s.phase = 'trading';

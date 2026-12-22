@@ -8,7 +8,7 @@
  *   3.  A miss is a different, heavier path than a deferral.
  *   4.  Escalation is per-BILL and capped by maxDeferrals.
  *   5.  Autopay collects at due and never before; without it a due bill is MISSED.
- *   6.  PAY draws brokerage first then business, and money leaves exactly once.
+ *   6.  PAY draws from CASH, and money leaves exactly once.
  *   7.  A partial payment is allowed before due and refused after.
  *   8.  The first bill of a run is never autopaid — it is the tutorial.
  *   9.  An old save keeps its debt.
@@ -52,8 +52,8 @@ function liveEngine(): Eng {
   // Savings at zero ARMS the landlord gate — a negative balance disarms the schedule, so
   // the rent would never fire and every bill test below would be vacuous.
   s.accounts.savings = 0;
-  s.accounts.business = 0;
-  s.accounts.brokerage = 0;
+  s.accounts.cash = 0;
+  s.accounts.cash = 0;
   s.deskOpen = true;
   eng.dispatch({ type: 'listAsset', slot: 0 });
   return eng;
@@ -88,7 +88,7 @@ console.log('\nBILL QUEUE');
   const base = eng.state.billAmount;
   const a = eng.state.bills[0];
   a.amount = 10; a.dueMs = eng.state.elapsedMs - 1; a.autopay = true;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
   eng.sweepBills();
   check('paying escalates the NEXT spawn', eng.state.billAmount > base,
     `${base} -> ${eng.state.billAmount}`);
@@ -129,8 +129,8 @@ console.log('\nBILL QUEUE');
   c.autopay = false;
   c.amount = 1000;
   c.dueMs = eng2.state.elapsedMs - 1;
-  eng2.state.accounts.brokerage = 0;
-  eng2.state.accounts.business = 0;
+  eng2.state.accounts.cash = 0;
+  eng2.state.accounts.cash = 0;
   eng2.sweepBills();
   const missGrowth = c.amount - 1000;
 
@@ -161,46 +161,67 @@ console.log('\nBILL QUEUE');
   a.autopay = true;
   a.amount = 50;
   a.dueMs = eng.state.elapsedMs + LEAD;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
   eng.sweepBills();
   check('not collected before its due date', inQueue(eng, a.id));
-  check('the money is still there', near(eng.state.accounts.brokerage, 1000));
+  check('the money is still there', near(eng.state.accounts.cash, 1000));
 
   a.dueMs = eng.state.elapsedMs - 1;
   eng.sweepBills();
   check('collected once due — it left the queue', !inQueue(eng, a.id));
-  check('and the money went', eng.state.accounts.brokerage < 1000);
+  check('and the money went', eng.state.accounts.cash < 1000);
 
   // A bill WITHOUT autopay is never auto-collected; it is missed instead.
   const b = spawn(eng)!;
   b.autopay = false;
   b.amount = 50;
   b.dueMs = eng.state.elapsedMs - 1;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
   eng.sweepBills();
   check('a non-autopay bill is not auto-collected', inQueue(eng, b.id));
   check('it was MISSED rather than silently paid', b.misses === 1);
   check('and a miss cost money', b.amount > 50);
 }
 
-// ── 6. PAY draws brokerage first, and money leaves exactly once ──────────────────
+// ── 6. PAY draws from CASH, and money leaves exactly once ────────────────────────
+//
+// This section used to check a DRAW ORDER — brokerage first, the remainder spilling into
+// business. There is one account now, so the order is gone and the question that replaces it
+// is the one that matters with a single balance: does the money leave once, and does a short
+// account refuse rather than dipping into savings? Savings is the progression ladder and is
+// one-way; a bill paid out of it would erase a rung the player earned.
 {
   const eng = liveEngine();
   const a = spawn(eng)!;
   a.amount = 100;
   a.dueMs = eng.state.elapsedMs + LEAD;
-  eng.state.accounts.brokerage = 40;
-  eng.state.accounts.business = 500;
-  const before = eng.state.accounts.brokerage + eng.state.accounts.business;
+  eng.state.accounts.cash = 540;
+  eng.state.accounts.savings = -2_000;
+  const before = eng.state.accounts.cash + eng.state.accounts.savings;
 
   const r = eng.dispatch({ type: 'payBill', billId: a.id });
   check('paying succeeds', r.ok, r.message);
-  check('it drew from brokerage FIRST', eng.state.accounts.brokerage === 0);
-  check('then spilled into business', near(eng.state.accounts.business, 440));
+  check('the balance went down by exactly the bill', near(eng.state.accounts.cash, 440));
+  check('savings was not touched', near(eng.state.accounts.savings, -2_000));
   check('the bill left the queue', !inQueue(eng, a.id));
-  const after = eng.state.accounts.brokerage + eng.state.accounts.business;
+  const after = eng.state.accounts.cash + eng.state.accounts.savings;
   check('money left the world exactly once', near(before - after, 100),
     `moved ${(before - after).toFixed(2)}`);
+}
+
+// ── 6b. a short CASH refuses rather than reaching into savings ───────────────────
+{
+  const eng = liveEngine();
+  const a = spawn(eng)!;
+  a.amount = 500;
+  a.dueMs = eng.state.elapsedMs + LEAD;
+  eng.state.accounts.cash = 40;
+  eng.state.accounts.savings = -2_000;
+
+  const r = eng.dispatch({ type: 'payBill', billId: a.id });
+  check('a short account refuses', !r.ok, r.message);
+  check('and the money stayed put', near(eng.state.accounts.cash, 40));
+  check('and the bill is still owed', inQueue(eng, a.id));
 }
 
 // ── 7. a partial payment: yes before due, no after ───────────────────────────────
@@ -209,7 +230,7 @@ console.log('\nBILL QUEUE');
   const a = spawn(eng)!;
   a.amount = 200;
   a.dueMs = eng.state.elapsedMs + LEAD;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
 
   const part = eng.dispatch({ type: 'payBill', billId: a.id, amount: 50 });
   check('a partial payment succeeds', part.ok, part.message);
@@ -217,7 +238,7 @@ console.log('\nBILL QUEUE');
   check('the payment is recorded on the bill', a.paid === 50);
   check('the FACE amount is untouched — a penalty is a %, not a reduction',
     a.amount === 200);
-  check('only the part paid left the account', near(eng.state.accounts.brokerage, 950));
+  check('only the part paid left the account', near(eng.state.accounts.cash, 950));
 
   const over = eng.dispatch({ type: 'payBill', billId: a.id, amount: 5000 });
   check('an overpayment is CLAMPED, not refused', over.ok, over.message);
@@ -227,7 +248,7 @@ console.log('\nBILL QUEUE');
   late.amount = 200;
   late.dueMs = eng.state.elapsedMs - 1;
   late.autopay = false;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
   const refused = eng.dispatch({ type: 'payBill', billId: late.id, amount: 50 });
   check('a payment AFTER the due date is refused', !refused.ok, refused.message);
 }
@@ -280,7 +301,7 @@ console.log('\nBILL QUEUE');
 
   a.amount = 200;
   a.dueMs = eng.state.elapsedMs + LEAD;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
 
   eng.dispatch({ type: 'payBill', billId: a.id, amount: 50 });
   check('a partial payment leaves the row at what is OUTSTANDING',
@@ -297,7 +318,7 @@ console.log('\nBILL QUEUE');
   const b = spawn(eng)!;
   b.amount = 300;
   b.dueMs = eng.state.elapsedMs + LEAD;
-  eng.state.accounts.brokerage = 1000;
+  eng.state.accounts.cash = 1000;
   const before = eng.state.transactions.find(t => t.billId === b.id)?.amount;
   eng.dispatch({ type: 'payBill', billId: b.id });
   check('a single full payment writes the same figure it always did',
@@ -318,8 +339,8 @@ console.log('\nBILL QUEUE');
   const rows = () => eng.state.transactions.filter(t => t.label.startsWith('Back rent'));
   check('the run starts in debt', eng.debtOutstanding > 0);
 
-  eng.state.accounts.brokerage = 3000;
-  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 700 });
+  eng.state.accounts.cash = 3000;
+  eng.dispatch({ type: 'cashOut', amount: 700 });
   check('banking back rent writes a ledger row', rows().length === 1,
     `got ${rows().length}`);
   check('and it is a spend the P&L counts, not a transfer it drops',
@@ -330,11 +351,11 @@ console.log('\nBILL QUEUE');
   // Funded first: the accounts above are spent by the two deposits, and a cashOut that is
   // refused for want of funds leaves the ledger untouched — which reads as the wrong kind
   // being written rather than as no write at all.
-  eng.state.accounts.brokerage = 3000;
-  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 2300 });
+  eng.state.accounts.cash = 3000;
+  eng.dispatch({ type: 'cashOut', amount: 2300 });
   check('the deficit is cleared', eng.debtOutstanding === 0);
   const n = rows().length;
-  eng.dispatch({ type: 'cashOut', from: 'brokerage', amount: 50 });
+  eng.dispatch({ type: 'cashOut', amount: 50 });
   check('a deposit above water is NOT written as back rent', rows().length === n);
   check('and it stays a transfer, so the P&L drops it',
     eng.state.transactions[eng.state.transactions.length - 1]?.kind === 'transfer',

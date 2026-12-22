@@ -46,8 +46,10 @@ function desk(cash: number, price: number) {
   const s = eng.state;
   s.phase = 'trading';
   s.deskOpen = true;
-  s.accounts.brokerage = cash;
-  s.accounts.business = 0;
+  // ONE line, not the old pair. This used to be `brokerage = cash; business = 0;` — two
+  // buckets, one funded and one emptied. Both names collapsed to the same account, so the
+  // second assignment would silently zero the fixture's whole balance.
+  s.accounts.cash = cash;
   s.assets[0] = { ...ASSET, price };
   // List through the real command: `isListed` reads `state.slots`, not `state.assets`, so a
   // fixture that only pokes assets[0] leaves the desk refusing every order as "not listed".
@@ -74,8 +76,8 @@ console.log('\n— partial fills with margin locked —');
   ok('an oversized buy is filled, not refused', r.ok, r.message ?? '');
   ok('and it reports the partial fill', r.filled === 10, `filled=${r.filled}`);
   ok('the position is the clamped size', eng.state.positions[0]?.qty === 10);
-  ok('cash is spent down to what it can', near(eng.state.accounts.brokerage, 0, 0.5),
-     `cash=${eng.state.accounts.brokerage}`);
+  ok('cash is spent down to what it can', near(eng.state.accounts.cash, 0, 0.5),
+     `cash=${eng.state.accounts.cash}`);
   ok('no margin debt was created', eng.state.marginDebt === 0);
 }
 
@@ -110,8 +112,8 @@ console.log('\n— partial fills with margin locked —');
   ok('an oversized sell is filled at what is held', r.ok && r.filled === 3,
      `filled=${r.filled} msg=${r.message ?? ''}`);
   ok('the position is closed out', eng.state.positions.length === 0);
-  ok('proceeds landed', near(eng.state.accounts.brokerage, 300, 0.5),
-     `cash=${eng.state.accounts.brokerage}`);
+  ok('proceeds landed', near(eng.state.accounts.cash, 300, 0.5),
+     `cash=${eng.state.accounts.cash}`);
 }
 
 {
