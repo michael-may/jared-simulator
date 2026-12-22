@@ -754,8 +754,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     }
     // A rules-raised modal is first in line: it can arrive while the game is running, so it
     // outranks both the gate and the warehouse's own keys.
+    //
+    // ENTER and ESCAPE are the two ways down and nothing else is — every other key is eaten
+    // by the `return`, which is the rule the desk and the modern view follow too. A card
+    // that a stray W or E retired would be a card the player could not read, and in here
+    // the stray keys are the ones that move you.
     if (this.s().modal) {
-      if (enter) this.dismissModal();
+      if (enter || e.key === 'Escape') this.dismissModal();
       return;
     }
     // While the lock is dropped the gate owns the keyboard, and its prompt promises ENTER —

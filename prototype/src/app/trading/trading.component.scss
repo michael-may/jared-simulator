@@ -1133,3 +1133,45 @@ tr.unlisted {
     color: #c8a44c;
   }
 }
+
+/* ── A modal card, over the whole view ─────────────────────────────────────
+   The same content file the DOS view draws, in HTML rather than on a terminal.
+   Monospace and full-width so the lines do not re-wrap differently between the
+   two views: the prose is written to a fixed width in modals.json and a view
+   that reflows it can cut a sentence in a place the author did not choose. */
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 72%);
+}
+
+.modal-card {
+  max-width: min(58ch, 90%);
+  padding: 1.1rem 1.4rem;
+  border: 1px solid var(--edge, #6a7a5a);
+  background: var(--panel, #12160f);
+  color: var(--ink, #cfe0bd);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.modal-title {
+  margin-bottom: 0.8rem;
+  color: var(--edge-hi, #a8c08a);
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.modal-line {
+  white-space: pre-wrap;
+}
+
+.modal-prompt {
+  margin-top: 1rem;
+  color: var(--edge-hi, #a8c08a);
+  text-align: center;
+}

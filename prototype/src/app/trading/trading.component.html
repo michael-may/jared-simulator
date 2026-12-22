@@ -402,6 +402,31 @@
       </button>
     </div>
   </section>
+
+  <!--
+    A modal card, drawn over the whole view. Last child on purpose: it must paint over the
+    tab bar and every panel beneath it. Enter or a click takes it down, and the click is on
+    the ROOT so a click anywhere reaches it rather than falling through to a control behind.
+
+    This view drew no modals before the pause became engine state. It has to, or a card
+    raised anywhere in the game freezes the market here with no card on screen to explain
+    the freeze and no key that reaches it.
+  -->
+  @if (note(); as n) {
+    <div class="modal-backdrop" role="dialog" aria-modal="true">
+      <!-- The click is on the CARD, not on the backdrop or the view root: a card that a
+           stray click anywhere retires is a card the player cannot read. Enter and Escape
+           are the keyboard exits (see onEnter/onEscape); this is the pointer one, and it
+           has to be aimed at the thing itself. -->
+      <div class="modal-card" (click)="closeNote()">
+        <div class="modal-title">{{ n.title }}</div>
+        @for (line of n.lines; track $index) {
+          <div class="modal-line">{{ noteLine(line) }}</div>
+        }
+        <div class="modal-prompt">{{ n.prompt }}</div>
+      </div>
+    </div>
+  }
 </div>
 @if (browserOpen()) {
   <!-- Trading-terminal-style asset browser. Shared by both entry points: the desk

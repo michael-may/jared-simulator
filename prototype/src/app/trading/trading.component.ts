@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, OnDestroy, OnInit, computed, signal } from '@angular/core';
+import { AfterViewInit, Component, HostListener, OnDestroy, OnInit, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { DecimalPipe } from '@angular/common';
 import {
@@ -16,6 +16,7 @@ import { MoneyPipe } from '../money.pipe';
 import { levelFor } from '../../engine/ladder';
 import { TelemetryService, TrackedView } from '../telemetry.service';
 import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
+import { modalDef, fillModal, ModalLine } from '../../engine/modal-content';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
 import { isPnl } from '../ledger';
@@ -50,6 +51,65 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   protected s(): GameState {
     this.engine.version();
     return this.engine.state;
+  }
+
+  /**
+   * The modal that is up, or null — read off engine state, so it is the SAME fact the
+   * warehouse and the DOS view read and the one `tick()` pauses on.
+   *
+   * This view used to draw no modals at all. That was harmless while the only cards were
+   * view latches inside the DOS component, but it is not harmless now: the pause is a fact
+   * about engine state, so a card raised anywhere would freeze the market on this view with
+   * no card on screen and no key that reaches it. Drawing it here is what makes the pause
+   * safe rather than a soft-lock — the same obligation §4.1a puts on every view.
+   *
+   * Tokens are not filled here. These cards carry none, and a `{token}` left in prose would
+   * be a content bug to fix in `modals.json`, not something to paper over in a view.
+   */
+  protected note(): { title: string; lines: ModalLine[]; prompt: string } | null {
+    const id = this.s().modal?.id;
+    if (!id) return null;
+    // Same loader and same filler the DOS view uses, so both views draw ONE content file
+    // rather than two copies of the prose. An unknown id draws a fallback card rather than
+    // being dropped: the engine holds the clock on it, and discarding it here would freeze
+    // the market with nothing on screen to explain the freeze.
+    const def = modalDef(id) ?? { key: id, title: ` ${id} `, lines: [], prompt: 'ENTER  CONTINUE' };
+    return fillModal(def, {});
+  }
+
+  /** A redacted line is blocks, not text — the glyph and its ink are the view's (§modal-content). */
+  protected noteLine(line: ModalLine): string {
+    if (line.redacted) return (line.indent ?? '') + '█'.repeat(line.blocks ?? 0);
+    return (line.indent ?? '') + (line.text ?? '');
+  }
+
+  /**
+   * Take the card down, in the engine. Not a local clear: `tick()` returns early while
+   * `state.modal` is set, so only a dispatch hands the clock back.
+   */
+  protected closeNote(): void {
+    if (this.s().modal) this.engine.dispatch({ type: 'closeModal' });
+  }
+
+  /**
+   * ENTER and ESCAPE are the two ways down, and nothing else is.
+   *
+   * On the document rather than on the root element: a keydown handler on the root only
+   * fires once something inside it has focus, and a card that arrives with nothing focused
+   * would swallow the key the player is already pressing. Guarded on a card actually being
+   * up, and on the target not being a field — Enter in the quantity box is a BUY, not a
+   * dismiss, and this must not steal it.
+   *
+   * Escape is bound alongside it because the DOS view answers to both and a player who has
+   * learned "Escape backs out" here would otherwise be met by a card that ignores them.
+   */
+  @HostListener('document:keydown.enter')
+  @HostListener('document:keydown.escape')
+  protected onEnter(): void {
+    if (!this.s().modal) return;
+    const el = document.activeElement;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return;
+    this.closeNote();
   }
 
   readonly selected = signal('JRC');
