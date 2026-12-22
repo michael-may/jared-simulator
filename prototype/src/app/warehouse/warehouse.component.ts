@@ -126,7 +126,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // T66: constructed HERE, not at the end of ngAfterViewInit where it was written.
     // `drawDosHud` is reachable from five places, three of which run before that
     // assignment — the 1 Hz clock timer set up right below, the bus subscription in
-    // ngOnInit, and onResize. It opens with `if (!this.dos) return` and then calls
+    // ngOnInit, and onResize. It opens with `if (!this.renderer) return` and then calls
     // `this.mouse.beginFrame()`, and the `!` on the field is a promise to TypeScript,
     // not a runtime check. DosMouse needs only the host element, so nothing about it
     // is actually late; it was late only because it was written last. An ngAfterViewInit
@@ -380,10 +380,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   private drawDosHud(): void {
-    // T66: the renderer too, not just the view flag. The DOS HUD draws room and door
-    // state (`doorVerb` reads `renderer.doorLock`), so with no renderer there is nothing
-    // true to paint — and a half-mounted component must not turn every later engine
-    // dispatch into a throw on someone else's behalf.
+    // T66: the renderer, not a view flag. The DOS HUD draws room and door state
+    // (`doorVerb` reads `renderer.doorLock`), so with no renderer there is nothing true to
+    // paint — and a half-mounted component must not turn every later engine dispatch into a
+    // throw on someone else's behalf. (This guard used to also test a `dos` view flag; the
+    // modern view is gone, so the renderer is the only thing left worth checking.)
     if (!this.renderer) return;
     const st = this.engine.state;
     this.mouse.beginFrame();

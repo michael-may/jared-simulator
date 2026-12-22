@@ -26,7 +26,7 @@ import {
   multLevel,
 } from '../../engine/GameEngine';
 import { levelFor, levelOf } from '../../engine/ladder';
-import { clockText } from '../clock-text';
+import { clockText, clockTextShort } from '../clock-text';
 import { isPnl } from '../ledger';
 import {
   APP_KEYS,
@@ -2966,14 +2966,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Compact stamp: `12/21 09:40`. The long form ("Dec 21, 9:40 AM", 15 chars) does not
-   * fit a two-column screen next to a label and an amount, and a truncated amount is
-   * worse than a compressed date.
+   * Compact stamp: `12/21 5:30p`. The long form ("Dec 21, 5:30 PM", 15 chars) does not fit
+   * a two-column screen next to a label and an amount, and a truncated amount is worse than
+   * a compressed date.
+   *
+   * The TIME half is the shared formatter, not an in-house one. This used to build its own
+   * 24-hour string, which put `17:30` in the ledger directly under a bar reading `5:30 PM` —
+   * one screen, two conventions, and no way for a player to tell a formatting difference from
+   * the game lying about the hour.
    */
   private shortDate(atMs: number): string {
     const d = new Date(BASE_GAME_EPOCH_MS + atMs * INGAME_SPEED);
     const p = (n: number): string => String(n).padStart(2, '0');
-    return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${clockTextShort(d)}`;
   }
 
   /**
@@ -2995,6 +3000,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const DIV = 33;        // vertical rule between the columns
     const RX = 35;         // ledger column origin
     const RW = 42;         // ledger column width
+    // The date stamp's column. 12, not the 11 that fitted 24-hour exactly: the shared
+    // formatter prints `12/21 10:30p` at 10:00-12:59 and `strFit` would clip the meridiem.
+    const LEDGER_DATE_W = 12;
     // The accounts sit in a band of their own. Butted straight against the column heads
     // they read as one crowded block — three balances, then two headings, then data, with
     // no break anywhere. A rule under the strip is the cheapest way to buy that break.
@@ -3124,11 +3132,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
     slice.forEach((tx, i) => {
       const y = TOP + i;
-      // A column of spaces after the date: `strFit` pads to the exact width, so an 11-char
-      // stamp butts straight against the label and reads as one word.
-      t.strFit(RX, y, this.shortDate(tx.atMs), 11, { fg: C.dgrey });
+      // LEDGER_DATE_W is the date column and nothing else. It was 11, which fitted 24-hour
+      // (`12/21 09:40`) exactly and does NOT fit the shared 12-hour stamp: `12/21 10:30p` is
+      // 12 wide, and `strFit` truncates from the right — which would clip the meridiem off,
+      // the one character that says which half of the day it was. Budget the widest case.
+      //
+      // A column of spaces after the date: `strFit` pads to the exact width, so the stamp
+      // butts straight against the label and reads as one word.
+      t.strFit(RX, y, this.shortDate(tx.atMs), LEDGER_DATE_W, { fg: C.dgrey });
       const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
-      t.strFit(RX + 12, y, tx.label, RW - 24, { fg: C.grey });
+      t.strFit(RX + LEDGER_DATE_W + 1, y, tx.label, RW - LEDGER_DATE_W - 13, { fg: C.grey });
       t.strRight(RX, y, `${amt} `, RW, {
         fg: tx.amount > 0 ? C.green : tx.amount < 0 ? C.red : C.grey,
       });

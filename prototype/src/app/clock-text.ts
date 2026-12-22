@@ -24,3 +24,23 @@ export function clockText(now: Date): string {
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${String(now.getMinutes()).padStart(2, '0')} ${h24 < 12 ? 'AM' : 'PM'}`;
 }
+
+/**
+ * `5:30p` — the same convention as `clockText`, compressed for a column that has no room
+ * for it: the finance ledger stamps every row, and its date column was 11 wide.
+ *
+ * This existed because the ledger had a SECOND formatter of its own (`shortDate`, in-house
+ * 24-hour `12/21 09:40`). The bar a foot above it read `5:30 PM`, so one screen carried the
+ * same day in two conventions — which is the drift this file was written to end, just one
+ * formatter lower down. A historical timestamp is not the live clock, but the CONVENTION is
+ * still a shared fact, and a ledger reading `17:30` under a bar reading `5:30 PM` is a
+ * player wondering whether the game means two different times.
+ *
+ * ⚠ Width: 5 chars at 1:00–9:59, 6 at 10:00–12:59. Any 12-hour time with a meridiem is;
+ * 24-hour was a flat 5, which is why the old column fit exactly. Callers must budget 6.
+ */
+export function clockTextShort(now: Date): string {
+  const h24 = now.getHours();
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(now.getMinutes()).padStart(2, '0')}${h24 < 12 ? 'a' : 'p'}`;
+}
