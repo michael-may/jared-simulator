@@ -236,14 +236,19 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   check('clock still frozen with an empty desk', s().elapsedMs === tClaimed, `${tClaimed} -> ${s().elapsedMs}`);
   check('unlisted asset cannot be bought', !engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 }).ok);
 
-  const list = engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  // The rung decides the instrument, so this names the SLOT and lets the ladder pick the
+  // asset. It used to say `symbol: 'JRC'`, which rung 1 does not hold — a refusal, an empty
+  // slot, and every assertion below it failing on an engine that never listed anything.
+  const list = engine.dispatch({ type: 'listAsset', slot: 0 });
   check('listing an asset succeeds', list.ok, list.message);
-  check('asset occupies the slot', s().slots[0] === 'JRC');
-  check('listed asset can now be bought', engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 }).ok);
+  check('asset occupies the slot', s().slots[0] === s().assets[0]?.symbol, JSON.stringify(s().slots));
+  check('listed asset can now be bought',
+    engine.dispatch({ type: 'buy', symbol: s().assets[0]!.symbol, qty: 1 }).ok);
 
   // With the ladder's only rung spent, the desk is full — and "no empty slots" is still
-  // a real refusal, now reachable without a debug command.
-  const full = engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
+  // a real refusal, now reachable without a debug command. Deliberately an UNLISTED symbol:
+  // naming MOD again could pass on "already listed" and prove nothing about the slots.
+  const full = engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
   check('a full desk refuses another listing', !full.ok, full.message);
 
   // now — and only now — does the clock run
@@ -252,8 +257,11 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   check('clock runs once the first asset is listed', s().elapsedMs > t0, `${t0} -> ${s().elapsedMs}`);
   check('no warehouse kick from a fresh run', s().phase === 'trading', `phase=${s().phase}`);
 
-  // listings are permanent
-  check('cannot list the same asset twice', !engine.dispatch({ type: 'listAsset', symbol: 'JRC' }).ok);
+  // listings are permanent. The TAKEN SLOT is the honest route to this refusal: with the
+  // desk full, any listing dies on "no empty slots" first and never reaches the question of
+  // whether the asset is already there.
+  check('a taken slot refuses another listing',
+    !engine.dispatch({ type: 'listAsset', slot: 0 }).ok);
 
   // the arc survives a reload. Save explicitly: relying on autosave here would make the
   // assertion ride on a side-effect, which is exactly how this test used to pass for the
@@ -264,7 +272,8 @@ const SLOT_1_THRESHOLD = (progressionJson as { slotThresholds: number[] }).slotT
   check('balance survives a reload', s().accounts.brokerage === brokerageBefore,
     `was ${brokerageBefore}, now ${s().accounts.brokerage}`);
   check('deskOpen survives a reload', s().deskOpen === true);
-  check('slots survive a reload', s().slots.length === 1 && s().slots[0] === 'JRC', JSON.stringify(s().slots));
+  check('slots survive a reload', s().slots.length === 1 && s().slots[0] === s().assets[0]?.symbol,
+    JSON.stringify(s().slots));
   const afterReload = engine.dispatch({ type: 'claimSeed' });
   check('claim still refused after reload', !afterReload.ok);
   check('reload did not double-grant', s().accounts.brokerage === brokerageBefore);
@@ -389,14 +398,44 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   check('arming does not invent a charge', s().billAmount === amountBefore, `${amountBefore} -> ${s().billAmount}`);
 
   // From here the ordinary schedule runs: deferring is allowed and costs 3%.
+  //
+  // But deferring needs a bill in the QUEUE, and the queue is filled by the scheduler
+  // inside tick() — which returns early unless deskLive. This section never opened the
+  // desk, so arming the schedule armed nothing and the four assertions below were
+  // measuring an engine that had never been handed a bill to defer. Open the desk the
+  // honest way, then let the armed schedule fire.
+  engine.pumpMail(2000);
+  const rentLetter = s().emails.find(m => m.tag === 'landlord-back-rent');
+  if (rentLetter) {
+    engine.dispatch({ type: 'readEmail', id: rentLetter.id });
+    engine.dispatch({ type: 'closeEmail', id: rentLetter.id });
+  }
+  engine.pumpMail(2000);
+  check('the seed offer is in the inbox', engine.seedDelivered === true);
+  check('the seed is claimed', engine.dispatch({ type: 'claimSeed' }).ok);
+  // claimSeed raises the welcome card, and a card is another early-return in tick().
+  if (s().modal) engine.dispatch({ type: 'closeModal' });
+  check('the desk opens on its own rung', engine.dispatch({ type: 'listAsset', slot: 0 }).ok);
+  check('the desk is live so tick() runs', engine.deskLive === true);
+  entry()!.nextFireMs = s().elapsedMs;
+  (engine as unknown as { tick(dt: number): void }).tick(1000);
+  check('the armed schedule spawns a bill', engine.nearestBill() !== null,
+    `queue=${s().bills.length}`);
+
   check('canDeferBill is true once current', engine.canDeferBill() === true);
-  const dueBefore = entry()?.nextFireMs ?? 0;
+  // A deferral grows the BILL IN THE QUEUE and pushes ITS due date. It touches neither
+  // `state.billAmount` — the base for the NEXT bill, escalated only when one is PAID — nor the
+  // schedule entry's `nextFireMs`. Reading either of those measured two things this command
+  // never claims to change, so both read 250 and 60000 forever and the pair sat red.
+  const liveBill = () => engine.nearestBill()!;
+  const queuedBefore = liveBill().amount;
+  const dueBefore = liveBill().dueMs;
   const deferNow = engine.dispatch({ type: 'deferBill' });
   check('deferring works once the rent is live', deferNow.ok, deferNow.message ?? '');
-  check('a live defer grows the bill', Math.abs(s().billAmount - amountBefore * 1.03) < 0.01,
-    `${amountBefore} -> ${s().billAmount}`);
-  check('a live defer pushes the due date', (entry()?.nextFireMs ?? 0) > dueBefore,
-    `${dueBefore} -> ${entry()?.nextFireMs}`);
+  check('a live defer grows the bill', Math.abs(liveBill().amount - queuedBefore * 1.03) < 0.01,
+    `${queuedBefore} -> ${liveBill().amount}`);
+  check('a live defer pushes the due date', liveBill().dueMs > dueBefore,
+    `${dueBefore} -> ${liveBill().dueMs}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -408,16 +447,15 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
 {
   const engine = new GameEngine();
   const s = () => engine.state;
-  const billRow = () => s().transactions.find(t => t.kind === 'bill')!;
+  // There is deliberately no `billRow()` helper here. It used to be
+  // `transactions.find(t => t.kind === 'bill')`, which stopped being unique the moment
+  // banking the back rent also wrote one — a settled -$2,000 row. Every assertion in this
+  // section was reading the BACK RENT and comparing it against the $250 rent. Rows are keyed
+  // on `billId` from here down (T63 added the field for exactly this).
   const entry = () => s().scheduled.find(e => e.id === 'monthly-bill')!;
   const tick = (dt: number) => (engine as unknown as { tick(dt: number): void }).tick(dt);
 
   engine.dispatch({ type: 'newGame', slot: 1 });
-  const owed = billRow();
-  check('a pending bill exists', owed !== undefined);
-  check('a pending bill is money out', owed.amount < 0, `amount=${owed.amount}`);
-  check('the pending amount matches the bill', owed.amount === -s().billAmount,
-    `row=${owed.amount} billAmount=${s().billAmount}`);
 
   // Fire it for real: force the due time and let tick() run. tick() is gated on
   // deskLive, so the desk has to be opened the honest way first or nothing fires and
@@ -435,44 +473,74 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   check('the uncle letter is in the inbox to read',
     s().emails.some(e => e.tag === 'uncle-seed'), `emails=${s().emails.length}`);
   check('seed claimed for the setup', engine.dispatch({ type: 'claimSeed' }).ok);
-  engine.dispatch({ type: 'listAsset', symbol: 'MEME' });
+  // NOT `symbol: 'MEME'`. Since the one-asset-per-rung rework the rung decides the
+  // instrument, and rung 1 is MOD — naming MEME is a refusal (`Slot 1 is MOD — one asset
+  // per rung`), the slot stays empty, `deskLive` stays false and every tick() below is a
+  // no-op. The suite then passes on an engine that never fired a bill at all.
+  check('the rung lists its own asset', engine.dispatch({ type: 'listAsset', slot: 0 }).ok);
   check('desk is live so tick() runs', engine.deskLive === true);
   // Clear the debt or the schedule stays disarmed and the bill never fires.
   engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: STARTING_DEBT });
   engine.dispatch({ type: 'cashOut', from: 'brokerage', amount: STARTING_DEBT });
   check('the rent is live', engine.billOnHold === false);
 
-  // Capture the sign BEFORE firing: the row is one object mutated in place, so
-  // re-reading it afterwards cannot show whether payment flipped anything. (An
-  // earlier version of this check compared the settled row to zero, which just
-  // repeated the line above it and proved nothing.)
-  const signBefore = Math.sign(owed.amount);
+  // Fire the armed schedule. What it spawns is due `leadMs` (60 s) OUT, not instantly —
+  // deliberate, so the queue has a "coming due" rather than being a receipt printer. So this
+  // produces a PENDING row; it settles nothing. The old version forced `nextFireMs` into the
+  // past and expected that one tick to both spawn AND settle, which the engine cannot do.
   entry().nextFireMs = s().elapsedMs;
   tick(1000);
-  const settled = billRow();
-  check('the bill settles', settled.status === 'settled', settled.status);
-  check('a settled bill stays money out', settled.amount < 0, `amount=${settled.amount}`);
-  check('payment does not flip the sign', Math.sign(settled.amount) === signBefore,
-    `${signBefore} -> ${Math.sign(settled.amount)}`);
-  check('the settled row records what was paid', settled.amount === -250, `amount=${settled.amount}`);
+  const live = engine.nearestBill();
+  check('the schedule spawned a bill', live !== null, `queue=${s().bills.length}`);
+
+  const rentRow = () => s().transactions.find(t => t.kind === 'bill' && t.billId === live?.id);
+  // Captured here rather than next to newGame: a run starts in debt, the back-rent gate
+  // holds the schedule, and the pending row is only written once the schedule ARMS and
+  // fires. Reading it before that made `owed` undefined and `owed.amount` threw a
+  // TypeError that killed the process here — which is why nothing below ever ran.
+  const owed = rentRow();
+  check('a pending bill exists', owed !== undefined);
+  check('a pending bill is money out', owed !== undefined && owed.amount < 0, `amount=${owed?.amount}`);
+  check('the pending amount matches the bill',
+    owed !== undefined && live !== null && owed.amount === -live.amount,
+    `row=${owed?.amount} bill=${live?.amount}`);
+
+  // Capture the sign BEFORE paying: the row is one object mutated in place, so
+  // re-reading it afterwards cannot show whether payment flipped anything.
+  const signBefore = Math.sign(owed?.amount ?? 0);
+  const pay = engine.dispatch({ type: 'payBill', billId: live?.id });
+  check('the bill pays', pay.ok, pay.message ?? '');
+  const settled = rentRow();
+  check('the bill settles', settled?.status === 'settled', settled?.status);
+  check('a settled bill stays money out', settled !== undefined && settled.amount < 0,
+    `amount=${settled?.amount}`);
+  check('payment does not flip the sign',
+    settled !== undefined && Math.sign(settled.amount) === signBefore,
+    `${signBefore} -> ${settled?.amount}`);
+  check('the settled row records what was paid', settled?.amount === -250, `amount=${settled?.amount}`);
   check('the rent left the account', s().accounts.brokerage < STARTING_DEBT - 250 + 0.01,
     `brokerage=${s().accounts.brokerage}`);
+
   // The next bill is renewed on the same contract, so the bug cannot come back a
-  // cycle later.
-  const next = s().transactions.filter(t => t.kind === 'bill').at(-1)!;
-  check('the renewed bill is also money out', next.amount < 0, `amount=${next.amount}`);
-  check('the renewed bill is pending', next.status === 'pending', next.status);
+  // cycle later. Keyed on its own billId, not "the last bill row in the ledger".
+  entry().nextFireMs = s().elapsedMs;
+  tick(1000);
+  const nextBill = engine.nearestBill();
+  const next = s().transactions.find(t => t.kind === 'bill' && t.billId === nextBill?.id);
+  check('the renewed bill is also money out', next !== undefined && next.amount < 0, `amount=${next?.amount}`);
+  check('the renewed bill is pending', next?.status === 'pending', next?.status);
 
   // Deferring rewrites that same row with the grown figure, and it used to write the
   // bare positive number — a second path back to "+$270.38" income.
-  const grown = s().billAmount;
-  const defer2 = engine.dispatch({ type: 'deferBill' });
+  const grown = nextBill?.amount ?? 0;
+  const defer2 = engine.dispatch({ type: 'deferBill', billId: nextBill?.id });
   check('deferring works', defer2.ok, defer2.message ?? '');
-  check('the deferred row stays money out', next.amount < 0, `amount=${next.amount}`);
-  check('the deferred row grows in magnitude', Math.abs(next.amount) > Math.abs(-grown),
-    `${grown} -> ${next.amount}`);
-  check('the deferred figure matches billAmount', next.amount === -s().billAmount,
-    `row=${next.amount} billAmount=${s().billAmount}`);
+  check('the deferred row stays money out', next !== undefined && next.amount < 0, `amount=${next?.amount}`);
+  check('the deferred row grows in magnitude', next !== undefined && Math.abs(next.amount) > grown,
+    `${grown} -> ${next?.amount}`);
+  check('the deferred figure matches the bill',
+    next !== undefined && nextBill !== null && next.amount === -engine.nearestBill()!.amount,
+    `row=${next?.amount} bill=${engine.nearestBill()?.amount}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -593,20 +661,20 @@ console.log('\n== 9. the short-sell gate (personal-account ladder, T23) ==');
   const letter = s().emails.find(e => e.tag === 'uncle-seed');
   engine.dispatch({ type: 'readEmail', id: letter!.id });
   engine.dispatch({ type: 'claimSeed' });
-  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
-  check('bought one share to hold', engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 }).ok);
+  engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
+  check('bought one share to hold', engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 }).ok);
 
   // De-risking is never gated: selling the whole long is allowed while in debt.
-  const deRisk = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 1 });
+  const deRisk = engine.dispatch({ type: 'sell', symbol: 'MOD', qty: 1 });
   check('selling the whole long is allowed while in debt', deRisk.ok, deRisk.message ?? '');
-  check('the position is gone', !s().positions.some(p => p.symbol === 'JRC'));
+  check('the position is gone', !s().positions.some(p => p.symbol === 'MOD'));
 
   // Opening a short in debt is refused — by the gate, not by the margin rule.
-  const short = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 2 });
+  const short = engine.dispatch({ type: 'sell', symbol: 'MOD', qty: 2 });
   check('opening a short while in debt is refused', !short.ok, short.message ?? '');
   check('the refusal is the gate, not the margin rule',
     (short.message ?? '').includes('short selling unlocks'), short.message ?? '');
-  check('nothing was opened', !s().positions.some(p => p.symbol === 'JRC'));
+  check('nothing was opened', !s().positions.some(p => p.symbol === 'MOD'));
 
   // Clear the rent (the rung) through the real money path, and the gate opens.
   engine.dispatch({ type: 'debugAddFunds', account: 'brokerage', amount: 2000 });
@@ -615,15 +683,15 @@ console.log('\n== 9. the short-sell gate (personal-account ladder, T23) ==');
   check('the gate unlocks on the rung', engine.shortSell.unlocked === true,
     JSON.stringify(engine.shortSell));
 
-  const opened = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 2 });
+  const opened = engine.dispatch({ type: 'sell', symbol: 'MOD', qty: 2 });
   check('the same short is accepted once unlocked', opened.ok, opened.message ?? '');
-  const pos = s().positions.find(p => p.symbol === 'JRC');
+  const pos = s().positions.find(p => p.symbol === 'MOD');
   check('the short is on the book', pos !== undefined && pos.qty === -2, JSON.stringify(pos));
 
   // Closing a short is never gated either — de-risking works from both sides.
-  const close = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 2 });
+  const close = engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 2 });
   check('buying to close a short works', close.ok, close.message ?? '');
-  check('the book is flat again', !s().positions.some(p => p.symbol === 'JRC' && p.qty !== 0),
+  check('the book is flat again', !s().positions.some(p => p.symbol === 'MOD' && p.qty !== 0),
     JSON.stringify(s().positions));
 }
 
@@ -665,8 +733,8 @@ console.log('\n== 10. the market runs on the game clock ==');
   const letter = s().emails.find(e => e.tag === 'uncle-seed');
   engine.dispatch({ type: 'readEmail', id: letter!.id });
   engine.dispatch({ type: 'claimSeed' });
-  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
-  engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
+  engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 });
 
   ticks = 0;
   priv.tick(1000);
@@ -727,7 +795,7 @@ console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
   const letter = s().emails.find(e => e.tag === 'uncle-seed');
   engine.dispatch({ type: 'readEmail', id: letter!.id });
   engine.dispatch({ type: 'claimSeed' });
-  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
 
   // The hour is aimed at, never assumed: elapsedMs is derived from the target wall clock so
   // the assertions follow MarketCalendar rather than hardcoding a time that could move.
@@ -755,7 +823,7 @@ console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
   // --- regular session: the ladder must NOT bind here ---
   check('noon on the start date is the regular session', at(12, 0) === 'regular');
   savings(AH_THRESHOLD - 1);
-  const regBuy = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  const regBuy = engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 });
   check('in hours, a broke player may still buy', regBuy.ok,
     regBuy.ok ? '' : String(regBuy.message));
 
@@ -763,7 +831,7 @@ console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
   check('17:00 is after-hours', at(17, 0) === 'after-hours');
   savings(AH_THRESHOLD - 1);
   check('the gate reports locked below the rung', engine.afterHours.unlocked === false);
-  const lockedBuy = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  const lockedBuy = engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 });
   check('a locked player is refused out of hours', !lockedBuy.ok);
   check('and the refusal names the ladder, not the clock',
     /unlock/i.test(String(lockedBuy.message)),
@@ -771,9 +839,9 @@ console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
 
   // The fork with teeth: sells stay open. Blocking them would disable the panic-sell exactly
   // when panic strikes, which is the rule the after-hours cap was built on.
-  const heldQty = s().positions.find(p => p.symbol === 'JRC')?.qty ?? 0;
+  const heldQty = s().positions.find(p => p.symbol === 'MOD')?.qty ?? 0;
   check('the regular-session buy left a position to sell', heldQty > 0, `${heldQty}`);
-  const lockedSell = engine.dispatch({ type: 'sell', symbol: 'JRC', qty: 1 });
+  const lockedSell = engine.dispatch({ type: 'sell', symbol: 'MOD', qty: 1 });
   check('a locked player may still SELL out of hours (de-risking is never gated)',
     lockedSell.ok,
     lockedSell.ok ? '' : String(lockedSell.message));
@@ -781,13 +849,13 @@ console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
   // --- after-hours, unlocked ---
   savings(AH_THRESHOLD);
   check('the gate reports unlocked at the rung', engine.afterHours.unlocked === true);
-  const small = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  const small = engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 });
   check('an unlocked player may buy out of hours', small.ok,
     small.ok ? '' : String(small.message));
 
   // Gate in FRONT of the cap, not instead of it: past the rung the $1,000 cap still binds,
   // or AFTER_HOURS_MAX_NOTIONAL would be dead code for everyone who passed the gate.
-  const big = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1000 });
+  const big = engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1000 });
   check('the cap still binds past the rung', !big.ok);
   check('and says "capped", not "unlocks" — a different refusal',
     /cap/i.test(String(big.message)) &&
@@ -807,7 +875,7 @@ console.log('\n== 11. sessions gate new risk, never risk reduction (T26) ==');
   // --- closed ---
   check('23:00 is closed', at(23, 0) === 'closed');
   savings(AH_THRESHOLD + 5000);
-  const nightBuy = engine.dispatch({ type: 'buy', symbol: 'JRC', qty: 1 });
+  const nightBuy = engine.dispatch({ type: 'buy', symbol: 'MOD', qty: 1 });
   check('nobody buys while closed, rung or no rung', !nightBuy.ok);
   check('the closed refusal is about the market, not the ladder',
     /closed/i.test(String(nightBuy.message)) &&
@@ -838,7 +906,7 @@ console.log('\n== 12. first-regular-close tracking (onboarding) ==');
   const letter = s().emails.find(e => e.tag === 'uncle-seed');
   engine.dispatch({ type: 'readEmail', id: letter!.id });
   engine.dispatch({ type: 'claimSeed' });
-  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
   check('desk is live so tick() runs', engine.deskLive === true);
   check('the run starts in the regular session, no flag yet',
     engine.session() === 'regular' && s().flags['firstRegularClose'] !== true,
@@ -900,15 +968,27 @@ console.log('\n== 13. the stage grid lands on the sale floor ==');
   const uncle = s().emails.find(e => e.tag === 'uncle-seed');
   if (uncle) engine.dispatch({ type: 'readEmail', id: uncle.id });
   engine.dispatch({ type: 'claimSeed' });
-  engine.dispatch({ type: 'listAsset', symbol: 'JRC' });
+  engine.dispatch({ type: 'listAsset', symbol: 'MOD' });
   engine.dispatch({ type: 'debugUnlockWarehouse' });
   engine.dispatch({ type: 'goToWarehouse' });
 
-  // the daily delivery lands on the first business-day tick; open it in place
-  tick(60_000);
-  const pkg = s().packages[0];
-  check('the daily delivery landed', pkg !== undefined);
-  const open = engine.dispatch({ type: 'openPackage', id: pkg!.id, x: pkg!.x, z: pkg!.z });
+  // Deliveries TRICKLE while the opening stock is on the floor (T46): one crate every
+  // TRICKLE_DAYS, and only on a day where `dayIndex % TRICKLE_DAYS === 0`. A fresh run starts
+  // with stock, so one tick on day one lands nothing. This used to be `tick(60_000)` against
+  // a daily cadence that no longer exists; `pkg` came back undefined and `pkg!.id` threw, which
+  // killed the process here and hid every assertion below it. Walk the real scheduler day by
+  // day rather than calling spawnDelivery directly — the cadence IS what is under test.
+  const DAY_MS = 86_400_000 / INGAME_SPEED; // real ms of dt that buys one game day
+  let pkg = s().packages[0];
+  for (let d = 0; !pkg && d < 8; d++) {
+    tick(DAY_MS);
+    // A bill going due raises a card, and a card is another early-return in tick().
+    if (s().modal) engine.dispatch({ type: 'closeModal' });
+    pkg = s().packages[0];
+  }
+  check('the daily delivery landed', pkg !== undefined, `packages=${s().packages.length}`);
+  if (!pkg) throw new Error('section 13 needs a delivery to stage guns into');
+  const open = engine.dispatch({ type: 'openPackage', id: pkg.id, x: pkg.x, z: pkg.z });
   check('the crate opens', open.ok, open.message ?? '');
 
   const guns = s().guns.filter(g => !g.packed);
