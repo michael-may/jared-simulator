@@ -841,7 +841,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // engine's own copy would leave the game frozen with no card to explain the freeze.
       if (k === 'Enter') {
         this.closeNote();
-        if (note === 'finance-accounts') this.setApp('desk');
+        // NO trip back to the desk. This card is a plain confirm now, and it used to move the
+        // player: the funnel above puts them ON finance to be told about it, then ENTER threw
+        // them back to the desk — off the screen the card had just described, with the cursor
+        // somewhere else than the sentence was pointing at. Acknowledging a card should leave
+        // the player looking at what the card was about.
+        //
+        // ESC still closes it and still answers `STAYING ON FINANCE.`, which is now true of
+        // ENTER too: the two ways down land in the same place, so neither can misreport.
         // The debt card's whole job is to send the player to CASH OUT, and a card that says
         // "go to F4" and then leaves you at the desk has asked twice. Latched so the desk-entry
         // funnel above does not repeat the trip on the next load.

@@ -49,23 +49,19 @@
     },
     {
       "key": "finance-accounts",
-      "title": " WHERE THE MONEY LIVES ",
-      "prompt": "ENTER  BACK TO THE DESK      ESC  STAY HERE",
+      "title": " FINANCIAL TOOLS",
+      "prompt": "ENTER  CONFIRM",
       "width": 62,
       "lines": [
         "",
-        "CASH",
-        "  Everything you can spend. Trading, bills",
-        "  and the guns you sell all draw from here.",
-        "SAVINGS",
-        "  What you bank away. It is one-way — nothing",
-        "  comes back out — and each rung you reach",
-        "  opens the next trading slot.",
-        "EQUITY",
-        "  What your positions are worth.",
+        "Check your transaction history and ",
+        "pay bills here.",
         "",
-        "Banking happens here. Putting it to work",
-        "happens at the DESK."
+        "CASH",
+        "  Your liquid balance.",
+        "SAVINGS",
+        "  Your stored cash. Your high score.",
+        "  Higher values reach higher levels."
       ]
     },
     {
