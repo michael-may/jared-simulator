@@ -399,12 +399,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private raf = 0;
   private mouse!: DosMouse;
 
-  /**
-   * Leaving the DOS view. The component owns Escape rather than `app.ts` doing it with
-   * a global listener: Escape has to mean "back" inside mail (message -> inbox -> desk)
-   * and only "exit" from the desk app, which a window-level listener cannot tell apart.
-   */
-  readonly exitView = output<void>();
+  /* `exitView` lived here and was bound to the shell's `toggleDos()`, which swapped the
+     whole presentation for the modern interface. ESC now leaves the DESK (see leaveDesk);
+     nothing in this component changes which machine the game is played on. */
   /**
    * Emitted when the power-off collapse starts. The bright scanline that sells the gesture
    * cannot live inside the collapsing element — the parent's scaleY would crush it along
@@ -745,7 +742,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         e.preventDefault();
         return;
       }
-      this.exitView.emit();
+      // Leave the DESK, not the presentation. This used to emit `exitView`, which the shell
+      // bound to `toggleDos()` — so the key that means "I am done at this terminal" swapped
+      // the entire game into the modern interface. One key cannot mean both "walk away" and
+      // "change machines", and the swap was the trap: a player leaving the desk to go work
+      // came out the other side on a different computer.
+      this.leaveDesk();
       e.preventDefault();
       return;
     }
@@ -896,7 +898,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           if (this.appOpen('desk')) {
             this.setApp('desk');
           } else if (this.canLeaveTerminal()) {
-            this.exitView.emit();
+            // The end of the back chain is the same trip the desk's Escape takes: out of
+            // the terminal and into the warehouse — not out of the DOS presentation.
+            this.leaveDesk();
           } else {
             // The same lock as the desk's Escape. This is the last ESC in the chain, so
             // gating only the desk would leave the back door open for a player who reads
@@ -1345,12 +1349,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private clockIn(): void {
     this.closeNote();
+    this.leaveDesk();
+  }
+
+  /**
+    Walk away from the terminal and into the warehouse. Shared by the end-of-day card and
+    by ESC, because they are the same trip: the player is done at the desk.
+
+    Switch the monitor off, THEN hand over. The dispatch has to come after the animation,
+    not before: Angular swaps the terminal out the moment the phase changes, so an effect
+    that watches for trading→warehouse would be collapsing the WAREHOUSE instead of the
+    desk that just ended — and `forwards` would leave it invisible.
+   */
+  private leaveDesk(): void {
     if (this.leaving) return;
     this.leaving = true;
-    // Switch the monitor off, THEN hand over. The dispatch has to come after the
-    // animation, not before: Angular swaps the terminal out the moment the phase changes,
-    // so an effect that watches for trading→warehouse would be collapsing the WAREHOUSE
-    // instead of the desk that just ended — and `forwards` would leave it invisible.
     this.host.nativeElement.classList.add('crt-collapse');
     this.crtOff.emit();
     setTimeout(() => {
