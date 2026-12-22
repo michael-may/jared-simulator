@@ -1331,11 +1331,46 @@ export class WarehouseRenderer {
     window.addEventListener('keyup', this.onKeyUp);
   }
 
+  /**
+   * A pause has to stop the things that run on THEIR OWN clock.
+   *
+   * The engine clock already stops the simulation, but everything below is driven from
+   * `performance.now()` inside this loop — the eye's ease, the door swings, the fouling
+   * cycles, the film grain. Left running, the world keeps shimmering and drifting behind the
+   * PAUSED card, which reads as the pause having half-worked.
+   *
+   * This is a QUERY the owner supplies, not a flag the owner pushes. Pushing it was the first
+   * attempt and it silently never fired: an `effect()` in the component's constructor read the
+   * shell's pause signal and was never re-run, so the world kept animating under a PAUSED card
+   * with no error anywhere. The clock is the single owner of pause either way; asking it every
+   * frame cannot miss a change, and costs one boolean read.
+   *
+   * The loop keeps rendering while paused so the frozen frame stays on screen; `dt` is held at
+   * 0 and the scene clock at the moment the pause began, so nothing advances.
+   */
+  pausedQuery: (() => boolean) | null = null;
+
+  private frozenAt = 0;
+  private wasPaused = false;
+
+  get paused(): boolean {
+    return this.pausedQuery?.() ?? false;
+  }
+
   start(): void {
     this.last = performance.now();
     const loop = (t: number): void => {
-      const dt = Math.min((t - this.last) / 1000, 0.1);
+      const rawDt = Math.min((t - this.last) / 1000, 0.1);
+      // `last` tracks the wall clock even while paused, so the first frame after a resume
+      // is a small step rather than the whole length of the pause.
       this.last = t;
+      const paused = this.paused;
+      // The freeze stamp is taken on the TRANSITION, not every paused frame — otherwise the
+      // scene clock would rewind to now each frame and the grain would crawl instead of stop.
+      if (paused && !this.wasPaused) this.frozenAt = this.last;
+      this.wasPaused = paused;
+      const dt = paused ? 0 : rawDt;
+      const now = paused ? this.frozenAt : t;
       if (this.locked) this.movePlayer(dt);
       // Eye height eases toward the posture's target (works even standing still). The
       // physics capsule doesn't shrink while crouched — fine for a prototype.
@@ -1403,9 +1438,10 @@ export class WarehouseRenderer {
       }
       this.stepPhysics(dt);
       // `t` is performance.now() in MILLISECONDS; the stink cycles are in seconds
-      this.animateFouling(t / 1000, this.pos);
-      // Grain has to re-roll every frame or it is a static texture, not film
-      this.lensPass.uniforms['time'].value = t / 1000;
+      this.animateFouling(now / 1000, this.pos);
+      // Grain has to re-roll every frame or it is a static texture, not film — and has to
+      // STOP re-rolling on a pause, or the one effect that never freezes is the loudest.
+      this.lensPass.uniforms['time'].value = now / 1000;
       // Persist the player position through the engine state so a load returns you where
       // you were standing (T46). Two number writes per frame; the alternative is the save
       // having no idea where the player is, because `pos` lives here and not in GameState.

@@ -1,6 +1,7 @@
 import { Injectable, OnDestroy, signal } from '@angular/core';
 import { GameEngine } from '../engine/GameEngine';
 import { PcSpeaker } from './pc-speaker';
+import { SharedAudio } from './shared-audio';
 import { TitleMusic } from './title-music';
 import { Command, CommandResult, GameState } from '../engine/types';
 
@@ -43,8 +44,18 @@ export class EngineService implements OnDestroy {
   constructor(
     private readonly speaker: PcSpeaker,
     private readonly tune: TitleMusic,
+    private readonly shared: SharedAudio,
   ) {
-    this.engine.clock.onPauseChange = (p) => this.paused.set(p);
+    // One pause signal, and this is where it reaches the sound. The clock stops the world;
+    // suspending the shared context stops the beds, the beeper, the squeaks and the CRT
+    // collapse in the same move. It lives here rather than in each sound service because
+    // the services are what a pause has to silence — none of them should have to know the
+    // word — and because this is the only place that already hears every pause change.
+    this.engine.clock.onPauseChange = (p) => {
+      this.paused.set(p);
+      if (p) this.shared.pause();
+      else this.shared.unpause();
+    };
     // pause on focus loss (design decision — no catch-up simulation)
     window.addEventListener('blur', this.onBlur);
     window.addEventListener('focus', this.onFocus);

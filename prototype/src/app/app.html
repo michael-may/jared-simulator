@@ -85,13 +85,22 @@
   @if (fading()) {
     <div class="fade-overlay"></div>
   }
+}
 
-  @if (engine.paused()) {
-    <div class="pause-overlay">
-      <div>
-        <h1>PAUSED</h1>
-        <p>The world waits for no Jared — but it will wait for you.</p>
-      </div>
+<!-- OUTSIDE the !dosView() gate on purpose. A pause is a fact about the machine, not about
+     one presentation of it, and gated inside it the pause card only ever existed in the view
+     the player does NOT use by default: blurring the DOS terminal stopped the clock in total
+     silence, with nothing on screen saying why. Last in the DOM, over both views. -->
+@if (engine.paused()) {
+  <div class="pause-overlay" [class.dos-pause]="dosView()">
+    <div>
+      <h1>PAUSED</h1>
+      <p>The world waits for no Jared — but it will wait for you.</p>
+      @if (dosView()) {
+        <!-- Not "press any key": the pause came from this window losing focus, so no key
+             press can reach it. Advertising one would be a dead key on a screen. -->
+        <p class="pause-hint">Sound and motion are stopped. Come back to this window to resume.</p>
+      }
     </div>
-  }
+  </div>
 }

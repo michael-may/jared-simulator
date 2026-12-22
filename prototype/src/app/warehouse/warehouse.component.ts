@@ -187,6 +187,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     const canvas = document.getElementById('warehouse-canvas') as HTMLCanvasElement;
     this.renderer = new WarehouseRenderer(canvas);
+    // The engine clock stops the world on a pause, but the renderer animates door swings,
+    // fouling cycles and film grain off its OWN clock, so a paused world would still shimmer
+    // behind the PAUSED card. Handed over as a query, not pushed from an effect: an effect in
+    // the constructor reading `engine.paused()` was never re-run (silently — no error, world
+    // still moving), and a query the loop reads every frame cannot miss a change. The clock
+    // stays the single owner; this only asks it.
+    this.renderer.pausedQuery = () => this.engine.paused();
     // The debug-panel volume fan-out reaches the door's drone/stabs through here,
     // and the door sounds hang off the app's ONE shared AudioContext.
     this.renderer.audioVolume = this.volume;
