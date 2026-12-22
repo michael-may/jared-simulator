@@ -16,8 +16,9 @@ import {
 } from './Rules';
 import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
 import {
-  Session, isBusinessDay, isoDate, marketSession, DELIVERY_HOUR,
+  Session, isBusinessDay, isoDate, marketSession, DELIVERY_HOUR, SETTLEMENT_HOUR,
 } from './MarketCalendar';
+import { hourLabel } from './clock-text';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
 import { ladderRungs, levelFor, levelOf } from './ladder';
@@ -1709,7 +1710,7 @@ export class GameEngine {
       }
       case 'pickupGun': {
         // T03: pickup = pick up to CARRY, not instant sale. Payment happens at the
-        // 18:00 auction settlement (fixes the pickup-vs-stage payout contradiction).
+        // SETTLEMENT_HOUR auction (fixes the pickup-vs-stage payout contradiction).
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || gun.pickedUp || gun.staged) return fail('Gun not available');
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
@@ -1743,7 +1744,10 @@ export class GameEngine {
         gun.staged = true;
         gun.x = STAGE_X0 + (n % 5) * STAGE_DX;
         gun.z = STAGE_Z0 + Math.floor(n / 5) * STAGE_DZ;
-        this.toast(`Staged ${gun.name} for auction — settles at 18:00`);
+        // The hour is READ, not typed. It used to be a hardcoded `18:00`, which went stale the
+        // day the settlement moved and would have told the player a wrong time in their own
+        // words — and 24-hour on top of that, in a game that says 8:00 PM everywhere else.
+        this.toast(`Staged ${gun.name} for auction — settles at ${hourLabel(SETTLEMENT_HOUR)}`);
         return { ok: true };
       }
       case 'unstageGun': {
@@ -2342,7 +2346,7 @@ export class GameEngine {
     }
   }
 
-  /** 18:00 close on a business day: staged guns auto-sell at auction. */
+  /** The SETTLEMENT_HOUR close on a business day: staged guns auto-sell at auction. */
   /**
    * Has the `marginStarted` trigger been raised since the player last went flat? Session state,
    * not save state — the save already records which once-only rules have fired, and a second
@@ -2759,10 +2763,16 @@ export class GameEngine {
 
     s.elapsedMs += dt;
 
-    // daily auction settlement at 18:00 close (T03) — staged guns sell, payment lands here
+    // daily auction settlement (T03) — staged guns sell, payment lands here. SETTLEMENT_HOUR
+    // is 20:00; it was 18:00 until 2026-12-22. Runs BEFORE the shipment gate below, so on the
+    // evening tick the batch sells first and the next morning's crate is a separate event.
     const now = this.inGameNow();
     const dayKey = isoDate(now);
-    if (isBusinessDay(now) && now.getHours() >= 18 && s.lastSettledDay !== dayKey) {
+    if (
+      isBusinessDay(now) &&
+      now.getHours() >= SETTLEMENT_HOUR &&
+      s.lastSettledDay !== dayKey
+    ) {
       this.settleAuction(dayKey);
     }
 
@@ -2771,9 +2781,8 @@ export class GameEngine {
     // Once that stock is cleared the normal daily cadence resumes (§4.2: the delivery is
     // the pressure, the out-settlement is the release).
     const stockLeft = startingStockLeft(s);
-    // DELIVERY_HOUR is 20:00 — after the 18:00 settlement above, not before it. See the
-    // constant for why the ordering is the mechanic: a crate that lands after the close cannot
-    // sell until the next evening, so the night is work with no release attached.
+    // DELIVERY_HOUR is 08:00 — the morning. Twelve hours later SETTLEMENT_HOUR closes the
+    // auction on whatever was staged, so a gun worked today sells tonight.
     const dueNow =
       isBusinessDay(now) && now.getHours() >= DELIVERY_HOUR && s.lastDeliveryDay !== dayKey;
     if (dueNow && !stockLeft) {

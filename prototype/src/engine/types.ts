@@ -316,7 +316,7 @@ export interface GameState {
   marketRegime: { kind: 'bull' | 'crash'; untilMs: number } | null;
   /** business account/UI revealed after the first warehouse kick */
   warehouseUnlocked: boolean;
-  /** in-game date string of the last auction settlement (one per business day, 18:00) */
+  /** in-game date string of the last auction settlement (one per business day, SETTLEMENT_HOUR) */
   lastSettledDay: string;
   /** unified notification inbox (newest appended last) */
   emails: EmailItem[];

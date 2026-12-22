@@ -6,9 +6,10 @@
  *   - after-hours: 4:00–9:30 and 16:00–20:00 (limited twice over — the ladder may block it
  *     outright, `GameEngine.afterHours`; past that the order cap sizes it, buys only)
  *   - closed:    nights, weekends, federal holidays
- * Warehouse work is NEVER time-gated; the business calendar gates only logistics —
- * deliveries (in) and settlement (out) run on business days. warehouseOpen()
- * (8:00–18:00, every day) feeds the informational dock-schedule note in the HUD.
+ * Warehouse work is NEVER time-gated; the business calendar gates only logistics — the
+ * shipment lands at DELIVERY_HOUR (08:00) and the auction closes at SETTLEMENT_HOUR (20:00),
+ * both on business days. warehouseOpen() (8:00–18:00) is DEAD: exported, called by nothing,
+ * and its close no longer describes the day — settlement now runs two hours past it.
  *
  * Holidays are derived from the US federal rulebook (fixed dates + nth-weekday
  * rules, Saturday→Friday / Sunday→Monday observance), so any start year works.
@@ -25,23 +26,25 @@ export const WAREHOUSE_OPEN_HOUR = 8;
 export const WAREHOUSE_CLOSE_HOUR = 18;
 
 /**
- * When a day's shipment lands at the dock: 20:00, AFTER the 18:00 close-of-business
- * settlement rather than before it.
+ * The two logistics hours. SEPARATE numbers, and deliberately not one shared knob: they are
+ * different events that happen to sit on one day, and collapsing them would erase the shape
+ * of the loop.
  *
- * ⚠ That ordering is the point, and it is the whole reason the number is 20. At the old 08:00
- * a crate arrived, was sorted and staged the same day, and sold at that evening's settlement —
- * one clean in→work→out cycle per day, with the release arriving while the pressure was still
- * on the board. At 20:00 the settlement has already run when the truck pulls up, so tonight's
- * crate cannot sell until TOMORROW's 18:00: the guns sit, rust accrues against them, and the
- * night is work with no release attached. That is the stronger loop — but it is stronger
- * because of the one-day lag, so moving this hour without moving the settlement is what
- * changes the game. The two are coupled; see DESIGN.md §4.2.
+ * 08:00 IN — the shipment lands at the dock in the morning, so the day opens with work to do
+ * and the whole of it available to sort, clean, photograph and stage.
  *
- * It also lands the delivery inside the after-hours window (16:00–20:00 ends exactly here),
- * which is the hour the delirium ramp is meant to climb — the shipment and the corruption
- * arriving at the same moment is the beat this is setting up.
+ * 20:00 OUT — the auction closes in the evening. This moved from 18:00 (settled 2026-12-22):
+ * the batch now has twelve hours from the truck to the gavel instead of ten, and the close
+ * lands exactly where the after-hours window ends (16:00–20:00 closes at 20:00). That is the
+ * hour the delirium ramp is meant to climb — the day's work settles, and THEN the corruption
+ * starts rising, so the night after the close is the pressure and the morning is the release.
+ *
+ * ⚠ They are coupled through the day's shape, not through a number: a gun staged today sells
+ * at tonight's 20:00, and a crate that misses it waits for tomorrow's. Move one and the
+ * holding window changes; move both and the loop becomes something else entirely.
  */
-export const DELIVERY_HOUR = 20;
+export const DELIVERY_HOUR = 8;
+export const SETTLEMENT_HOUR = 20;
 
 export function isoDate(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
