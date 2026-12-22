@@ -938,6 +938,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         case 'Enter':
           this.openSelectedMail();
           break;
+        // Clear the badge without opening anything. Gated on there being unread mail —
+        // the hint is withheld in that state, so a press there is a noop rather than a
+        // refusal for a key the screen never offered.
+        case 'f':
+        case 'F': {
+          const unread = mail.filter((m) => !m.read).length;
+          if (unread === 0) break;
+          const res = this.engine.dispatch({ type: 'markAllRead' });
+          this.message = res.ok ? (res.message ?? 'DONE.') : (res.message ?? 'REFUSED.');
+          break;
+        }
         case 'Escape':
           // No message open: leave the app rather than swallowing the key. The back
           // chain ends at the desk — but only if the desk exists. Before the seed is
@@ -2942,6 +2953,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
             'TAB CYCLE',
             'UP/DN SELECT',
             'ENTER OPEN',
+            // Only while there is something to clear. Same rule as every other hint here:
+            // a key listed for an action with nothing to act on is a control that refuses.
+            ...(s.emails.some((m) => !m.read) ? ['F MARK ALL READ'] : []),
             'ESC BACK',
           ],
         };
