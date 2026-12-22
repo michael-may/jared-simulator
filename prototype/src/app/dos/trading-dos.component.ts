@@ -2457,11 +2457,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.hline(1, 18, W - 2, '─', { fg: C.dgrey });
     t.str(2, 18, ' LINKS ', { fg: C.cyan });
 
+    // One row BELOW the title's, not on the row after it. The rule and the ` LINKS ` label
+    // both sit on row 18, and the actions used to sit on 19 — so the yellow highlight touched
+    // the rule that labelled it and the two read as one band. Row 20 is the box's last
+    // interior row (the bottom border is `y + h - 1` = 21) and was dead space, so the gap
+    // costs nothing: the prose keeps all 12 of its rows.
+    //
+    // A named constant because the DRAW and the HIT REGION have to be on the same row — they
+    // were two literals three lines apart, which is how a control ends up painted on one row
+    // and clickable on another with nothing to show for it.
+    const ACTION_Y = 20;
     const actions = segs
       .filter((g) => g.kind === 'action')
       .map((g) => g as Extract<EmailSegment, { kind: 'action' }>);
     if (actions.length === 0) {
-      t.str(2, 19, '(no actions)', { fg: C.dgrey });
+      t.str(2, ACTION_Y, '(no actions)', { fg: C.dgrey });
     } else {
       this.actionSel = Math.min(this.actionSel, actions.length - 1);
       let x = 2;
@@ -2482,13 +2492,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
             ? { fg: C.black, bg: C.yellow }
             : { fg: C.yellow, bg: C.black };
         const text = live ? ` ${label} ` : `[ ${label} ]`;
-        t.strFit(x, 19, text, W - x - 1, st);
+        t.strFit(x, ACTION_Y, text, W - x - 1, st);
         // Only a live action is a control. A spent or unknown one gets no region at all
         // rather than a region whose handler refuses: the grey brackets already say it
         // is not pressable, and a click that quietly does nothing is worse.
         if (live) {
           const id = `link-${i}`;
-          t.hit(x, 19, text.length, 1, id);
+          t.hit(x, ACTION_Y, text.length, 1, id);
           this.mouse.on(id, () => this.runLink(a.action));
         }
         x += text.length + 2;
