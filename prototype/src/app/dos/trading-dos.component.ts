@@ -818,33 +818,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         e.preventDefault();
         return;
       }
-      // THE SIZING KEYS ARE THE ONE EXCEPTION, and the exception is narrow on purpose: this
-      // card teaches `,` and `.`, and pressing one is proof the lesson landed.
-      //
-      // Two effects, because they are two separate claims:
-      //   - `clampBuySeen` is set, so the card never teaches this again. The player found
-      //     the mechanic; a hint about a thing you are already doing is friction.
-      //   - the key ALSO steps the quantity, by falling through rather than returning. The
-      //     player pressed `,` to change their order, and a key that only made the card
-      //     vanish would be the dead-first-press this whole branch exists to avoid.
-      //
-      // This is a deliberate, argued exception to "ENTER and ESCAPE only", not a slide back
-      // to "any key dismisses". The difference is that the old rule was triggered by a STRAY
-      // key — any key, so the card died under a hand that had not read it. This one is
-      // triggered by the specific keys the card names, and the act those keys perform is the
-      // act the card is about. The other cards keep the strict rule.
-      if (note === 'desk-clamp-buy' && (k === ',' || k === '.' || k === '[' || k === ']')) {
-        this.closeNote();
-        this.clampBuySeen = true;
-      } else {
-        // Any other key is EATEN, and says why on row 24. Not silence: the player pressed a
-        // key and got nothing back, which is the frozen screen this branch was meant to
-        // avoid — but the answer names the two keys that do work, so the card teaches the
-        // exit instead of being dismissed by it.
-        this.message = 'READING — PRESS ENTER OR ESC.';
-        e.preventDefault();
-        return;
-      }
+      // Any other key is EATEN, and says why on row 24. Not silence: the player pressed a
+      // key and got nothing back, which is the frozen screen this branch was meant to
+      // avoid — but the answer names the two keys that do work, so the card teaches the
+      // exit instead of being dismissed by it.
+      this.message = 'READING — PRESS ENTER OR ESC.';
+      e.preventDefault();
+      return;
     }
 
     const fn: Record<string, DosAppId> = Object.fromEntries(
