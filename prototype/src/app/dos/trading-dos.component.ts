@@ -539,7 +539,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // terminal drawing no screen at all.
     const saved = this.engine.engine.state.dosScreen;
     if (TradingDosComponent.RESUME.includes(saved as DosApp)) {
-      this.setApp(saved as DosApp);
+      this.restoreApp(saved as DosApp);
       // The card may have been raised while the player was in the warehouse, where nothing
       // here was on screen to send them anywhere. Coming back to the computer is the moment
       // the trip becomes possible, so this is where it happens.
@@ -570,6 +570,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const e = this.engine.engine;
     const s = e.state;
     if (s.flags['debtFunnel']) return;
+    // A card that is up is not a screen to navigate away from — `setApp` would retire it, which
+    // is the same automatic dismissal this funnel is otherwise careful never to cause. The
+    // facts below are durable, so this DEFERS instead of spending the latch: a resume that
+    // happened to land on a card waits for the next one rather than losing the trip for good.
+    if (s.modal) return;
     // `savings < 0` IS the back rent: savings opens at −$2,000 and nothing moves it back down,
     // so it is still owed exactly while it is still negative. Clearing it is what `cashOut` does.
     if (e.liquid < STARTING_DEBT || s.accounts.savings >= 0) return;
@@ -946,6 +951,31 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   private setApp(app: DosApp): void {
+    this.gotoScreen(app, true);
+  }
+
+  /**
+   * Put the terminal back on the screen the player left. That is NOT a trip, and it must not
+   * take the card that is up with it.
+   *
+   * This used to call `setApp`, and the difference is invisible until it bites: a card raised in
+   * the WAREHOUSE — the briefing the rules fire on the first door — was dismissed the instant the
+   * player sat back down, with no keypress and no click. The terminal re-mounts on the way back,
+   * its constructor restores the last screen, and "restore" was indistinguishable from
+   * "navigate" to a method whose fifth act is to take the card down. Measured: `warehouse-intro`
+   * up in the warehouse, `null` in `state.modal` after `returnToTrading` — the clock handed back
+   * with nothing on screen to say why it had been held.
+   *
+   * It also stops `closeNote` from clearing `introValues`, which the card still needs to draw:
+   * filling a token card with an emptied value map throws at draw time. Only the two clamp cards
+   * carry tokens and both are raised from this component's own key handlers, so neither can
+   * straddle a re-mount today — but a restore that cleared them would be a loaded gun.
+   */
+  private restoreApp(app: DosApp): void {
+    this.gotoScreen(app, false);
+  }
+
+  private gotoScreen(app: DosApp, retireNote: boolean): void {
     if (this.app === app) return;
     if (app !== 'help') this.helpFrom = app;
     // Written straight to state rather than dispatched: this is view state with no rule, no
@@ -953,11 +983,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // in the save. It has to be written here and nowhere else, or the save remembers the
     // last screen the component was BUILT on rather than the last one the player saw.
     this.engine.engine.state.dosScreen = app;
-    // A note is a one-time thing on the screen it was pushed over. Leaving that screen
-    // retires it, so coming back does not get told the same news twice — and retiring it
-    // hands the clock back, because a card the player has left behind is not holding
-    // anything.
-    this.closeNote();
+    // A note is a one-time thing on the screen it was pushed over. LEAVING that screen retires
+    // it, so coming back does not get told the same news twice — and retiring it hands the clock
+    // back, because a card the player has left behind is not holding anything.
+    //
+    // A RESTORE is not leaving. The player never saw the screen they are returning to; the
+    // component was simply not mounted. See `restoreApp`.
+    if (retireNote) this.closeNote();
     this.app = app;
     this.mailScroll = 0;
     this.actionSel = 0;
