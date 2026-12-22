@@ -177,6 +177,21 @@ export class DebugComponent {
     this.engine.dispatch({ type: 'debugAddFunds', account, amount });
   }
 
+  /**
+   * Fill the ledger and the bill queue. Both go through engine commands, not by writing
+   * state: a filler that mutated `state.transactions` directly would skip the id
+   * sequencing and the notify, and produce rows no real one looks like.
+   */
+  fillLedger(count = 20, pending = 0): void {
+    const res = this.engine.dispatch({ type: 'debugTx', count, pending });
+    if (!res.ok) this.soundCheck.set(res.message ?? 'FILL REFUSED.');
+  }
+
+  fillBills(count = 3): void {
+    const res = this.engine.dispatch({ type: 'debugBillNow', count });
+    if (!res.ok) this.soundCheck.set(res.message ?? 'FILL REFUSED.');
+  }
+
   setPauseOnBlur(on: boolean): void {
     this.engine.dispatch({ type: 'debugSetOption', option: 'pauseOnBlur', value: on });
   }

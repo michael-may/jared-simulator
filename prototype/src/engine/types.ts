@@ -447,7 +447,7 @@ export type Command =
   | { type: 'payBill'; billId: string; amount?: number }
   /** Flip a bill's autopay. A player setting, not content — the content only sets the default. */
   | { type: 'toggleBillAutopay'; billId: string }
-  | { type: 'debugBillNow' }
+  | { type: 'debugBillNow'; count?: number }
   /**
    * Top savings up to the next rung of the ladder (T40). There is no stored level to
    * increment — `levelOf(savings)` in ladder.ts is the level — so this moves money, which
@@ -471,6 +471,12 @@ export type Command =
    *  produces, minus the toast. Debug only. */
   | { type: 'debugMultClear' }
   | { type: 'debugAddFunds'; account: AccountId; amount: number }
+  /**
+   * Fill the ledger with synthetic rows so a view can be tested at a length a real run
+   * would never reach: paging, the abbreviating formatter and the settled/pending split
+   * all need volume to show anything.
+   */
+  | { type: 'debugTx'; count?: number; pending?: number }
   | { type: 'debugSetOption'; option: keyof DebugOptions; value: boolean }
   /** Land the clock `minutes` game-minutes before the next regular close (default 1). */
   | { type: 'debugJumpToClose'; minutes?: number }

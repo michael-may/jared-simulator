@@ -267,6 +267,32 @@
       <button (click)="addFunds('business', 1000)">+$1,000 business</button>
     </div>
 
+    <h3>View fillers</h3>
+    <div class="row">
+      <button
+        (click)="fillLedger(20)"
+        title="20 synthetic ledger rows across four orders of magnitude — paging, truncation and the $1.23M formatter only show at a length a real run never reaches"
+      >
+        🧾 +20 ledger rows
+      </button>
+      <button
+        (click)="fillLedger(80)"
+        title="80 rows — enough to page the settled ledger several times"
+      >
+        🧾 +80 ledger rows
+      </button>
+      <button
+        (click)="fillLedger(1, 8)"
+        title="One row plus 8 pending — the settled column ignores pending, so this is how you check they are not double-counted"
+      >
+        🧾 +8 pending
+      </button>
+    </div>
+    <div class="row">
+      <button (click)="fillBills(3)" title="Three bills — enough to scroll the queue">📄 +3 bills</button>
+      <button (click)="fillBills(12)" title="Twelve bills — more than the queue column holds">📄 +12 bills</button>
+    </div>
+
     <h3>Tab telemetry</h3>
     <table class="telemetry">
       @for (v of views; track v) {

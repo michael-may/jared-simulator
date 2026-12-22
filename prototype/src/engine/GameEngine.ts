@@ -1921,8 +1921,13 @@ export class GameEngine {
         if (!this.deskLive) {
           return { ok: false, message: 'Desk not live — list a first asset before testing bills.' };
         }
-        if (BILL_EVENT) this.scheduler.forceNow(s, BILL_EVENT.id);
-        this.tick(0); // process the bill immediately
+        // A count, because testing the queue means testing a queue: one bill cannot show
+        // scrolling, ordering or the backlog at all.
+        const n = Math.max(1, Math.min(50, cmd.count ?? 1));
+        for (let i = 0; i < n; i++) {
+          if (BILL_EVENT) this.scheduler.forceNow(s, BILL_EVENT.id);
+          this.tick(0); // process the bill immediately
+        }
         return { ok: true };
       }
       case 'debugDropGun': {
@@ -2175,6 +2180,38 @@ export class GameEngine {
         // The panel readout and the STATUS row itself both show it happening.
         return { ok: true, message: msg };
       }
+      case 'debugTx': {
+        // Rows go through `tx()` rather than being pushed by hand, so a synthetic row
+        // carries exactly the shape a real one does — id sequencing included.
+        const n = Math.max(0, Math.min(200, cmd.count ?? 20));
+        const labels = [
+          'Auction settlement', 'Gun sale', 'Broker fee', 'Crate delivery',
+          'Ammo sale', 'Commission', 'Warehouse lease', 'Repair bill',
+          'Mod sale', 'Transfer to savings',
+        ];
+        for (let i = 0; i < n; i++) {
+          const kind: TxKind = i % 7 === 6 ? 'transfer' : i % 2 === 0 ? 'earnings' : 'expense';
+          // Amounts span four orders of magnitude on purpose. The account strip abbreviates
+          // past a million and the ledger truncates long labels; a filler that only ever
+          // made $40 would never reach either, so the view would look tested and be not.
+          const mag = 10 ** (2 + (i % 6) * 2); // 100 … 1e12
+          const amount =
+            (i % 2 === 0 ? 1 : -1) * Math.round(mag * (1 + (i % 5) * 0.37) * 100) / 100;
+          this.tx(kind, amount, labels[i % labels.length], this.state.elapsedMs - i * 60_000);
+        }
+        const pend = Math.max(0, Math.min(50, cmd.pending ?? 0));
+        for (let i = 0; i < pend; i++) {
+          this.tx(
+            'earnings',
+            500 + i * 250,
+            'Unsettled trade',
+            this.state.elapsedMs - i * 1_000,
+            'pending',
+          );
+        }
+        return { ok: true, message: `Added ${n} ledger row${n === 1 ? '' : 's'}.` };
+      }
+
       case 'debugAddFunds': {
         s.accounts[cmd.account] += cmd.amount;
         return { ok: true };
