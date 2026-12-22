@@ -259,14 +259,32 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private static readonly BAR_STATE_COL = 15;
   /**
-   * Half-period of the unread-mail flash, in ms — 1.1 s for a full on/off cycle.
+   * Half-period of a flashing tab, in ms — 1.1 s for a full on/off cycle.
    *
    * Deliberately slow. Anything at or above the 3 Hz photosensitivity threshold is a
    * hazard, and a fast blink on the one row that is on screen for every screen is the
    * kind of thing players learn to stop seeing within a minute. Around 1 Hz reads as a
    * warning light rather than a flicker.
+   *
+   * One rate for every tab that flashes, so two warnings side by side beat together
+   * rather than drifting in and out of phase.
    */
-  private static readonly MAIL_BLINK_MS = 550;
+  private static readonly TAB_BLINK_MS = 550;
+  /**
+   * How close a bill has to be before FINANCE starts flashing, in elapsed ms.
+   *
+   * A bill enters the queue `leadMs` (60 s) before it is due, so anything at or above
+   * that covers the whole payable window — the flash is on from the moment the bill
+   * exists, which is the earliest honest moment to say so. 90 s leaves margin over the
+   * lead WITHOUT swallowing a bill that has been deferred: deferral pushes the date out
+   * by another `everyMs`, so a twice-deferred bill sits ~180 s out and should not be
+   * waving from the bar while the player has all afternoon.
+   *
+   * TUNING NUMBER, not a designed one. The window it guards is short in real time — the
+   * sim accumulates elapsedMs at wall-clock speed, so 60 s of lead is about a minute at
+   * the desk, which is exactly why the warning has to start at the beginning of it.
+   */
+  private static readonly BILL_FLASH_LEAD_MS = 90_000;
   /**
    * The STATUS box's first bar row and last usable row. The divider that carries the box title
    * is `STATUS_START - 1`, so the title, the rule and the first bar are one fact rather than
@@ -1607,11 +1625,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // The phase comes off the clock, not a counter: `loop()` already redraws every
       // frame, so a blink derived from Date.now() needs no timer, no second source of
       // truth, and nothing to cancel on destroy.
+      const blink = Math.floor(Date.now() / TradingDosComponent.TAB_BLINK_MS) % 2 === 0;
+      // Two things flash this bar, and they are the same signal in two places: money or
+      // mail that needs a decision before the game makes it for you. Neither flashes while
+      // its tab is the active one — inverse video already marks that.
       const lit =
         !on &&
-        id === 'mail' &&
-        unread > 0 &&
-        Math.floor(Date.now() / TradingDosComponent.MAIL_BLINK_MS) % 2 === 0;
+        blink &&
+        ((id === 'mail' && unread > 0) ||
+          (id === 'finance' && this.engine.engine.billDueInMs() <= TradingDosComponent.BILL_FLASH_LEAD_MS));
       t.str(
         x,
         0,
