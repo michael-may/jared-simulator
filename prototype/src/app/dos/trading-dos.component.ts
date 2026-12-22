@@ -752,18 +752,38 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    *
    * Known gap, accepted for the prototype: if the player is in the warehouse phase
    * when 16:00 lands, this component is unmounted (app.html @switch on phase) and the
-   * note is missed — the unlock toast carries the news instead.
+   * note is missed — the unlock toast carries the news instead. The first-frame adoption
+   * below is what keeps that gap from turning into a replay: the same remount that loses
+   * the note must not resurrect it hours later.
    */
   private syncCloseNote(_s: GameState): void {
     if (this.closeNoteSeen) return;
     const closed = this.engine.state.flags['firstRegularClose'] === true;
-    if (!closed) return;
+    // ADOPT THE FIRST FRAME. Without this the note replays on every remount, and the
+    // component is remounted by app.html's @switch on phase — so leaving the desk and
+    // coming back, or sleeping and returning in the morning, put the card back up saying
+    // "Normal trading hours are over. Come back tomorrow." at 07:30 the NEXT morning.
+    // The field was typed `boolean | null` and documented as adopting, for exactly this
+    // reason; the adoption was simply never written. A close that LANDS while this
+    // component is mounted arrives as false → true and still raises.
+    if (!closed) {
+      this.closeNoteSeen = false;
+      return;
+    }
     // Never announce a trip the engine would refuse (T24). Onboarding unlocks the
     // warehouse well before the first close, so this is belt-and-braces — but a skipped
     // or half-finished onboarding would otherwise hand the player a card whose only
     // action answers "Warehouse not unlocked". Latching on "shown" rather than on "flag
     // seen" is what lets it wait here instead of burning its one appearance.
     if (!this.engine.state.warehouseUnlocked) return;
+    // A close already on the books when this component mounts (a save loaded past it, or
+    // a phase remount) is ADOPTED, not replayed — see above. This is the half that was
+    // missing: `closed` is true and we have simply not shown it yet, which is indistinguishable
+    // from "it happened before this screen existed" without the first frame's baseline.
+    if (this.closeNoteSeen === null) {
+      this.closeNoteSeen = true;
+      return;
+    }
     this.closeNoteSeen = true;
     // Pulled to the desk the way the finance note pulls to finance: the note is about
     // leaving, and it should land where the leaving happens.
