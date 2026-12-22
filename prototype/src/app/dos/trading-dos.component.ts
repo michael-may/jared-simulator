@@ -225,6 +225,12 @@ function money(n: number): string {
   })}`;
 }
 
+/**
+ * The finance screen's three regions. TAB moves between them and each owns UP/DN, so the
+ * arrows mean one thing at a time and the screen says which region is listening.
+ */
+type FinSec = 'pending' | 'ledger' | 'transfer';
+
 /** One row of the finance screen's actionable list: a bill you can pay, or a transfer. */
 type FinAction =
   | { kind: 'bill'; bill: Bill }
@@ -369,8 +375,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private closeNoteSeen: boolean | null = null;
 
   /** Finance: which transfer route is selected, and the amount to send. */
-  /** Index into the finance screen's ACTIONABLE list (bills, then transfer routes). */
+  /** Index into the PENDING list — bills only. Transfers have their own section now. */
   private finSel = 0;
+  /**
+   * Which section of the finance screen has the keyboard.
+   *
+   * One cursor used to span every actionable row on the screen — bills, then transfer
+   * destinations — which meant the thing you could DO was interleaved with a list you were
+   * reading, and the transfer was drawn at the bottom of the PENDING column where it read
+   * as one more bill. TAB gives each region its own focus, so UP/DN means one thing at a
+   * time and the screen says which region is listening.
+   */
+  private finSec: FinSec = 'pending';
   /**
    * The account the strip has highlighted — the SOURCE of the transfer being set up.
    *
@@ -384,6 +400,8 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * of it and the engine refuses one. MARGIN is a debt, not an account you hold.
    */
   private finAcct: 'brokerage' | 'business' = 'brokerage';
+  /** Which destination the TRANSFER section has selected. */
+  private finTo = 0;
   /**
    * The shared amount field. **0 means FULL** — ENTER on a bill pays the whole remainder
    * unless the player has dialled a smaller figure.
@@ -393,8 +411,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * be the default, and paying in part is the exception you opt into by dialling down.
    */
   private xferAmount = 0;
-  /** Page offset into the settled-ledger column, which scrolls independently. */
-  private ledPage = 0;
+  /**
+   * Line offset into the settled-ledger column.
+   *
+   * A PAGE offset, not a line one, while the ledger was reached with PGUP/PGDN — and those
+   * keys are not reliably present on laptop and compact keyboards, so the one column you
+   * could read back through was the one column whose keys might not exist. TAB to the
+   * ledger and UP/DN scroll it a line at a time instead: every keyboard has arrows.
+   */
+  private ledTop = 0;
 
   private readonly sel = { desk: 0 };
   private qty = 10;
@@ -964,63 +989,69 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       return;
     }
-    const acts = this.finActions();
-    // The list changes under us when a bill is paid or the warehouse locks, and a stale
-    // index would otherwise select nothing.
-    if (this.finSel >= acts.length) this.finSel = 0;
+    // TAB is the section switch. Everything below reads `finSec` rather than guessing which
+    // region a key belongs to, so a key can only ever mean one thing on this screen.
+    if (e.key === 'Tab') {
+      const order: FinSec[] = ['pending', 'transfer', 'ledger'];
+      this.finSec = order[(order.indexOf(this.finSec) + 1) % order.length];
+      e.preventDefault();
+      return;
+    }
+
+    const bills = this.finBills();
+    if (this.finSel >= bills.length) this.finSel = 0;
+    const targets = this.xferTargets(this.acct());
+    if (this.finTo >= targets.length) this.finTo = 0;
+    const up = e.key === 'ArrowUp';
+    const down = e.key === 'ArrowDown';
 
     switch (e.key) {
-      // Moving resets the amount to FULL. The field is shared across every row, so a
-      // sticky partial would make ONE dialled-down bill turn every later bill into a
-      // partial payment without anything on screen saying so. Adjust per row, on purpose.
+      // UP/DN belong to whichever section TAB left focused. One cursor used to span every
+      // actionable row on the screen, which interleaved the thing you could DO with a list
+      // you were only reading.
       case 'ArrowUp':
-        if (acts.length) {
-          this.finSel = (this.finSel - 1 + acts.length) % acts.length;
-          this.xferAmount = 0;
+      case 'ArrowDown': {
+        const dir = up ? -1 : 1;
+        if (this.finSec === 'pending') {
+          if (bills.length) {
+            this.finSel = (this.finSel + dir + bills.length) % bills.length;
+            this.xferAmount = 0;
+          }
+        } else if (this.finSec === 'transfer') {
+          if (targets.length) {
+            this.finTo = (this.finTo + dir + targets.length) % targets.length;
+            this.xferAmount = 0;
+          }
+        } else {
+          // The ledger scrolls a LINE at a time. It used to page, on PGUP/PGDN, and those
+          // keys are not reliably on laptop or compact keyboards — so the one column you
+          // read back through was the one whose keys might not exist. Arrows are universal.
+          this.ledTop += dir;
         }
         e.preventDefault();
         return;
-      case 'ArrowDown':
-        if (acts.length) {
-          this.finSel = (this.finSel + 1) % acts.length;
-          this.xferAmount = 0;
-        }
-        e.preventDefault();
-        return;
-      // LEFT/RIGHT pick WHICH account the transfer comes from. It is the one control the
-      // strip never had: the balances were a readout, and moving money meant finding a
-      // route spelled out in the list below. Changing the account resets the amount for the
-      // same reason moving does — the field is shared, and a dialled-down figure carried
-      // across accounts would send the wrong sum from an account nobody chose.
+      }
+      // LEFT/RIGHT pick WHICH account the transfer comes from, while the transfer section
+      // has focus. Changing the account resets the amount for the same reason moving does:
+      // the field is shared, and a dialled-down figure carried across accounts would send
+      // the wrong sum from an account nobody chose.
       case 'ArrowLeft':
       case 'ArrowRight': {
+        if (this.finSec !== 'transfer') break;
         const src = this.xferSources();
         if (src.length > 1) {
           const cur = src.indexOf(this.acct());
           const dir = e.key === 'ArrowRight' ? 1 : -1;
           this.finAcct = src[(cur + dir + src.length) % src.length];
           this.xferAmount = 0;
-          // Land on the first destination of the new account rather than leaving the cursor
-          // wherever it was: the list it indexes changed length, and a cursor parked past
-          // the end would act on nothing.
-          const bills = this.state.bills.length;
-          this.finSel = Math.min(this.finSel, Math.max(0, bills));
+          this.finTo = 0;
         }
         e.preventDefault();
         return;
       }
-      // The settled column scrolls on its own keys: it is read-only history, so it does
-      // not share a cursor with the list you can ACT on.
-      case 'PageUp':
-        this.ledPage -= 1;
-        e.preventDefault();
-        return;
-      case 'PageDown':
-        this.ledPage += 1;
-        e.preventDefault();
-        return;
       case 'Enter':
-        this.finAct();
+        if (this.finSec === 'transfer') this.runTransferTo();
+        else if (this.finSec === 'pending') this.finAct();
         e.preventDefault();
         return;
       // Same amount keys as the desk's quantity, so one pair of keys means one thing
@@ -1041,16 +1072,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     const k = e.key.toLowerCase();
     if (k === 'd' || k === 'a') {
-      const act = this.finActions()[this.finSel];
-      if (!act || act.kind !== 'bill') {
+      if (this.finSec !== 'pending') {
+        this.message = k === 'd' ? 'NOTHING TO DEFER HERE.' : 'NOTHING TO SET AUTO ON HERE.';
+        e.preventDefault();
+        return;
+      }
+      const bill = bills[this.finSel];
+      if (!bill) {
         this.message = k === 'd' ? 'NOTHING TO DEFER HERE.' : 'NOTHING TO SET AUTO ON HERE.';
         e.preventDefault();
         return;
       }
       const res =
         k === 'd'
-          ? this.engine.dispatch({ type: 'deferBill', billId: act.bill.id })
-          : this.engine.dispatch({ type: 'toggleBillAutopay', billId: act.bill.id });
+          ? this.engine.dispatch({ type: 'deferBill', billId: bill.id })
+          : this.engine.dispatch({ type: 'toggleBillAutopay', billId: bill.id });
       this.message = res.ok ? (res.message ?? 'DONE.') : (res.message ?? 'REFUSED.');
       e.preventDefault();
     }
@@ -1064,13 +1100,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * the remainder simply pays the remainder, which is also what the engine's clamp does.
    */
   private finAct(): void {
-    const act = this.finActions()[this.finSel];
-    if (!act) return;
-    if (act.kind === 'xfer') {
-      this.runTransfer(act.route);
-      return;
-    }
-    // `act` is the bill branch from here; the early return above is what tells TS.
+    const bill = this.finBills()[this.finSel];
+    if (!bill) return;
+    const act = { kind: 'bill' as const, bill };
     const owed = this.engine.engine.owed(act.bill);
     // 0 is FULL. Anything dialled at or past the remainder also pays in full — the
     // engine clamps an overpayment, but saying "paid in full" is the honest report.
@@ -2466,19 +2498,26 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * the player has to discover, and the two things here are the same gesture anyway —
    * move to a row, press ENTER. The settled ledger is read-only and scrolls on its own.
    */
-  private finActions(): FinAction[] {
-    const bills = [...this.state.bills].sort((a, b) => a.dueMs - b.dueMs);
-    const out: FinAction[] = bills.map(bill => ({ kind: 'bill', bill }));
-    // Only the highlighted account's destinations, so the list under the bills is the choice
-    // the strip is offering rather than every route the engine happens to accept.
+  private finBills(): Bill[] {
+    return [...this.state.bills].sort((a, b) => a.dueMs - b.dueMs);
+  }
+
+  /**
+   * The transfer the TRANSFER section is pointed at: the highlighted source and the
+   * selected destination.
+   */
+  private xferSelected(): { label: string; from: AccountId; to: AccountName } | null {
     const from = this.acct();
-    for (const to of this.xferTargets(from)) {
-      out.push({
-        kind: 'xfer' as const,
-        route: { label: `${from.toUpperCase()} → ${to.toUpperCase()}`, from, to },
-      });
-    }
-    return out;
+    const targets = this.xferTargets(from);
+    const to = targets[this.finTo];
+    if (!to) return null;
+    return { label: `${from.toUpperCase()} → ${to.toUpperCase()}`, from, to };
+  }
+
+  /** ENTER in the TRANSFER section. */
+  private runTransferTo(): void {
+    const route = this.xferSelected();
+    if (route) this.runTransfer(route);
   }
 
   /**
@@ -2551,12 +2590,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // no break anywhere. A rule under the strip is the cheapest way to buy that break.
     const HEAD = 4;        // column-head row
     const TOP = 5;         // first content row
-    const ROWS = 14;       // content rows per column
-    // The bottom of the left column belongs to the transfer, reserved rather than packed.
-    // It used to live only in the strip along the bottom of the box, so the column had a
-    // head, one bill, a hint, and eleven empty rows — and the thing you could DO was drawn
-    // somewhere else entirely.
-    const XFER_ROWS = 4;
+    const ROWS = 13;       // content rows per column
+    // Rows 18-20 are the TRANSFER section, full width and outside both columns. It used to
+    // be drawn at the foot of the PENDING column, where `TRANSFER FROM BROKERAGE` read as
+    // one more pending item — the thing you could DO was filed under the thing you were
+    // reading. A band of its own, reached with TAB, is neither column's business.
 
     t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE ');
 
@@ -2610,17 +2648,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Column titles sit ON the rule, which is what makes them read as column heads
     // rather than as a third divider.
     t.hline(1, 3, W - 2, '─', { fg: C.dgrey });
-    t.str(LX, HEAD, ' PENDING TRANSACTIONS ', { fg: C.cyan, bg: C.black });
-    t.str(RX, HEAD, ' LEDGER ', { fg: C.cyan, bg: C.black });
+    // The focused head is inverted. TAB moves focus between regions and UP/DN belongs to
+    // whichever one is lit, so the screen has to say which — otherwise the arrows do
+    // something and nothing on screen tells you why.
+    const head = (on: boolean) => (on ? { fg: C.black, bg: C.cyan } : { fg: C.cyan, bg: C.black });
+    t.str(LX, HEAD, ' PENDING TRANSACTIONS ', head(this.finSec === 'pending'));
+    t.str(RX, HEAD, ' LEDGER ', head(this.finSec === 'ledger'));
 
-    const acts = this.finActions();
-    if (this.finSel >= acts.length) this.finSel = 0;
-    const bills: Bill[] = acts
-      .filter((a): a is Extract<FinAction, { kind: 'bill' }> => a.kind === 'bill')
-      .map(a => a.bill);
-    // Narrowed once, here, rather than at every comparison below.
-    const selAct = acts[this.finSel];
-    const selBill: Bill | null = selAct && selAct.kind === 'bill' ? selAct.bill : null;
+    const bills = this.finBills();
+    if (this.finSel >= bills.length) this.finSel = 0;
+    const selBill: Bill | null = bills[this.finSel] ?? null;
 
     if (bills.length === 0) {
       // While the back rent stands there IS no next bill, so a countdown would be a lie
@@ -2638,7 +2675,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // Two rows a bill: what it is and what it costs, then when and what state it is in.
       // Scroll so the selection is always on screen. The band stops above the transfer so
       // a long queue cannot push the choice off the column.
-      const per = Math.ceil((ROWS - XFER_ROWS) / 2);
+      const per = Math.ceil(ROWS / 2);
       let first = 0;
       const selIdx = bills.findIndex(b => b === selBill);
       if (selIdx >= per) first = selIdx - per + 1;
@@ -2659,28 +2696,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       });
     }
 
-    // The transfer, in the column it belongs to. The highlighted account is the source and
-    // these are its destinations, so the strip's marker and this list are one fact read two
-    // ways rather than two controls that could disagree.
-    const TY = TOP + ROWS - XFER_ROWS;
-    const targets = this.xferTargets(fromAcct);
-    t.str(LX, TY + 1, 'TRANSFER FROM ', { fg: C.cyan });
-    t.str(LX + 14, TY + 1, fromAcct.toUpperCase(), { fg: C.yellow });
-    targets.forEach((to, i) => {
-      const y = TY + 2 + i;
-      if (y >= TOP + ROWS) return;
-      // The INDEX, not the kind. Testing `kind === 'xfer'` marked every destination row at
-      // once, because every one of them is a transfer — the cursor has to say which.
-      const on = this.finSel === this.state.bills.length + i
-        && acts[this.finSel]?.kind === 'xfer';
-      t.strFit(LX, y, `${on ? '>' : ' '} ${to.toUpperCase()}`, LW, {
-        fg: on ? C.yellow : C.white,
-      });
-      // What the destination holds, so "send it to savings" is a decision about a number
-      // and not about a word.
-      t.strRight(LX, y, `${this.moneyShort(s.accounts[to])} `, LW, { fg: C.dgrey });
-    });
-
     // The rule between the columns, drawn over the content rows only.
     for (let y = TOP; y < TOP + ROWS; y++) t.str(DIV, y, '│', { fg: C.dgrey });
 
@@ -2691,10 +2706,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const all = s.transactions
       .filter(x => isPnl(x) && x.status === 'settled')
       .reverse();
-    const pages = Math.max(0, Math.ceil(all.length / ROWS) - 1);
-    if (this.ledPage > pages) this.ledPage = pages;
-    if (this.ledPage < 0) this.ledPage = 0;
-    const slice = all.slice(this.ledPage * ROWS, this.ledPage * ROWS + ROWS);
+    const maxTop = Math.max(0, all.length - ROWS);
+    if (this.ledTop > maxTop) this.ledTop = maxTop;
+    if (this.ledTop < 0) this.ledTop = 0;
+    const slice = all.slice(this.ledTop, this.ledTop + ROWS);
     if (all.length === 0) {
       t.str(RX, TOP, 'No transactions yet.', { fg: C.dgrey });
     }
@@ -2709,43 +2724,43 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         fg: tx.amount > 0 ? C.green : tx.amount < 0 ? C.red : C.grey,
       });
     });
-    if (pages > 0) {
-      t.strRight(RX, TOP + ROWS - 1, `PGUP/PGDN ${this.ledPage + 1}/${pages + 1} `, RW, {
+    // A position marker rather than a page count: the column scrolls a line at a time now,
+    // and `3/7` described pages that no longer exist.
+    //
+    // On the HEAD row, not the last content row. The slice fills every content row, so a
+    // marker drawn at the bottom landed on top of a transaction — `Commission -$101` ran
+    // straight into `1-13/36` and read as one broken figure. The head has ` LEDGER ` on the
+    // left and free space at the right end, which is where a count belongs anyway.
+    if (maxTop > 0) {
+      t.strRight(RX, HEAD, ` ${this.ledTop + 1}-${Math.min(this.ledTop + ROWS, all.length)}/${all.length} `, RW, {
         fg: C.dgrey,
       });
     }
 
-    // Transfer block, full width along the bottom.
-    t.hline(1, 19, W - 2, '─', { fg: C.dgrey });
-    // Not ` TRANSFER ` — the column above already says `TRANSFER FROM <ACCOUNT>`, and the
-    // same word on two rules two rows apart reads as one broken label rather than a block
-    // and its contents. This row is the AMOUNT, which is all it carries now.
-    t.str(LX, 19, ' AMOUNT ', { fg: C.cyan, bg: C.black });
-    const routes = this.xferRoutes();
-    const sel = acts[this.finSel];
-    const route = sel?.kind === 'xfer' ? sel.route : routes[0];
-    if (route) {
-      // The source balance rides along on the row, so "insufficient funds" is something
-      // the player can see coming instead of discovering on ENTER.
-      const avail = this.state.accounts[route.from as AccountName];
-      // Two ends of the row, not one sentence across the middle. The route itself is NOT
-      // repeated here — the column above shows which account and which destination, and a
-      // second copy of it is what collided with AMOUNT once the label ran long.
-      t.strFit(LX, 20, `AMOUNT ${this.xferAmount === 0 ? 'FULL' : money(this.xferAmount)}`, 30, {
-        fg: C.yellow,
+    // ---- TRANSFER: the third section, full width along the bottom ----
+    const TY = 18;
+    t.hline(1, TY, W - 2, '─', { fg: C.dgrey });
+    t.str(LX, TY, ' TRANSFER ', head(this.finSec === 'transfer'));
+    const from = this.acct();
+    const targets = this.xferTargets(from);
+    const avail = this.state.accounts[from];
+    t.str(LX + 12, TY, 'FROM ', { fg: C.cyan });
+    t.str(LX + 17, TY, from.toUpperCase(), { fg: C.yellow });
+    // The source's balance and the dialled amount, so "insufficient funds" is something the
+    // player can see coming instead of discovering on ENTER.
+    t.strRight(LX, TY, `AMOUNT ${this.xferAmount === 0 ? 'FULL' : money(this.xferAmount)}  AVAILABLE ${money(avail)} `, W - LX - 13, {
+      fg: avail >= this.xferAmount ? C.white : C.red,
+    });
+    targets.forEach((to, i) => {
+      const y = TY + 1 + i;
+      const on = this.finSec === 'transfer' && this.finTo === i;
+      t.strFit(LX, y, `${on ? '>' : ' '} ${to.toUpperCase()}`, 30, {
+        fg: on ? C.yellow : C.white,
       });
-      // Inside the box, not on its border: right-aligning to W-2 from LX=2 ends on the
-      // frame column, which draws AVAILABLE flush against the wall.
-      t.strRight(
-        LX,
-        20,
-        `AVAILABLE ${money(avail)} `,
-        W - LX - 2,
-        { fg: avail >= this.xferAmount ? C.white : C.red },
-      );
-    } else {
-      t.strFit(LX, 20, 'No transfers yet.', 55, { fg: C.dgrey });
-    }
+      // What the destination holds, so "send it to savings" is a decision about a number
+      // and not about a word.
+      t.strRight(LX, y, `${this.moneyShort(s.accounts[to])} `, 30, { fg: C.dgrey });
+    });
 
   }
 
@@ -2922,15 +2937,29 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // ONE control list for this screen, and it lives down here rather than repeated
         // inside the panel: two lists drift, and the one in the panel was already listing
         // keys the screen no longer has.
+        // The row names what UP/DN does RIGHT NOW, in the section TAB has focused — listing
+        // every section's keys at once would put `ENTER PAY` and `ENTER SEND` on one row and
+        // leave the player to work out which one is live. Same one-place rule, read per
+        // section.
         keys: [
-          ...(this.state.bills.length > 0 ? ['UP/DN SELECT', 'ENTER PAY', 'D DEFER', 'A AUTO'] : []),
-          // Only while there is somewhere to move it TO. With the warehouse unmet the only
-          // source is brokerage and the only destination is savings, so there is nothing to
-          // pick and a key listed for it would be a control with no effect.
-          ...(this.xferSources().length > 1 ? ['LEFT/RGHT ACCOUNT'] : []),
-          'ENTER SEND',
-          ',/. AMOUNT',
-          'PGUP/DN LEDGER',
+          ...(this.finSec === 'pending'
+            ? this.state.bills.length > 0
+              ? ['UP/DN SELECT', 'ENTER PAY', 'D DEFER', 'A AUTO']
+              : ['UP/DN SELECT']
+            : []),
+          ...(this.finSec === 'transfer'
+            ? [
+                'UP/DN TO',
+                // Only while there is a second account to move it between. With the
+                // warehouse unmet the only source is brokerage and the only destination is
+                // savings, so there is nothing to pick.
+                ...(this.xferSources().length > 1 ? ['LEFT/RGHT FROM'] : []),
+                ',/. AMOUNT',
+                'ENTER SEND',
+              ]
+            : []),
+          ...(this.finSec === 'ledger' ? ['UP/DN SCROLL'] : []),
+          'TAB SECTION',
           // ESC is live here and closes the computer, so it is listed as EXIT — and only
           // listed when it will actually close it. The row used to list no way out at all,
           // which is the same lie in the other direction from advertising a key that
