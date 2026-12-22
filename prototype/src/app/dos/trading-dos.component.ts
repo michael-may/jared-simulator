@@ -2365,7 +2365,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       return;
     }
 
-    const cells = Math.round(Math.min(1, Math.max(0, b.frac)) * BW);
+    const frac = Math.min(1, Math.max(0, b.frac));
+    // WHICH INCREMENT the bar has reached, not the nearest twelfth of it.
+    //
+    // `round` was the wrong rounding for a bar this sparse. A close's return is 1-3% and the bar
+    // is twelve cells, so a typical win is 0.02 of it: `round(0.02 * 12)` is ZERO cells. The
+    // player could win three trades in a row and watch the row sit perfectly still, which read as
+    // the multiplier being broken rather than as it being hard — and it IS meant to be hard (the
+    // raw return feeds it, unscaled, on purpose; see the buy case's note in GameEngine).
+    //
+    // So the first cell is lit for ANY progress at all: the cells answer "how far up the ladder
+    // have I got", one cell per twelfth entered, and a nonzero bar is never an empty bar. This
+    // is a DISPLAY rule and nothing else — `state.multiplier.bar` is untouched, so the difficulty
+    // of banking a rung does not move by a single close.
+    //
+    // Scoped to progress bars, and deliberately NOT applied to the 'keep' meters. Those count
+    // what is LEFT, and a nearly-liquidated account showing one cell of headroom would be
+    // lying about the one number on the screen that matters most.
+    const cells = frac > 0 && !keep ? Math.max(1, Math.ceil(frac * BW)) : Math.round(frac * BW);
     for (let c = 0; c < BW; c++) {
       const gone = keep ? c >= BW - cells : c < cells;
       t.str(X + LB + 1 + c, y, gone ? MULT_SPENT : '█', {
