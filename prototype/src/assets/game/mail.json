@@ -8,17 +8,17 @@
   "mail": [
     {
       "key": "onboarding-landlord",
-      "from": "Luscious Pork (Landlord)",
+      "from": "Lucius Pork (Landlord)",
       "subject": "About the rent",
-      "body": "Jared,\n\nI know things have been rough since the government outlawed dark-ambient music, but you're two months behind on rent. That's $2,000.\n\nYou've been renting from me for a years now and have never missed a payment, so I'm going to cut you some slack. Take your time to pull things together and pay back what you owe me; no late fees or anything. After that, it's business as usual. We'll pretend this whole thing never happened.\n\nI've stored some of my stuff in the other rooms, but once we're square you can start working toward renting the whole building again.\n\n— L",
+      "body": "Jared,\n\nI know things have been rough since the government outlawed dark-ambient music, but you're two months behind on rent. That's $2,000.\n\nYou've been renting from me for years now and have never missed a payment, so I'm going to cut you some slack. Take your time to pull things together and pay back what you owe me; no late fees or anything. After that, it's business as usual. We'll pretend this whole thing never happened.\n\nI've stored some of my stuff in the other rooms, but once we're square you can start working toward renting the whole building again.\n\n— L",
       "delivery": "normal",
       "tag": "landlord-back-rent"
     },
     {
       "key": "onboarding-uncle",
-      "from": "Uncle Ray",
+      "from": "Uncle Cornelius ",
       "subject": "For Jared",
-      "body": "Jared —\n\nDark-ambient isn't coming back. We're all disappointed, but you've got to pull it together and get back on your feet.\n\nI've watched you drift through three jobs and a failed food-truck idea, so I'm not going to pretend this is investment advice. It's not. It's a seed: $1,000.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. The desk is yours; what you do with it isn't my problem.\n\nLove,\nRay",
+      "body": "Hey Bud.\n\nDark-ambient isn't coming back. We're all disappointed, but you've got to pull it together. You've been isolated for weeks now. I can't imagine the smell.\n\nI'm dropping you some seed money to help you kick-start your portfolio and build some savings for the future.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. You've got this.\n\nLove,\nUnkie C.",
       "delivery": "normal",
       "tag": "uncle-seed"
     },
