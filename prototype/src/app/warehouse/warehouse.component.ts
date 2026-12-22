@@ -91,6 +91,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   readonly room = signal('');
   /** Compass bearing, refreshed with the room — see WarehouseRenderer.heading. */
   readonly heading = signal({ deg: 0, card: 'N' });
+  /** Bumped 1x/second so the clock repaints on its own — see gameClock(). Not a time. */
+  private readonly clockTick = signal(0);
+  private clockTimer?: number;
   /**
    * On-screen debug coords: room, x/y/z, yaw/pitch, heading, distance to the front door
    * with its escalation tier, and the live fog/clear hex. Off by default; G and the debug
@@ -150,6 +153,25 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
     });
+    // The coords painter follows the FLAG, not the key that happens to flip it. The debug
+    // panel's checkbox sets `flags.coords` directly, and only the G key called syncCoords — so
+    // ticking the box showed an EMPTY `<pre>` (the `.on` class made it visible, but the
+    // renderer had no element to paint into). Two ways to set one flag have to reach one
+    // place. Guarded on the renderer because this runs on construction, before ngAfterViewInit
+    // has built one; the explicit call at the end of ngAfterViewInit covers that first run.
+    effect(() => {
+      this.coords();
+      this.syncCoords();
+    });
+    // The clock is the one thing on this screen that moves with nobody touching anything, and
+    // every other repaint here is driven by a signal or an event — so standing still FROZE it
+    // while the desk's clock, reading the same `inGameNow()`, kept running. One second of real
+    // time is one game minute at INGAME_SPEED 60, which is exactly the resolution the readout
+    // shows, so this is the smallest tick that cannot lag a visible minute.
+    this.clockTimer = window.setInterval(() => {
+      this.clockTick.update((n) => n + 1);
+      this.drawDosHud();
+    }, 1000);
   }
 
   ngAfterViewInit(): void {
@@ -220,6 +242,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     clearTimeout(this.gateGrace);
+    clearInterval(this.clockTimer);
     this.mouse?.destroy();
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('keydown', this.onKey);
@@ -234,6 +257,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   };
 
   protected gameClock(): string {
+    // `clockTick` is read ONLY so this template binding re-evaluates on the 1 Hz timer below.
+    // `inGameNow()` reads plain engine state, which no change detection watches — without the
+    // signal the clock repainted only when some OTHER signal moved, and a player standing
+    // still watched it stop. The engine stays the one source of the time; this only decides
+    // how often the view asks it.
+    this.clockTick();
     const d = this.engine.engine.inGameNow();
     return (
       d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) +
@@ -760,8 +789,25 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         }
         break;
       }
-      default:
+      case 'holster':
         this.run(() => this.engine.dispatch({ type: 'collectHolster', id: target.id }));
+        break;
+      case 'gun':
+        // NOTHING. A gun is picked up with E — the comment at the top of this switch has said
+        // so for a while — so F has nothing to use it for, and the honest answer to a key with
+        // nothing to do is silence. It used to fall through to `default`, which fired
+        // `collectHolster` with the GUN's id, and the engine's "Holster not available" refusal
+        // came back on the prompt band: a player standing at a rifle pressing USE was told the
+        // game had no holster for them. That is the kind of message that sends someone looking
+        // for a holster that was never part of it.
+        break;
+      default:
+        // Unreachable while `NearbyTarget['kind']` is a closed union and every member has a
+        // case above — but a NEW kind that lands here must NOT inherit an action. The old
+        // `default` was `collectHolster`, so every future kind was silently a holster pickup,
+        // and the engine answered with a refusal naming an object the player never touched.
+        // A new kind should fail loudly in review, not quietly in play.
+        break;
     }
   }
 

@@ -1460,8 +1460,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private drawNote(t: Term, def: ModalDef): void {
     const W = TradingDosComponent.W;
     const cardW = def.width ?? 58;
-    // title row + body + prompt row + bottom border
-    const cardH = def.lines.length + 3;
+    // title row + body + GAP + prompt row + bottom border.
+    //
+    // The gap row is deliberate. The yellow band used to be drawn on the row immediately
+    // after the last line of prose, so the highlight touched the text it was labelling and
+    // the two read as one solid block — you could see where the band started but not where
+    // the sentence ended. One blank row of card grey is the separation; a character grid has
+    // no half-row to give.
+    const cardH = def.lines.length + 4;
     const x = Math.floor((W - cardW) / 2);
     const y = Math.max(2, Math.floor((t.h - cardH) / 2));
     t.fill(x, y, cardW, cardH, ' ', { fg: C.black, bg: C.grey });
@@ -1480,6 +1486,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(x + 2, by, text, cardW - 4, ink);
       by++;
     }
+    // Step over the gap row BEFORE drawing the band. The card's grey fill already covers
+    // `cardH`, so this row is grey by construction — nothing to paint, only to skip.
+    by++;
     t.strFit(x + 2, by, def.prompt, cardW - 4, { fg: C.black, bg: C.yellow });
   }
 

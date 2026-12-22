@@ -58,15 +58,22 @@ export const CARD_WIDTH_DEFAULT = 58;
  * The most lines a card may carry.
  *
  * Derived from the view's geometry rather than picked: `drawNote` centres at
- * `y = max(2, (H - cardH) / 2)` with `cardH = lines + 3` (title row, body, prompt row and the
- * bottom border), on a terminal `H = 25` rows tall. Past `cardH = 23` the `max(2, …)` floor
- * takes over and the card's last row lands below row 24, which is off the screen.
+ * `y = max(2, (H - cardH) / 2)` with `cardH = lines + 4` (title row, body, the blank gap row
+ * above the yellow action band, the prompt row and the bottom border), on a terminal `H = 25`
+ * rows tall. Past `cardH = 23` the `max(2, …)` floor takes over and the card's last row lands
+ * below row 24, which is off the screen.
  *
- * 20 is the ceiling, not the target. Every card in the game is well under it, and a card that
- * fills the terminal has stopped being an overlay and become a second screen — so the check
- * catches the overflow a player would actually notice rather than the last legal row.
+ * THE BOUND IS THE FRAME, NOT THE PROSE. It dropped from 20 to 19 when `drawNote` gained its
+ * gap row: the frame went from three rows to four, so one fewer line of prose fits. Change the
+ * frame in `drawNote` and this number moves with it, or a card will silently lose its last row
+ * to the bezel — the failure the margin warning shipped with.
+ *
+ * 19 is the ceiling, not the target. Every card in the game is well under it (the longest is
+ * 17), and a card that fills the terminal has stopped being an overlay and become a second
+ * screen — so the check catches the overflow a player would actually notice rather than the
+ * last legal row.
  */
-export const CARD_HEIGHT_MAX = 20;
+export const CARD_HEIGHT_MAX = 19;
 
 const raw = modalJson as unknown as { modals?: RawLine[] } & Record<string, unknown>;
 
@@ -144,7 +151,7 @@ function load(): Record<string, ModalDef> {
       }
     });
     // The same obligation, vertically. `drawNote` centres a card at `y = max(2, (H - cardH)/2)`
-    // with `cardH = lines + 3`, so a card taller than `CARD_HEIGHT_MAX` starts at row 2 anyway
+    // with `cardH = lines + 4`, so a card taller than `CARD_HEIGHT_MAX` starts at row 2 anyway
     // and runs off the BOTTOM of a 25-row terminal — the last lines are simply gone, with no
     // error and no visible cause. The margin warning shipped 21 lines and lost its closing
     // advice to the bezel before this check existed.
