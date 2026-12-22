@@ -2482,6 +2482,14 @@ export class GameEngine {
    * (§4.9), which is why finance is **hidden rather than greyed** here too.
    */
   get financeOpen(): boolean {
+    return this.state.flags['financeUnlocked'] === true || this.financeEarned();
+  }
+
+  /**
+   * The conditions themselves — ONE definition, read by the getter and latched by
+   * `syncFinanceGate`, so the two cannot drift into disagreeing about what earned access.
+   */
+  private financeEarned(): boolean {
     const s = this.state;
     return (
       this.liquid >= STARTING_DEBT ||
@@ -2489,6 +2497,29 @@ export class GameEngine {
       s.phase === 'gameover' ||
       s.flags['firstRegularClose'] === true
     );
+  }
+
+  /**
+   * Latch FINANCE open for the rest of the run.
+   *
+   * WITHOUT THIS THE GATE IS REVOCABLE, and it revokes in front of the player. `financeOpen`
+   * read `liquid >= STARTING_DEBT` live, so the sequence was: cash reaches $2,000 → the gate
+   * opens → the `debtAffordable` card fires and its ENTER walks the player to FINANCE → they
+   * bank the back rent, which SPENDS the $2,000 → `liquid` is $91 → the gate closes → **the tab
+   * for the screen they are standing on disappears from the menu bar.** The milestone the whole
+   * funnel exists to produce is the thing that takes the screen away, and the player is left on
+   * a screen with no route to it and no route off it by tab.
+   *
+   * ⚠ This is the opposite of `syncDebtGoal`, which deliberately RESETS its latch when the
+   * player can no longer afford the debt. That is right for a TRANSITION (the card must be
+   * able to fire again on a later rise) and wrong for ACCESS, which once granted is never
+   * withdrawn. Same shape as `warehouseUnlocked` and `firstRegularClose` for the same reason.
+   *
+   * A save from before the latch needs no migration: `financeOpen` still returns true through
+   * `financeEarned()` while the conditions hold, and the next tick writes the flag.
+   */
+  private syncFinanceGate(): void {
+    if (this.financeEarned()) this.setFlag('financeUnlocked');
   }
 
   /**
@@ -2907,6 +2938,10 @@ export class GameEngine {
         s.multiplier.hold = 0;
       }
       this.lastGameDay = dayKey;
+      // BEFORE anything that can spend the cash. `sweepBills` collects autopay bills out of the
+      // account, so latching after it would let a tick both earn and revoke the gate in one
+      // beat — the exact race that hid the tab.
+      this.syncFinanceGate();
       this.updateMargin(); // interest + margin-call / liquidation check ride on price moves
       // The bill queue rides the same beat (T63): one sweep per market minute sees every path
       // that moves money, without a call site on each command that could change liquid.

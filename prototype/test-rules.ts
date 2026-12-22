@@ -1311,5 +1311,51 @@ console.log('\n== 14. ladder levels + save net worth ==');
   })());
 }
 
+// ---------------------------------------------------------------------------
+console.log('\n== 15. FINANCE access is earned once and never revoked ==');
+// The gate read `liquid >= STARTING_DEBT` live, which made it REVOCABLE — and it revoked in
+// front of the player. Cash reaches $2,000, the debt-goal card fires, ENTER walks them to
+// FINANCE, they BANK the back rent (which spends the $2,000), and the tab for the screen they
+// are standing on vanishes from the menu bar. The funnel's own milestone deleted the funnel.
+{
+  const eng = new GameEngine();
+  const s = () => eng.state;
+  const tick = (dt = 1000) =>
+    (eng as unknown as { tick(dt: number): void }).tick(dt);
+
+  eng.dispatch({ type: 'newGame', slot: 1 });
+  check('finance is closed before the player can pay anything', eng.financeOpen === false);
+
+  s().accounts.cash = 0;
+  s().deskOpen = true;
+  eng.dispatch({ type: 'listAsset', slot: 0 });
+  check('the desk is live so tick() runs', eng.deskLive === true);
+
+  eng.dispatch({ type: 'debugAddFunds', account: 'cash', amount: STARTING_DEBT });
+  check('cash covers the back rent', eng.liquid >= STARTING_DEBT, `${eng.liquid}`);
+  tick();
+  check('the gate opens', eng.financeOpen === true);
+  check('and the run records that it did', s().flags['financeUnlocked'] === true);
+
+  // Bank it — the milestone the funnel exists to produce, and the thing that used to close the
+  // gate again. `cashOut` is the only writer to savings and it SPENDS cash.
+  const out = eng.dispatch({ type: 'cashOut', amount: STARTING_DEBT });
+  check('banking the back rent is accepted', out.ok, out.message ?? '');
+  check('and it empties the account', eng.liquid < STARTING_DEBT, `${eng.liquid}`);
+  tick();
+  check('FINANCE stays open after the money is gone', eng.financeOpen === true);
+  check('the latch is still held', s().flags['financeUnlocked'] === true);
+
+  // What ACTUALLY happens when a player pays the rent with their last dollar: `checkKick` sees
+  // `cash <= 0` and no positions and trips the broke kick, which also sets
+  // `warehouseUnlocked`. Asserted rather than worked around — an earlier draft of this section
+  // spawned a synthetic autopay bill instead, and `debugBillNow` silently spawned NOTHING once
+  // the phase had moved, which read as a broken scheduler rather than as a phase change.
+  check('banking the last dollar trips the broke kick', s().phase === 'warehouse',
+    `phase=${s().phase}`);
+  check('and FINANCE survives the phase change', eng.financeOpen === true);
+  check('the latch is still held after the kick', s().flags['financeUnlocked'] === true);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);
