@@ -75,6 +75,21 @@
     "once": true
   },
   {
+    "id": "debt-affordable",
+    "when": [
+      {
+        "trigger": "debtAffordable"
+      }
+    ],
+    "then": [
+      {
+        "effect": "modal",
+        "id": "desk-debt-goal"
+      }
+    ],
+    "once": true
+  },
+  {
     "id": "margin-started-warning",
     "when": [
       {

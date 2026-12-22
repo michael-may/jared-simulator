@@ -20,6 +20,7 @@ import { C, Style, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
   MULT_STEPS,
+  STARTING_DEBT,
   multLevel,
 } from '../../engine/GameEngine';
 import { levelFor, levelOf } from '../../engine/ladder';
@@ -330,6 +331,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Same promise, same reasoning. This one is asked BEFORE anything has been taken, so the
     // reply also names what is still true: the position is still open and the bar is still there.
     'desk-margin': 'CLOCK RUNNING. THE BAR IS STILL ON YOUR SCREEN.',
+    // Same promise kept. This one points at a key, so the reply names where the player is
+    // going rather than only that time resumed — "NOTED." would leave F4 unmentioned.
+    'desk-debt-goal': 'CLOCK RUNNING. F4 FOR FINANCE.',
   };
   /** Latch for the "you just traded, here is where money lives" note. Never re-arms. */
   private tradeNoteSeen = false;
@@ -405,7 +409,41 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const saved = this.engine.engine.state.dosScreen;
     if (TradingDosComponent.RESUME.includes(saved as DosApp)) {
       this.setApp(saved as DosApp);
+      // The card may have been raised while the player was in the warehouse, where nothing
+      // here was on screen to send them anywhere. Coming back to the computer is the moment
+      // the trip becomes possible, so this is where it happens.
+      this.funnelToDebtGoal();
     }
+  }
+
+  /**
+   * Send the player to FINANCE to pay the landlord back — ONCE.
+   *
+   * The congratulations card says "go to F4", but a card is a thing you read and a trip is a
+   * thing you take, and the two only line up when the desk is already the thing on screen.
+   * Two ways the two come apart, and one rule that covers both:
+   *
+   *  - **In DOS**, ENTER on the card takes you straight there (see the card branch in `onKey`):
+   *    locked clock to locked clock, no market moves in between.
+   *  - **In the warehouse** the same card fires — `tick()` only bails on menu/gameover/credits,
+   *    so prices move while the player is walking about — and there is no FINANCE app to go to.
+   *    They may close it and stay in the warehouse for an hour. The desk entry above funnels
+   *    them the next time they sit down.
+   *
+   * Keyed on FACTS ABOUT STATE rather than on "the card was dismissed", because the thing worth
+   * acting on is that the rent is still owed and the money to clear it is finally there. A card
+   * the player never saw, or saw and ignored, still leaves that fact true — and a latch of its
+   * own, because a funnel that re-fired every time they opened the desk would be a hijack.
+   */
+  private funnelToDebtGoal(): void {
+    const e = this.engine.engine;
+    const s = e.state;
+    if (s.flags['debtFunnel']) return;
+    // `savings < 0` IS the back rent: savings opens at −$2,000 and nothing moves it back down,
+    // so it is still owed exactly while it is still negative. Clearing it is what `cashOut` does.
+    if (e.liquid < STARTING_DEBT || s.accounts.savings >= 0) return;
+    s.flags['debtFunnel'] = true;
+    this.setApp('finance');
   }
 
   ngAfterViewInit(): void {
@@ -605,6 +643,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       if (k === 'Enter') {
         this.closeNote();
         if (note === 'finance-accounts') this.setApp('desk');
+        // The debt card's whole job is to send the player to CASH OUT, and a card that says
+        // "go to F4" and then leaves you at the desk has asked twice. Latched so the desk-entry
+        // funnel above does not repeat the trip on the next load.
+        if (note === 'desk-debt-goal') {
+          const s = this.engine.engine.state;
+          s.flags['debtFunnel'] = true;
+          this.setApp('finance');
+        }
         e.preventDefault();
         return;
       }

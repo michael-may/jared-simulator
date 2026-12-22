@@ -194,5 +194,28 @@
         "every order inside what you actually hold."
       ]
     }
+,
+  {
+    "key": "desk-debt-goal",
+    "title": " YOU CAN PAY THE LANDLORD BACK ",
+    "prompt": "ENTER  CONTINUE",
+    "width": 58,
+    "lines": [
+        "",
+        "You have $2,000 in liquid cash. That is the back",
+        "rent. The landlord has been waiting a while.",
+        "",
+        "  F4  FINANCE  \u2014  CASH OUT $2,000 to savings",
+        "",
+        "Banking it clears the debt for good. Nothing about",
+        "the rent goes away, though: from here the landlord",
+        "starts collecting in earnest, on a schedule.",
+        "",
+        "Savings is also what your trading slots are earned",
+        "from, so this is the first rung of the next one.",
+        "",
+        "The clock is held while you read this."
+    ]
+  }
   ]
 }

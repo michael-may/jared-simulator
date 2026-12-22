@@ -2290,6 +2290,37 @@ export class GameEngine {
    * Deliberately NOT a state field: it is a fact about the rules bus, the save already carries
    * which once-only rules have fired, and a second copy of that fact is one that can disagree.
    */
+  /**
+   * Raise `debtAffordable` on the moment liquid cash first covers the back rent — the instant
+   * the debt stops being a fact about the past and becomes something the player can ACT on.
+   *
+   * Deliberately the moment of ABILITY, not of payment. Paying it is a `cashOut` into savings,
+   * and `creditSavings` already toasts when that crossing lands; a card there would be news
+   * after the decision. Here the player can see the number they need, and FINANCE is the next
+   * thing worth doing, so the card can point at a key.
+   *
+   * Keyed on `liquid`, the same getter the back-rent gate and `financeOpen` read, rather than
+   * on brokerage alone: "can I pay this" is a question about liquid cash, and a second
+   * definition of the threshold is one that can disagree with the gate it is announcing.
+   *
+   * A TRANSITION with the latch reset on the way out, exactly as `marginStarted` is — the
+   * trigger means an event, and `once: true` on the rule is what makes the card appear once.
+   */
+  private syncDebtGoal(): void {
+    const s = this.state;
+    const affordable = this.liquid >= STARTING_DEBT;
+    if (affordable && !this.debtGoalSeen) {
+      this.debtGoalSeen = true;
+      this.rules.raise({ trigger: 'debtAffordable' });
+    } else if (!affordable) {
+      this.debtGoalSeen = false;
+    }
+  }
+
+  /** See `syncDebtGoal`. Session state, not save state: the save records which once-only
+   *  rules fired, and a second copy of that fact is one that can disagree with the first. */
+  private debtGoalSeen = false;
+
   private syncMarginStarted(active: boolean): void {
     if (active && !this.marginStartedSeen) {
       this.marginStartedSeen = true;
@@ -2495,6 +2526,10 @@ export class GameEngine {
       }
       this.lastSession = sess;
       this.updateMargin(); // interest + margin-call / liquidation check ride on price moves
+      // The debt-goal crossing rides the same beat: it is a fact about money the player just
+      // moved, and checking it here catches every path that moves it without a second call
+      // site on each command.
+      this.syncDebtGoal();
     }
 
     // autosave

@@ -87,6 +87,13 @@ export const KNOWN_TRIGGERS = new Set([
    */
   'liquidated',
   /**
+   * Liquid cash first reached the back rent, i.e. the debt BECAME PAYABLE. Raised from
+   * `syncDebtGoal` on the crossing, not from a command — the player earns this by trading or
+   * by the warehouse, and either path has to raise it or the beat is missing on one of them.
+   * `once: true` is what makes it the FIRST time rather than every time.
+   */
+  'debtAffordable',
+  /**
    * Margin machinery first EXISTS — the moment the LIQ gauge has something to measure. Raised
    * from `updateMargin()` on the transition into debt-or-shorts, so a card hanging off it can
    * warn BEFORE anything has been taken rather than while the close-out is underway.
