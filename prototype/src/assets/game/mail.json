@@ -16,7 +16,7 @@
     },
     {
       "key": "onboarding-uncle",
-      "from": "Uncle Cornelius ",
+      "from": "Uncle Cornelius (Uncle)",
       "subject": "For Jared",
       "body": "Hey Bud.\n\nDark-ambient isn't coming back. We're all disappointed, but you've got to pull it together. You've been isolated for weeks now. I can't imagine the smell.\n\nI'm dropping you some seed money to help you kick-start your portfolio and build some savings for the future.\n\n[[action:claimSeed|Claim your $1,000]]\n\nOnce it's in your account you're on your own. You've got this.\n\nLove,\nUnkie C.",
       "delivery": "normal",

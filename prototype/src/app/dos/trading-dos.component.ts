@@ -2420,6 +2420,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
+   * Money, abbreviated once it stops fitting the account strip: `$1.23M`, `$4.50B`.
+   *
+   * The cent survives until a million — past that the digits that matter are the leading
+   * ones, and a nine-figure balance pushed its own label off the row.
+   */
+  private moneyShort(n: number): string {
+    const a = Math.abs(n);
+    const sign = n < 0 ? '-' : '';
+    if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`;
+    if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(2)}M`;
+    return money(n);
+  }
+
+  /**
    * Compact stamp: `12/21 09:40`. The long form ("Dec 21, 9:40 AM", 15 chars) does not
    * fit a two-column screen next to a label and an amount, and a truncated amount is
    * worse than a compressed date.
@@ -2449,33 +2463,54 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const DIV = 33;        // vertical rule between the columns
     const RX = 35;         // ledger column origin
     const RW = 42;         // ledger column width
-    const TOP = 4;         // first content row
-    const ROWS = 15;       // content rows per column
+    // The accounts sit in a band of their own. Butted straight against the column heads
+    // they read as one crowded block — three balances, then two headings, then data, with
+    // no break anywhere. A rule under the strip is the cheapest way to buy that break.
+    const HEAD = 4;        // column-head row
+    const TOP = 5;         // first content row
+    const ROWS = 14;       // content rows per column
 
     t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE ');
 
     // Accounts on one row. A negative balance is the point of the tutorial, not an error —
     // red says "this needs attention" without pretending the run is broken.
-    const accts: [string, number][] = [
-      ['BROKERAGE', s.accounts.brokerage],
-      ['SAVINGS', s.accounts.savings],
-    ];
+    // One strip of balances: a fixed-width label with its value immediately after it, and
+    // a pipe between accounts.
+    //
+    // Two earlier attempts are worth not repeating. Right-aligning each value to the edge
+    // of a 25-column cell put the figure up to fifteen columns from its own label, which
+    // is what made the row hard to read — you had to count across a gap to know which
+    // balance you were looking at. And a highlighted cell for SAVINGS (cyan ground, yellow
+    // text) looked worse than the problem it solved: muddy on a CRT palette, and emphasis
+    // by colour is the wrong signal for "this is the score" when the number is usually
+    // negative anyway.
+    const accts: [string, number][] = [['BROKERAGE', s.accounts.brokerage]];
     if (s.warehouseUnlocked) accts.push(['BUSINESS', s.accounts.business]);
-    const cell = 25;
+    if (s.marginDebt > 0) accts.push(['MARGIN', s.marginDebt]);
+    // SAVINGS rightmost: it is the one number the run is measured by (§4.6's cashed-out
+    // score), and the others are working capital that exists to be spent.
+    accts.push(['SAVINGS', s.accounts.savings]);
+    // Packed left to right, not spread across the row. Spreading put the pipe wherever the
+    // cell happened to end, which floated it in empty space several columns from the
+    // balance it was meant to separate.
+    const LABEL_W = 10;
+    let ax = 1;
     accts.forEach(([label, amount], i) => {
-      const x = 1 + i * cell;
-      t.strFit(x, 2, label, cell - 11, { fg: C.cyan });
-      t.strRight(x, 2, `${money(amount)} `, cell, { fg: amount < 0 ? C.red : C.white });
+      t.strFit(ax, 2, label, LABEL_W, { fg: C.cyan });
+      const val = this.moneyShort(amount);
+      t.str(ax + LABEL_W, 2, val, { fg: amount < 0 ? C.red : C.white });
+      ax += LABEL_W + val.length;
+      if (i < accts.length - 1) {
+        t.str(ax, 2, ' │ ', { fg: C.dgrey });
+        ax += 3;
+      }
     });
-    if (s.marginDebt > 0) {
-      t.strRight(1 + accts.length * cell, 2, `MARGIN ${money(s.marginDebt)} `, cell, { fg: C.red });
-    }
 
     // Column titles sit ON the rule, which is what makes them read as column heads
     // rather than as a third divider.
     t.hline(1, 3, W - 2, '─', { fg: C.dgrey });
-    t.str(LX, 3, ' BILLS ', { fg: C.cyan, bg: C.black });
-    t.str(RX, 3, ' LEDGER ', { fg: C.cyan, bg: C.black });
+    t.str(LX, HEAD, ' PENDING TRANSACTIONS ', { fg: C.cyan, bg: C.black });
+    t.str(RX, HEAD, ' LEDGER ', { fg: C.cyan, bg: C.black });
 
     const acts = this.finActions();
     if (this.finSel >= acts.length) this.finSel = 0;
@@ -2525,12 +2560,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // The rule between the columns, drawn over the content rows only.
     for (let y = TOP; y < TOP + ROWS; y++) t.str(DIV, y, '│', { fg: C.dgrey });
 
-    // Settled ledger: pending rows first (they are news), then history, newest first.
-    const pnl = s.transactions.filter(isPnl);
-    const all = [
-      ...pnl.filter(x => x.status === 'pending').reverse(),
-      ...pnl.filter(x => x.status === 'settled').reverse(),
-    ];
+    // SETTLED only. Pending rows used to sit at the top of this column, which meant every
+    // spawned bill appeared twice — once as a payable bill on the left and once as a
+    // `Rent & utilities -$250.00` on the right that read as money already gone. Nothing
+    // has been spent; the debt is the bill on the left.
+    const all = s.transactions
+      .filter(x => isPnl(x) && x.status === 'settled')
+      .reverse();
     const pages = Math.max(0, Math.ceil(all.length / ROWS) - 1);
     if (this.ledPage > pages) this.ledPage = pages;
     if (this.ledPage < 0) this.ledPage = 0;
@@ -2544,9 +2580,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // stamp butts straight against the label and reads as one word.
       t.strFit(RX, y, this.shortDate(tx.atMs), 11, { fg: C.dgrey });
       const amt = `${tx.amount > 0 ? '+' : tx.amount < 0 ? '-' : ''}${money(Math.abs(tx.amount))}`;
-      t.strFit(RX + 12, y, `${tx.label}${tx.status === 'pending' ? ' (PENDING)' : ''}`, RW - 24, {
-        fg: tx.status === 'pending' ? C.dgrey : C.grey,
-      });
+      t.strFit(RX + 12, y, tx.label, RW - 24, { fg: C.grey });
       t.strRight(RX, y, `${amt} `, RW, {
         fg: tx.amount > 0 ? C.green : tx.amount < 0 ? C.red : C.grey,
       });
