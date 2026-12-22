@@ -11,9 +11,15 @@
  *   2. process.env.JARED_START — headless node/esbuild tests
  *   3. DEFAULT_START below
  */
-import { isBusinessDay } from './MarketCalendar';
+import { isBusinessDay, REGULAR_OPEN_MIN, REGULAR_CLOSE_MIN } from './MarketCalendar';
 
-export const DEFAULT_START = '2026-01-05T09:30'; // Monday, regular trading open
+// NOON, not the 09:30 open. The first day is the onboarding, and an onboarding that opens
+// at the bell asks a new player to sit through a whole session — 6.5 in-game hours, about
+// six and a half real minutes at INGAME_SPEED — before the close gives them anything to
+// react to. Starting at noon still lands inside the regular session (09:30-16:00), so the
+// first thing they meet is still a LIVE market, which is the guarantee that actually
+// matters; it is simply half as long, and the close arrives while they are still learning.
+export const DEFAULT_START = '2026-01-05T12:00'; // Monday, mid-session
 
 function readRaw(): string {
   const meta = (import.meta as { env?: Record<string, string | undefined> }).env?.['JARED_START'];
@@ -39,19 +45,24 @@ export function parseStart(raw: string = readRaw()): Date {
 export const BASE_GAME_EPOCH_MS = parseStart().getTime();
 
 /**
- * Design guarantee (DESIGN.md §4.3.1): new games start at the regular trading
- * open (9:30) on a non-holiday Monday, so the first thing a player meets is a
- * live market. The default satisfies this; an override that doesn't gets a loud
- * warning so a misconfigured build/test can't silently ship a weird first
- * impression. (Warnings only — never snap: tests may want odd starts.)
+ * Design guarantee (DESIGN.md §4.3.1): new games start on a non-holiday Monday INSIDE the
+ * regular session, so the first thing a player meets is a live market. The default is noon
+ * — see `DEFAULT_START` for why not the open. An override that doesn't satisfy this gets a
+ * loud warning so a misconfigured build/test can't silently ship a weird first impression.
+ * (Warnings only — never snap: tests may want odd starts.)
  */
 {
   const d = parseStart();
   const mins = d.getHours() * 60 + d.getMinutes();
-  if (d.getDay() !== 1 || !isBusinessDay(d) || mins !== 9 * 60 + 30) {
+  if (
+    d.getDay() !== 1 ||
+    !isBusinessDay(d) ||
+    mins < REGULAR_OPEN_MIN ||
+    mins >= REGULAR_CLOSE_MIN
+  ) {
     console.warn(
-      `[jared-sim] start ${d.toString().slice(0, 21)} is not a non-holiday Monday 9:30 open — ` +
-        `first impression will differ from the designed onboarding`,
+      `[jared-sim] start ${d.toString().slice(0, 21)} is not a non-holiday Monday inside the ` +
+        `regular session — first impression will differ from the designed onboarding`,
     );
   }
 }

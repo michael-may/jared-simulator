@@ -845,12 +845,16 @@ console.log('\n== 12. first-regular-close tracking (onboarding) ==');
     `session=${engine.session()}`);
   check('the warehouse is locked going in', s().warehouseUnlocked === false);
 
-  // Walk to 15:59 on the start date: 389 game-minutes from the 09:30 open. At
+  // Walk to 15:59 on the start date: 239 game-minutes from the NOON start. At
   // INGAME_SPEED 60 one game minute is 1_000 elapsed ms (a real second is a game
-  // minute), so 389 game-minutes = 389_000 elapsed ms. The flag must NOT be set while
+  // minute), so 239 game-minutes = 239_000 elapsed ms. The flag must NOT be set while
   // the regular session is still running — a flag that fires early would push the note
   // mid-session.
-  tick(389_000);
+  //
+  // This walk is spelled from DEFAULT_START, not hardcoded to the open: the start moved to
+  // noon to halve the first day, and a suite that walked 389 minutes would land at 18:29 —
+  // after hours — and fail for a reason that has nothing to do with what it tests.
+  tick(239_000);
   check('15:59 is still the regular session', engine.session() === 'regular', engine.session());
   check('no first-regular-close flag while the market is open',
     s().flags['firstRegularClose'] !== true);
