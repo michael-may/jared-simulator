@@ -372,6 +372,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   /** Index into the finance screen's ACTIONABLE list (bills, then transfer routes). */
   private finSel = 0;
   /**
+   * The account the strip has highlighted — the SOURCE of the transfer being set up.
+   *
+   * The strip used to be a readout: three balances, nothing you could point at. The routes
+   * you could act on lived in a flat list under the bills, so "move money" meant scrolling
+   * past whatever was owed to find `BROKERAGE → SAVINGS` written out in full. Naming the
+   * account first and then choosing where it goes is the order the player thinks in, and it
+   * gives the strip's dead space a job.
+   *
+   * SAVINGS is never here: it is the ladder currency and one-way, so there is no route out
+   * of it and the engine refuses one. MARGIN is a debt, not an account you hold.
+   */
+  private finAcct: 'brokerage' | 'business' = 'brokerage';
+  /**
    * The shared amount field. **0 means FULL** — ENTER on a bill pays the whole remainder
    * unless the player has dialled a smaller figure.
    *
@@ -974,6 +987,28 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         }
         e.preventDefault();
         return;
+      // LEFT/RIGHT pick WHICH account the transfer comes from. It is the one control the
+      // strip never had: the balances were a readout, and moving money meant finding a
+      // route spelled out in the list below. Changing the account resets the amount for the
+      // same reason moving does — the field is shared, and a dialled-down figure carried
+      // across accounts would send the wrong sum from an account nobody chose.
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        const src = this.xferSources();
+        if (src.length > 1) {
+          const cur = src.indexOf(this.acct());
+          const dir = e.key === 'ArrowRight' ? 1 : -1;
+          this.finAcct = src[(cur + dir + src.length) % src.length];
+          this.xferAmount = 0;
+          // Land on the first destination of the new account rather than leaving the cursor
+          // wherever it was: the list it indexes changed length, and a cursor parked past
+          // the end would act on nothing.
+          const bills = this.state.bills.length;
+          this.finSel = Math.min(this.finSel, Math.max(0, bills));
+        }
+        e.preventDefault();
+        return;
+      }
       // The settled column scrolls on its own keys: it is read-only history, so it does
       // not share a cursor with the list you can ACT on.
       case 'PageUp':
@@ -2383,21 +2418,44 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * type is what makes `transfer` accept `r.from` without a cast in the branch that uses it.
    */
   private xferRoutes(): { label: string; from: AccountId; to: AccountName }[] {
-    const warehouse = this.state.warehouseUnlocked;
     const routes: { label: string; from: AccountId; to: AccountName }[] = [];
-    if (warehouse) {
-      routes.push(
-        { label: 'BUSINESS → BROKERAGE', from: 'business', to: 'brokerage' },
-        { label: 'BROKERAGE → BUSINESS', from: 'brokerage', to: 'business' },
-      );
+    for (const from of this.xferSources()) {
+      for (const to of this.xferTargets(from)) {
+        routes.push({
+          label: `${from.toUpperCase()} → ${to.toUpperCase()}`,
+          from,
+          to,
+        });
+      }
     }
-    routes.push(
-      ...(warehouse
-        ? [{ label: 'BUSINESS → SAVINGS', from: 'business' as const, to: 'savings' as const }]
-        : []),
-      { label: 'BROKERAGE → SAVINGS', from: 'brokerage', to: 'savings' as const },
-    );
     return routes;
+  }
+
+  /**
+   * Accounts the player can move money OUT of. Brokerage always; business only once the
+   * warehouse exists, because before that it holds nothing and a route into it is a control
+   * that refuses. Savings is absent by design — one-way, and the engine refuses a way out.
+   */
+  private xferSources(): ('brokerage' | 'business')[] {
+    return this.state.warehouseUnlocked ? ['brokerage', 'business'] : ['brokerage'];
+  }
+
+  /**
+   * The highlighted account, clamped to one that exists. The warehouse can lock under the
+   * screen (a bill paid, a rung missed), which would leave `finAcct` pointing at an account
+   * the strip no longer draws — the same stale-index problem the bill list already solves.
+   */
+  private acct(): 'brokerage' | 'business' {
+    const src = this.xferSources();
+    return src.includes(this.finAcct) ? this.finAcct : src[0];
+  }
+
+  /** Where money from `from` can go: every other held account, plus savings. */
+  private xferTargets(from: 'brokerage' | 'business'): AccountName[] {
+    const out: AccountName[] = [];
+    for (const a of this.xferSources()) if (a !== from) out.push(a);
+    out.push('savings');
+    return out;
   }
 
   /**
@@ -2411,7 +2469,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private finActions(): FinAction[] {
     const bills = [...this.state.bills].sort((a, b) => a.dueMs - b.dueMs);
     const out: FinAction[] = bills.map(bill => ({ kind: 'bill', bill }));
-    for (const route of this.xferRoutes()) out.push({ kind: 'xfer' as const, route });
+    // Only the highlighted account's destinations, so the list under the bills is the choice
+    // the strip is offering rather than every route the engine happens to accept.
+    const from = this.acct();
+    for (const to of this.xferTargets(from)) {
+      out.push({
+        kind: 'xfer' as const,
+        route: { label: `${from.toUpperCase()} → ${to.toUpperCase()}`, from, to },
+      });
+    }
     return out;
   }
 
@@ -2486,6 +2552,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const HEAD = 4;        // column-head row
     const TOP = 5;         // first content row
     const ROWS = 14;       // content rows per column
+    // The bottom of the left column belongs to the transfer, reserved rather than packed.
+    // It used to live only in the strip along the bottom of the box, so the column had a
+    // head, one bill, a hint, and eleven empty rows — and the thing you could DO was drawn
+    // somewhere else entirely.
+    const XFER_ROWS = 4;
 
     t.box(0, 1, W, 21, { fg: C.grey }, ' FINANCE ');
 
@@ -2510,10 +2581,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Packed left to right, not spread across the row. Spreading put the pipe wherever the
     // cell happened to end, which floated it in empty space several columns from the
     // balance it was meant to separate.
-    const LABEL_W = 10;
+    // 12, not 11: `> BROKERAGE` is exactly eleven columns, so at eleven the balance began
+    // one column after the marker and read as `> BROKERAGE$1,000.00`.
+    const LABEL_W = 12;
+    const src = this.xferSources();
+    const fromAcct = this.acct();
     let ax = 1;
     accts.forEach(([label, amount], i) => {
-      t.strFit(ax, 2, label, LABEL_W, { fg: C.cyan });
+      // The source account carries a marker, so the strip is a control and not a readout.
+      // A `>` in the label's own cell rather than a colour shift: the palette already uses
+      // colour for "needs attention" (a negative balance) and for the score, and a third
+      // meaning would be a third thing to learn. MARGIN and SAVINGS never take a marker —
+      // one is a debt and the other is one-way.
+      const marked = src.includes(label.toLowerCase() as 'brokerage' | 'business')
+        && label.toLowerCase() === fromAcct;
+      t.strFit(ax, 2, `${marked ? '> ' : '  '}${label}`, LABEL_W, {
+        fg: marked ? C.yellow : C.cyan,
+      });
       const val = this.moneyShort(amount);
       t.str(ax + LABEL_W, 2, val, { fg: amount < 0 ? C.red : C.white });
       ax += LABEL_W + val.length;
@@ -2552,8 +2636,9 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       }
     } else {
       // Two rows a bill: what it is and what it costs, then when and what state it is in.
-      // Scroll so the selection is always on screen.
-      const per = Math.ceil(ROWS / 2);
+      // Scroll so the selection is always on screen. The band stops above the transfer so
+      // a long queue cannot push the choice off the column.
+      const per = Math.ceil((ROWS - XFER_ROWS) / 2);
       let first = 0;
       const selIdx = bills.findIndex(b => b === selBill);
       if (selIdx >= per) first = selIdx - per + 1;
@@ -2573,6 +2658,28 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         if (flags.length) t.strRight(LX, y + 1, flags.join(' '), LW, { fg: C.green });
       });
     }
+
+    // The transfer, in the column it belongs to. The highlighted account is the source and
+    // these are its destinations, so the strip's marker and this list are one fact read two
+    // ways rather than two controls that could disagree.
+    const TY = TOP + ROWS - XFER_ROWS;
+    const targets = this.xferTargets(fromAcct);
+    t.str(LX, TY + 1, 'TRANSFER FROM ', { fg: C.cyan });
+    t.str(LX + 14, TY + 1, fromAcct.toUpperCase(), { fg: C.yellow });
+    targets.forEach((to, i) => {
+      const y = TY + 2 + i;
+      if (y >= TOP + ROWS) return;
+      // The INDEX, not the kind. Testing `kind === 'xfer'` marked every destination row at
+      // once, because every one of them is a transfer — the cursor has to say which.
+      const on = this.finSel === this.state.bills.length + i
+        && acts[this.finSel]?.kind === 'xfer';
+      t.strFit(LX, y, `${on ? '>' : ' '} ${to.toUpperCase()}`, LW, {
+        fg: on ? C.yellow : C.white,
+      });
+      // What the destination holds, so "send it to savings" is a decision about a number
+      // and not about a word.
+      t.strRight(LX, y, `${this.moneyShort(s.accounts[to])} `, LW, { fg: C.dgrey });
+    });
 
     // The rule between the columns, drawn over the content rows only.
     for (let y = TOP; y < TOP + ROWS; y++) t.str(DIV, y, '│', { fg: C.dgrey });
@@ -2610,7 +2717,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     // Transfer block, full width along the bottom.
     t.hline(1, 19, W - 2, '─', { fg: C.dgrey });
-    t.str(LX, 19, ' TRANSFER ', { fg: C.cyan, bg: C.black });
+    // Not ` TRANSFER ` — the column above already says `TRANSFER FROM <ACCOUNT>`, and the
+    // same word on two rules two rows apart reads as one broken label rather than a block
+    // and its contents. This row is the AMOUNT, which is all it carries now.
+    t.str(LX, 19, ' AMOUNT ', { fg: C.cyan, bg: C.black });
     const routes = this.xferRoutes();
     const sel = acts[this.finSel];
     const route = sel?.kind === 'xfer' ? sel.route : routes[0];
@@ -2618,12 +2728,19 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // The source balance rides along on the row, so "insufficient funds" is something
       // the player can see coming instead of discovering on ENTER.
       const avail = this.state.accounts[route.from as AccountName];
-      t.strFit(LX, 20, `> ${route.label}`, 38, { fg: C.yellow });
+      // Two ends of the row, not one sentence across the middle. The route itself is NOT
+      // repeated here — the column above shows which account and which destination, and a
+      // second copy of it is what collided with AMOUNT once the label ran long.
+      t.strFit(LX, 20, `AMOUNT ${this.xferAmount === 0 ? 'FULL' : money(this.xferAmount)}`, 30, {
+        fg: C.yellow,
+      });
+      // Inside the box, not on its border: right-aligning to W-2 from LX=2 ends on the
+      // frame column, which draws AVAILABLE flush against the wall.
       t.strRight(
         LX,
         20,
-        `AMOUNT ${this.xferAmount === 0 ? 'FULL' : money(this.xferAmount)}  AVAILABLE ${money(avail)} `,
-        55,
+        `AVAILABLE ${money(avail)} `,
+        W - LX - 2,
         { fg: avail >= this.xferAmount ? C.white : C.red },
       );
     } else {
@@ -2807,6 +2924,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // keys the screen no longer has.
         keys: [
           ...(this.state.bills.length > 0 ? ['UP/DN SELECT', 'ENTER PAY', 'D DEFER', 'A AUTO'] : []),
+          // Only while there is somewhere to move it TO. With the warehouse unmet the only
+          // source is brokerage and the only destination is savings, so there is nothing to
+          // pick and a key listed for it would be a control with no effect.
+          ...(this.xferSources().length > 1 ? ['LEFT/RGHT ACCOUNT'] : []),
           'ENTER SEND',
           ',/. AMOUNT',
           'PGUP/DN LEDGER',
