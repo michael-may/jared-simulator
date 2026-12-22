@@ -1899,7 +1899,9 @@ export class WarehouseRenderer {
     const dd = this.distXZ(DESK_INTERACT[0], DESK_INTERACT[1]);
     if (dd < bestDist) {
       bestDist = dd;
-      best = { kind: 'computer', id: 'desk', label: 'trading computer' };
+      // "COMPUTER", not "trading computer": it stands ON the trading desk, and the word
+      // TRADING only made the prompt longer.
+        best = { kind: 'computer', id: 'desk', label: 'computer' };
     }
     // the front door always wins when you're at it (T06)
     const doorD = this.distXZ(DOOR_INTERACT[0], DOOR_INTERACT[1]);

@@ -79,7 +79,9 @@ const UNCLE_TAG = 'uncle-seed';
 // does not exist yet (DESIGN §4.8 sleep is TBD; sleepAtCot is a stub). Removing the cash
 // also removes the "safety valve when you run out of money" role DESIGN §1.1 gave them —
 // that gap is accepted for now and is tracked in DESIGN.md, not silently papered over.
-export const BROKER_GOAL = 5_000; // brokerEarned needed to return to trading
+// A MILESTONE, not a gate. It used to be what `returnToTrading` refused below; the desk is
+// now always usable, and the number survives only as the goal the HUD counts toward.
+export const BROKER_GOAL = 5_000;
 /**
  * How much of a gun's value fouling destroys at rust = 1.0. RAISED from 0.8 to 0.95 in
  * T46 (a fully fouled gun keeps 5%, not 20%) because the run now starts with every gun
@@ -1750,9 +1752,12 @@ export class GameEngine {
         return { ok: true };
       }
       case 'returnToTrading': {
-        if (s.brokerEarned < BROKER_GOAL) {
-          return fail(`Need $${(BROKER_GOAL - s.brokerEarned).toFixed(2)} more in broker sales`);
-        }
+        // NO broker-goal gate. It used to refuse until `brokerEarned >= BROKER_GOAL`, which
+        // made the desk a locked door early on and taught the player that the way out of the
+        // warehouse is something you unlock rather than something you find. The design is
+        // headed at players working the systems out for themselves, so the desk is a desk:
+        // it is there when you walk up to it. `brokerEarned` stays as a running total; it no
+        // longer gates anything here.
         s.phase = 'trading';
         return { ok: true };
       }

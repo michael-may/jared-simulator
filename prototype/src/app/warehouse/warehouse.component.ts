@@ -514,8 +514,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.paint(this.hudShift, s);
 
     // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----
-    const target = this.nearby();
-    if (target && this.locked()) {
+    // A refusal holds the band long enough to be read, because it is the only answer the
+    // player gets for a key that will not do the thing the label promised.
+    if (this.refusal && performance.now() < this.refusalUntil) {
+      const line = ` ${this.refusal.toUpperCase()} `;
+      const r = new Term(line.length, 1);
+      r.str(0, 0, line, { fg: C.black, bg: C.yellow });
+      this.paint(this.hudPrompt, r);
+    } else {
+      this.refusal = null;
+      const target = this.nearby();
+      if (target && this.locked()) {
       // E acts on what you are HOLDING, not on what you are looking at (T16). Standing
       // next to a gun with another one in hand, the old chain read `PICK UP <the gun in
       // reach>` while E dropped the gun you were carrying — two different objects, one
@@ -557,9 +566,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
             : ` [${this.promptKey(target.kind)}] ${verb} ${target.label.toUpperCase()} `;
       const p = new Term(line.length, 1);
       p.str(0, 0, line, { fg: C.black, bg: C.yellow });
-      this.paint(this.hudPrompt, p);
-    } else {
-      this.paint(this.hudPrompt, null);
+        this.paint(this.hudPrompt, p);
+      } else {
+        this.paint(this.hudPrompt, null);
+      }
     }
 
     // ---- Goal met: the way back to the desk, clickable. ----
@@ -583,10 +593,26 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     el.innerHTML = t ? t.toHTML() : '';
   }
 
+  /** A refused command, held on the prompt band. See `run()`. */
+  private refusal: string | null = null;
+  private refusalUntil = 0;
+
   private run(fn: () => { ok: boolean; message?: string }): void {
     const res = fn();
-    if (!res.ok && res.message)
+    if (!res.ok && res.message) {
       this.engine.engine.bus.emit({ type: 'toast', message: res.message });
+      // AND put it where this view actually paints. The toast above is the shell's channel,
+      // and `app.html` renders `.toast` under `@if (!dosView())` only -- DOS is the default
+      // presentation, so in the view the game is played in the refusal went nowhere and the
+      // key read as dead. The prompt band is this component's own, and it is already the line
+      // that answers a keypress, so the reason belongs on it.
+      this.refusal = res.message;
+      this.refusalUntil = performance.now() + 2600;
+      // The band is only repainted by onState/onNearbyChange, so a refusal that lands while
+      // the player stands still would otherwise stay on screen forever. Repaint when it
+      // expires. (paint() no-ops on a destroyed component, so a late timer is harmless.)
+      window.setTimeout(() => this.drawDosHud(), this.refusalUntil - performance.now() + 40);
+    }
     this.onState();
   }
 
