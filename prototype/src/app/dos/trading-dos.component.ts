@@ -19,6 +19,7 @@ import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
 import { C, Style, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
+  DEFAULT_ORDER_QTY,
   STARTING_DEBT,
   multLevel,
 } from '../../engine/GameEngine';
@@ -502,7 +503,26 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private ledTop = 0;
 
   private readonly sel = { desk: 0 };
-  private qty = 10;
+  /**
+   * The BUY/SELL quantity for the SELECTED slot — a window onto `state.orderQty`, not a copy.
+   *
+   * It was a plain field seeded to 10, and that seeded value was re-applied every time this
+   * component was constructed. The desk is torn down whenever the phase changes, so walking to
+   * the warehouse and back — or reloading — reset every slot to 10, whatever the player had
+   * dialled. `dosScreen` had exactly this problem and was already moved into the save for
+   * exactly this reason (`openEmailId` is the precedent); the quantity is a fact about the
+   * player's order and belongs in the same place.
+   *
+   * An accessor rather than a field so that no reader has to know: every `,` / `.` / `[` / `]`
+   * handler, the order confirmation and the QTY readout keep working unchanged, and switching
+   * slots picks up that slot's own figure for free.
+   */
+  private get qty(): number {
+    return this.engine.engine.state.orderQty[this.sel.desk] ?? DEFAULT_ORDER_QTY;
+  }
+  private set qty(n: number) {
+    this.engine.engine.state.orderQty[this.sel.desk] = n;
+  }
   private message = 'READY.';
 
   // mail client state

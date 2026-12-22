@@ -288,9 +288,17 @@ function freshState(slot: number): GameState {
     triggers: [],
     deskOpen: false,
     slots: [],
+    orderQty: {},
     watchlist: [],
   };
 }
+
+/**
+ * The quantity a slot starts dialled to. One definition, shared by the fresh state and by
+ * every reader that finds a slot absent from `state.orderQty` — an old save, or a slot that
+ * has never been touched.
+ */
+export const DEFAULT_ORDER_QTY = 10;
 
 /**
  * The investable catalog is game content, not code — it lives in
@@ -622,6 +630,12 @@ export class GameEngine {
    *  run that *starts* out of the regular session (a JARED_START override) adopts it
    *  instead of firing the first-close note on frame one. */
   private lastSession: Session | null = null;
+  /**
+   * The calendar date the multiplier was last measured against, as a local y-m-d key. Null
+   * until the first tick, so a fresh engine does not reset on its own first beat. See the
+   * rollover in tick() for why this is a DATE and not the market session.
+   */
+  private lastGameDay: string | null = null;
   private saveAcc = 0;
   private uiAcc = 0;
 
@@ -1359,6 +1373,10 @@ export class GameEngine {
           // no idea how the player got there, and `once` rules will not raise it again.
           modal: null,
           scheduled: loaded.scheduled ?? [],
+          // A save from before the quantity was sticky has no map at all, so every slot reads
+          // the default. Not a migration in any real sense — the field is new, the fallback is
+          // the value the old code always seeded, and no player loses an order they placed.
+          orderQty: loaded.orderQty ?? {},
           // T63 migration. A save from before the queue has `billAmount` and no `bills`, and
           // the lenient default (standing rule for old saves) is to KEEP the debt: seed one
           // bill from the scalar so the money the player still owes is still owed, rather than
@@ -2832,16 +2850,36 @@ export class GameEngine {
       // done" actually reads. Set from the calendar itself because no trigger fires on
       // session change; `setFlag` raises `flagSet` so rules hook it declaratively.
       if (this.lastSession === 'regular' && sess !== 'regular') {
-        // A new trading day. The multiplier measures consistency, and a day is the span it
-        // is measured over — carrying 4x into tomorrow would make it a permanent stat rather
-        // than a performance. Bar and level both go; the toast is deliberately quiet about
-        // it, because losing it to the calendar is not the same news as losing it to a loss.
-        s.multiplier.level = 1;
-        s.multiplier.bar = 0;
-        s.multiplier.hold = 0;
         if (!s.flags['firstRegularClose']) this.setFlag('firstRegularClose');
       }
       this.lastSession = sess;
+
+      // A new CALENDAR day resets the multiplier — midnight, not the 16:00 close.
+      //
+      // This rode the session change, which read as "a trading day" and was one. But the
+      // regular session ends at 16:00, and 16:00 is also the moment the desk clocks the
+      // player out to the warehouse, so the two landed on the same beat and the bar vanished
+      // exactly when the player was being sent somewhere else. From the chair it did not
+      // read as the day ending; it read as the game throwing the progress away on the way
+      // out the door.
+      //
+      // Midnight is the boundary the word actually means. The bar measures consistency over a
+      // day, and the day runs to midnight — a player who works the after-hours session, or
+      // who is out in the warehouse at midnight, has still played the same day.
+      //
+      // Compared on the CALENDAR date rather than as a millisecond count, because the epoch
+      // sits at 09:30 local: `elapsed / 86_400_000` would roll over at 09:30 and reset the
+      // bar mid-morning, which is the same bug with a different offset.
+      const now = this.inGameNow();
+      const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+      if (this.lastGameDay !== null && dayKey !== this.lastGameDay) {
+        // Bar and level both go; the toast is deliberately quiet about it, because losing it
+        // to the calendar is not the same news as losing it to a loss.
+        s.multiplier.level = 1;
+        s.multiplier.bar = 0;
+        s.multiplier.hold = 0;
+      }
+      this.lastGameDay = dayKey;
       this.updateMargin(); // interest + margin-call / liquidation check ride on price moves
       // The bill queue rides the same beat (T63): one sweep per market minute sees every path
       // that moves money, without a call site on each command that could change liquid.

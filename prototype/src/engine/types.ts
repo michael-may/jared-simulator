@@ -362,6 +362,22 @@ export interface GameState {
    */
   slots: (string | null)[];
   /**
+   * The BUY/SELL quantity each desk slot is dialled to, keyed by slot index. Absent means
+   * the default (`DEFAULT_ORDER_QTY`).
+   *
+   * It lives here and not in the view because it is a fact about the PLAYER'S ORDER, and the
+   * order survives everything the view does not. It used to be a component field seeded to
+   * 10, which meant two things happened that both read as the desk forgetting you: walking to
+   * the warehouse and back reset every slot to 10, and so did a reload. A quantity you set
+   * deliberately — "I want 3 of this one, not the default 10" — was thrown away by leaving
+   * the chair.
+   *
+   * PER SLOT rather than one global figure, because the slots hold different instruments at
+   * different prices: a $5.60 ammo order and a $128 stock order are not the same size, and a
+   * single shared quantity has to be wrong for whichever one you did not just trade.
+   */
+  orderQty: Record<number, number>;
+  /**
    * Player-curated watchlist. Starts empty: the old always-on sidebar showed the whole
    * catalog, which made "what should I look at" somebody else's decision. Symbols here
    * are informational only — watching is not the same as listing, and an unwatched asset
