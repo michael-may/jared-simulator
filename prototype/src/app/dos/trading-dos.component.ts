@@ -1067,7 +1067,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       app === 'mail'
         ? 'INBOX. ENTER OPEN, ESC BACK.'
         : app === 'finance'
-          ? 'ACCOUNTS & LEDGER.'
+          ? (this.finPendingHint() ?? 'ACCOUNTS & LEDGER.')
           : app === 'help'
             ? ''
             : 'READY.';
@@ -1187,6 +1187,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (e.key === 'Tab') {
       const order: FinSec[] = ['pending', 'pay', 'ledger'];
       this.finSec = order[(order.indexOf(this.finSec) + 1) % order.length];
+      // Coming back around to the pending list, the status line has to describe it again —
+      // otherwise it still carries whatever the pay section last said, over a screen that is
+      // asking for something else.
+      if (this.finSec === 'pending') this.message = this.finPendingHint() ?? this.message;
       e.preventDefault();
       return;
     }
@@ -1209,6 +1213,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           if (rows.length) {
             this.finSel = (this.finSel + dir + rows.length) % rows.length;
             this.xferAmount = 0;
+            // The cursor moved, so the line under it says what ENTER will do with the row it
+            // now sits on. Set here rather than only on entry: this is the moment the player
+            // is choosing, and it is the choice the line is about.
+            this.message = this.finPendingHint() ?? this.message;
           }
         } else if (this.finSec === 'pay') {
           if (targets.length) {
@@ -2820,6 +2828,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
+   * What a destination row is called. An account is named for itself — until it is not an
+   * account any more: while the deficit stands, banking into `savings` is paying the landlord,
+   * so the row says so. See the draw site for why the two names cannot both be on screen.
+   */
+  private payLabelFor(d: XferDest, inDebt: boolean): string {
+    if (d.kind !== 'account') return this.payLabel(d);
+    return inDebt ? 'BACK RENT' : d.to.toUpperCase();
+  }
+
+  /**
    * The staged bill, if it is still a bill worth staging: in the queue and still owed.
    *
    * Re-resolved by id every read rather than held as a live reference, because the bill can
@@ -2849,7 +2867,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const out: XferDest[] = [];
     const staged = this.stagedRow();
     if (staged) out.push(staged);
-    out.push({ kind: 'account', to: 'savings' });
+    // While the deficit stands, the account row IS the debt — `savings < 0` is the back rent,
+    // stated as a balance instead of an obligation (see the draw site, which renames it). So a
+    // staged back-rent row and the account row would be the same obligation twice, under two
+    // names, with two different figures. Only one of them is drawn.
+    const inDebt = this.engine.engine.debtOutstanding > 0;
+    if (!(inDebt && staged?.kind === 'debt')) out.push({ kind: 'account', to: 'savings' });
     return out;
   }
 
@@ -2857,6 +2880,26 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * ENTER on a bill in PENDING. Stages it and moves the cursor down to it, rather than
    * paying — see `finStaged` for what that buys and what it costs.
    */
+  /**
+   * The status line for the FINANCE pending list: what ENTER does with the row under the
+   * cursor. Returns null when there is nothing to stage, so the line falls back rather than
+   * promising a keypress that has nothing to act on.
+   *
+   * It exists because ENTER here does not PAY — it takes the row down to the PAY / CASH OUT
+   * box at the foot of the screen, where the amount is managed and a second ENTER spends it.
+   * `STAGE` in the key row says the verb but not the destination, and the bottom box looks
+   * like a readout of the accounts rather than somewhere the cursor is going. The line names
+   * the destination by the label that is actually painted there.
+   *
+   * ⚠ Not a duplicate of the key row. That row owns WHICH key; this owns WHERE it goes. The
+   * two drift apart the day the destination moves, which is the argument for naming the box
+   * rather than writing "below".
+   */
+  private finPendingHint(): string | null {
+    if (this.finRows().length === 0) return null;
+    return 'ENTER TAKES IT DOWN TO PAY / CASH OUT.';
+  }
+
   private stageRow(): void {
     const row = this.finRows()[this.finSel];
     if (!row) return;
@@ -3200,9 +3243,25 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       const y = TY + 1 + i;
       const on = this.finSec === 'pay' && this.finTo === i;
       const fg = on ? C.yellow : C.white;
-      const isPay = d.kind !== 'account';
-      const owed = isPay ? this.payOwed(d) : 0;
-      const label = `${on ? '>' : ' '} ${isPay ? this.payLabel(d).toUpperCase() : d.to.toUpperCase()}`;
+      // WHILE THE DEFICIT STANDS, THERE IS NO SAVINGS ACCOUNT TO CHOOSE.
+      //
+      // `savings < 0` IS the back rent (GameEngine: `savings` opens at −$2,000 and nothing moves
+      // it back down), so drawing the account row as it stands put ONE obligation on screen
+      // twice — `BACK RENT  OWE $1,000.00` directly above `SAVINGS  −$1,000.00`. Two rows, two
+      // names, two figures for the same money. A player reads that as two different things to
+      // manage, and the lesson it teaches is the false one: that paying rent and banking savings
+      // are separate skills. They are one keypress, and until the deficit clears the word
+      // "savings" is simply the wrong word for it.
+      //
+      // So the row takes the debt's name and the debt's figure. `SAVINGS` appears only once it
+      // is true — a real balance to build, not a hole. The dispatch underneath is unchanged:
+      // `cashOut` already disambiguates on `wasInDebt`, so this is the label catching up with
+      // what the key has always done, not a new command.
+      const inDebt = this.engine.engine.debtOutstanding > 0;
+      const isAccountDebt = d.kind === 'account' && inDebt;
+      const isPay = d.kind !== 'account' || isAccountDebt;
+      const owed = d.kind === 'account' ? this.engine.engine.debtOutstanding : this.payOwed(d);
+      const label = `${on ? '>' : ' '} ${this.payLabelFor(d, inDebt).toUpperCase()}`;
       // A bill's right-hand figure is what it OWES, not what it holds — the two questions are
       // opposite, and reading the wrong one is how a partial payment gets dialled. `OWE` goes
       // in front of the figure rather than `OWES` behind it only for room: see below.
