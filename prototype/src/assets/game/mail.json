@@ -40,7 +40,7 @@
       "key": "auction-settlement",
       "from": "Auction House",
       "subject": "Settlement statement — +{amount}",
-      "body": "Today's auction cleared {count} {consignments}. Proceeds of {amount} have been deposited to the business account. Fees were not disclosed.",
+      "body": "Today's auction cleared {count} {consignments}. Proceeds of {amount} have been deposited to your account. Fees were not disclosed.",
       "delivery": "normal"
     },
     {

@@ -173,8 +173,8 @@ export class DebugComponent {
     this.open.set(false); // closing the menu after unlocking is the common flow
   }
 
-  addFunds(account: 'brokerage' | 'business', amount: number): void {
-    this.engine.dispatch({ type: 'debugAddFunds', account, amount });
+  addFunds(amount: number): void {
+    this.engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount });
   }
 
   /**

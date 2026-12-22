@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { EngineService } from '../engine.service';
 import { modalDef, fillModal, ModalDef } from '../../engine/modal-content';
-import { AccountId, AccountName, Bill, EmailItem, GameState } from '../../engine/types';
+import { AccountName, Bill, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
 import { DosMouse } from './dos-mouse';
@@ -229,7 +229,12 @@ function money(n: number): string {
  * The finance screen's three regions. TAB moves between them and each owns UP/DN, so the
  * arrows mean one thing at a time and the screen says which region is listening.
  */
-type FinSec = 'pending' | 'ledger' | 'transfer';
+/**
+ * The three regions TAB walks. The third used to be called `transfer`, after the accounts it
+ * moved money between; there is one account now, so what it does is PAY a bill (or the back
+ * rent) or CASH OUT to savings. The name follows the work, not the history.
+ */
+type FinSec = 'pending' | 'ledger' | 'pay';
 
 /**
  * One row of the bottom box's destination list: a staged bill, or an account.
@@ -468,7 +473,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * SAVINGS is never here: it is the ladder currency and one-way, so there is no route out
    * of it and the engine refuses one. MARGIN is a debt, not an account you hold.
    */
-  private finAcct: 'brokerage' | 'business' = 'brokerage';
+
   /** Which destination the TRANSFER section has selected. */
   private finTo = 0;
   /**
@@ -1135,7 +1140,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // TAB is the section switch. Everything below reads `finSec` rather than guessing which
     // region a key belongs to, so a key can only ever mean one thing on this screen.
     if (e.key === 'Tab') {
-      const order: FinSec[] = ['pending', 'transfer', 'ledger'];
+      const order: FinSec[] = ['pending', 'pay', 'ledger'];
       this.finSec = order[(order.indexOf(this.finSec) + 1) % order.length];
       e.preventDefault();
       return;
@@ -1143,7 +1148,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     const rows = this.finRows();
     if (this.finSel >= rows.length) this.finSel = 0;
-    const targets = this.xferDests(this.acct());
+    const targets = this.xferDests();
     if (this.finTo >= targets.length) this.finTo = 0;
     const up = e.key === 'ArrowUp';
     const down = e.key === 'ArrowDown';
@@ -1160,7 +1165,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
             this.finSel = (this.finSel + dir + rows.length) % rows.length;
             this.xferAmount = 0;
           }
-        } else if (this.finSec === 'transfer') {
+        } else if (this.finSec === 'pay') {
           if (targets.length) {
             this.finTo = (this.finTo + dir + targets.length) % targets.length;
             this.xferAmount = 0;
@@ -1174,26 +1179,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         e.preventDefault();
         return;
       }
-      // LEFT/RIGHT pick WHICH account the transfer comes from, while the transfer section
-      // has focus. Changing the account resets the amount for the same reason moving does:
-      // the field is shared, and a dialled-down figure carried across accounts would send
-      // the wrong sum from an account nobody chose.
-      case 'ArrowLeft':
-      case 'ArrowRight': {
-        if (this.finSec !== 'transfer') break;
-        const src = this.xferSources();
-        if (src.length > 1) {
-          const cur = src.indexOf(this.acct());
-          const dir = e.key === 'ArrowRight' ? 1 : -1;
-          this.finAcct = src[(cur + dir + src.length) % src.length];
-          this.xferAmount = 0;
-          this.finTo = 0;
-        }
-        e.preventDefault();
-        return;
-      }
+      // LEFT/RIGHT used to pick WHICH account a transfer came from. With one spendable
+      // account there is nothing to pick, and a key with nothing to choose between is a key
+      // that does nothing — so it is not handled here at all rather than handled and ignored.
       case 'Enter':
-        if (this.finSec === 'transfer') this.runTransferTo();
+        if (this.finSec === 'pay') this.runTransferTo();
         else if (this.finSec === 'pending') this.stageRow();
         e.preventDefault();
         return;
@@ -1621,8 +1611,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const flags: HelpFlags = {
       canDeferBill: this.engine.engine.canDeferBill(),
       deskReachable: this.appOpen('desk'),
-      // Same list the screen draws, so help cannot promise a route the view has not got.
-      xferRoutes: this.xferRoutes().length > 0,
     };
 
     // Blank lines between sections were the waste: the yellow headings already
@@ -2686,59 +2674,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   // ---- finance (F2) ----
 
   /**
-   * The routes FINANCE offers. Derived rather than hardcoded: the business account only
-   * means anything once the warehouse is unlocked, and advertising a route into an
-   * account you cannot use is advertising a control that refuses.
-   *
-   * Savings appears only as a *destination*. It is the progression currency and it is
-   * one-way, so there is no route out of it — and the engine refuses one anyway.
-   */
-  /**
-   * `from` is `AccountId`, not `AccountName`, because savings is never a source. The narrow
-   * type is what makes `transfer` accept `r.from` without a cast in the branch that uses it.
-   */
-  private xferRoutes(): { label: string; from: AccountId; to: AccountName }[] {
-    const routes: { label: string; from: AccountId; to: AccountName }[] = [];
-    for (const from of this.xferSources()) {
-      for (const to of this.xferTargets(from)) {
-        routes.push({
-          label: `${from.toUpperCase()} → ${to.toUpperCase()}`,
-          from,
-          to,
-        });
-      }
-    }
-    return routes;
-  }
-
-  /**
-   * Accounts the player can move money OUT of. Brokerage always; business only once the
-   * warehouse exists, because before that it holds nothing and a route into it is a control
-   * that refuses. Savings is absent by design — one-way, and the engine refuses a way out.
-   */
-  private xferSources(): ('brokerage' | 'business')[] {
-    return this.state.warehouseUnlocked ? ['brokerage', 'business'] : ['brokerage'];
-  }
-
-  /**
-   * The highlighted account, clamped to one that exists. The warehouse can lock under the
-   * screen (a bill paid, a rung missed), which would leave `finAcct` pointing at an account
-   * the strip no longer draws — the same stale-index problem the bill list already solves.
-   */
-  private acct(): 'brokerage' | 'business' {
-    const src = this.xferSources();
-    return src.includes(this.finAcct) ? this.finAcct : src[0];
-  }
-
-  /** Where money from `from` can go: every other held account, plus savings. */
-  private xferTargets(from: 'brokerage' | 'business'): AccountName[] {
-    const out: AccountName[] = [];
-    for (const a of this.xferSources()) if (a !== from) out.push(a);
-    out.push('savings');
-    return out;
-  }
-
-  /**
    * The finance screen's ACTIONABLE list: every outstanding bill in due order, then the
    * transfer routes.
    *
@@ -2805,11 +2740,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * relative to places money merely moves. `xferTargets` stays account-only — `xferRoutes`
    * builds the help reference out of it, and a bill is not a help topic.
    */
-  private xferDests(from: 'brokerage' | 'business'): XferDest[] {
+  private xferDests(): XferDest[] {
     const out: XferDest[] = [];
     const staged = this.stagedRow();
     if (staged) out.push(staged);
-    for (const to of this.xferTargets(from)) out.push({ kind: 'account', to });
+    out.push({ kind: 'account', to: 'savings' });
     return out;
   }
 
@@ -2821,7 +2756,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const row = this.finRows()[this.finSel];
     if (!row) return;
     this.finStaged = row;
-    this.finSec = 'transfer';
+    this.finSec = 'pay';
     // The staged line is always first, so this lands the cursor on what was just staged.
     this.finTo = 0;
     // The field starts on the FIGURE, not on the word FULL. `,` steps DOWN from whatever is
@@ -2836,31 +2771,25 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         : `${this.payLabel(row).toUpperCase()} STAGED — CHOOSE A SOURCE, THEN ENTER TO PAY.`;
   }
 
-  /** ENTER in the bottom box: pay the staged bill, or send an account transfer. */
+  /** ENTER in the bottom box: pay the staged bill, or cash out to savings. */
   private runTransferTo(): void {
-    const from = this.acct();
-    const dest = this.xferDests(from)[this.finTo];
+    const dest = this.xferDests()[this.finTo];
     if (!dest) return;
     if (dest.kind !== 'account') {
-      this.payRow(dest, from);
+      this.payRow(dest);
       return;
     }
-    this.runTransfer({
-      label: `${from.toUpperCase()} → ${dest.to.toUpperCase()}`,
-      from,
-      to: dest.to,
-    });
+    this.runTransfer({ label: 'CASH → SAVINGS', to: dest.to });
   }
 
   /**
-   * Pay the staged bill FROM the highlighted account.
+   * Pay the staged bill.
    *
-   * `from` is sent explicitly, so the account on screen is the account that goes short. The
-   * engine still refuses when that account alone cannot cover it rather than reaching into
-   * the other one — a refusal that names the number is a lesson, and a silent substitution
-   * is a bug you find out about later.
+   * There is no source argument any more, because there is nothing to choose: one account
+   * holds everything the player can spend, and the row on screen showing AVAILABLE is the
+   * whole answer to "which account".
    */
-  private payRow(row: Payable, from: AccountId): void {
+  private payRow(row: Payable): void {
     const owed = this.payOwed(row);
     // FULL, or anything dialled at or past the remainder, clears it in full. The engine
     // clamps an overpayment either way, but saying so is the honest report.
@@ -2877,11 +2806,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // Partial payment works because savings is a ladder, not a switch: bank $500 of a
       // $2,000 hole and it becomes a $1,500 hole, which is a real decision about when the
       // rent clock starts rather than an on/off gate.
-      const res = this.engine.dispatch({ type: 'cashOut', from, amount });
+      const res = this.engine.dispatch({ type: 'cashOut', amount });
       const left = this.engine.engine.debtOutstanding;
       this.message = res.ok
         ? left <= 0
-          ? `BACK RENT CLEARED — $${amount.toFixed(2)} BANKED FROM ${from.toUpperCase()}.`
+          ? `BACK RENT CLEARED — $${amount.toFixed(2)} BANKED.`
           : `BANKED $${amount.toFixed(2)} — $${left.toFixed(2)} OF BACK RENT LEFT.`
         : (res.message ?? 'PAYMENT REFUSED.');
       return;
@@ -2891,33 +2820,28 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       type: 'payBill',
       billId: row.bill.id,
       amount: partial ? this.xferAmount : undefined,
-      from,
     });
     this.message = res.ok
       ? partial
         ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${row.bill.label}.`
-        : `PAID $${owed.toFixed(2)} FROM ${from.toUpperCase()} — ${row.bill.label}.`
+        : `PAID $${owed.toFixed(2)} — ${row.bill.label}.`
       : (res.message ?? 'PAYMENT REFUSED.');
   }
 
   /**
-   * Send a route. Savings goes through `cashOut`, never `transfer`: cashOut is the only
-   * writer to the ladder, so it also syncs slots and fires the back-rent beat. Routing
-   * savings through `transfer` would move the money and skip both — the engine refuses
-   * it now, so this is the only way through.
+   * Cash out. Savings goes through `cashOut`, which is the only writer to the ladder, so it
+   * also syncs slots and fires the back-rent beat.
    */
-  private runTransfer(route: { label: string; from: AccountId; to: AccountName }): void {
+  private runTransfer(route: { label: string; to: AccountName }): void {
     const amount = this.xferAmount;
-    // 0 means FULL, which is not a transfer. Refuse in words rather than moving nothing:
-    // a screen that swallows ENTER looks broken, and a screen that says why is a lesson.
+    // 0 means FULL, which is not a cash-out — there is no sum called "the whole thing" the
+    // engine can act on without being told the number. Refuse in words rather than moving
+    // nothing: a screen that swallows ENTER looks broken, and one that says why is a lesson.
     if (amount === 0) {
       this.message = 'SET AN AMOUNT WITH , / .';
       return;
     }
-    const res =
-      route.to === 'savings'
-        ? this.engine.dispatch({ type: 'cashOut', from: route.from, amount })
-        : this.engine.dispatch({ type: 'transfer', from: route.from, to: route.to, amount });
+    const res = this.engine.dispatch({ type: 'cashOut', amount });
     this.message = res.ok ? `SENT $${amount.toFixed(2)}  ${route.label}` : (res.message ?? 'FAILED.');
   }
 
@@ -2994,8 +2918,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // text) looked worse than the problem it solved: muddy on a CRT palette, and emphasis
     // by colour is the wrong signal for "this is the score" when the number is usually
     // negative anyway.
-    const accts: [string, number][] = [['BROKERAGE', s.accounts.brokerage]];
-    if (s.warehouseUnlocked) accts.push(['BUSINESS', s.accounts.business]);
+    // ONE account. It used to be BROKERAGE and BUSINESS side by side, which read as though the
+    // two were different kinds of money; they are not, and the only thing that ever separated
+    // them was a free transfer. `CASH` names what it is: money you can spend.
+    const accts: [string, number][] = [['CASH', s.accounts.cash]];
     if (s.marginDebt > 0) accts.push(['MARGIN', s.marginDebt]);
     // SAVINGS rightmost: it is the one number the run is measured by (§4.6's cashed-out
     // score), and the others are working capital that exists to be spent.
@@ -3003,23 +2929,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Packed left to right, not spread across the row. Spreading put the pipe wherever the
     // cell happened to end, which floated it in empty space several columns from the
     // balance it was meant to separate.
-    // 12, not 11: `> BROKERAGE` is exactly eleven columns, so at eleven the balance began
-    // one column after the marker and read as `> BROKERAGE$1,000.00`.
+    // 12, not 11: a label plus its marker has to fit, and at eleven the longest balance
+    // would begin one column after the name and read as one word with it.
     const LABEL_W = 12;
-    const src = this.xferSources();
-    const fromAcct = this.acct();
     let ax = 1;
     accts.forEach(([label, amount], i) => {
-      // The source account carries a marker, so the strip is a control and not a readout.
-      // A `>` in the label's own cell rather than a colour shift: the palette already uses
-      // colour for "needs attention" (a negative balance) and for the score, and a third
-      // meaning would be a third thing to learn. MARGIN and SAVINGS never take a marker —
-      // one is a debt and the other is one-way.
-      const marked = src.includes(label.toLowerCase() as 'brokerage' | 'business')
-        && label.toLowerCase() === fromAcct;
-      t.strFit(ax, 2, `${marked ? '> ' : '  '}${label}`, LABEL_W, {
-        fg: marked ? C.yellow : C.cyan,
-      });
+      // A readout, no marker. The `>` that used to mark the transfer's source account is gone
+      // with the choice — there is nothing left to pick, and a marker on the only account in
+      // the strip would advertise a control the screen does not have.
+      t.strFit(ax, 2, `  ${label}`, LABEL_W, { fg: C.cyan });
       const val = this.moneyShort(amount);
       t.str(ax + LABEL_W, 2, val, { fg: amount < 0 ? C.red : C.white });
       ax += LABEL_W + val.length;
@@ -3129,14 +3047,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Named for what it now is. It used to say TRANSFER because it only moved money between
     // accounts; a staged bill lands in this same list, and a heading that under-describes the
     // box is how a player misses that they can pay from here.
-    t.str(LX, TY, ' PAY / TRANSFER ', head(this.finSec === 'transfer'));
-    const from = this.acct();
-    const dests = this.xferDests(from);
-    const avail = this.state.accounts[from];
-    // Clear of the head, which is 16 columns now it says PAY / TRANSFER. It used to start at
-    // +12, under a 10-column TRANSFER, and the longer head wrote straight through the word.
-    t.str(LX + 17, TY, 'FROM ', { fg: C.cyan });
-    t.str(LX + 22, TY, from.toUpperCase(), { fg: C.yellow });
+    t.str(LX, TY, ' PAY / CASH OUT ', head(this.finSec === 'pay'));
+    const dests = this.xferDests();
+    // The one account, since there is only one. It used to be the highlighted source's balance,
+    // which meant the number on this row changed with LEFT/RIGHT — a figure that moves when you
+    // press a key you did not press it for is not a warning.
+    const avail = this.state.accounts.cash;
     // The source's balance and what ENTER will actually spend, so "insufficient funds" is
     // something the player can see coming instead of discovering on ENTER.
     //
@@ -3156,7 +3072,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     });
     dests.forEach((d, i) => {
       const y = TY + 1 + i;
-      const on = this.finSec === 'transfer' && this.finTo === i;
+      const on = this.finSec === 'pay' && this.finTo === i;
       const fg = on ? C.yellow : C.white;
       const isPay = d.kind !== 'account';
       const owed = isPay ? this.payOwed(d) : 0;
@@ -3375,20 +3291,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
                 ]
               : ['UP/DN SELECT']
             : []),
-          ...(this.finSec === 'transfer'
+          ...(this.finSec === 'pay'
             ? [
                 'UP/DN TO',
-                // Only while there is a second account to move it between. With the
-                // warehouse unmet the only source is brokerage and the only destination is
-                // savings, so there is nothing to pick.
-                ...(this.xferSources().length > 1 ? ['LEFT/RGHT FROM'] : []),
                 ',/. AMOUNT',
                 // The bottom box does two things now and the row has to say which ENTER
                 // currently does — the same rule that stopped `ENTER PAY` and `ENTER SEND`
                 // being listed together. A staged bill is selected by paying it FROM the
                 // highlighted account, so the verb is the one that is live.
                 this.stagedRow() &&
-                this.xferDests(this.acct())[this.finTo]?.kind !== 'account'
+                this.xferDests()[this.finTo]?.kind !== 'account'
                   ? 'ENTER PAY'
                   : 'ENTER SEND',
               ]
@@ -3447,7 +3359,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // part of the screen's furniture rather than news. Margin has its own card and its own
       // refusal; the desk does not need to announce a lock the player has not earned yet.
       flags: closed ? ['· MARKET CLOSED'] : [],
-      accounts: `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)}`,
+      accounts: `CASH $${s.accounts.cash.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)}`,
     };
   }
 

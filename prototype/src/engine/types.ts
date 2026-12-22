@@ -1,5 +1,20 @@
-export type AccountId = 'business' | 'brokerage';
-export type AccountName = 'business' | 'brokerage' | 'savings';
+/**
+ * Two accounts: the one you spend from, and the progression currency.
+ *
+ * It used to be three — BUSINESS and BROKERAGE were separate buckets with a free transfer
+ * between them, on the reasoning that gun money and trading money are two jobs (DESIGN §4.1).
+ * Collapsed, because the split never became a mechanic and it taxed the core loop instead:
+ * gun income lands in one bucket, the trading balance is empty after the back rent is cleared,
+ * and a bill paid from the default source was refused on an account that was short while the
+ * player demonstrably had the money. `liquid` already summed them everywhere it mattered, and
+ * the one real difference — `equity()` excluding business, so gun proceeds were not leverage —
+ * was defeatable with a single free keystroke.
+ *
+ * SAVING IS NOT SPENDABLE, which is why it is not in a separate "spendable" type any more:
+ * `cashOut` is its only writer, and it also syncs the slot ladder and fires the back-rent beat.
+ * A transfer into savings would bank money without paying for the rung it earned.
+ */
+export type AccountName = 'cash' | 'savings';
 
 export interface Asset {
   symbol: string;
@@ -406,8 +421,10 @@ export type Command =
   | { type: 'loadSlot'; slot: number }
   | { type: 'buy'; symbol: string; qty: number }
   | { type: 'sell'; symbol: string; qty: number }
-  | { type: 'transfer'; from: AccountId; to: AccountId; amount: number }
-  | { type: 'cashOut'; from: AccountId; amount: number }
+  // There is no `transfer` command any more. It moved money between BUSINESS and BROKERAGE,
+  // and with those collapsed there is no legal pair left: savings is one-way, so every
+  // remaining route is a `cashOut`.
+  | { type: 'cashOut'; amount: number }
   | { type: 'pickupGun'; id: string }
   | { type: 'cleanGun'; id: string }
   | { type: 'photographGun'; id: string; quality: number }
@@ -465,7 +482,9 @@ export type Command =
    * remainder. Partial payment is refused once the bill is due — past its date the sweep
    * has already collected or missed it.
    */
-  | { type: 'payBill'; billId: string; amount?: number; from?: AccountId }
+  // No `from`: there is one account to pay from. Staging a bill used to mean choosing a source,
+  // and choosing wrong was a refusal with the money sitting in the other bucket.
+  | { type: 'payBill'; billId: string; amount?: number }
   /** Flip a bill's autopay. A player setting, not content — the content only sets the default. */
   | { type: 'toggleBillAutopay'; billId: string }
   | { type: 'debugBillNow'; count?: number }
@@ -491,7 +510,9 @@ export type Command =
   /** Reset the multiplier to 1x with an empty bar — the same end state a losing close
    *  produces, minus the toast. Debug only. */
   | { type: 'debugMultClear' }
-  | { type: 'debugAddFunds'; account: AccountId; amount: number }
+  // Spendable accounts only — adding to SAVINGS would hand out ladder progress the player did
+  // not earn, and `debugAddFunds` does not go through `creditSavings()`.
+  | { type: 'debugAddFunds'; account: 'cash'; amount: number }
   /**
    * Fill the ledger with synthetic rows so a view can be tested at a length a real run
    * would never reach: paging, the abbreviating formatter and the settled/pending split

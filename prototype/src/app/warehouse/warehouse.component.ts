@@ -398,8 +398,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // not a thing a text-mode program does.
     const clockTxt = this.gameClock();
     const accts: [string, string][] = [
-      ['BUSINESS', money(st.accounts.business)],
-      ['BROKERAGE', money(st.accounts.brokerage)],
+      ['CASH', money(st.accounts.cash)],
       ['SAVINGS', money(st.accounts.savings)],
     ];
 

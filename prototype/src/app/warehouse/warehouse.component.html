@@ -65,8 +65,7 @@
   @if (!dos) {
     <div class="hud">
       <div class="stats">
-        <span>Business: {{ s().accounts.business | number: '1.2-2' }}</span>
-        <span>Brokerage: {{ s().accounts.brokerage | number: '1.2-2' }}</span>
+        <span>Cash: {{ s().accounts.cash | number: '1.2-2' }}</span>
         <span>Savings: {{ s().accounts.savings | money }}</span>
       </div>
       <div class="clock">{{ gameClock() }}</div>

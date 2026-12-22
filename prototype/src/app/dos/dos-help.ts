@@ -53,8 +53,6 @@ export interface HelpFlags {
   canDeferBill: boolean;
   /** ESC in the inbox returns to the desk only if a desk exists to return to. */
   deskReachable: boolean;
-  /** FINANCE's UP/DN, `,`/`.` and ENTER only mean something with a route to move along. */
-  xferRoutes: boolean;
 }
 
 /**
@@ -143,11 +141,15 @@ export const HELP_TOPICS: Record<DosScreen, HelpTopic> = {
         heading: 'KEYS',
         rows: [
           [
+            // No `xferRoutes` gate any more. It used to drop these three rows when there was
+            // no account route to move along; with one spendable account the bottom box always
+            // has somewhere to go — a staged bill or savings — so the flag could only ever be
+            // true, and a condition that never falls is a row that is always right by accident.
             'UP / DN',
-            (f) => (f.xferRoutes ? 'Choose where the money moves' : null),
+            'Pay the staged row, or cash out to savings',
           ],
-          [', / .', (f) => (f.xferRoutes ? 'Step the amount by $100' : null)],
-          ['ENTER', (f) => (f.xferRoutes ? 'Move the money' : null)],
+          [', / .', 'Step the amount by $100'],
+          ['ENTER', 'Pay it, or cash it out'],
           ['D', (f) => (f.canDeferBill ? 'Defer the pending bill (a fee is added)' : null)],
           ['ESC', 'Back to the desk'],
         ],

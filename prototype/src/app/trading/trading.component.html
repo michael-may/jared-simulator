@@ -242,13 +242,8 @@
       @case ('finance') {
         <h3>Finance</h3>
         <div class="fin-row">
-          <span>Brokerage</span><b>{{ s().accounts.brokerage | money }}</b>
+          <span>Cash</span><b>{{ s().accounts.cash | money }}</b>
         </div>
-        @if (s().warehouseUnlocked) {
-          <div class="fin-row">
-            <span>Business</span><b>{{ s().accounts.business | money }}</b>
-          </div>
-        }
         <div class="fin-row">
           <span>Savings</span><b>{{ s().accounts.savings | money }}</b>
         </div>
@@ -269,15 +264,6 @@
           }
         </div>
         <div class="treasury-inline">
-          <label>
-            From
-            <select [ngModel]="transferFrom()" (ngModelChange)="transferFrom.set($event)">
-              @if (s().warehouseUnlocked) {
-                <option value="business">Business</option>
-              }
-              <option value="brokerage">Brokerage</option>
-            </select>
-          </label>
           <label
             >$
             <input
@@ -286,10 +272,7 @@
               [ngModel]="transferAmount()"
               (ngModelChange)="transferAmount.set($event)"
           /></label>
-          <button (click)="transfer()">Transfer</button>
-          <button class="cashout" (click)="cashOut()">
-            Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Savings
-          </button>
+          <button class="cashout" (click)="cashOut()">Cash Out → Savings</button>
         </div>
         <div class="tx-section">
           <h4>Pending</h4>
@@ -379,15 +362,6 @@
     <div class="treasury">
       <h3>Treasury</h3>
       <label>
-        From
-        <select [ngModel]="transferFrom()" (ngModelChange)="transferFrom.set($event)">
-          @if (s().warehouseUnlocked) {
-            <option value="business">Business</option>
-          }
-          <option value="brokerage">Brokerage</option>
-        </select>
-      </label>
-      <label>
         $
         <input
           type="number"
@@ -396,10 +370,7 @@
           (ngModelChange)="transferAmount.set($event)"
         />
       </label>
-      <button (click)="transfer()">Transfer</button>
-      <button class="cashout" (click)="cashOut()">
-        Cash Out {{ transferFrom() === 'business' ? 'Business' : 'Brokerage' }} → Savings
-      </button>
+      <button class="cashout" (click)="cashOut()">Cash Out → Savings</button>
     </div>
   </section>
 

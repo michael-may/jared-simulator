@@ -54,16 +54,18 @@
       "width": 62,
       "lines": [
         "",
-        "BROKERAGE",
-        "  The money you trade with.",
+        "CASH",
+        "  Everything you can spend. Trading, bills",
+        "  and the guns you sell all draw from here.",
         "SAVINGS",
-        "  The back rent you owe. Bank it away and",
-        "  your next trading slot opens.",
+        "  What you bank away. It is one-way — nothing",
+        "  comes back out — and each rung you reach",
+        "  opens the next trading slot.",
         "EQUITY",
         "  What your positions are worth.",
         "",
-        "Moving money between accounts happens here.",
-        "Putting it to work happens at the DESK."
+        "Banking happens here. Putting it to work",
+        "happens at the DESK."
       ]
     },
     {

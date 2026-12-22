@@ -15,7 +15,7 @@ import { EngineService } from '../engine.service';
 import { MoneyPipe } from '../money.pipe';
 import { levelFor } from '../../engine/ladder';
 import { TelemetryService, TrackedView } from '../telemetry.service';
-import { AccountId, EmailItem, GameState, Position, Transaction } from '../../engine/types';
+import { EmailItem, GameState, Position, Transaction } from '../../engine/types';
 import { modalDef, fillModal, ModalLine } from '../../engine/modal-content';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
@@ -128,7 +128,6 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
   /** whether the quantity field is read as shares or dollars */
   readonly ticketMode = signal<'shares' | 'dollars'>('shares');
   readonly transferAmount = signal(100);
-  readonly transferFrom = signal<AccountId>('brokerage');
 
   readonly unrealizedPnl = computed(() => {
     const state = this.s();
@@ -417,7 +416,7 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
       0,
       MARGIN_LEVERAGE * this.engine.engine.equity() - s.marginDebt,
     );
-    let notional = s.accounts.brokerage + marginCapacity;
+    let notional = s.accounts.cash + marginCapacity;
     if (this.engine.engine.session() === 'after-hours') {
       notional = Math.min(notional, AFTER_HOURS_MAX_NOTIONAL);
     }
@@ -575,19 +574,10 @@ export class TradingComponent implements OnInit, AfterViewInit, OnDestroy {
     this.run(() => this.engine.engine.runLinkAction(action.name, action.payload));
   }
 
-  transfer(): void {
-    const from = this.transferFrom();
-    const to: AccountId = from === 'business' ? 'brokerage' : 'business';
-    this.run(() =>
-      this.engine.dispatch({ type: 'transfer', from, to, amount: this.transferAmount() }),
-    );
-  }
-
   cashOut(): void {
     this.run(() =>
       this.engine.dispatch({
         type: 'cashOut',
-        from: this.transferFrom(),
         amount: this.transferAmount(),
       }),
     );

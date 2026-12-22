@@ -30,6 +30,18 @@ function migrate(state: GameState): GameState {
     acct['savings'] = acct['personal'];
     delete acct['personal'];
   }
+  // BROKERAGE + BUSINESS collapsed into CASH. Unlike a unit change, an unmigrated account
+  // record is not merely a wrong number: `cash` reads undefined and every expression that
+  // touches it is NaN, so the whole screen blanks out. The money itself has one honest
+  // destination — sum the two spendable buckets into the one that replaced them.
+  //
+  // Savings is untouched and stays negative in an old save; that is the back rent, and the
+  // deficit is what arms the rent schedule, so a returning player keeps their hole.
+  if (acct['cash'] === undefined && (acct['brokerage'] !== undefined || acct['business'] !== undefined)) {
+    acct['cash'] = (acct['brokerage'] ?? 0) + (acct['business'] ?? 0);
+    delete acct['brokerage'];
+    delete acct['business'];
+  }
   // marginDebt landed with margin trading; a save from before it reads undefined and
   // the netWorth sum would go NaN.
   if (state.marginDebt === undefined) state.marginDebt = 0;
@@ -141,8 +153,7 @@ export class SaveSystem {
       return sum + (asset ? asset.price * p.qty : 0);
     }, 0);
     return (
-      state.accounts.business +
-      state.accounts.brokerage -
+      state.accounts.cash -
       (state.marginDebt ?? 0) +
       state.accounts.savings +
       positions

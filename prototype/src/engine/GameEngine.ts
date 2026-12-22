@@ -227,16 +227,6 @@ const UI_NOTIFY_MS = 250;
  */
 const RUNNING_PHASES: ReadonlySet<Phase> = new Set<Phase>(['trading', 'warehouse']);
 
-/**
- * Is this a real account name? The accounts record is typed as a closed set, but at
- * runtime an unknown name reads as `undefined` — and arithmetic against undefined does
- * not throw, it mints or destroys money. `amount > undefined` is false, so the funds
- * guard waves a bad command straight through and savings gets credited for free.
- */
-function isAccount(accts: Record<string, number>, name: string): boolean {
-  return typeof accts[name] === 'number';
-}
-
 function freshState(slot: number): GameState {
   return {
     version: 0,
@@ -248,9 +238,9 @@ function freshState(slot: number): GameState {
     //
     // Savings starts NEGATIVE (STARTING_DEBT): that deficit is the back rent the
     // landlord's letter explains, and banking it away to zero is what opens the economy.
-    // Note this is a different negative from "broke" — broke is business+brokerage empty,
+    // Note this is a different negative from "broke" — broke is CASH empty,
     // which is the warehouse kick. Don't conflate the two.
-    accounts: { business: 0, brokerage: 0, savings: -STARTING_DEBT },
+    accounts: { cash: 0, savings: -STARTING_DEBT },
     assets: loadInvestables(),
     positions: [],
     realizedPnl: 0,
@@ -760,7 +750,7 @@ export class GameEngine {
       const rate = multLevel(m.level);
       const bonus = gain * (rate - 1);
       if (bonus > 0) {
-        s.accounts.brokerage += bonus;
+        s.accounts.cash += bonus;
         s.realizedPnl += bonus;
       }
       // The RAW return, unscaled: 100% fills the bar outright and a +2% close is two percent of
@@ -1199,9 +1189,9 @@ export class GameEngine {
       case 'warehouseUnlocked':
         return s.warehouseUnlocked;
       case 'balanceAtLeast':
-        return s.accounts[(cond.account as AccountName) ?? 'brokerage'] >= (cond.amount ?? 0);
+        return s.accounts[(cond.account as AccountName) ?? 'cash'] >= (cond.amount ?? 0);
       case 'balanceBelow':
-        return s.accounts[(cond.account as AccountName) ?? 'brokerage'] < (cond.amount ?? 0);
+        return s.accounts[(cond.account as AccountName) ?? 'cash'] < (cond.amount ?? 0);
       case 'holdsPosition':
         return s.positions.some(p => p.symbol === cond.symbol && p.qty !== 0);
       default:
@@ -1261,7 +1251,7 @@ export class GameEngine {
           str(effect['label']),
           this.state.elapsedMs,
           'settled',
-          (str(effect['account'], 'brokerage') as AccountName),
+          (str(effect['account'], 'cash') as AccountName),
         );
         return;
       case 'setFlag':
@@ -1434,7 +1424,7 @@ export class GameEngine {
         // Older saves predate the ledger, and a migrated bill arrives without its row (T63).
         for (const b of this.state.bills) {
           if (!this.state.transactions.some(t => t.billId === b.id && t.status === 'pending')) {
-            this.tx('bill', -this.owed(b), b.label, b.dueMs, 'pending', 'brokerage', undefined, b.id);
+            this.tx('bill', -this.owed(b), b.label, b.dueMs, 'pending', 'cash', undefined, b.id);
           }
         }
         // Top up any rungs this save never saw — a slot bought with the old money price
@@ -1468,7 +1458,7 @@ export class GameEngine {
             return fail(
               this.margin.unlocked
                 ? `Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`
-                : `Can't afford ${cmd.symbol} — $${s.accounts.brokerage.toFixed(2)} on the account`,
+                : `Can't afford ${cmd.symbol} — $${s.accounts.cash.toFixed(2)} on the account`,
               'unaffordable',
             );
           }
@@ -1513,7 +1503,7 @@ export class GameEngine {
         }
         // stocks/crypto are purchased ONLY from the brokerage account — cash first,
         // borrowed shortfall allowed up to the margin leverage cap
-        const cashShort = Math.max(0, cost - s.accounts.brokerage);
+        const cashShort = Math.max(0, cost - s.accounts.cash);
         if (cashShort > 0) {
           // The gate sits IN FRONT of the borrowing, not instead of the leverage cap: "may you
           // borrow at all" and "how much" are different questions, and folding them together
@@ -1536,9 +1526,9 @@ export class GameEngine {
             );
           }
           s.marginDebt += cashShort;
-          s.accounts.brokerage -= cost - cashShort;
+          s.accounts.cash -= cost - cashShort;
         } else {
-          s.accounts.brokerage -= cost;
+          s.accounts.cash -= cost;
         }
         const pos = s.positions.find(p => p.symbol === cmd.symbol);
         if (pos) {
@@ -1649,7 +1639,7 @@ export class GameEngine {
         // auto-repaid first (standard broker behavior, same bucket so no purity issue)
         const repay = Math.min(s.marginDebt, proceeds);
         s.marginDebt -= repay;
-        s.accounts.brokerage += proceeds - repay;
+        s.accounts.cash += proceeds - repay;
         this.updateMargin();
         this.checkKick();
         const r: CommandResult = { ok: true };
@@ -1657,44 +1647,19 @@ export class GameEngine {
         if (bonus > 0) { r.bonus = bonus; r.bonusRate = rate; }
         return r;
       }
-      case 'transfer': {
-        if (cmd.from === cmd.to) return fail('Same account');
-        // Savings is the progression currency and it is one-way by design: `cashOut` is
-        // its only writer, because cashOut also syncs the slot ladder and fires the
-        // back-rent beat. A transfer into savings would bank money without paying for the
-        // rung it earned, and one out of savings would drain the ladder — both silently.
-        //
-        // The *types* already rule this out (`from`/`to` are `AccountId`), so a TS caller
-        // cannot write this call. The runtime check is for the others: saves are JSON,
-        // `isAccount()` accepts any key that exists in `state.accounts` and savings is one
-        // of them, so a hand-dispatched or hand-edited command would otherwise pass. The
-        // widened read is what lets TS accept the comparison it would otherwise call
-        // impossible.
-        if (([cmd.from, cmd.to] as AccountName[]).includes('savings')) {
-          return fail('Savings only moves through CASH OUT');
-        }
-        // Both ends, not just the source: a bad `to` would debit a real account and
-        // credit a junk key, so the money would leave the game entirely.
-        if (!isAccount(s.accounts as unknown as Record<string, number>, cmd.from) ||
-            !isAccount(s.accounts as unknown as Record<string, number>, cmd.to)) {
-          return fail('Unknown account');
-        }
-        if (cmd.amount <= 0) return fail('Amount must be positive');
-        if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
-        s.accounts[cmd.from] -= cmd.amount;
-        s.accounts[cmd.to] += cmd.amount;
-        this.tx('transfer', -cmd.amount, `Transfer ${cmd.from} → ${cmd.to}`);
-        this.checkKick();
-        return { ok: true };
-      }
+      // `transfer` is gone with the second account. It was the only way to move money between
+      // BUSINESS and BROKERAGE, and it was free and instant, so it never constrained anything
+      // -- it was a speed bump, not a mechanic. Savings stays reachable through `cashOut`
+      // alone: that one writer syncs the slot ladder and fires the back-rent beat, and a
+      // transfer into savings would bank money without paying for the rung it earned.
+      // `transfer` is gone with the second account. It was the only way to move money between
+      // BUSINESS and BROKERAGE, and it was free and instant, so it never constrained anything
+      // — it was a speed bump, not a mechanic. Savings stays reachable through `cashOut` alone:
+      // that one writer syncs the slot ladder and fires the back-rent beat, and a transfer into
+      // savings would bank money without paying for the rung it earned.
       case 'cashOut': {
         if (cmd.amount <= 0) return fail('Amount must be positive');
-        // Refuse an unknown account rather than defaulting it — see isAccount(). This
-        // is the only write path to savings, i.e. to the progression currency.
-        if (!isAccount(s.accounts as unknown as Record<string, number>, cmd.from)) {
-          return fail(`Unknown account "${cmd.from}"`);
-        }
-        if (cmd.amount > s.accounts[cmd.from]) return fail('Insufficient funds');
+        if (cmd.amount > s.accounts.cash) return fail('Insufficient funds');
         // BANKING THE BACK RENT IS A SPEND, NOT A MOVE.
         //
         // `transfer` is excluded from the P&L on purpose: moving money between accounts Jared
@@ -1705,13 +1670,14 @@ export class GameEngine {
         // — it is paying down a debt, and the money does not come back. Written as `transfer`
         // the payment left the account and the ledger column never recorded it, so the one
         // transaction a new player is working toward wrote no row anywhere they could read.
+        // (The row text no longer names a source account either — there is only one.)
         // Captured BEFORE the debit, because after it `savings` may already be at or above zero.
         const wasInDebt = s.accounts.savings < 0;
-        s.accounts[cmd.from] -= cmd.amount;
+        s.accounts.cash -= cmd.amount;
         this.tx(
           wasInDebt ? 'bill' : 'transfer',
           -cmd.amount,
-          wasInDebt ? `Back rent paid — ${cmd.from}` : `Cash out ${cmd.from} → savings`,
+          wasInDebt ? 'Back rent paid' : 'Cash out → savings',
         );
         this.toast(
           wasInDebt
@@ -1923,38 +1889,16 @@ export class GameEngine {
         const want = cmd.amount ?? owed;
         if (want <= 0) return fail('Quantity must be positive');
         const pay = Math.min(owed, Math.round(want * 100) / 100);
-        const liquid = s.accounts.business + s.accounts.brokerage;
+        const liquid = s.accounts.cash;
         if (liquid < pay) {
           return fail(`Not enough liquid cash — $${liquid.toFixed(2)} available`, 'unaffordable');
         }
-        // WHERE THE MONEY COMES FROM. Every caller that does not name a source keeps the
-        // historic order — brokerage first, overflow from business — so autopay and a
-        // part-paid bill still draw from the accounts identically.
-        //
-        // A NAMED source is the finance screen staging a bill and letting the player choose
-        // which account pays. That money then comes out of that account ALONE: an account
-        // that cannot cover it refuses rather than quietly reaching into the other one,
-        // because a player who picked BUSINESS and had it paid from BROKERAGE would find the
-        // wrong account short with no message explaining it. Savings is not a source — it is
-        // one-way, and `cashOut` is the only writer to the ladder.
-        const named = cmd.from;
-        if (named !== undefined && named !== 'brokerage' && named !== 'business') {
-          return fail('Bills are paid from brokerage or business');
-        }
-        if (named && s.accounts[named] < pay) {
-          return fail(
-            `${named.toUpperCase()} HOLDS $${s.accounts[named].toFixed(2)} — ${bill.label} IS $${pay.toFixed(2)}.`,
-          );
-        }
-        let remaining = pay;
-        if (named) {
-          s.accounts[named] -= remaining;
-        } else {
-          const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
-          s.accounts.brokerage -= fromBrokerage;
-          remaining -= fromBrokerage;
-          s.accounts.business -= remaining;
-        }
+        // There is one account to pay from, so there is no source to choose and no overflow to
+        // spill into. The affordability check above IS the whole story: `liquid < pay` refuses,
+        // otherwise the money is simply gone. (It used to be two buckets with a named-source
+        // refusal between them — a bill staged against the default account was refused on an
+        // account that was short while `liquid` said the player could plainly afford it.)
+        s.accounts.cash -= pay;
 
         bill.paid = Math.round((bill.paid + pay) * 100) / 100;
         const row = s.transactions.find(t => t.billId === bill.id && t.status === 'pending');
@@ -2300,8 +2244,8 @@ export class GameEngine {
         // so a claim with no letter behind it is a content/state bug, not a free $1,000
         const offer = s.emails.find(e => e.tag === UNCLE_TAG);
         if (!offer) return fail('No seed-money offer in your inbox');
-        s.accounts.brokerage += SEED_GRANT;
-        this.tx('grant', SEED_GRANT, 'Seed money \u2014 Uncle Ray', s.elapsedMs, 'settled', 'brokerage');
+        s.accounts.cash += SEED_GRANT;
+        this.tx('grant', SEED_GRANT, 'Seed money \u2014 Uncle Ray', s.elapsedMs, 'settled', 'cash');
         this.setFlag('seedClaimed'); // fires flagSet -> onboarding-desk-unlock
         this.toast(`Claimed $${SEED_GRANT.toLocaleString()} from Uncle Ray.`);
         return { ok: true };
@@ -2402,7 +2346,7 @@ export class GameEngine {
       gun.pickedUp = true;
       gun.staged = false;
       gun.carried = false;
-      s.accounts.business += value;
+      s.accounts.cash += value;
       s.brokerEarned += value;
     }
     this.tx('earnings', total, `Auction settlement — ${staged.length} gun${staged.length > 1 ? 's' : ''}`);
@@ -2457,7 +2401,7 @@ export class GameEngine {
    */
   get liquid(): number {
     const s = this.state;
-    return s.accounts.business + s.accounts.brokerage;
+    return s.accounts.cash;
   }
 
   /**
@@ -2511,7 +2455,7 @@ export class GameEngine {
     // PERMISSION refusal standing in for a SIZE clamp. The player asks for 20 with cash for
     // 10 and is told about a locked feature instead of being handed the 10.
     const borrow = this.margin.unlocked ? MARGIN_LEVERAGE * this.equity() : 0;
-    const room = s.accounts.brokerage + borrow - s.marginDebt;
+    const room = s.accounts.cash + borrow - s.marginDebt;
     return Math.max(0, Math.floor(room / asset.price));
   }
 
@@ -2522,7 +2466,7 @@ export class GameEngine {
     for (const pos of s.positions) {
       mv += pos.qty * this.assetPrice(pos.symbol);
     }
-    return s.accounts.brokerage - s.marginDebt + mv;
+    return s.accounts.cash - s.marginDebt + mv;
   }
 
   private assetPrice(symbol: string): number {
@@ -2715,7 +2659,7 @@ export class GameEngine {
       const price = this.assetPrice(pos.symbol);
       // signed: longs collect proceeds, shorts pay buy-back cost
       s.realizedPnl += (price - pos.avgCost) * pos.qty;
-      s.accounts.brokerage += price * pos.qty;
+      s.accounts.cash += price * pos.qty;
     }
     // The notice the desk draws in place of the positions that just went away: what
     // happened, why, and what it cost. Recorded on state so a reload does not erase the
@@ -2726,9 +2670,9 @@ export class GameEngine {
       realized: s.realizedPnl - before,
     };
     s.positions = [];
-    const repay = Math.min(s.marginDebt, Math.max(0, s.accounts.brokerage));
+    const repay = Math.min(s.marginDebt, Math.max(0, s.accounts.cash));
     s.marginDebt -= repay;
-    s.accounts.brokerage -= repay;
+    s.accounts.cash -= repay;
     s.marginCall = false;
     this.toast(`🔨 FORCED LIQUIDATION (${reason}) — all positions closed at market.`, 'margin');
     // Raise the teaching trigger BEFORE checkKick: the kick can move the player to the
@@ -3114,7 +3058,7 @@ export class GameEngine {
     }
     // One ledger row per bill, attached by id. The old single-pending-row lookup stops being
     // unique the moment a queue exists.
-    this.tx('bill', -bill.amount, bill.label, bill.dueMs, 'pending', 'brokerage', undefined,
+    this.tx('bill', -bill.amount, bill.label, bill.dueMs, 'pending', 'cash', undefined,
             bill.id);
     return bill;
   }
@@ -3142,11 +3086,7 @@ export class GameEngine {
     const due = this.owed(bill);
     // brokerage first, overflow from business — the order `fireBill` always used, kept so the
     // fail-state money still balances the same way.
-    let remaining = due;
-    const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
-    s.accounts.brokerage -= fromBrokerage;
-    remaining -= fromBrokerage;
-    s.accounts.business -= remaining;
+    s.accounts.cash -= due;
 
     s.billsPaid++;
     // The NEXT bill spawns dearer; this bill's own amount is finished with.
@@ -3175,7 +3115,7 @@ export class GameEngine {
     bill.dueMs = s.elapsedMs + interval;
     this.settleBillTx(bill, -fee, `${bill.label} — MISSED`);
     // keep the pending row alive for the rescheduled bill
-    this.tx('bill', -this.owed(bill), bill.label, bill.dueMs, 'pending', 'brokerage', undefined,
+    this.tx('bill', -this.owed(bill), bill.label, bill.dueMs, 'pending', 'cash', undefined,
             bill.id);
 
     if (this.liquid >= this.owed(bill)) {
@@ -3279,7 +3219,7 @@ export class GameEngine {
     // would insta-kick the player to the warehouse before they ever traded.
     if (!this.deskLive) return;
     // "balance sheet hits zero or negative": broke everywhere = out of money
-    if (s.phase === 'trading' && s.accounts.business <= 0 && s.accounts.brokerage <= 0 && s.positions.length === 0) {
+    if (s.phase === 'trading' && s.accounts.cash <= 0 && s.positions.length === 0) {
       s.phase = 'warehouse';
       s.warehouseUnlocked = true; // business side revealed from here on
       this.toast('You\u2019re broke! Time to hit the warehouse, Jared.');
