@@ -99,6 +99,35 @@ export class CalendarScheduler {
     return true;
   }
 
+  /**
+   * Re-arm math for callers OUTSIDE the update loop: when would `def` next fire, given a
+   * clock reading and optional bounds.
+   *
+   * It is public because two engine paths re-arm a schedule by hand and must not reimplement
+   * the schedule math to do it:
+   *   - the back-rent gate, which arms the rent at the moment the deficit clears and needs
+   *     `notBeforeMs` so a month-long grind does not end with a bill two days later;
+   *   - deferral and a missed payment, which have to move PAST the date being moved, which is
+   *     what `exclusive` is for.
+   *
+   * ⚠ For a cron schedule the `now` argument is only a floor for the scan; the answer is a
+   * calendar date, not "now plus an interval". That is the whole reason this exists: an
+   * interval schedule can be answered with arithmetic, a calendar schedule cannot.
+   */
+  nextFire(
+    def: CalendarEventDef,
+    now: number,
+    opts?: { notBeforeMs?: number; exclusive?: boolean },
+  ): number {
+    const sch = def.schedule;
+    if (sch.fixed) return this.fixedFire(def, now);
+    if (sch.cron) {
+      const floor = opts?.notBeforeMs ?? now;
+      return this.cronNext(def, floor, floor, opts?.exclusive ?? false);
+    }
+    return now + (sch.afterMs ?? sch.everyMs ?? 0);
+  }
+
   /** force an event to fire on the next update (debug) */
   forceNow(state: GameState, id: string): boolean {
     const entry = state.scheduled.find(e => e.id === id);

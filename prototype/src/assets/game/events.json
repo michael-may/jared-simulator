@@ -3,16 +3,14 @@
     "id": "monthly-bill",
     "type": "bill",
     "schedule": {
-      "afterMs": 1440000,
-      "everyMs": 60000
+      "cron": {
+        "dayOfMonth": 1,
+        "time": "09:00"
+      }
     },
     "maxOccurrences": null,
-    "canDelay": true,
-    "delayPenalty": 0.03,
+    "canDelay": false,
     "autopay": true,
-    "maxDeferrals": 3,
-    "deferralPenalties": [0.03, 0.06, 0.09],
-    "missPenalties": [0.2],
     "leadMs": 60000,
     "label": "Rent & utilities",
     "effect": {

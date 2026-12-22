@@ -26,6 +26,29 @@ const store = new Map<string, string>();
   },
 };
 
+/**
+ * The shipped rent is NOT deferrable and carries no late fee — a calendar due date with a
+ * month's leeway is a hard hurdle. `test-bills.ts` owns the deferral MECHANIC and arms the
+ * content there; the two sections below only use a deferral as a way to watch the ledger row
+ * move, so they declare the same precondition rather than asserting against content that no
+ * longer offers it.
+ *
+ * No seam needed: `loadCalendarEvents` pushes the def objects it was handed instead of cloning,
+ * so mutating the imported JSON is mutating what the engine looks up.
+ */
+function armRentDeferral(): () => void {
+  const d = (eventsJson as Record<string, unknown>[]).find(e => e.type === 'bill')! as {
+    canDelay?: boolean;
+    deferralPenalties?: number[];
+    maxDeferrals?: number;
+  };
+  const was = { ...d };
+  d.canDelay = true;
+  d.deferralPenalties = [0.03, 0.06, 0.09];
+  d.maxDeferrals = 3;
+  return () => Object.assign(d, was);
+}
+
 let pass = 0;
 let fail = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -343,9 +366,12 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   const engine = new GameEngine();
   const s = () => engine.state;
   const entry = () => s().scheduled.find(e => e.id === 'monthly-bill');
-  const bill = (eventsJson as { type: string; schedule: { afterMs: number } }[]).find(
-    e => e.type === 'bill',
-  )!;
+  const bill = (
+    eventsJson as {
+      type: string;
+      schedule: { afterMs?: number; cron?: { dayOfMonth?: number } };
+    }[]
+  ).find(e => e.type === 'bill')!;
 
   engine.dispatch({ type: 'newGame', slot: 1 });
   check('a run starts in debt', s().accounts.savings === -STARTING_DEBT, `savings=${s().accounts.savings}`);
@@ -393,8 +419,19 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   check('banking the rest clears the debt', out.ok && s().accounts.savings === 0, `savings=${s().accounts.savings}`);
   check('clearing the debt lifts the hold', engine.billOnHold === false);
   check('debtOutstanding is zero once clear', engine.debtOutstanding === 0, `${engine.debtOutstanding}`);
-  check('the schedule arms on clearing', entry()?.nextFireMs === bill.schedule.afterMs,
-    `nextFireMs=${entry()?.nextFireMs} afterMs=${bill.schedule.afterMs}`);
+  // Was `nextFireMs === bill.schedule.afterMs`. The rent is a CALENDAR schedule now, so arming
+  // does not produce "now plus an interval" — `afterMs` is undefined and the equality could
+  // never hold. What arming owes the player is a DATE: the 1st, at least a month out, so that
+  // clearing the deficit on the 30th does not hand them a second rent on the 1st.
+  const armedAt = entry()?.nextFireMs ?? NaN;
+  const armGapDays = (armedAt - s().elapsedMs) / (86_400_000 / INGAME_SPEED);
+  check('the schedule arms on clearing', Number.isFinite(armedAt), `nextFireMs=${armedAt}`);
+  check('the first rent is at least a month out', armGapDays >= 30, `${armGapDays.toFixed(1)} days`);
+  check(
+    'and it lands on the 1st',
+    new Date(BASE_GAME_EPOCH_MS + armedAt * INGAME_SPEED).getDate() === 1,
+    new Date(BASE_GAME_EPOCH_MS + armedAt * INGAME_SPEED).toDateString(),
+  );
   check('arming does not invent a charge', s().billAmount === amountBefore, `${amountBefore} -> ${s().billAmount}`);
 
   // From here the ordinary schedule runs: deferring is allowed and costs 3%.
@@ -422,6 +459,7 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   check('the armed schedule spawns a bill', engine.nearestBill() !== null,
     `queue=${s().bills.length}`);
 
+  const restoreDefer = armRentDeferral();
   check('canDeferBill is true once current', engine.canDeferBill() === true);
   // A deferral grows the BILL IN THE QUEUE and pushes ITS due date. It touches neither
   // `state.billAmount` — the base for the NEXT bill, escalated only when one is PAID — nor the
@@ -436,6 +474,7 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
     `${queuedBefore} -> ${liveBill().amount}`);
   check('a live defer pushes the due date', liveBill().dueMs > dueBefore,
     `${dueBefore} -> ${liveBill().dueMs}`);
+  restoreDefer();
 }
 
 // ---------------------------------------------------------------------------
@@ -533,6 +572,7 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   // Deferring rewrites that same row with the grown figure, and it used to write the
   // bare positive number — a second path back to "+$270.38" income.
   const grown = nextBill?.amount ?? 0;
+  const restoreDefer2 = armRentDeferral();
   const defer2 = engine.dispatch({ type: 'deferBill', billId: nextBill?.id });
   check('deferring works', defer2.ok, defer2.message ?? '');
   check('the deferred row stays money out', next !== undefined && next.amount < 0, `amount=${next?.amount}`);
@@ -541,6 +581,7 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   check('the deferred figure matches the bill',
     next !== undefined && nextBill !== null && next.amount === -engine.nearestBill()!.amount,
     `row=${next?.amount} bill=${engine.nearestBill()?.amount}`);
+  restoreDefer2();
 }
 
 // ---------------------------------------------------------------------------

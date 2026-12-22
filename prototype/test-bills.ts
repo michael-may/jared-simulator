@@ -22,6 +22,7 @@
  *     look at the nearest bill. Per-bill arithmetic is tested observably instead.
  */
 import { GameEngine, loadCalendarEvents } from './src/engine/GameEngine';
+import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
 
 // The LOADER, not the raw JSON: it is the loader that validates and drops malformed
 // entries, so reading the file directly could pass against content the engine never loads.
@@ -68,6 +69,47 @@ function spawn(eng: Eng) {
 const inQueue = (eng: Eng, id: string): boolean =>
   eng.state.bills.some(b => b.id === id);
 
+/**
+ * The shipped rent is a HARD hurdle: not deferrable, and no late fee on a miss.
+ *
+ * The sections below are about MECHANICS the content no longer exercises but the engine still
+ * implements — a deferral that touches exactly one bill, a miss heavier than a deferral, a cap
+ * that lands per-bill. The content stopped carrying them, so these sections DECLARE the
+ * precondition instead of reading it off the rent. Same assertions, stated premise.
+ *
+ * No seam is needed: `loadCalendarEvents` pushes the def objects it was handed rather than
+ * cloning them, so `BILL` is the very object the engine's `billDef()` looks up. Arming it here
+ * is arming the content the engine will see.
+ */
+function armBillPenalties(): () => void {
+  const d = BILL as {
+    canDelay?: boolean;
+    missPenalties?: number[];
+    deferralPenalties?: number[];
+    maxDeferrals?: number;
+  };
+  const was = {
+    canDelay: d.canDelay,
+    missPenalties: d.missPenalties,
+    deferralPenalties: d.deferralPenalties,
+    maxDeferrals: d.maxDeferrals,
+  };
+  d.canDelay = true;
+  d.missPenalties = [0.2];
+  // `deferralFee` reads `deferralPenalties`, falling back to the flat `delayPenalty`. Both are
+  // gone from the rent, so a section proving the mechanic has to bring its own rate — leaving
+  // it off yields a deferral that SUCCEEDS and charges nothing, which reads as a broken engine
+  // rather than as content that stopped pricing deferrals.
+  d.deferralPenalties = [0.03, 0.06, 0.09];
+  d.maxDeferrals = 3;
+  return () => {
+    d.canDelay = was.canDelay;
+    d.missPenalties = was.missPenalties;
+    d.deferralPenalties = was.deferralPenalties;
+    d.maxDeferrals = was.maxDeferrals;
+  };
+}
+
 console.log('\nBILL QUEUE');
 
 // ── 1. spawning only ever adds ───────────────────────────────────────────────────
@@ -94,8 +136,28 @@ console.log('\nBILL QUEUE');
     `${base} -> ${eng.state.billAmount}`);
 }
 
+// ── 1b. the shipped rent is a hard hurdle ─────────────────────────────────────────
+// The design, asserted rather than assumed: a calendar due date with a month's leeway needs
+// neither a deferral nor a fee stacked on top of it.
+{
+  check('the rent is due on the 1st of the month',
+    (BILL as { schedule?: { cron?: { dayOfMonth?: number } } }).schedule?.cron?.dayOfMonth === 1);
+  check('the rent is NOT deferrable', BILL.canDelay === false);
+  check('the rent carries NO late fee',
+    (BILL as { missPenalties?: number[] }).missPenalties === undefined);
+  // The finance screen withholds `D DEFER` on this predicate, so the refusal is not a nicety —
+  // if `canDefer` ever said yes here the key row would advertise a key that refuses.
+  {
+    const eng = liveEngine();
+    const b = spawn(eng)!;
+    check('the engine refuses to defer the shipped rent', eng.canDefer(b) === false);
+    check('and so the screen withholds D', eng.canDeferBill() === false);
+  }
+}
+
 // ── 2. a deferral touches exactly one bill ───────────────────────────────────────
 {
+  const restore = armBillPenalties();
   const eng = liveEngine();
   const a = spawn(eng)!;
   const b = spawn(eng)!;
@@ -111,10 +173,12 @@ console.log('\nBILL QUEUE');
   check('the OTHER bill is untouched', b.amount === amtB && b.dueMs === dueB);
   check('the NEXT SPAWN amount is untouched', eng.state.billAmount === nextSpawn);
   check('a deferred bill stays in the queue', inQueue(eng, a.id));
+  restore();
 }
 
 // ── 3. a miss is not a deferral ──────────────────────────────────────────────────
 {
+  const restore = armBillPenalties();
   const eng = liveEngine();
   const a = spawn(eng)!;
   a.autopay = false;
@@ -138,12 +202,15 @@ console.log('\nBILL QUEUE');
   check('a miss costs money', missGrowth > 0);
   check('and the miss is the HEAVIER path', missGrowth > deferGrowth,
     `miss +${missGrowth.toFixed(2)} vs defer +${deferGrowth.toFixed(2)}`);
-  check('the content carries both penalties',
-    (BILL as { missPenalties?: number[] }).missPenalties !== undefined);
+  // Was `the content carries both penalties`, asserted against the rent. The rent now carries
+  // NEITHER by design, so the content claim moved to §1b and this section keeps proving the
+  // mechanic with the penalty it declared for itself.
+  restore();
 }
 
 // ── 4. escalation is per-bill and capped ─────────────────────────────────────────
 {
+  const restore = armBillPenalties();
   const eng = liveEngine();
   const a = spawn(eng)!;
   const b = spawn(eng)!;
@@ -152,6 +219,39 @@ console.log('\nBILL QUEUE');
   check('maxDeferrals caps the bill', !over.ok, over.message);
   check('the cap lands on THAT bill only', b.deferrals === 0);
   check('it stopped at the cap', a.deferrals === MAX_DEF);
+  restore();
+}
+
+// ── 4b. clearing the back rent buys a MONTH before the first rent ─────────────────
+// The rent is on a calendar schedule now, and a calendar has no memory of when you last paid.
+// Without the grace, a player who ground the deficit down on the 30th would be handed a second
+// rent two days later — the game punishing the exact behaviour the funnel exists to produce.
+{
+  const eng = new GameEngine() as Eng;
+  const g = globalThis as Record<string, unknown>;
+  g.localStorage ??= { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
+  eng.dispatch({ type: 'newGame' });
+  const s = eng.state;
+  const entry = s.scheduled.find(e => e.id === BILL.id)!;
+  check('the rent schedule is DISARMED while the deficit stands',
+    entry.nextFireMs === Infinity);
+
+  // Bank past zero through the real command, so the arm runs on the path the game uses.
+  s.accounts.savings = -100;
+  s.accounts.cash = 500;
+  s.deskOpen = true;
+  eng.dispatch({ type: 'listAsset', slot: 0 });
+  const r = eng.dispatch({ type: 'cashOut', amount: 200 });
+  check('banking past zero is accepted', r.ok, r.message);
+  check('and ARMS the rent schedule', Number.isFinite(entry.nextFireMs));
+
+  const dayMs = 86_400_000 / INGAME_SPEED;
+  const gap = entry.nextFireMs - s.elapsedMs;
+  check('the first rent is at least a month out', gap >= 30 * dayMs,
+    `${(gap / dayMs).toFixed(1)} game days`);
+  const at = new Date(BASE_GAME_EPOCH_MS + entry.nextFireMs * INGAME_SPEED);
+  check('and it lands on the 1st', at.getDate() === 1, at.toDateString());
+  check('nothing has fired yet', entry.occurrences === 0);
 }
 
 // ── 5. autopay collects at due and never before ──────────────────────────────────
@@ -180,7 +280,12 @@ console.log('\nBILL QUEUE');
   eng.sweepBills();
   check('a non-autopay bill is not auto-collected', inQueue(eng, b.id));
   check('it was MISSED rather than silently paid', b.misses === 1);
-  check('and a miss cost money', b.amount > 50);
+  // Was `and a miss cost money` / `b.amount > 50`, on the premise that a miss inflates the
+  // bill. The rent now carries NO late fee — the hurdle is producing the money, not a penalty
+  // stacked on top of not producing it — so the honest assertion is the opposite one. This is
+  // not a relaxed check: it is a stronger claim about the shipped content, and the fee mechanic
+  // itself is still proven, armed, in §3.
+  check('a miss takes no fee — the rent is a hard hurdle', b.amount === 50);
 }
 
 // ── 6. PAY draws from CASH, and money leaves exactly once ────────────────────────

@@ -3278,6 +3278,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     });
   }
 
+  /**
+   * Whether the row under the cursor can be deferred, and so whether `D` belongs on the key row.
+   *
+   * Gated on deferability rather than on "is this a bill": `canDelay` is per-schedule content,
+   * and the rent is deliberately NOT deferrable — a calendar due date with a month's leeway has
+   * nothing to push. "It is a bill" and "D works here" therefore stopped being the same question,
+   * and listing D on a bill that refuses it is the dead key this screen has been avoiding.
+   *
+   * A separate method rather than an inline condition because TypeScript will not narrow
+   * `finRows()[finSel]` across two array accesses, and repeating the lookup twice to satisfy it
+   * would read as though the two halves could disagree.
+   */
+  private selCanDefer(): boolean {
+    const r = this.finRows()[this.finSel];
+    return r?.kind === 'bill' ? this.engine.engine.canDefer(r.bill) : false;
+  }
+
   private dueString(ms: number = this.engine.engine.billDueInMs()): string {
     // Mirrors trading.component.ts. Without this a disarmed schedule (back-rent grace,
     // or a maxOccurrences stop) formats Infinity as "InfinityD" on screen.
@@ -3483,7 +3500,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
                   // D and A act on a scheduled bill and are false of the back-rent deficit —
                   // no due date to push, no autopay to switch. Withheld on that row rather
                   // than listed and refused.
-                  ...(this.finRows()[this.finSel]?.kind === 'bill' ? ['D DEFER', 'A AUTO'] : []),
+                  //
+                  // ⚠ D is gated on the DEFERRABILITY of the row under the cursor, not on it
+                  // being a bill — see `selCanDefer`.
+                  ...(this.selCanDefer() ? ['D DEFER'] : []),
+                  ...(this.finRows()[this.finSel]?.kind === 'bill' ? ['A AUTO'] : []),
                 ]
               : ['UP/DN SELECT']
             : []),

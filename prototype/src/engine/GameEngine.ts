@@ -169,8 +169,26 @@ const STAGE_DX = (OUTGOING_ZONE.x1 - OUTGOING_ZONE.x0 - 1.6) / (STAGE_COLS - 1);
 const STAGE_Z0 = OUTGOING_ZONE.z0 + 0.8;
 const STAGE_DZ = 1.3;
 // bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
-// The catalog entry controls grace (schedule.afterMs), cadence, amount, escalation,
-// occurrence bound, and the player-initiated deferral penalty.
+// The catalog entry controls the schedule (interval `afterMs`/`everyMs`, a one-shot `fixed`
+// date, or a `cron` day-of-month), the amount, escalation and the occurrence bound.
+/**
+ * One in-game DAY, in elapsed-ms. The clock maps elapsed-ms onto game time at `INGAME_SPEED`,
+ * so a day is 86_400_000 game-ms divided by that speed. Expressed this way rather than as a
+ * literal because the literal is what went wrong before: the old rent grace was written as
+ * `afterMs: 1440000`, which happened to be one day, and nothing in the content file said so.
+ */
+const GAME_DAY_MS = 86_400_000 / INGAME_SPEED;
+/**
+ * Clearing the back rent buys a MONTH before the next rent falls due.
+ *
+ * The rent is now on a CALENDAR schedule (the 1st), and a calendar schedule has no idea how
+ * long ago you last paid. A player who ground the deficit down over January would be handed a
+ * second rent on 1 February — two days after finishing the first — which reads as the game
+ * punishing the exact behaviour the funnel exists to produce. So the arm is floored a month
+ * out and the schedule takes the first 1st after that: pay on 30 January and the first rent is
+ * 1 March, pay on 5 January and it is also 1 March, because 1 February is inside the month.
+ */
+const BILL_FIRST_GRACE_DAYS = 30;
 // calendar / trading hours (prototype: 1 real second = 1 game minute,
 // so a full game day ≈ 24 real minutes; the in-game calendar follows the
 // US federal schedule regardless of when the player actually sits down)
@@ -1987,7 +2005,7 @@ export class GameEngine {
         const fee = this.deferralFee(bill);
         bill.amount = Math.round((bill.amount + fee) * 100) / 100;
         bill.deferrals++;
-        bill.dueMs += this.billDef(bill)?.schedule.everyMs ?? 0;
+        bill.dueMs = this.nextBillDue(this.billDef(bill), bill.dueMs);
         // the ledger row follows the bill: grown amount, pushed date
         const row = s.transactions.find(t => t.billId === bill.id && t.status === 'pending');
         if (row) {
@@ -2644,8 +2662,26 @@ export class GameEngine {
     // Gate just opened and nothing has fired yet: arm it. Once occurrences > 0 the
     // schedule is live and left alone, so this never resurrects a stopped bill.
     if (entry.occurrences === 0 && !Number.isFinite(entry.nextFireMs)) {
-      entry.nextFireMs = s.elapsedMs + (BILL_EVENT.schedule.afterMs ?? BILL_EVENT.schedule.everyMs ?? 0);
+      entry.nextFireMs = this.armBillSchedule(s.elapsedMs);
     }
+  }
+
+  /**
+   * When the rent schedule first fires, given the elapsed-ms it was armed at.
+   *
+   * An INTERVAL schedule is arithmetic: `afterMs` later. A CALENDAR schedule is not — the next
+   * 1st could be tomorrow — so it goes through the scheduler, which owns the date math, with a
+   * floor a month out (`BILL_FIRST_GRACE_DAYS`). Both paths are here rather than in the
+   * scheduler because WHICH bill gets the grace is the engine's call, not the catalog's.
+   */
+  private armBillSchedule(armedAt: number): number {
+    const sch = BILL_EVENT!.schedule;
+    if (sch.cron) {
+      return this.scheduler.nextFire(BILL_EVENT!, armedAt, {
+        notBeforeMs: armedAt + BILL_FIRST_GRACE_DAYS * GAME_DAY_MS,
+      });
+    }
+    return armedAt + (sch.afterMs ?? sch.everyMs ?? 0);
   }
 
   private updateMargin(): void {
@@ -2947,6 +2983,19 @@ export class GameEngine {
     return bill ? this.canDefer(bill) : false;
   }
 
+  /**
+   * The next due date for a bill of `def`, strictly after `afterMs`.
+   *
+   * Every reschedule site goes through here. An interval bill is pushed by its interval; a
+   * CALENDAR bill has no interval to push by, and `dueMs += everyMs ?? 0` would have added
+   * nothing at all — a deferral or a miss that leaves the date untouched, which is worse than
+   * refusing either because the fee has already been charged.
+   */
+  private nextBillDue(def: CalendarEventDef | undefined, afterMs: number): number {
+    if (def?.schedule.cron) return this.scheduler.nextFire(def, afterMs, { exclusive: true });
+    return afterMs + (def?.schedule.everyMs ?? 60_000);
+  }
+
   /** what deferring the bill on screen would cost, in dollars (for UI) */
   deferBillCost(): number {
     const bill = this.nearestBill();
@@ -3158,17 +3207,23 @@ export class GameEngine {
     const fee = this.missFee(bill);
     bill.amount = Math.round((bill.amount + fee) * 100) / 100;
     bill.misses++;
-    const interval = def?.schedule.everyMs ?? 60000;
-    bill.dueMs = s.elapsedMs + interval;
+    bill.dueMs = this.nextBillDue(def, s.elapsedMs);
     this.settleBillTx(bill, -fee, `${bill.label} — MISSED`);
     // keep the pending row alive for the rescheduled bill
     this.tx('bill', -this.owed(bill), bill.label, bill.dueMs, 'pending', 'cash', undefined,
             bill.id);
 
     if (this.liquid >= this.owed(bill)) {
+      // Two things this string used to get wrong. It printed `$${bill.label}`, so the rent read
+      // "Missed the $Rent & utilities payment" — a dollar sign bolted to a noun. And it always
+      // quoted a penalty figure, which on a schedule with no `missPenalties` is a "$0.00
+      // penalty": a fee announced that was never charged. The rent is a HARD hurdle now, so the
+      // no-fee branch has to say so rather than print a zero.
       this.toast(
-        `Missed the $${bill.label} payment — $${fee.toFixed(2)} penalty. ` +
-          `Now due $${this.owed(bill).toFixed(2)}.`,
+        fee > 0
+          ? `Missed the ${bill.label} payment — $${fee.toFixed(2)} penalty. ` +
+              `Now due $${this.owed(bill).toFixed(2)}.`
+          : `Missed the ${bill.label} payment — no fee. Now due $${this.owed(bill).toFixed(2)}.`,
       );
       return;
     }
@@ -3189,7 +3244,16 @@ export class GameEngine {
       s.billAmount = def?.effect.amount ?? s.billAmount;
       const entry = s.scheduled.find(e => e.id === bill.defId);
       if (entry) {
-        entry.nextFireMs = s.elapsedMs + (def?.schedule.afterMs ?? Infinity);
+        // Re-armed through the same path the back-rent gate uses, so a cron rent comes back on
+        // the 1st rather than at `elapsedMs + afterMs` — a field a cron schedule does not have.
+        // Left as the old expression this resolved to `elapsedMs + Infinity`, which stopped the
+        // rent schedule for the rest of the run while the comment below claimed it renewed.
+        entry.nextFireMs =
+          def && def.id === BILL_EVENT?.id
+            ? this.armBillSchedule(s.elapsedMs)
+            : def
+              ? this.scheduler.nextFire(def, s.elapsedMs)
+              : Infinity;
       }
       // the waiver retires THIS bill and renews the schedule a full grace period out
       s.bills = s.bills.filter(b => b !== bill);
