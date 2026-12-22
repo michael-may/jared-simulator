@@ -1830,13 +1830,34 @@ export class GameEngine {
         if (liquid < pay) {
           return fail(`Not enough liquid cash — $${liquid.toFixed(2)} available`, 'unaffordable');
         }
-        // brokerage first, overflow from business: the same order `collectBill` uses, so a
-        // part-paid bill and an autopaid one draw from the accounts identically.
+        // WHERE THE MONEY COMES FROM. Every caller that does not name a source keeps the
+        // historic order — brokerage first, overflow from business — so autopay and a
+        // part-paid bill still draw from the accounts identically.
+        //
+        // A NAMED source is the finance screen staging a bill and letting the player choose
+        // which account pays. That money then comes out of that account ALONE: an account
+        // that cannot cover it refuses rather than quietly reaching into the other one,
+        // because a player who picked BUSINESS and had it paid from BROKERAGE would find the
+        // wrong account short with no message explaining it. Savings is not a source — it is
+        // one-way, and `cashOut` is the only writer to the ladder.
+        const named = cmd.from;
+        if (named !== undefined && named !== 'brokerage' && named !== 'business') {
+          return fail('Bills are paid from brokerage or business');
+        }
+        if (named && s.accounts[named] < pay) {
+          return fail(
+            `${named.toUpperCase()} HOLDS $${s.accounts[named].toFixed(2)} — ${bill.label} IS $${pay.toFixed(2)}.`,
+          );
+        }
         let remaining = pay;
-        const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
-        s.accounts.brokerage -= fromBrokerage;
-        remaining -= fromBrokerage;
-        s.accounts.business -= remaining;
+        if (named) {
+          s.accounts[named] -= remaining;
+        } else {
+          const fromBrokerage = Math.min(remaining, s.accounts.brokerage);
+          s.accounts.brokerage -= fromBrokerage;
+          remaining -= fromBrokerage;
+          s.accounts.business -= remaining;
+        }
 
         bill.paid = Math.round((bill.paid + pay) * 100) / 100;
         const row = s.transactions.find(t => t.billId === bill.id && t.status === 'pending');

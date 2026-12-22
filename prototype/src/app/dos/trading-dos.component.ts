@@ -231,10 +231,14 @@ function money(n: number): string {
  */
 type FinSec = 'pending' | 'ledger' | 'transfer';
 
-/** One row of the finance screen's actionable list: a bill you can pay, or a transfer. */
-type FinAction =
-  | { kind: 'bill'; bill: Bill }
-  | { kind: 'xfer'; route: { label: string; from: AccountId; to: AccountName } };
+/**
+ * One row of the bottom box's destination list: a staged bill, or an account.
+ *
+ * A bill belongs in a DESTINATION list because that is what it is from the money's point of
+ * view — somewhere the balance is going. Putting it there is what makes the bottom box one
+ * interface for paying and transferring rather than two screens that happen to sit together.
+ */
+type XferDest = { kind: 'bill'; bill: Bill } | { kind: 'account'; to: AccountName };
 
 @Component({
   selector: 'app-trading-dos',
@@ -429,6 +433,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private finAcct: 'brokerage' | 'business' = 'brokerage';
   /** Which destination the TRANSFER section has selected. */
   private finTo = 0;
+  /**
+   * The bill ENTER staged into the bottom box, if any.
+   *
+   * Staging rather than paying on ENTER, because `payBill` used to decide the source for you
+   * — brokerage first, business overflow, savings never — and the player had no say in which
+   * account went short. Staging moves the decision to the box where the source is already a
+   * control (LEFT/RIGHT), at the cost of one keystroke on the common path.
+   *
+   * Held by id and re-resolved through `stagedBill()`, never trusted directly: a staged bill
+   * can be paid in full, miss, or leave the queue underneath the cursor.
+   */
+  private finStaged: Bill | null = null;
   /**
    * The shared amount field. **0 means FULL** — ENTER on a bill pays the whole remainder
    * unless the player has dialled a smaller figure.
@@ -1038,7 +1054,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
     const bills = this.finBills();
     if (this.finSel >= bills.length) this.finSel = 0;
-    const targets = this.xferTargets(this.acct());
+    const targets = this.xferDests(this.acct());
     if (this.finTo >= targets.length) this.finTo = 0;
     const up = e.key === 'ArrowUp';
     const down = e.key === 'ArrowDown';
@@ -1089,7 +1105,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       }
       case 'Enter':
         if (this.finSec === 'transfer') this.runTransferTo();
-        else if (this.finSec === 'pending') this.finAct();
+        else if (this.finSec === 'pending') this.stageBill();
         e.preventDefault();
         return;
       // Same amount keys as the desk's quantity, so one pair of keys means one thing
@@ -1137,26 +1153,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * in full when it reaches it. The player never has to know the figure — dialling past
    * the remainder simply pays the remainder, which is also what the engine's clamp does.
    */
-  private finAct(): void {
-    const bill = this.finBills()[this.finSel];
-    if (!bill) return;
-    const act = { kind: 'bill' as const, bill };
-    const owed = this.engine.engine.owed(act.bill);
-    // 0 is FULL. Anything dialled at or past the remainder also pays in full — the
-    // engine clamps an overpayment, but saying "paid in full" is the honest report.
-    const partial = this.xferAmount > 0 && this.xferAmount < owed;
-    const res = this.engine.dispatch({
-      type: 'payBill',
-      billId: act.bill.id,
-      amount: partial ? this.xferAmount : undefined,
-    });
-    this.message = res.ok
-      ? partial
-        ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${act.bill.label}.`
-        : `PAID $${owed.toFixed(2)} — ${act.bill.label}.`
-      : (res.message ?? 'PAYMENT REFUSED.');
-  }
-
   // ---- symbols ----
 
   private get state(): GameState {
@@ -2579,21 +2575,94 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * The transfer the TRANSFER section is pointed at: the highlighted source and the
-   * selected destination.
+   * The staged bill, if it is still a bill worth staging: in the queue and still owed.
+   *
+   * Re-resolved by id every read rather than held as a live reference, because the bill can
+   * be paid in full, missed, or swept out from under the cursor between two draws. A staged
+   * bill that has gone simply stops being on the list — there is no separate unstage key,
+   * and none is needed, because staging ADDS a line above the accounts rather than replacing
+   * them: moving down is how you get back to a plain transfer.
    */
-  private xferSelected(): { label: string; from: AccountId; to: AccountName } | null {
-    const from = this.acct();
-    const targets = this.xferTargets(from);
-    const to = targets[this.finTo];
-    if (!to) return null;
-    return { label: `${from.toUpperCase()} → ${to.toUpperCase()}`, from, to };
+  private stagedBill(): Bill | null {
+    const held = this.finStaged;
+    if (!held) return null;
+    const live = this.state.bills.find((b) => b.id === held.id);
+    return live && this.engine.engine.owed(live) > 0 ? live : null;
   }
 
-  /** ENTER in the TRANSFER section. */
+  /**
+   * The bottom box's destination list: the staged bill first, then every account.
+   *
+   * The bill goes ABOVE the accounts, which is where a thing you are about to pay should sit
+   * relative to places money merely moves. `xferTargets` stays account-only — `xferRoutes`
+   * builds the help reference out of it, and a bill is not a help topic.
+   */
+  private xferDests(from: 'brokerage' | 'business'): XferDest[] {
+    const out: XferDest[] = [];
+    const staged = this.stagedBill();
+    if (staged) out.push({ kind: 'bill', bill: staged });
+    for (const to of this.xferTargets(from)) out.push({ kind: 'account', to });
+    return out;
+  }
+
+  /**
+   * ENTER on a bill in PENDING. Stages it and moves the cursor down to it, rather than
+   * paying — see `finStaged` for what that buys and what it costs.
+   */
+  private stageBill(): void {
+    const bill = this.finBills()[this.finSel];
+    if (!bill) return;
+    this.finStaged = bill;
+    this.finSec = 'transfer';
+    // The staged line is always first, so this lands the cursor on what was just staged.
+    this.finTo = 0;
+    // FULL against a bill means the whole remainder, which is a real amount — so the shared
+    // amount field starts at the honest default instead of at the "refuse" value it means
+    // for an account transfer.
+    this.xferAmount = 0;
+    this.message = `${bill.label.toUpperCase()} STAGED — CHOOSE A SOURCE, THEN ENTER TO PAY.`;
+  }
+
+  /** ENTER in the bottom box: pay the staged bill, or send an account transfer. */
   private runTransferTo(): void {
-    const route = this.xferSelected();
-    if (route) this.runTransfer(route);
+    const from = this.acct();
+    const dest = this.xferDests(from)[this.finTo];
+    if (!dest) return;
+    if (dest.kind === 'bill') {
+      this.payStaged(dest.bill, from);
+      return;
+    }
+    this.runTransfer({
+      label: `${from.toUpperCase()} → ${dest.to.toUpperCase()}`,
+      from,
+      to: dest.to,
+    });
+  }
+
+  /**
+   * Pay the staged bill FROM the highlighted account.
+   *
+   * `from` is sent explicitly, so the account on screen is the account that goes short. The
+   * engine still refuses when that account alone cannot cover it rather than reaching into
+   * the other one — a refusal that names the number is a lesson, and a silent substitution
+   * is a bug you find out about later.
+   */
+  private payStaged(bill: Bill, from: AccountId): void {
+    const owed = this.engine.engine.owed(bill);
+    // FULL, or anything dialled at or past the remainder, pays it in full. The engine clamps
+    // an overpayment either way, but saying "in full" is the honest report.
+    const partial = this.xferAmount > 0 && this.xferAmount < owed;
+    const res = this.engine.dispatch({
+      type: 'payBill',
+      billId: bill.id,
+      amount: partial ? this.xferAmount : undefined,
+      from,
+    });
+    this.message = res.ok
+      ? partial
+        ? `PAID $${this.xferAmount.toFixed(2)} OF $${owed.toFixed(2)} — ${bill.label}.`
+        : `PAID $${owed.toFixed(2)} FROM ${from.toUpperCase()} — ${bill.label}.`
+      : (res.message ?? 'PAYMENT REFUSED.');
   }
 
   /**
@@ -2666,7 +2735,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // no break anywhere. A rule under the strip is the cheapest way to buy that break.
     const HEAD = 4;        // column-head row
     const TOP = 5;         // first content row
-    const ROWS = 13;       // content rows per column
+    // 12, not 13. The columns used to have the extra row and the bottom box needed two
+    // destination lines. Staging a bill needs THREE — the bill plus both accounts — and the
+    // third landed on the box's bottom border, overwriting it. One row taken off the columns
+    // buys it back; both columns read ROWS rather than a literal, so they give it up together.
+    const ROWS = 12;       // content rows per column
     // Rows 18-20 are the TRANSFER section, full width and outside both columns. It used to
     // be drawn at the foot of the PENDING column, where `TRANSFER FROM BROKERAGE` read as
     // one more pending item — the thing you could DO was filed under the thing you were
@@ -2819,31 +2892,59 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       });
     }
 
-    // ---- TRANSFER: the third section, full width along the bottom ----
-    const TY = 18;
+    // ---- PAY / TRANSFER: the third section, full width along the bottom ----
+    // 17, one row up with the columns, so three destination lines end above the border.
+    const TY = 17;
     t.hline(1, TY, W - 2, '─', { fg: C.dgrey });
-    t.str(LX, TY, ' TRANSFER ', head(this.finSec === 'transfer'));
+    // Named for what it now is. It used to say TRANSFER because it only moved money between
+    // accounts; a staged bill lands in this same list, and a heading that under-describes the
+    // box is how a player misses that they can pay from here.
+    t.str(LX, TY, ' PAY / TRANSFER ', head(this.finSec === 'transfer'));
     const from = this.acct();
-    const targets = this.xferTargets(from);
+    const dests = this.xferDests(from);
     const avail = this.state.accounts[from];
-    t.str(LX + 12, TY, 'FROM ', { fg: C.cyan });
-    t.str(LX + 17, TY, from.toUpperCase(), { fg: C.yellow });
-    // The source's balance and the dialled amount, so "insufficient funds" is something the
-    // player can see coming instead of discovering on ENTER.
-    t.strRight(LX, TY, `AMOUNT ${this.xferAmount === 0 ? 'FULL' : money(this.xferAmount)}  AVAILABLE ${money(avail)} `, W - LX - 13, {
-      fg: avail >= this.xferAmount ? C.white : C.red,
+    // Clear of the head, which is 16 columns now it says PAY / TRANSFER. It used to start at
+    // +12, under a 10-column TRANSFER, and the longer head wrote straight through the word.
+    t.str(LX + 17, TY, 'FROM ', { fg: C.cyan });
+    t.str(LX + 22, TY, from.toUpperCase(), { fg: C.yellow });
+    // The source's balance and what ENTER will actually spend, so "insufficient funds" is
+    // something the player can see coming instead of discovering on ENTER.
+    //
+    // FULL is not one sum. Against an account it means nothing and the transfer refuses;
+    // against a STAGED BILL it means the bill's remainder, which is a real figure the source
+    // may not have. Comparing availability against the raw `xferAmount` therefore read 0 for
+    // every bill and painted the balance WHITE over a payment about to be refused — the one
+    // number on the row whose whole job is to warn. So FULL resolves to the figure it stands
+    // for, on screen and in the test together.
+    const dest = dests[this.finTo];
+    const billOwed = dest?.kind === 'bill' ? this.engine.engine.owed(dest.bill) : 0;
+    const spend = this.xferAmount > 0 ? this.xferAmount : billOwed;
+    const amtLabel =
+      this.xferAmount > 0 ? money(this.xferAmount) : billOwed > 0 ? money(billOwed) : 'FULL';
+    t.strRight(LX, TY, `AMOUNT ${amtLabel}  AVAILABLE ${money(avail)} `, W - LX - 3, {
+      fg: avail >= spend ? C.white : C.red,
     });
-    targets.forEach((to, i) => {
+    dests.forEach((d, i) => {
       const y = TY + 1 + i;
       const on = this.finSec === 'transfer' && this.finTo === i;
-      t.strFit(LX, y, `${on ? '>' : ' '} ${to.toUpperCase()}`, 30, {
-        fg: on ? C.yellow : C.white,
-      });
-      // What the destination holds, so "send it to savings" is a decision about a number
-      // and not about a word.
-      t.strRight(LX, y, `${this.moneyShort(s.accounts[to])} `, 30, { fg: C.dgrey });
+      const fg = on ? C.yellow : C.white;
+      const isBill = d.kind === 'bill';
+      const owed = isBill ? this.engine.engine.owed(d.bill) : 0;
+      const label = `${on ? '>' : ' '} ${isBill ? d.bill.label.toUpperCase() : d.to.toUpperCase()}`;
+      // A bill's right-hand figure is what it OWES, not what it holds — the two questions are
+      // opposite, and reading the wrong one is how a partial payment gets dialled. `OWE` goes
+      // in front of the figure rather than `OWES` behind it only for room: see below.
+      const right = isBill ? `OWE ${money(owed)} ` : `${this.moneyShort(s.accounts[d.to])} `;
+      // BOTH strings are drawn into the same 30 columns — the label truncated from the left,
+      // the figure right-aligned — so the label has to be told what the figure leaves. At the
+      // full 30, `> RENT & UTILITIES` ended exactly where `OWE $300.00` began and the two ran
+      // together into one word. One column of gap is the difference between a row and a
+      // collision, and it is the LABEL that yields, because a figure is never truncatable.
+      t.strFit(LX, y, label, Math.max(8, 30 - right.length - 1), { fg });
+      // What each row is worth, so a choice here is a decision about a number and not about
+      // a word: a destination's balance, or a bill's remainder.
+      t.strRight(LX, y, right, 30, { fg: isBill && !on ? C.dgrey : fg });
     });
-
   }
 
   private dueString(ms: number = this.engine.engine.billDueInMs()): string {
@@ -3034,7 +3135,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         keys: [
           ...(this.finSec === 'pending'
             ? this.state.bills.length > 0
-              ? ['UP/DN SELECT', 'ENTER PAY', 'D DEFER', 'A AUTO']
+              ? ['UP/DN SELECT', 'ENTER STAGE', 'D DEFER', 'A AUTO']
               : ['UP/DN SELECT']
             : []),
           ...(this.finSec === 'transfer'
@@ -3045,7 +3146,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
                 // savings, so there is nothing to pick.
                 ...(this.xferSources().length > 1 ? ['LEFT/RGHT FROM'] : []),
                 ',/. AMOUNT',
-                'ENTER SEND',
+                // The bottom box does two things now and the row has to say which ENTER
+                // currently does — the same rule that stopped `ENTER PAY` and `ENTER SEND`
+                // being listed together. A staged bill is selected by paying it FROM the
+                // highlighted account, so the verb is the one that is live.
+                this.stagedBill() &&
+                this.xferDests(this.acct())[this.finTo]?.kind === 'bill'
+                  ? 'ENTER PAY'
+                  : 'ENTER SEND',
               ]
             : []),
           ...(this.finSec === 'ledger' ? ['UP/DN SCROLL'] : []),

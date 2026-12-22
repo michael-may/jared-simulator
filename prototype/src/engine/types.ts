@@ -445,7 +445,7 @@ export type Command =
    * remainder. Partial payment is refused once the bill is due — past its date the sweep
    * has already collected or missed it.
    */
-  | { type: 'payBill'; billId: string; amount?: number }
+  | { type: 'payBill'; billId: string; amount?: number; from?: AccountId }
   /** Flip a bill's autopay. A player setting, not content — the content only sets the default. */
   | { type: 'toggleBillAutopay'; billId: string }
   | { type: 'debugBillNow'; count?: number }
