@@ -12,6 +12,7 @@ import progressionJson from './src/assets/game/progression.json';
 import investablesJson from './src/assets/game/investables.json';
 import { levelOf, levelFor, ladderRungs } from './src/engine/ladder';
 import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
+import { DELIVERY_HOUR } from './src/engine/MarketCalendar';
 
 // ---- minimal localStorage shim (SaveSystem touches it at module scope) ----
 const store = new Map<string, string>();
@@ -978,10 +979,26 @@ console.log('\n== 13. the stage grid lands on the sale floor ==');
   // a daily cadence that no longer exists; `pkg` came back undefined and `pkg!.id` threw, which
   // killed the process here and hid every assertion below it. Walk the real scheduler day by
   // day rather than calling spawnDelivery directly — the cadence IS what is under test.
+  // ⚠ THE DELIVERY HOUR IS 20:00, AND A FULL DAY TICK NEVER LANDS THERE. The run opens at
+  // NOON, so `tick(DAY_MS)` lands at noon every day — outside the window, so the gate never
+  // opens, no crate ever arrives, and this section spins all eight days and fails on its own
+  // premise rather than on the cadence it means to test. That is exactly the failure this
+  // comment used to describe from the other direction ("pkg came back undefined"). Walk each
+  // day INTO the window instead of assuming the day passes through it.
   const DAY_MS = 86_400_000 / INGAME_SPEED; // real ms of dt that buys one game day
+  const toDeliveryHour = (): void => {
+    const now = engine.inGameNow();
+    const target = new Date(now);
+    target.setHours(DELIVERY_HOUR, 5, 0, 0);
+    s().elapsedMs += (target.getTime() - now.getTime()) / INGAME_SPEED;
+    // A jump this size fires the whole missed bill schedule at once — the usual trap.
+    for (const e of s().scheduled) e.nextFireMs += 1e13;
+  };
   let pkg = s().packages[0];
   for (let d = 0; !pkg && d < 8; d++) {
-    tick(DAY_MS);
+    tick(DAY_MS);      // one game day
+    toDeliveryHour();  // ...landed inside the delivery window
+    tick(1_000);       // ...and run the gate there
     // A bill going due raises a card, and a card is another early-return in tick().
     if (s().modal) engine.dispatch({ type: 'closeModal' });
     pkg = s().packages[0];

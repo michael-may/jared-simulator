@@ -24,6 +24,25 @@ export const AFTER_HOURS_CLOSE_MIN = 20 * 60; // 20:00
 export const WAREHOUSE_OPEN_HOUR = 8;
 export const WAREHOUSE_CLOSE_HOUR = 18;
 
+/**
+ * When a day's shipment lands at the dock: 20:00, AFTER the 18:00 close-of-business
+ * settlement rather than before it.
+ *
+ * ⚠ That ordering is the point, and it is the whole reason the number is 20. At the old 08:00
+ * a crate arrived, was sorted and staged the same day, and sold at that evening's settlement —
+ * one clean in→work→out cycle per day, with the release arriving while the pressure was still
+ * on the board. At 20:00 the settlement has already run when the truck pulls up, so tonight's
+ * crate cannot sell until TOMORROW's 18:00: the guns sit, rust accrues against them, and the
+ * night is work with no release attached. That is the stronger loop — but it is stronger
+ * because of the one-day lag, so moving this hour without moving the settlement is what
+ * changes the game. The two are coupled; see DESIGN.md §4.2.
+ *
+ * It also lands the delivery inside the after-hours window (16:00–20:00 ends exactly here),
+ * which is the hour the delirium ramp is meant to climb — the shipment and the corruption
+ * arriving at the same moment is the beat this is setting up.
+ */
+export const DELIVERY_HOUR = 20;
+
 export function isoDate(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');

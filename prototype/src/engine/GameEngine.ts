@@ -15,7 +15,9 @@ import {
   loadRules,
 } from './Rules';
 import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
-import { Session, isBusinessDay, isoDate, marketSession } from './MarketCalendar';
+import {
+  Session, isBusinessDay, isoDate, marketSession, DELIVERY_HOUR,
+} from './MarketCalendar';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
 import { ladderRungs, levelFor, levelOf } from './ladder';
@@ -2769,7 +2771,11 @@ export class GameEngine {
     // Once that stock is cleared the normal daily cadence resumes (§4.2: the delivery is
     // the pressure, the out-settlement is the release).
     const stockLeft = startingStockLeft(s);
-    const dueNow = isBusinessDay(now) && now.getHours() >= 8 && s.lastDeliveryDay !== dayKey;
+    // DELIVERY_HOUR is 20:00 — after the 18:00 settlement above, not before it. See the
+    // constant for why the ordering is the mechanic: a crate that lands after the close cannot
+    // sell until the next evening, so the night is work with no release attached.
+    const dueNow =
+      isBusinessDay(now) && now.getHours() >= DELIVERY_HOUR && s.lastDeliveryDay !== dayKey;
     if (dueNow && !stockLeft) {
       const pkg = spawnDelivery(s);
       this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
