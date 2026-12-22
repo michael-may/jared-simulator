@@ -1,6 +1,6 @@
 # T63 — The bill queue, and FINANCE as the place you manage it
 
-**Status:** 🔶 in design (raised 2026-12-22) · **Area:** engine (bills), DOS finance screen
+**Status:** ✅ done (raised and closed 2026-12-22) · **Area:** engine (bills), DOS finance screen
 
 Two things at once: the DOS finance screen becomes two columns, and getting there needs the bill
 system to become a **queue** — because the screen the user asked for does not exist in the data.
@@ -99,7 +99,7 @@ Two columns in the existing 80×21 box, DOS view only.
   to 27 (`Auction settlement — 3 guns`). At ~38 columns the date shortens to `12/21 09:40` and
   labels truncate to ~18 with `…`.
 
-## Open — needs a decision before the sweep ships
+## Open — RESOLVED before the sweep shipped
 
 **What ends the run.** Today an unpayable bill *is* the fail state: first collapse waives the
 bill and kicks the player to the warehouse, any later one is game over (§4.5). But a **miss
@@ -116,7 +116,7 @@ That keeps a miss a *cost* and keeps bankruptcy the *end*, and it means the queu
 spiral is visible — each miss makes the next one harder — without inventing a new loss
 condition. **Not settled; flagged rather than assumed.**
 
-## Also open
+## Also open — RESOLVED
 
 - **Modern view.** Out of scope by decision — DOS only. The modern view already splits
   Pending/Transactions but **stacks vertically**, so it will diverge. Treated as *frozen, not
@@ -141,3 +141,42 @@ Headless invariants, not worked examples (per `test-positions.ts`):
 - autopay collects at due and only at due; a bill with autopay off is never auto-collected.
 - PAY draws brokerage first then business, and the money leaves exactly once.
 - equity is conserved by a payment (the §4.5 fail-state money still balances).
+---
+
+## Closure — why this is done
+
+Shipped in two commits: `be52adc` (engine) and `68d9a54` (screen), specced in DESIGN.md
+**§4.5a** with two Decisions Log rows.
+
+**Every question above was answered by building it, not by deciding it in the abstract:**
+
+- **What ends the run** — proposed split taken verbatim: a miss with the money is a **cost**
+  (flat 20%, rescheduled, still owed), an **unpayable** bill runs the §4.5 collapse unchanged.
+  The penalty only means anything if missing is survivable, and the collapse only stays honest
+  if it is still the end.
+- **Autopay, per-bill or global** — **per-bill**, and the first bill of a run is forced off **in
+  code rather than in content**. A global toggle reads as "configure" but hides the one bill
+  whose whole job is to be paid by hand once.
+- **Does deferring have a limit** — yes, `maxDeferrals`, on top of the escalating fee. The
+  escalation answers "how expensive", the cap answers "how long".
+- **Migration** — lenient, per the standing rule: `bills` absent seeds one bill from the
+  `billAmount` scalar. A save that had already cleared the back rent migrates to **no** bill,
+  because the landlord gate disarms the schedule for exactly that state.
+
+**Two things the ticket did not predict, both found by the probes:**
+
+- The shared amount field defaulted to **$100**, so selecting a $250 bill and pressing PAY paid
+  $100 and quietly left the rest owed. The field is shared with transfers, and a transfer-sized
+  default on a bill is the common case being wrong. `0` now means **FULL**; a partial payment is
+  something you dial into.
+- The screen carried **two** control lists — the panel's own key row and the bottom bar — and
+  they had already drifted, the bar still advertising `D DEFER BILL / UP/DN ROUTE / ENTER SEND`.
+  The panel copy is deleted; the bottom bar is the one list.
+
+**Verification.** `prototype/test-bills.ts` — 48 invariants. `/tmp/finqueue.mjs` — 28 driven
+through the real keys, including the PGUP/PGDN paging, which is advertised on the control list
+and would otherwise be a dead key. `test-positions.ts` 42/42 and `test-partial.ts` 27/27 still
+green.
+
+**Left open deliberately:** the modern view (frozen, not deleted — not speced until decided),
+and whether a **missed** bill should also raise the liquidation card.
