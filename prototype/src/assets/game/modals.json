@@ -15,8 +15,16 @@
         "Here's what you've got to do:",
         "",
         "  1.  SORT THROUGH THE PILE",
-        { "redacted": true, "indent": "  2.  ", "blocks": 24 },
-        { "redacted": true, "indent": "  3.  ", "blocks": 15 },
+        {
+          "redacted": true,
+          "indent": "  2.  ",
+          "blocks": 24
+        },
+        {
+          "redacted": true,
+          "indent": "  3.  ",
+          "blocks": 15
+        },
         "  4.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION",
         "",
         "Everything staged sells at the close of business.",
@@ -68,6 +76,122 @@
         "",
         "Normal trading hours are over.",
         "Come back tomorrow."
+      ]
+    },
+    {
+      "key": "desk-unaffordable",
+      "title": " TOO BIG FOR THE ACCOUNT ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "That order is more than the account can carry.",
+        "",
+        "Size it down with the , key.",
+        "  ,   one share fewer",
+        "  .   one share more",
+        "",
+        "The QTY readout above the order line shows where",
+        "you are. Nothing was bought."
+      ]
+    },
+    {
+      "key": "desk-short",
+      "title": " SHORT SELLING ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "You just sold shares you do not own.",
+        "",
+        "You are betting the price goes DOWN.",
+        "If it goes up you lose, and there is no ceiling",
+        "on how far up a price can go.",
+        "",
+        "Buy the same symbol back to close it.",
+        "",
+        "A short counts AGAINST your equity, so it can",
+        "drag the account into a margin call."
+      ]
+    },
+    {
+      "key": "desk-clamp-sell",
+      "title": " ORDER SIZED DOWN ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "You asked to sell {asked}. You hold {held}.",
+        "",
+        "{filled} sold. The rest was not sold — and was",
+        "NOT shorted: you are still long what you hold.",
+        "",
+        "Set the quantity with , and . before you sell,",
+        "or the desk will keep filling only what is there."
+      ]
+    },
+    {
+      "key": "desk-clamp-buy",
+      "title": " ORDER SIZED DOWN ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "You asked for {asked}. The account carries {filled}.",
+        "",
+        "{filled} bought at the market price. The rest was",
+        "not filled — buying it would have borrowed past",
+        "the margin limit.",
+        "",
+        "Set the quantity with , and . before you buy."
+      ]
+    },
+    {
+      "key": "desk-margin",
+      "title": " YOU ARE TRADING ON MARGIN ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "You just put the account on borrowed money.",
+        "",
+        "The LIQ bar in STATUS is your headroom. Solid is",
+        "room you still have; the dotted part is gone.",
+        "",
+        "  Cross the maintenance line and the broker calls",
+        "  you for funds.",
+        "  Cross the liquidation line and the broker sells",
+        "  your positions for you, without asking.",
+        "",
+        "It pays itself off the top and leaves you the",
+        "remainder. The remainder is the part that hurts.",
+        "",
+        "The clock is held while you read this."
+      ]
+    },
+    {
+      "key": "desk-liquidation",
+      "title": " YOUR ACCOUNT WAS LIQUIDATED ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "The broker just closed every position you held,",
+        "at the market price, without asking you first.",
+        "",
+        "You were warned when you levered up. This is the",
+        "line at the bottom of that warning.",
+        "",
+        "The LIQ bar ran out. Equity on borrowed money",
+        "fell past the liquidation line, so the broker",
+        "sold what it had to, took what it was owed off",
+        "the top, and left you the remainder.",
+        "",
+        "The loss is already booked. Reading this card",
+        "costs you nothing — the clock is held.",
+        "",
+        "Deposit funds before you lever up again, or keep",
+        "every order inside what you actually hold."
       ]
     }
   ]

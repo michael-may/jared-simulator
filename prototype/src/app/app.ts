@@ -12,6 +12,7 @@ import { TradingDosComponent } from './dos/trading-dos.component';
 import { MenuDosComponent } from './dos/menu-dos.component';
 import { StartupComponent } from './dos/startup.component';
 import { DebugComponent } from './debug/debug.component';
+import { DeskMusic } from './desk-music';
 
 /** Length of the scanline overlay. Keep in sync with `crt-line` in app.scss. */
 const CRT_FLASH_MS = 620;
@@ -127,9 +128,22 @@ export class App {
     });
   }
 
-  constructor(protected readonly engine: EngineService) {
+  constructor(
+    protected readonly engine: EngineService,
+    private readonly music: DeskMusic,
+  ) {
     // dev hook for Playwright smoke tests / console debugging (prototype-only)
     (window as unknown as Record<string, unknown>)['__engine'] = this.engine;
+
+    // T60 — the desk's bed. ONE caller for both views, driven by state rather than by either
+    // screen: the music being on in the DOS view and off in the modern one (or off after a
+    // reload) would be the same bug as the toast channel that the DOS view used to drop.
+    // `deskTrades > 0` is the engine's record of the first trade, so the bed cannot start
+    // before the player has committed money.
+    effect(() => {
+      const st = this.s();
+      this.music.sync(st.deskTrades > 0, st.phase === 'trading', st.multiplier?.level ?? 1);
+    });
 
     // WebKit (Safari, and every iOS browser) blooms sub-pixel CRT blur into a heavy
     // phosphor glow; Blink/Gecko render it as near-nothing. Flag the document so
@@ -147,6 +161,7 @@ export class App {
     effect(() => {
       if (this.debugOpen()) document.exitPointerLock();
     });
+
 
     let prev = this.engine.state.phase;
     effect(() => {

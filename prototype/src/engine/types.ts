@@ -296,6 +296,16 @@ export interface GameState {
    * unreachable. Persisted state means the reader is still open when the run comes back.
    */
   openEmailId: number | null;
+  /**
+   * Which screen the DOS terminal was showing. Same reasoning as `openEmailId` above: it is
+   * view state, and view state that lives only in the component is lost on reload, so the
+   * player came back to the INBOX every time no matter where they had been. It is a plain
+   * string rather than the view's `DosApp` union because the engine must not import the
+   * screen vocabulary it does not interpret — the view validates what it reads back.
+   *
+   * `help` is stored too: leaving the terminal open on help is a real place to be.
+   */
+  dosScreen: string;
   /** finance ledger: settled rows + the pending bill */
   transactions: Transaction[];
   /** debug options (persisted; see DebugOptions) */
@@ -438,7 +448,17 @@ export type Command =
    */
   | { type: 'doorOpened'; door: string }
   /** Take a rules-raised modal down. The view calls this when the player dismisses it. */
-  | { type: 'closeModal' };
+  | { type: 'closeModal' }
+  /**
+   * Raise a modal by content id from the view. Same field the rules' `effect: modal` writes,
+   * on purpose: **one fact** — `state.modal` is up or it is not — and every view and every
+   * gate reads that one fact. A second "the desk is showing a card" flag beside it could only
+   * disagree, and the disagreement would be a frozen clock or a card nobody draws.
+   *
+   * The clock is held while `state.modal` is set (see `tick()`), so this is also the pause
+   * switch: a card the game raised must not charge the player for reading it.
+   */
+  | { type: 'raiseModal'; id: string };
 
 /** a calendar event definition (src/assets/game/events.json) — see DESIGN.md §4.3.2 */
 export interface CalendarEventDef {
@@ -468,6 +488,38 @@ export interface CalendarEventDef {
 export interface CommandResult {
   ok: boolean;
   message?: string;
+  /**
+   * What the PERFORMANCE MULTIPLIER paid on this close, when it paid anything. Set by `sell`
+   * only, and only above 1x — the multiplier pays on the PROFIT portion of a close, so a buy,
+   * an opening short and a losing close all leave it unset rather than setting a zero.
+   *
+   * It is reported rather than derived because the view has no way to see it: the bonus lands
+   * in brokerage and in realizedPnl, and neither is on the screen the trade was placed from.
+   * The status line quotes it so the multiplier is legible at the moment it pays.
+   */
+  bonus?: number;
+  /**
+   * The rate that PAID the bonus, read before the bar advanced. Not the same as
+   * `state.multiplier.level` after the fact: a close that banks a level-up is paid at the old
+   * rate, so a view re-deriving it from state prints the next trade's rate. One trade out,
+   * every time. Also keeps `multLevel` the single definition of what a rung is worth.
+   */
+  bonusRate?: number;
+  /**
+   * WHY it was refused, for a view that has a different remedy per reason. Optional and
+   * additive: `message` stays the only thing guaranteed, and a refusal with no code is still
+   * a refusal a screen can print. Codes are a small closed vocabulary, not free text —
+   * `unaffordable` is the one that earns a modal, because the fix (size the order down) is
+   * something the player has to be told rather than guess.
+   */
+  code?: string;
+  /**
+   * The quantity actually traded when it is not the quantity asked for. Set on a successful
+   * order that was sized DOWN to fit — a stale QTY readout against a smaller position or a
+   * thinner account. Absent means "filled as asked", so a view can tell the two apart without
+   * re-reading the book, and the confirmation it prints cannot claim a fill that did not happen.
+   */
+  filled?: number;
 }
 
 export type EngineEvent =

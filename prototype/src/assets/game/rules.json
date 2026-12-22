@@ -75,6 +75,36 @@
     "once": true
   },
   {
+    "id": "margin-started-warning",
+    "when": [
+      {
+        "trigger": "marginStarted"
+      }
+    ],
+    "then": [
+      {
+        "effect": "modal",
+        "id": "desk-margin"
+      }
+    ],
+    "once": true
+  },
+  {
+    "id": "liquidation-explained",
+    "when": [
+      {
+        "trigger": "liquidated"
+      }
+    ],
+    "then": [
+      {
+        "effect": "modal",
+        "id": "desk-liquidation"
+      }
+    ],
+    "once": true
+  },
+  {
     "id": "warehouse-intro-on-first-door",
     "when": [
       {

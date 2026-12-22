@@ -10,7 +10,7 @@ import {
   output,
 } from '@angular/core';
 import { EngineService } from '../engine.service';
-import { modalDef, ModalDef } from '../../engine/modal-content';
+import { modalDef, fillModal, ModalDef } from '../../engine/modal-content';
 import { AccountId, AccountName, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
@@ -88,13 +88,51 @@ const MULT_SPENT = '░';
 interface StatusRow {
   label: string;
   level: string;
+  /**
+   * The DOTTED portion of the bar, 0..1 — how much has gone. A row at 0 is intact and a row at
+   * 1 is entirely spent. Unchanged for MUL, which passes its progress straight through.
+   *
+   * Which END the solid part sits at is `bar`, not this: both rows say how much is gone, and
+   * only the direction they say it in differs.
+   */
   frac: number;
+  /**
+   * Which way the spent part eats in. 'spend' takes the LEFT cells and pushes the solid block
+   * away from the label (MUL). 'keep' takes the RIGHT cells and leaves the solid block against
+   * the label (LIQ).
+   *
+   * They are not interchangeable. A meter whose solid block retreats AWAY from its label reads
+   * as being pushed rather than spent, which is why handing LIQ the multiplier's direction made
+   * the liquidation bar animate backwards on the way down.
+   */
+  bar?: 'spend' | 'keep';
   /**
    * Which colour this row's fill is: an index into TIER_RAMP. For MUL that is the level, so
    * the colour says which tier you are AT. Omitted for a bar with no tiers, which draws in a
    * single neutral colour rather than borrowing a tier it does not have.
    */
   tone?: number;
+  /**
+   * A direct colour, bypassing TIER_RAMP. For gauges that are not on the tier ladder at all —
+   * the liquidation gauge is green/yellow/red on how much room is left, which is a different
+   * scale from the multiplier's four rungs and must not be indexed into it.
+   */
+  fg?: number;
+  /**
+   * A figure instead of cells. Setting this draws the label and the number and nothing else.
+   * The realized-loss row is a number, and a bar drawn for a number would be a bar the player
+   * has to read twice: once for the cells and once for the value that explains the cells.
+   */
+  value?: string;
+  valueFg?: number;
+  /**
+   * A word taking the WHOLE remainder of the row in the row's colour, from where the cells would
+   * start to the panel's last column; the columns it does not reach are filled with the dotted
+   * gauge cell. Only LIQUIDATED uses it: the gauge's own cells are all dotted by then, so the
+   * row would say "empty" without saying why — and centring the word inside the cells left a
+   * dotted cell on either side that read as part of the word.
+   */
+  overlay?: string;
 }
 
 /**
@@ -123,9 +161,21 @@ interface BarModel {
   /** Row 24 background; undefined leaves it transparent. HELP paints it black. */
   msgBarBg?: number;
   /**
-   * A live broker warning, drawn at the right end of row 23 in red. Red rather than a flag
-   * because it is the one ambient state that costs money every second it is ignored, and
-   * because a dim `·`-prefixed line is the same colour as `· MARKET CLOSED`.
+   * A live broker warning, drawn on row **24** — the `>` status line — in red, REPLACING whatever
+   * status text was there.
+   *
+   * Row 24, not row 23. Row 23 is that screen's KEY LIST, and a key row is the screen's control
+   * list: it says what the player can do here. A margin call is not something the player can do,
+   * and parked among `B BUY  S SELL  W WATCH` it read as one more key. The `>` line is where the
+   * desk talks to the player, so the warning belongs there.
+   *
+   * It replaces the message rather than sharing the line. Two unrelated sentences on one row
+   * compete, and truncating the pair to fit cut the WARNING once the message grew long — a
+   * warning that an unimportant trade note can push off the screen is not a warning. The status
+   * line has one voice, and while the account is being called it is this one.
+   *
+   * Red rather than a flag because it is the one ambient state that costs money every second it
+   * is ignored, and because a dim `·`-prefixed line is the same colour as `· MARKET CLOSED`.
    */
   alert?: string;
 }
@@ -154,6 +204,19 @@ interface BarModel {
  * At module scope rather than inside a draw method because two panels render money and
  * a second copy would be free to drift from the first (ARCHITECTURE.md §4.4).
  */
+/**
+ * The liquidation gauge's colour: green with room to spare, yellow as the maintenance line
+ * comes up, red inside it. Module scope for the same reason as money() — two draws of the
+ * same threshold would be free to disagree about where the warning starts.
+ *
+ * The break at 0.4 is a PRESENTATION choice, not a rule from the engine: the engine's two
+ * lines are MARGIN_MAINT_RATIO (the call) and MARGIN_LIQ_RATIO (the close-out), and both are
+ * already folded into `frac`. This only decides when the row changes colour on the way down.
+ */
+function riskFg(frac: number): number {
+  return frac >= 1 ? C.lgreen : frac >= 0.4 ? C.yellow : C.lred;
+}
+
 function money(n: number): string {
   return `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -183,15 +246,46 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * 13 cols) plus a gap — at col 11 that label ran straight into the order quote.
    */
   private static readonly BAR_STATE_COL = 15;
+  /**
+   * The STATUS box's first bar row and last usable row. The divider that carries the box title
+   * is `STATUS_START - 1`, so the title, the rule and the first bar are one fact rather than
+   * three numbers that can drift — the same reason a UI mark is derived from the constant it
+   * marks rather than written beside it.
+   *
+   * Row 13 is the last row the POSITIONS panel can paint (drawRight breaks at y > 12 and a
+   * position is two rows), so 15 leaves exactly one blank row between the two boxes.
+   */
+  private static readonly STATUS_START = 15;
+  /**
+   * The LAST INTERIOR row, one above the bottom border — not one less than it, which is what
+   * this was. `drawFrame` puts the frame's bottom rule on row 21 and both panels share it, so
+   * the right column's inside is rows 1..20 and 20 was a blank row sitting under REAL inside a
+   * box that claimed to end at REAL. A spare row under the bottom row is not padding; it is
+   * the box drawing its own second bottom edge.
+   */
+  private static readonly STATUS_LAST = 20;
+  /**
+   * The screens `state.dosScreen` may name. A save is user-editable localStorage and the
+   * vocabulary changes between builds, so the value is checked against the real screen list
+   * before it is used as one — an unknown name would leave the terminal drawing nothing.
+   */
+  private static readonly RESUME: readonly DosApp[] = ['mail', 'desk', 'finance', 'help'];
 
   /** close-price history per symbol, newest last (see the note above) */
   private readonly closes = new Map<string, number[]>();
   private readonly lastSeen = new Map<string, number>();
 
   /**
-   * Mail is the entry app, not the desk. The game opens with an unread letter from
-   * Uncle Ray whose link action is the whole onboarding arc — a player who lands on
-   * an empty desk has to go hunting for the one thing that moves the game forward.
+   * Where the terminal opens. `state.dosScreen` is the answer, with 'mail' as the floor:
+   * a NEW run has an unread letter whose link action is the whole onboarding arc, and a
+   * player who lands on an empty desk has to go hunting for the one thing that moves the
+   * game forward.
+   *
+   * It is read in the constructor rather than initialized here: a field initializer cannot
+   * read a constructor-injected service (TS2729), and 'mail' is already the right floor for
+   * a run with nothing saved. The value is checked against `RESUME` rather than cast, since
+   * the engine stores a plain string and a save can name a screen this build has never
+   * heard of — which would leave the terminal drawing no screen at all.
    */
   private app: DosApp = 'mail';
 
@@ -206,13 +300,45 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * help: help is a screen the player asks for and can leave, while a note is something
    * the game pushes at you once, over a screen you were already taken to.
    *
-   * Holds a **modal key** (`modals.json`), not an app name. It used to be `'finance' | 'desk'`
-   * and the note's prose lived in a drawing function per app; every note is content now, so
-   * this is the id of the card to draw and the view supplies only the chrome.
+   * There is no field for this any more. A card is **`state.modal`**, raised through dispatch
+   * and read back off state, because the clock is held while a modal is up and a view latch the
+   * engine never hears about would be a card drawn over a running game. See `activeNote`.
    */
-  private introFor: string | null = null;
+  /**
+   * Token values for the card that is up. Only the two clamp cards carry tokens — the rest are
+   * static prose and ignore this — so it is set alongside the raise and nowhere else.
+   *
+   * VIEW state, and deliberately not on `GameState`: the engine stores an id and never learns
+   * what fills it, so the numbers live here and the join happens at the one place that draws.
+   * Cleared by `closeNote`, never by a bare assignment, so a card can never inherit the
+   * numbers from the card it replaced.
+   */
+  private introValues: Record<string, string | number> = {};
+  /**
+   * What each card says when the player answers it with Escape. Keyed by modal key so a card
+   * cannot borrow another card's line — this used to be one hard-coded string, which meant
+   * every card except the Finance one answered "STAYING ON FINANCE" to a player who had not
+   * been on Finance. A card that misreports what it just asked is worse than no card.
+   */
+  private static readonly ESC_REPLY: Record<string, string> = {
+    'finance-accounts': 'STAYING ON FINANCE.',
+    'desk-unaffordable': 'NO TRADE — SIZE THE ORDER DOWN WITH THE , KEY.',
+    'desk-short': 'STILL SHORT.',
+    // The card's own promise, kept: it said the clock was held, so the reply says it is now
+    // running. "NOTED." would leave the player unable to tell whether reading cost them time.
+    'desk-liquidation': 'CLOCK RUNNING.',
+    // Same promise, same reasoning. This one is asked BEFORE anything has been taken, so the
+    // reply also names what is still true: the position is still open and the bar is still there.
+    'desk-margin': 'CLOCK RUNNING. THE BAR IS STILL ON YOUR SCREEN.',
+  };
   /** Latch for the "you just traded, here is where money lives" note. Never re-arms. */
   private tradeNoteSeen = false;
+  /**
+   * Latch for the short-selling card. Never re-arms, and deliberately NOT persisted: it rides
+   * the same session-local rule as `tradeNoteSeen`, so a reload can show it once more rather
+   * than a save carrying a key that prose no longer has.
+   */
+  private shortNoteSeen = false;
   /** Positions the last time the note latch looked, so "first trade" is a transition. */
   private hadPosition = false;
   /** Guards the clock-in animation: a second keypress must not re-enter it. */
@@ -279,7 +405,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   constructor(
     private readonly engine: EngineService,
     private readonly host: ElementRef<HTMLElement>,
-  ) {}
+  ) {
+    // Resume the screen the player left. Checked against the real screen list rather than
+    // cast, because a save is user-editable localStorage and an unknown name would leave the
+    // terminal drawing no screen at all.
+    const saved = this.engine.engine.state.dosScreen;
+    if (TradingDosComponent.RESUME.includes(saved as DosApp)) {
+      this.setApp(saved as DosApp);
+    }
+  }
 
   ngAfterViewInit(): void {
     this.mouse = new DosMouse(this.host.nativeElement);
@@ -361,7 +495,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     if (!claimed || this.claimSeen) return;
     this.claimSeen = true;
     this.setApp('desk');
-    this.introFor = 'desk-seed';
+    this.raiseNote('desk-seed');
   }
 
   /**
@@ -378,18 +512,30 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // happened, and it stays true after the player sells back down to flat. A short sold
     // into existence is a trade too, and one that closes again leaves no position at all.
     const holding = s.deskTrades > 0;
-    if (this.tradeNoteSeen || this.hadPosition) {
+    // The note introduces a SCREEN, so it only fires where that screen is. A trade that
+    // happens while FINANCE is still gated has to wait for the gate rather than be spent on
+    // a tab that is not there — `tradeNoteSeen` stays false until both are true, so the note
+    // is not silently consumed by a switch to a closed app.
+    // And it waits its turn behind a card that is already up. `setApp` closes the card, so
+    // firing over another note would silently delete it: a player whose FIRST action is a sell
+    // opens a short and trades at once, and both notes want the screen — the short card lost
+    // and the player was never told what instrument they had just bought themselves into.
+    // Not latching here is the point: the note is deferred, not spent — so this branch must
+    // leave `hadPosition` alone too. Folding it in above would mark the note as seen on the
+    // way past, and the finance intro would be skipped for exactly the player it matters to.
+    if (this.activeNote) return;
+    if (!holding || !this.engine.engine.financeOpen) {
       this.hadPosition = holding;
       return;
     }
-    if (!holding) {
-      this.hadPosition = false;
+    if (this.tradeNoteSeen || this.hadPosition) {
+      this.hadPosition = holding;
       return;
     }
     this.tradeNoteSeen = true;
     this.hadPosition = true;
     this.setApp('finance');
-    this.introFor = 'finance-accounts';
+    this.raiseNote('finance-accounts');
   }
 
   /**
@@ -417,7 +563,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Pulled to the desk the way the finance note pulls to finance: the note is about
     // leaving, and it should land where the leaving happens.
     this.setApp('desk');
-    this.introFor = 'trading-day-done';
+    this.raiseNote('trading-day-done');
   }
 
   // ---- keyboard ----
@@ -436,38 +582,54 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       e.preventDefault();
       return;
     }
-    // An onboarding note is modal, but narrowly so. It is placed *after* the F1 check so
-    // help still opens over it — help is never gated, and a note is not a reason to
-    // break that. Everything else dismisses it, because a note that swallows keys looks
-    // like a frozen screen; ENTER is the one key that also acts, and only because the
-    // card says so in as many words.
-    if (this.introFor) {
-      const note = this.introFor;
+    // A modal has exactly two ways down: ENTER and ESCAPE. Nothing else retires it.
+    //
+    // This used to be "everything dismisses it, and any other key dismisses it AND acts",
+    // on the theory that a note which swallowed keys looked like a frozen screen. That
+    // traded one confusion for a worse one: a card the player was still reading vanished
+    // under a stray keypress, and the key that made it vanish also fired whatever it was
+    // bound to underneath — so `,` on a card about sizing an order down changed the
+    // quantity while the explanation was still on screen. A card that can be dismissed by
+    // accident is not a card the player can read.
+    //
+    // The frozen-screen worry is answered by the card itself: it says ENTER / ESC on its
+    // own prompt row, in as many words, and a swallowed key gets an answer on row 24
+    // rather than silence. The F1 check above is deliberately BEFORE this — help is never
+    // gated, and a card is not a reason to break that.
+    const note = this.activeNote;
+    if (note) {
       // The close note is a one-way door: it reports the day ending and clocks you in.
       // Escape does NOT mean "stay" here — the card offers no staying, and a key that
-      // quietly declined the trip would be the note lying about itself. Nothing is
-      // swallowed either: every key, including Escape, takes the one exit.
+      // quietly declined the trip would be the note lying about itself. Both exits are
+      // the same trip, which is why they share one branch.
       if (note === 'trading-day-done') {
         this.clockIn();
         e.preventDefault();
         return;
       }
+      // closeNote, and it dispatches: the card holds the clock, so clearing anything but the
+      // engine's own copy would leave the game frozen with no card to explain the freeze.
       if (k === 'Enter') {
-        this.introFor = null;
+        this.closeNote();
         if (note === 'finance-accounts') this.setApp('desk');
         e.preventDefault();
         return;
       }
       if (k === 'Escape') {
-        this.introFor = null;
-        this.message = 'STAYING ON FINANCE.';
+        this.closeNote();
+        // Per card, because the reply is the card speaking about itself: 'STAYING ON FINANCE'
+        // was hard-coded here and so lied on every other card that used this path.
+        this.message = TradingDosComponent.ESC_REPLY[note] ?? 'NOTED.';
         e.preventDefault();
         return;
       }
-      // Any other key retires the note and then *acts*, rather than being eaten: a note
-      // that swallows F4 would leave the player pressing the key the card just told them
-      // to press and getting nothing back.
-      this.introFor = null;
+      // Any other key is EATEN, and says why on row 24. Not silence: the player pressed a
+      // key and got nothing back, which is the frozen screen this branch was meant to
+      // avoid — but the answer names the two keys that do work, so the card teaches the
+      // exit instead of being dismissed by it.
+      this.message = 'READING — PRESS ENTER OR ESC.';
+      e.preventDefault();
+      return;
     }
 
     const fn: Record<string, DosAppId> = Object.fromEntries(
@@ -595,13 +757,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * Derived from the engine rather than a copied flag.
    */
   private appOpen(app: DosApp): boolean {
-    const s = this.engine.engine.state;
     if (app === 'mail') return true;
-    // FINANCE opens on the player's first trade, not with the seed money: the seed note
-    // takes them to the DESK, and accounts are worth a screen once money is actually
-    // moving between them. See syncTradeNote — the same beat that unlocks the tab is the
-    // one that explains it.
-    if (app === 'finance') return s.deskTrades > 0;
+    // One getter on the engine, not a rule copied into the view: the unlock is a fact about
+    // the player's money and their calendar, and the modern desk has to agree with this tab
+    // or the same progress opens the screen on one end of the game and not the other.
+    if (app === 'finance') return this.engine.engine.financeOpen;
     return this.engine.engine.seedClaimed;
   }
 
@@ -618,9 +778,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private setApp(app: DosApp): void {
     if (this.app === app) return;
     if (app !== 'help') this.helpFrom = app;
+    // Written straight to state rather than dispatched: this is view state with no rule, no
+    // gate and no side effect, and `openEmailId` is the precedent for a screen fact living
+    // in the save. It has to be written here and nowhere else, or the save remembers the
+    // last screen the component was BUILT on rather than the last one the player saw.
+    this.engine.engine.state.dosScreen = app;
     // A note is a one-time thing on the screen it was pushed over. Leaving that screen
-    // retires it, so coming back does not get told the same news twice.
-    this.introFor = null;
+    // retires it, so coming back does not get told the same news twice — and retiring it
+    // hands the clock back, because a card the player has left behind is not holding
+    // anything.
+    this.closeNote();
     this.app = app;
     this.mailScroll = 0;
     this.actionSel = 0;
@@ -800,6 +967,39 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   // ---- actions (always through dispatch — commands are the only write path) ----
 
+  /**
+   * Put a card over the screen. `values` fills the card's `{tokens}`; see `fillModal`.
+   *
+   * Through dispatch, not a field: the card holds the game clock, and a latch the engine never
+   * hears about would be a card drawn over a running market. The tokens stay here because the
+   * engine stores an id and never learns what fills it.
+   */
+  private raiseNote(key: string, values: Record<string, string | number> = {}): void {
+    this.introValues = values;
+    this.engine.dispatch({ type: 'raiseModal', id: key });
+  }
+
+  /**
+   * The card that is up — read straight off engine state, with no view-side copy.
+   *
+   * One fact, one owner. Rules-raised cards (`liquidated`, `doorOpened`) and view-raised cards
+   * (the clamp, unaffordable and short cards) land in the same field, so neither kind can be
+   * drawn while the clock runs, and there is no second flag that could disagree with the first.
+   */
+  private get activeNote(): string | null {
+    return this.engine.engine.state.modal?.id ?? null;
+  }
+
+  /**
+   * Take a card down, in the engine. Clearing a view copy alone would leave `tick()` returning
+   * early forever — a frozen game with no card on screen to explain the freeze — which is the
+   * exact failure this whole arrangement exists to prevent.
+   */
+  private closeNote(): void {
+    if (this.engine.engine.state.modal) this.engine.dispatch({ type: 'closeModal' });
+    this.introValues = {};
+  }
+
   private note(res: { ok: boolean; message?: string } | null, fallback: string): void {
     this.message = res ? (res.ok ? fallback : (res.message ?? 'REFUSED.')) : fallback;
   }
@@ -814,15 +1014,74 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       this.message = `${sym} IS NOT LISTED ON THE DESK.`;
       return;
     }
+    // Holdings BEFORE the order: the sell fills to what was held, and after the fill the
+    // position no longer says what it said before.
+    const heldBefore = Math.max(0, this.state.positions.find((p) => p.symbol === sym)?.qty ?? 0);
     const res = this.engine.dispatch(
       side === 'buy'
         ? { type: 'buy', symbol: sym, qty: this.qty }
         : { type: 'sell', symbol: sym, qty: this.qty },
     );
+    // `filled` is what actually traded. The engine sizes the order down rather than refusing
+    // it, so the confirmation has to quote the fill and not the request — a line that says
+    // "SOLD 10" over a 3-share fill is the desk lying about a trade.
+    const filled = res.filled;
+    // The multiplier's cut, quoted on the line the trade already printed. It is real money the
+    // player cannot otherwise see: it lands in brokerage and in realizedPnl, neither of which
+    // is on this screen. Row 24 rather than a toast because it happens on every winning close —
+    // a toast five times a minute is noise, and a suffix on the confirmation is not.
+    const bonus = res.bonus;
+    // `bonusRate`, not `state.multiplier.level`: the bar advances AFTER the bonus is paid, so
+    // the level in state after the fill is the one the NEXT trade earns. Quoting it here would
+    // overstate every close that happened to bank a level-up.
     this.note(
       res,
-      `${side === 'buy' ? 'BOUGHT' : 'SOLD'} ${this.qty} ${sym} @ ${this.priceOf(sym).toFixed(2)}`,
+      `${side === 'buy' ? 'BOUGHT' : 'SOLD'} ${filled ?? this.qty} ${sym} @ ${this.priceOf(sym).toFixed(2)}` +
+        (bonus && bonus > 0 ? `  +$${Math.round(bonus)} x${res.bonusRate} BONUS` : ''),
     );
+    // An unaffordable order is the one refusal whose remedy is not obvious from the sentence:
+    // the fix is a smaller order, and the key that does it is one row up in the key strip
+    // rather than anywhere near the order. So it gets a card. Row 24 still carries the refusal
+    // underneath it — the card is the remedy, not a replacement for saying no.
+    //
+    // Not latched, and that is deliberate: it re-raises every time the order is still too big,
+    // because a player who has not yet learned `,` will keep pressing the key that refuses.
+    //
+    // It used to close on ANY key, on the reasoning that the very keystroke the card asks for
+    // was the one that retired it. That reasoning is why no card may be dismissable by a stray
+    // key: it made `,` change the quantity while the card explaining `,` was still up. The
+    // sequence is now ENTER, then `,` — two deliberate beats, and the card says ENTER on its
+    // own prompt row rather than promising a key that no longer does anything.
+    if (!res.ok && res.code === 'unaffordable' && side === 'buy') {
+      this.raiseNote('desk-unaffordable');
+      return;
+    }
+    // Sized down rather than refused: say so, with the numbers. A silent partial fill reads as
+    // a dropped keypress, and the player has no way to learn that , and . set the quantity.
+    if (res.ok && filled !== undefined && filled !== this.qty) {
+      this.raiseNote(
+        side === 'sell' ? 'desk-clamp-sell' : 'desk-clamp-buy',
+        { asked: this.qty, filled, held: heldBefore },
+      );
+      return;
+    }
+    // The first short is a different instrument wearing the same key as a sell: the position
+    // pays out when the price FALLS, and the loss has no ceiling. Read off the book rather
+    // than off the command — `sell` opens a long close, an extension and a fresh short through
+    // the same door, and only the resulting position says which one happened.
+    //
+    // On the OPENING, not on the attempt: a short refused by the ladder gate never created one,
+    // and a card that announced "you just sold shares you do not own" after refusing the order
+    // would be describing a trade that did not happen.
+    if (
+      side === 'sell' &&
+      res.ok &&
+      !this.shortNoteSeen &&
+      this.state.positions.some((p) => p.symbol === sym && p.qty < 0)
+    ) {
+      this.shortNoteSeen = true;
+      this.raiseNote('desk-short');
+    }
   }
 
   private toggleWatch(): void {
@@ -935,10 +1194,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // One note path for every card. The note is raised alongside the setApp() that puts it
     // over the right screen, so it draws over whatever is up rather than being re-listed
     // per case — a per-case list is how a new note ends up drawn nowhere.
-    if (this.introFor) {
-      const def = modalDef(this.introFor);
-      if (def) this.drawNote(t, def);
-      else this.introFor = null; // a key that names no card must not stick the screen
+    const note = this.activeNote;
+    if (note) {
+      const def = modalDef(note);
+      // Filled here rather than at the raise: the card is content and the numbers are code,
+      // so the join happens at the one place that draws it.
+      if (def) this.drawNote(t, fillModal(def, this.introValues));
+      // An unknown id is NOT dropped here. The engine holds the clock on it, so silently
+      // discarding it would freeze the game with no card on screen and no way to know why —
+      // `modalDef` falls back to a dismissable card, which is the safe drawing of a typo.
+      // `closeNote` is the only way down.
     }
     this.drawStatusBar(t, s);
 
@@ -997,7 +1262,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * one-way door and every exit through it clocks the player in (see clockIn).
    */
   private dismissNote(): void {
-    this.introFor = null;
+    this.closeNote();
   }
 
   /**
@@ -1006,7 +1271,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * without acting on it.
    */
   private clockIn(): void {
-    this.introFor = null;
+    this.closeNote();
     if (this.leaving) return;
     this.leaving = true;
     // Switch the monitor off, THEN hand over. The dispatch has to come after the
@@ -1188,17 +1453,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     t.str(59, 1, ' POSITIONS ', { fg: C.yellow, bg: C.black });
     // The right column is two boxes, not one: positions on top, status below. Fixed row
     // rather than "after the last position", because status is always there — a box that
-    // moves as the book fills is a box the player has to find twice. Row 16 clears everything
-    // positions can reach (drawRight stops at row 12 and a position is two rows) even with the
-    // broker notice pushing the list down.
-    t.hline(58, 16, 21, '─', st);
-    t.px(57, 16, '├', st);
+    // moves as the book fills is a box the player has to find twice.
+    //
+    // Row 14, up from 16. STATUS had two spare rows and had no use for them, while the box
+    // that needed room — the one carrying the liquidation gauge and the figure above it — was
+    // the one that was short. Row 14 still clears everything positions can reach: drawRight
+    // breaks at y > 12 and a position is two rows, so the last thing it can paint is row 13.
+    t.hline(58, TradingDosComponent.STATUS_START - 1, 21, '─', st);
+    t.px(57, TradingDosComponent.STATUS_START - 1, '├', st);
     // The box is STATUS, not PERFORMANCE, and that is a load-bearing choice rather than a
     // better name: the multiplier is one of several bars this box will hold (delirium and a
     // DEX read are both planned, neither mechanic built yet). A title that named the one
-    // mechanic inside it would have to be renamed the day the second arrived. Rows 18–21 are
-    // already free below the multiplier, so the others slot in without moving anything.
-    t.str(59, 16, ' STATUS ', { fg: C.yellow, bg: C.black });
+    // mechanic inside it would have to be renamed the day the second arrived. Rows 15–20 are
+    // free below the multiplier, so the others slot in without moving anything.
+    t.str(59, TradingDosComponent.STATUS_START - 1, ' STATUS ', { fg: C.yellow, bg: C.black });
   }
 
   /**
@@ -1276,38 +1544,33 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       t.strFit(X, y, 'NO SLOTS — BANK MORE', W, { fg: C.dgrey });
       y++;
     }
-    // The first rung the player has not earned is the one that gets a countdown; the rest
-    // of the locked cells name a level instead.
-    const firstLocked = ladder.findIndex((r) => !r.earned);
     rule();
     for (let i = 0; i < ladder.length && y <= 20; i++) {
       const rung = ladder[i];
       if (!rung.earned) {
         // Locked rungs are drawn, greyed, in the same cell as an earned one (T14: hiding a
-        // locked slot hides the ladder). The rung the player is actually climbing toward
-        // carries the money; rungs beyond it just name the level they will open at.
-        t.strFit(X, y, `${i + 1} LOCKED`, W, { fg: C.dgrey });
+        // locked slot hides the ladder), and they take ONE line, not two.
+        //
+        // They used to be `2 LOCKED` over `$2,000.00 TO GO` for the next rung and `LEVEL n`
+        // for the rest. Two things were wrong with that. The countdown made the ladder read as
+        // a price list with four competing goals on it, and the two-line cells meant the box
+        // grew as the ladder did — five rungs at two lines each did not fit the panel.
+        //
+        // One line, label left, level right, dots across whatever is between them. The level
+        // is the currency the rest of the game speaks; the dollar figure is a tuning number
+        // and belongs in the picker, not on the desk.
+        const lv = rung.threshold === null ? null : levelFor(rung.threshold);
+        const label = `${i + 1} LOCKED`;
+        const tail = lv === null ? 'BANK' : `LV ${lv}`;
+        const grey: Style = { fg: C.dgrey };
+        t.str(X, y, label, grey);
+        // Dots only where there is room for them. `EARNED BY BANKING` is 17 columns of the
+        // panel's 20, so the general case cannot assume a gap exists.
+        const from = X + label.length + 1;
+        const to = X + W - tail.length - 1;
+        if (to > from) t.str(from, y, '.'.repeat(to - from), grey);
+        t.strRight(X, y, tail, W, grey);
         y++;
-        if (y <= 20) {
-          // Only the rung the player is actually climbing toward gets a countdown. Every
-          // locked cell quoting its own "TO GO" turned the ladder into a price list and left
-          // four competing goals on screen; the ones beyond the next just name the level
-          // they will open at, which is the currency the rest of the game speaks.
-          // The rung being climbed toward gets a countdown; the rest name a level. A next
-          // rung with nothing missing means savings cleared it but the ladder has not caught
-          // up — unreachable today, because `cashOut` is the only writer to savings and it
-          // syncs straight after — so it falls back to the level rather than printing a
-          // contradictory "bank more" with nothing left to bank.
-          const lv = rung.threshold === null ? null : levelFor(rung.threshold);
-          const note =
-            i === firstLocked && rung.missing > 0
-              ? `${money(rung.missing)} TO GO`
-              : lv === null
-                ? 'EARNED BY BANKING'
-                : `LEVEL ${lv}`;
-          t.strFit(X + 2, y, note, W - 2, { fg: C.dgrey });
-          y++;
-        }
         rule();
         continue;
       }
@@ -1530,30 +1793,14 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const W = 19; // inner width (outer border at x=79)
     let y = 2;
 
-    // The broker's notice, in the panel that went empty. A forced liquidation is the most
-    // confusing thing that can happen to the player — the book just vanished — and the
-    // explanation belongs where they are already looking, not in a box over the screen.
-    const notice = this.liquidationNotice(s);
-    if (notice) {
-      const red: Style = { fg: C.lred };
-      t.strFit(X, y, '⚠ BROKER NOTICE', W, red);
-      y++;
-      t.strFit(X, y, 'FORCED LIQUIDATION', W, red);
-      y++;
-      t.strFit(X, y, notice.reason, W, { fg: C.grey });
-      y += 2;
-      for (const line of notice.body) {
-        t.strFit(X, y, line, W, { fg: C.dgrey });
-        y++;
-      }
-      y++;
-      const r = notice.realized;
-      t.strFit(X, y, 'REALIZED', 10, { fg: C.grey });
-      t.strRight(X, y, `${r >= 0 ? '+' : '-'}$${Math.abs(r).toFixed(2)}`, W, {
-        fg: r >= 0 ? C.lgreen : C.lred,
-      });
-      y += 2;
-    }
+    // There is no broker notice here any more. It used to open this panel with the reason, a
+    // few lines of explanation and the realized figure, which put a nine-row wall of red
+    // between the player and the POSITIONS title every time they were closed out — and pushed
+    // the book they were trying to read back down the screen.
+    //
+    // What it said now lives in the STATUS box: REAL carries the figure, LIQ carries the
+    // close-out. What it said that STATUS cannot carry is the REASON and the explanation, and
+    // that is the first-time card rather than a permanent panel.
 
     if (s.positions.length === 0) {
       t.strFit(X, y, 'FLAT — NO POSITIONS', W, { fg: C.dgrey });
@@ -1576,21 +1823,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * The bars the STATUS box shows, top to bottom.
+   * The bars the STATUS box shows, top to bottom, indexed by ROW rather than by order.
    *
-   * MUL is always there. DEL and DEX are **omitted, not drawn empty**, until their effect is
-   * active — a player who is on nothing should not read three gauges and find one of them is a
-   * dead control. The rows are positional rather than packed (see drawStatus), so the first one
-   * to arrive lands on row 18 and moves nothing.
+   * MUL is always there. DEL and DEX stay at their reserved rows until their effect is active,
+   * and a row with nothing to say is left blank rather than dropped (see drawStatus), so the
+   * first one to arrive lands where its row always was and moves nothing.
    *
    * Neither has a driver yet: `GameState` carries no delirium and no substance read, and this
    * is the one place that changes when they land. That is a deliberate empty rather than a
    * stub bar — `activeEffects` returning nothing is the honest picture of the game as it is.
    */
-  private statusBars(_s: GameState): StatusRow[] {
-    const m = this.engine.engine.state.multiplier;
+  private statusBars(_s: GameState): (StatusRow | null)[] {
+    const eng = this.engine.engine;
+    const m = eng.state.multiplier;
     const level = multLevel(m.level);
-    return [
+    const risk = eng.marginRisk();
+    const notice = this.liquidationNotice(_s);
+    const bars: (StatusRow | null)[] = [
       {
         label: 'MUL',
         level: `x${level}`,
@@ -1602,8 +1851,68 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // every cell changes together when the level does.
         tone: m.level,
       },
-      ...this.activeEffects(this.engine.engine.state),
     ];
+
+    // REAL and LIQ are ONE story, not two gauges, and both exist only while it is being told.
+    //
+    // The realized figure is the LIQUIDATION's, not the lifetime total: a running P&L would be
+    // a second accounting screen wearing a STATUS row, and the desk already has EQUITY, which
+    // is the number that actually decides whether you can trade tomorrow.
+    //
+    // Fixed positions, blanks where there is nothing to say. LIQ and REAL are the LAST TWO
+    // INTERIOR rows of the box, so they cannot be pushed down by a gauge that appears later —
+    // and the two effect rows above them stay reserved for DEL and DEX, neither of which has a
+    // mechanic behind it yet.
+    //
+    // LIQ ABOVE REAL, because the gauge is the cause and the figure is the result. The bar is
+    // what is happening to the account right now; the realized number is what that did to the
+    // book. Reading them the other way up put the conclusion above its own premise.
+    //
+    // Index 3 is an intentionally BLANK row: the box holds six interior rows and has five things
+    // to say, and the spare goes BETWEEN the two groups rather than under the last one. It
+    // separates the performance bars from the margin story; a blank under REAL would just be the
+    // box growing a second bottom edge.
+    //
+    // A cash long-only account has no margin machinery at all — updateMargin() returns early
+    // without debt or shorts — so both rows are blank rather than drawn full. The row's FIRST
+    // APPEARANCE is the player meeting this mechanic, which is why it arrives as a pair with
+    // the liquidation card rather than as a bar that quietly starts existing.
+    const effects = this.activeEffects(eng.state);
+    bars[1] = effects[0] ?? null; // DEL — reserved, no mechanic yet
+    bars[2] = effects[1] ?? null; // DEX — reserved, no mechanic yet
+    bars[3] = null; // the group separator — always blank, on purpose
+
+    bars[4] =
+      risk.active || notice
+        ? {
+            label: 'LIQ',
+            level: '',
+            // The headroom, drawn from the label back. Safe is a full bar; as the two lines
+            // come for you the solid part shrinks toward LIQ, and a close-out empties it.
+            frac: notice ? 1 : 1 - risk.frac,
+            bar: 'keep',
+            // The COLOUR reads the remaining risk, so a bar that is almost entirely dotted is
+            // already red rather than about to be.
+            fg: notice ? C.lred : riskFg(risk.frac),
+            overlay: notice ? 'LIQUIDATED' : undefined,
+          }
+        : null;
+
+    // The LAST INTERIOR row of the box, directly above the bottom border. It is the settled
+    // number under the gauge that produced it, and it is the row the player reads last because
+    // it is the one that says what it cost.
+    bars[5] = notice
+      ? {
+          label: 'REAL',
+          level: '',
+          frac: 0,
+          bar: 'keep',
+          value: money(notice.realized),
+          valueFg: notice.realized < 0 ? C.lred : C.lgreen,
+        }
+      : null;
+
+    return bars;
   }
 
   /**
@@ -1629,11 +1938,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private drawStatus(t: Term, s: GameState): void {
     const bars = this.statusBars(s);
-    // Rows are POSITIONAL, not packed: MUL is always row 17 and whatever comes after it takes
-    // the next row down. Packing them would let DEL appearing shove MUL off its row, and a
-    // gauge the player has to go looking for twice is a gauge they stop reading.
-    for (let i = 0; i < bars.length && 17 + i <= 20; i++) {
-      this.drawStatusRow(t, 17 + i, bars[i]);
+    // Rows are POSITIONAL, not packed: MUL is always row 15, the effect rows are always next,
+    // and LIQ and REAL are always the last two INTERIOR rows. A null entry leaves its row BLANK
+    // rather than letting the row below move up into it.
+    //
+    // That is the opposite of the old packing rule, and deliberately so: REAL and LIQ used to
+    // appear and disappear, which slid the whole bottom of the box up and down. Reserving the
+    // rows means a gauge that turns up tomorrow is in the same place it will always be.
+    //
+    // STATUS_START is the one place this box's top edge is written; the divider in drawFrame
+    // sits one row above it, so the title, the rule and the first bar cannot disagree.
+    for (
+      let i = 0;
+      i < bars.length && TradingDosComponent.STATUS_START + i <= TradingDosComponent.STATUS_LAST;
+      i++
+    ) {
+      const b = bars[i];
+      if (b) this.drawStatusRow(t, TradingDosComponent.STATUS_START + i, b);
     }
   }
 
@@ -1646,6 +1967,18 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const BW = PW - LB - LW - 2; // 12 cells: 3 + 1 + BW + 1 + 2 = the 19-column panel
 
     t.str(X, y, b.label, { fg: C.dgrey });
+
+    // A value row is a number and stops there — no cells. Right-aligned over the cells AND the
+    // level field together, so the figure keeps the same right edge every row in the box has.
+    //
+    // The origin is X + LB, NOT X + PW: `strRight` right-aligns within its width STARTING AT
+    // the x it is given, so passing the panel's right edge parks the figure entirely outside
+    // the box and the row draws its label and nothing else. Width PW - LB ends the figure on
+    // the panel's last column, which is the same right edge MUL's level field uses.
+    if (b.value !== undefined) {
+      t.strRight(X + LB, y, b.value, PW - LB, { fg: b.valueFg ?? C.white });
+      return;
+    }
     // Right-aligned to the panel's LAST column. `strRight(X, y, s, LW)` right-aligns within
     // width LW starting AT x, so passing the panel origin parks the level at the LEFT — the
     // row then read `MULx2 ...` with the cells starting after it. The origin is the offset.
@@ -1681,11 +2014,69 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const track = TIER_RAMP[i % TIER_RAMP.length];
     const fill = TIER_RAMP[Math.min(i + 1, TIER_RAMP.length - 1)];
 
-    const spent = Math.round(Math.min(1, b.frac) * BW);
+    // A row with a direct colour is off the tier ladder: the solid cells are that colour and
+    // the cells that are GONE go dim, rather than borrowing a rung of a ladder they are not on.
+    //
+    // On the tier ladder the SOLID cells are the tier you are ON and the dotted ones are the
+    // tier you are climbing toward. That way round was swapped once by accident and the bar at
+    // 1x came out solid blue — every cell solid, all of them the colour of a level the player
+    // has not reached. Grey is 1x; blue is what 1x is working toward.
+    const solid = b.fg ?? track;
+    const eaten = b.fg === undefined ? fill : C.dgrey;
+
+    // TWO directions, and the choice is the row's meaning rather than a shared default.
+    //
+    // 'spend' (MUL): the dotted part eats in from the LEFT and the solid block is pushed away
+    // from the label. The bar is progress you have and are losing, so the growing dotted part
+    // is the news.
+    //
+    // 'keep' (LIQ): the solid part is anchored at the LABEL and shrinks back toward it. This is
+    // a meter running out, and a meter that empties from the left reads as filling from the
+    // left — the eye follows the solid block, and a block retreating AWAY from the label looks
+    // like it is being pushed rather than spent. Handing it the multiplier's direction made the
+    // liquidation bar animate backwards on the way down.
+    const keep = b.bar === 'keep';
+
+    // An overlay row fills the WHOLE remainder of the row: the word runs from where the bar
+    // would start to the panel's last column, and any column the word does not reach is filled
+    // with the gauge's dotted cell so the row is edge to edge. Ten letters centred inside the
+    // twelve cells left a dotted cell on EITHER side and both read as junk around the word —
+    // `LIQ ░LIQUIDATED░` is two things fighting over one row.
+    //
+    // The dotted tail stays on BOTH sides once the word is centred — that is the fill working as
+    // intended, not the old problem returning. What made `LIQ ░LIQUIDATED░` bad was the word
+    // floating inside the twelve cells with a gap around it inside a row that had room; centred
+    // across the full remainder the dots are an even margin either side, and the row reads as a
+    // full width of "gone" with the word named in the middle of it.
+    //
+    if (b.overlay) {
+      const rest = BW + 1 + LW; // cells + gap + level field, to the panel's last column
+      const word = b.overlay.length > rest ? b.overlay.slice(0, rest - 1) + '…' : b.overlay;
+      // CENTRED across the whole remainder, not left-aligned at the bar's start. The word is the
+      // row's whole content by now, and a ten-letter word sitting hard against the label with
+      // five dotted cells trailing off the right read as a label that had run out of room.
+      //
+      // The offset is computed HERE rather than handed to `strCenter`, because the fill needs it
+      // too and the two must not be able to disagree. Filling from the word's LENGTH measured
+      // from the row's start overwrote the word's own last two cells — `LIQUIDATED` came out
+      // `LIQUIDAT░░░░░`, which reads as a truncated word rather than a centred one.
+      const pad = Math.max(0, Math.floor((rest - word.length) / 2));
+      t.str(X + LB + 1 + pad, y, word, { fg: b.fg ?? C.lred });
+      for (let c = 0; c < rest; c++) {
+        if (c >= pad && c < pad + word.length) continue; // the word is already there
+        t.str(X + LB + 1 + c, y, MULT_SPENT, { fg: eaten });
+      }
+      // RETURN, not fall-through. Without it the cells loop below runs over the top of the word
+      // and paints twelve dotted cells across it — the row came out all ░ with the notice
+      // invisible, which is the same failure as drawing nothing.
+      return;
+    }
+
+    const cells = Math.round(Math.min(1, Math.max(0, b.frac)) * BW);
     for (let c = 0; c < BW; c++) {
-      const temp = c < spent; // the earned-but-unbanked cells, eating in from the left
-      t.str(X + LB + 1 + c, y, temp ? MULT_SPENT : '█', {
-        fg: temp ? fill : track,
+      const gone = keep ? c >= BW - cells : c < cells;
+      t.str(X + LB + 1 + c, y, gone ? MULT_SPENT : '█', {
+        fg: gone ? eaten : solid,
       });
     }
   }
@@ -1694,12 +2085,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * Today's broker notice, or null. Scoped to the day it happened on rather than a timer:
    * "the broker closed you out" is news about that session, and a countdown would have the
    * explanation disappearing while the player is still trying to understand it.
+   *
+   * And scoped to the book being EMPTY, which is the other half. A close-out is news about an
+   * empty account; the moment the player opens a position again it is history, and carrying it
+   * forward meant a figure from a trade they made twenty minutes ago sat in the box labelled as
+   * though it had just happened. "Bought something" is the reset, and it is derived from the
+   * book rather than latched on the buy command so that a save reloaded mid-position reads the
+   * same way it would have live.
+   *
+   * The LIVE risk gauge is unaffected — that reads marginRisk(), not this, so buying back onto
+   * margin keeps its bar and only the LIQUIDATED word and the realized figure go.
    */
   private liquidationNotice(
     s: GameState,
   ): { reason: string; realized: number; body: string[] } | null {
     const l = s.lastLiquidation;
     if (!l) return null;
+    if (s.positions.length > 0) return null;
     const at = new Date(BASE_GAME_EPOCH_MS + l.atMs * INGAME_SPEED);
     const now = this.engine.engine.inGameNow();
     if (
@@ -2197,19 +2599,27 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Flags get the right end and keys are truncated around them: a long key list and a
     // long flag (`· BUYS LOCKED OUT OF HOURS`) used to concatenate into one dim string
     // that read as a single undifferentiated sentence.
-    // An alert supersedes the ambient flags rather than sitting beside them: two right-hand
-    // lines is one too many, and `· MARKET CLOSED` next to `MARGIN CALL` reads as a list of
-    // equal trivia when only one of them is costing money.
-    const flags = m.alert ? '' : m.flags?.length ? `  ${m.flags.join('  ')}` : '';
+    const flags = m.flags?.length ? `  ${m.flags.join('  ')}` : '';
     const keys = m.keys.join('  ');
     if (keys || flags) {
       t.strFit(0, 23, keys, W - flags.length, { fg: C.dgrey });
       if (flags) t.strRight(0, 23, flags, W, { fg: C.dgrey });
     }
-    if (m.alert) t.strRight(0, 23, `  ${m.alert}  `, W, { fg: C.lred });
 
+    // The alert REPLACES the message on the `>` line rather than sharing it.
+    //
+    // It used to ride at the right end with the message truncated around it, which put two
+    // unrelated sentences on one line: `> BOUGHT 10 MEME   ⚠ MARGIN CALL — DEPOSIT FUNDS`. The
+    // trade note is news about the past and the warning is about now, and the truncation cut
+    // whichever was longer — including the warning, once the message got long enough. A warning
+    // that can be pushed off the line by an unimportant sentence is not a warning.
+    //
+    // The `>` prompt stays: it is the line's identity, and dropping it makes the row look like
+    // something other than the status line the player reads.
+    const alert = m.alert ? `> ${m.alert}` : null;
     if (m.msgBarBg !== undefined) t.bar(24, m.msgBarBg, C.white);
-    t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
+    if (alert) t.strFit(0, 24, alert, W, { fg: C.lred });
+    else t.strFit(0, 24, `> ${this.message}`, W, { fg: C.white });
   }
 
   /**
@@ -2300,7 +2710,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           ],
       // The red bar already carries "you cannot trade", but colour alone is not a signal —
       // so the desk still says it in words, in the reserved flag column (T27).
-      flags: this.picker ? [] : closed ? ['· MARKET CLOSED'] : buysLocked ? ['· BUYS LOCKED OUT OF HOURS'] : [],
+      //
+      // Margin gets its own flag rather than waiting to be discovered by a refusal. The lock
+      // is invisible otherwise: the desk quotes a price, the order line looks live, and the
+      // broker only says no when the player tries to borrow. Saying it up front turns a
+      // refusal into a fact about the account — and the flag is the one column that already
+      // means "here is what you cannot do right now".
+      flags: this.picker
+        ? []
+        : closed
+          ? ['· MARKET CLOSED']
+          : [
+              ...(buysLocked ? ['· BUYS LOCKED OUT OF HOURS'] : []),
+              ...(this.engine.engine.margin.unlocked ? [] : ['· MARGIN LOCKED']),
+            ],
       accounts: `CASH $${s.accounts.brokerage.toFixed(2)}  EQ $${this.engine.engine.equity().toFixed(2)}`,
     };
   }

@@ -80,6 +80,19 @@ export const KNOWN_TRIGGERS = new Set([
   'emailClosed',
   'raise',
   'doorOpened',
+  /**
+   * The broker closed the player out. Raised from `forceLiquidate`, so a card explaining a
+   * forced liquidation is content hanging off a real event rather than prose the view has to
+   * guess at. `once: true` on the rule is what makes it fire on the first one only.
+   */
+  'liquidated',
+  /**
+   * Margin machinery first EXISTS — the moment the LIQ gauge has something to measure. Raised
+   * from `updateMargin()` on the transition into debt-or-shorts, so a card hanging off it can
+   * warn BEFORE anything has been taken rather than while the close-out is underway.
+   * `liquidated` is the same story one beat later, when it is too late to do anything.
+   */
+  'marginStarted',
 ]);
 export const KNOWN_CONDITIONS = new Set([
   'flag',

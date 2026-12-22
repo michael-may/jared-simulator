@@ -54,6 +54,20 @@ type RawLine = string | { redacted?: boolean; indent?: string; blocks?: number }
  */
 export const CARD_WIDTH_DEFAULT = 58;
 
+/**
+ * The most lines a card may carry.
+ *
+ * Derived from the view's geometry rather than picked: `drawNote` centres at
+ * `y = max(2, (H - cardH) / 2)` with `cardH = lines + 3` (title row, body, prompt row and the
+ * bottom border), on a terminal `H = 25` rows tall. Past `cardH = 23` the `max(2, …)` floor
+ * takes over and the card's last row lands below row 24, which is off the screen.
+ *
+ * 20 is the ceiling, not the target. Every card in the game is well under it, and a card that
+ * fills the terminal has stopped being an overlay and become a second screen — so the check
+ * catches the overflow a player would actually notice rather than the last legal row.
+ */
+export const CARD_HEIGHT_MAX = 20;
+
 const raw = modalJson as unknown as { modals?: RawLine[] } & Record<string, unknown>;
 
 function normalise(key: string, line: RawLine, where: string): ModalLine {
@@ -129,6 +143,17 @@ function load(): Record<string, ModalDef> {
         );
       }
     });
+    // The same obligation, vertically. `drawNote` centres a card at `y = max(2, (H - cardH)/2)`
+    // with `cardH = lines + 3`, so a card taller than `CARD_HEIGHT_MAX` starts at row 2 anyway
+    // and runs off the BOTTOM of a 25-row terminal — the last lines are simply gone, with no
+    // error and no visible cause. The margin warning shipped 21 lines and lost its closing
+    // advice to the bezel before this check existed.
+    if (norm.length > CARD_HEIGHT_MAX) {
+      throw new Error(
+        `[jared-sim] modal "${key}" has ${norm.length} lines and the card holds ${CARD_HEIGHT_MAX} ` +
+          `— it would run off the bottom of the screen: ${JSON.stringify(norm[norm.length - 1])}`,
+      );
+    }
     out[key] = {
       key,
       title,
@@ -150,4 +175,39 @@ export function modalDef(key: string): ModalDef | undefined {
 /** Every key, for the debug panel and the content editor. */
 export function modalKeys(): string[] {
   return Object.keys(MODALS);
+}
+
+/**
+ * A card with its `{tokens}` filled. Most cards are static prose and are read straight out of
+ * `MODALS`; these two carry numbers, because "your order was too big" without the numbers is
+ * the sentence a player has to go and work out for themselves.
+ *
+ * Same contract as `fillMail` in mail-content.ts, and for the same reason: a token the caller
+ * passed no value for THROWS at the call site rather than rendering `{held}` on screen. A card
+ * that shows its own template is worse than no card — it reads as the game breaking.
+ */
+export function fillModal(
+  def: ModalDef,
+  values: Record<string, string | number> = {},
+): ModalDef {
+  const fill = (text: string, where: string): string =>
+    text.replace(/\{(\w+)\}/g, (_all, name: string) => {
+      const v = values[name];
+      if (v === undefined) {
+        throw new Error(
+          `[jared-sim] modal "${def.key}" ${where} uses {${name}} but the caller passed no ` +
+            `value for it (got: ${Object.keys(values).join(', ') || 'nothing'})`,
+        );
+      }
+      return String(v);
+    });
+  return {
+    key: def.key,
+    title: fill(def.title, 'title'),
+    prompt: fill(def.prompt, 'prompt'),
+    lines: def.lines.map((l, i) =>
+      l.redacted ? l : { text: fill(l.text ?? '', `line ${i}`) },
+    ),
+    ...(def.width === undefined ? {} : { width: def.width }),
+  };
 }

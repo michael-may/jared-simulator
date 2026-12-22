@@ -250,6 +250,9 @@ function freshState(slot: number): GameState {
     emails: [],
     pendingMail: [],
     openEmailId: null,
+    // A NEW run opens on the inbox: onboarding is a letter, and the desk is not the first
+    // thing a player should see. A LOADED save defaults to the desk instead — see below.
+    dosScreen: 'mail',
     transactions: [],
     debug: { pauseOnBlur: true },
     flags: {},
@@ -683,22 +686,34 @@ export class GameEngine {
    * the broker paid, and leaving it out of the second would make the account total and the
    * P&L figure disagree about money that definitely moved.
    */
-  private settleMultiplier(s: GameState, gain: number): void {
+  private settleMultiplier(s: GameState, gain: number): { bonus: number; rate: number } {
     const m = s.multiplier;
     if (gain > 0) {
-      const level = multLevel(m.level);
-      const bonus = gain * (level - 1);
+      // The rate is read BEFORE the bar advances. The close that earns a level-up is paid at
+      // the OLD rate, so a view that reads `state.multiplier.level` after the fact would print
+      // the rate of the NEXT trade — one trade out, every time a close banks a level.
+      const rate = multLevel(m.level);
+      const bonus = gain * (rate - 1);
       if (bonus > 0) {
         s.accounts.brokerage += bonus;
         s.realizedPnl += bonus;
       }
       this.advanceMultBar(s);
-      return;
+      // Returned so the trade's confirmation can QUOTE it. The bonus is invisible otherwise: it
+      // lands in brokerage and in realizedPnl, and a player watching neither can have no idea
+      // whether the multiplier is doing anything for them. The RATE travels with it for the same
+      // reason — `multLevel` is the one definition of what a rung is worth, and it is not
+      // `m.level` if MULT_LEVELS ever stops being [1,2,3,4].
+      //
+      // Deliberately NOT a toast: five of those a minute is noise. One number on the status line
+      // the trade already printed is not. See DESIGN.md §4.1.1.
+      return { bonus, rate };
     }
     if (gain < 0) {
       const had = this.resetMult(s);
       if (had > 1) this.toast(`MULTIPLIER RESET — ${had}x LOST`);
     }
+    return { bonus: 0, rate: 1 };
   }
 
   /**
@@ -907,6 +922,30 @@ export class GameEngine {
    */
   get afterHours(): { threshold: number; have: number; missing: number; unlocked: boolean } {
     const threshold = (progressionJson as { afterHoursThreshold?: number }).afterHoursThreshold ?? 0;
+    const have = this.state.accounts.savings;
+    return { threshold, have, missing: Math.max(0, threshold - have), unlocked: have >= threshold };
+  }
+
+  /**
+   * May the player BORROW against the account — the margin gate.
+   *
+   * Same shape and same reasoning as `shortSell` and `afterHours`: derived on read, never
+   * stored, so no save can carry a stale lock and moving the threshold in content cannot lock
+   * a player out of their own save. A separate key so the three gates can diverge after
+   * playtest.
+   *
+   * **Buys that need to borrow only.** An order inside the cash on hand is never gated — the
+   * player is not doing anything risky, they are just buying. And closing or de-risking is
+   * never gated either (the after-hours rule): the one moment the player needs out of margin
+   * is the moment a gate must not be standing in the doorway.
+   *
+   * This is a PERMISSION, not a size, which is why it refuses rather than clamps. Sizing a
+   * borrow-heavy order down to the cash available would read as "that is all you can afford"
+   * when the true answer is "not yet" — and the player has no way to tell those apart from
+   * the desk. Same family as after-hours, which also refuses.
+   */
+  get margin(): { threshold: number; have: number; missing: number; unlocked: boolean } {
+    const threshold = (progressionJson as { marginThreshold?: number }).marginThreshold ?? 0;
     const have = this.state.accounts.savings;
     return { threshold, have, missing: Math.max(0, threshold - have), unlocked: have >= threshold };
   }
@@ -1260,6 +1299,12 @@ export class GameEngine {
           emails: loaded.emails ?? [],
           pendingMail: Array.isArray(loaded.pendingMail) ? loaded.pendingMail : [],
           openEmailId: typeof loaded.openEmailId === 'number' ? loaded.openEmailId : null,
+          // A save from before this field says nothing about where the player was. The desk
+          // is the right guess for a returning player — a save old enough to lack this has
+          // been past the inbox for a while — and it is also the one screen that is always
+          // reachable, where `finance` would need the gate to be open to mean anything.
+          dosScreen:
+            typeof loaded.dosScreen === 'string' ? loaded.dosScreen : 'desk',
           transactions: loaded.transactions ?? [],
           // defaults first (inside a spread — TS2783), saved options win
           debug: { ...{ pauseOnBlur: true }, ...(loaded.debug ?? {}) },
@@ -1297,7 +1342,25 @@ export class GameEngine {
         if (cmd.qty <= 0) return fail('Quantity must be positive');
         const sess = this.session();
         if (sess === 'closed') return fail('Market is closed — trading resumes 9:30 AM on the next business day');
-        const cost = asset.price * cmd.qty;
+        // T60 — size the order DOWN to what the account can carry rather than refusing it. A
+        // stale QTY readout is the normal case, not an edge one: the player sets 10, watches the
+        // tape, and comes back to a desk that can only carry 3. Refusing there teaches nothing
+        // and makes the terminal feel broken; filling what it can is what a broker desk does.
+        // Capped here and not in the view because both desks dispatch this one command.
+        const cap = this.buyCap(cmd.symbol);
+        let qty = cmd.qty;
+        let clamped = false;
+        if (qty > cap) {
+          if (cap <= 0) {
+            return fail(
+              `Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`,
+              'unaffordable',
+            );
+          }
+          qty = cap;
+          clamped = true;
+        }
+        const cost = asset.price * qty;
         if (sess === 'after-hours') {
           // The ladder gate sits IN FRONT of the cap, not instead of it: "may you trade out
           // of hours at all" and "how much" are different questions, and folding them into
@@ -1317,10 +1380,25 @@ export class GameEngine {
         // borrowed shortfall allowed up to the margin leverage cap
         const cashShort = Math.max(0, cost - s.accounts.brokerage);
         if (cashShort > 0) {
+          // The gate sits IN FRONT of the borrowing, not instead of the leverage cap: "may you
+          // borrow at all" and "how much" are different questions, and folding them together
+          // would leave MARGIN_LEVERAGE meaningless below the threshold. Same ordering as the
+          // after-hours block above (T26).
+          const gate = this.margin;
+          if (!gate.unlocked) {
+            return fail(
+              `Broker declines — margin trading unlocks at ${this.unlockCopy(gate.threshold)}`,
+            );
+          }
           // buying swaps cash for market value — equity is unchanged by the trade,
-          // so the pre-trade equity is the right basis for the leverage cap
+          // so the pre-trade equity is the right basis for the leverage cap. The clamp above
+          // makes this unreachable for an order that came through `dispatch`; it stays as the
+          // invariant for anything that mutates equity between the two.
           if (s.marginDebt + cashShort > MARGIN_LEVERAGE * this.equity()) {
-            return fail(`Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`);
+            return fail(
+              `Exceeds margin limit (max debt ${MARGIN_LEVERAGE}× your equity of $${this.equity().toFixed(2)})`,
+              'unaffordable',
+            );
           }
           s.marginDebt += cashShort;
           s.accounts.brokerage -= cost - cashShort;
@@ -1331,13 +1409,13 @@ export class GameEngine {
         if (pos) {
           // buying against a short closes it (realizes P&L); buying more lengthens it
           if (pos.qty < 0) {
-            const closing = Math.min(cmd.qty, -pos.qty);
+            const closing = Math.min(qty, -pos.qty);
             // Covering a short below entry is a winning close, so it feeds the multiplier
             // exactly like selling a long above its cost.
             const coverGain = (pos.avgCost - asset.price) * closing;
             s.realizedPnl += coverGain;
             this.settleMultiplier(s, coverGain);
-            const remaining = cmd.qty - closing;
+            const remaining = qty - closing;
             if (remaining === 0) {
               s.positions = s.positions.filter(p => p !== pos);
             } else {
@@ -1345,13 +1423,13 @@ export class GameEngine {
               pos.avgCost = asset.price;
             }
           } else {
-            pos.avgCost = (pos.avgCost * pos.qty + cost) / (pos.qty + cmd.qty);
-            pos.qty += cmd.qty;
+            pos.avgCost = (pos.avgCost * pos.qty + cost) / (pos.qty + qty);
+            pos.qty += qty;
           }
         } else {
-          s.positions.push({ symbol: cmd.symbol, qty: cmd.qty, avgCost: asset.price });
+          s.positions.push({ symbol: cmd.symbol, qty, avgCost: asset.price });
         }
-        return { ok: true };
+        return clamped ? { ok: true, filled: qty } : { ok: true };
       }
       case 'sell': {
         const asset = s.assets.find(a => a.symbol === cmd.symbol);
@@ -1363,9 +1441,23 @@ export class GameEngine {
         // after-hours cap limits NEW risk (buys) only — selling to reduce risk is always allowed,
         // otherwise the panic button is disabled exactly when panic strikes
         const held = pos?.qty ?? 0;
+        // T60 — a sell is capped at the position it closes. Overshooting a long used to open a
+        // SHORT for the remainder, so a stale QTY of 10 against 3 shares sold 3 and quietly
+        // flipped the player into a bet on the price falling — a different instrument, entered
+        // by a key press meant to take profit. Overshooting now fills what is held.
+        //
+        // Flat is NOT clamped: with no position there is nothing to close, and selling flat is
+        // how a short is opened (DESIGN.md §4.1.1, ladder-gated below). So the accidental short
+        // is gone while the designed one still exists.
+        let qty = cmd.qty;
+        let clamped = false;
+        if (held > 0 && qty > held) {
+          qty = held;
+          clamped = true;
+        }
         // selling more than held opens (or extends) a SHORT position at the current price.
         // Brokers reject shorts that would breach the maintenance threshold on open.
-        if (cmd.qty > held) {
+        if (qty > held) {
           // Short selling is gated on the personal-account ladder (T23): the broker won't
           // let a player trade in debt. Closing a short never reaches this branch.
           const gate = this.shortSell;
@@ -1374,7 +1466,7 @@ export class GameEngine {
               `Broker declines — short selling unlocks at ${this.unlockCopy(gate.threshold)}`,
             );
           }
-          const newQty = held - cmd.qty;
+          const newQty = held - qty;
           let gross = Math.abs(newQty) * asset.price; // the new/extended short itself
           for (const p of s.positions) {
             if (p.symbol === cmd.symbol) continue;
@@ -1385,20 +1477,28 @@ export class GameEngine {
             return fail('Broker rejects the short — your equity is below the margin threshold for this position');
           }
         }
-        const proceeds = asset.price * cmd.qty;
+        const proceeds = asset.price * qty;
+        // What the multiplier paid on this close, for the confirmation to quote. Zero for an
+        // opening short (no close to pay on) and for a losing one (the reset pays nothing).
+        let bonus = 0;
+        let rate = 1;
         if (pos) {
-          if (cmd.qty <= held) {
-            const gain = (asset.price - pos.avgCost) * cmd.qty;
+          if (qty <= held) {
+            const gain = (asset.price - pos.avgCost) * qty;
             s.realizedPnl += gain;
-            this.settleMultiplier(s, gain);
-            pos.qty -= cmd.qty;
+            const settle = this.settleMultiplier(s, gain);
+            bonus = settle.bonus;
+            if (bonus > 0) rate = settle.rate;
+            pos.qty -= qty;
             if (pos.qty === 0) s.positions = s.positions.filter(p => p !== pos);
           } else {
             // close the long leg (realizes P&L), open a short for the remainder
             const legGain = (asset.price - pos.avgCost) * held;
             s.realizedPnl += legGain;
-            this.settleMultiplier(s, legGain);
-            pos.qty = -(cmd.qty - held);
+            const settle = this.settleMultiplier(s, legGain);
+            bonus = settle.bonus;
+            if (bonus > 0) rate = settle.rate;
+            pos.qty = -(qty - held);
             pos.avgCost = asset.price;
           }
         } else {
@@ -1411,7 +1511,10 @@ export class GameEngine {
         s.accounts.brokerage += proceeds - repay;
         this.updateMargin();
         this.checkKick();
-        return { ok: true };
+        const r: CommandResult = { ok: true };
+        if (clamped) r.filled = qty;
+        if (bonus > 0) { r.bonus = bonus; r.bonusRate = rate; }
+        return r;
       }
       case 'transfer': {
         if (cmd.from === cmd.to) return fail('Same account');
@@ -1742,6 +1845,19 @@ export class GameEngine {
         this.state.modal = null;
         return { ok: true };
       }
+      case 'raiseModal': {
+        // One at a time, same as the rules effect: two stacked tutorial cards is a bug no
+        // player can read past, and nothing in the design asks for it yet. A raise while one
+        // is up replaces it — the clock stays held either way, so nothing can leak time.
+        // Typed on the command, so no coercion helper is needed — the one place this could
+        // go wrong is a view passing undefined, and that is caught rather than defaulted.
+        if (!cmd.id) {
+          console.warn('[jared-sim] raiseModal with no id');
+          return { ok: false, message: 'NOTHING TO SHOW.' };
+        }
+        this.state.modal = { id: cmd.id };
+        return { ok: true };
+      }
       case 'debugJumpToClose': {
         // Land the clock `minutes` game-minutes before the next REGULAR close, so the
         // 16:00 beat (the close note, the after-hours gate, the business-account reveal)
@@ -1911,12 +2027,22 @@ export class GameEngine {
   }
 
   /** 18:00 close on a business day: staged guns auto-sell at auction. */
+  /**
+   * Has the `marginStarted` trigger been raised since the player last went flat? Session state,
+   * not save state — the save already records which once-only rules have fired, and a second
+   * copy of that fact is one that can disagree with the first. See `syncMarginStarted`.
+   */
+  private marginStartedSeen = false;
+
   private settleAuction(dayKey: string): void {
     const s = this.state;
     s.lastSettledDay = dayKey;
     const staged = s.guns.filter(g => g.staged && !g.pickedUp);
     if (staged.length === 0) {
-      this.toast('🔨 Auction closed — nothing staged, nothing sold.');
+      // Tagged: this is a report about the GUN side of the game, and the DOS desk has no
+      // auction on it at all. It used to arrive untagged, so the terminal printed it on its
+      // status line as news about a thing the player could not see or act on there.
+      this.toast('🔨 Auction closed — nothing staged, nothing sold.', 'auction');
       return;
     }
     let total = 0;
@@ -1973,6 +2099,66 @@ export class GameEngine {
     return null;
   }
 
+  /**
+   * Cash the player can actually lay their hands on: the gun book plus the brokerage. Position
+   * market value is NOT in here — an unrealised gain is not money you can hand to anyone.
+   * This is the same sum `fireBill` pays a bill with and the same one the game-over message
+   * quotes, so the FINANCE gate cannot disagree with the engine about what the player has.
+   */
+  get liquid(): number {
+    const s = this.state;
+    return s.accounts.business + s.accounts.brokerage;
+  }
+
+  /**
+   * Whether FINANCE is open. It opens on FACTS ABOUT STATE rather than on which screen the
+   * player is standing at, so the unlock lands whichever view they reach it in — the DOS
+   * terminal and the modern desk read this one getter and cannot drift apart:
+   *
+   *  - **They can pay the landlord back.** `liquid >= STARTING_DEBT`: the back rent IS the
+   *    $2,000 savings debt, and liquid cash is the only thing that can clear it. Derived from
+   *    the debt constant rather than written as a second 2000, so retuning the debt moves the
+   *    goal with it.
+   *  - **They have collapsed.** The broke kick in `fireBill` reveals the warehouse and hands
+   *    them a job, and a game-over carries the same news. FINANCE has to be reachable on that
+   *    road or the reveal leads to a terminal with no accounts in it.
+   *  - **The trading day is done.** `firstRegularClose` — the same flag that unlocks the
+   *    warehouse. This is the way out of the onboarding stall (DESIGN.md, trading limbo): a
+   *    player who cannot afford a lot and is not yet broke has nothing to do but watch
+   *    candles, and the accounts are the next thing worth having.
+   *
+   * Savings is deliberately NOT the test. It starts at −STARTING_DEBT and `cashOut` is its
+   * only writer, and cash-out lives inside FINANCE — gating on it would soft-lock the game:
+   * the player could never unlock the screen they need in order to reach the threshold.
+   */
+  get financeOpen(): boolean {
+    const s = this.state;
+    return (
+      this.liquid >= STARTING_DEBT ||
+      s.warehouseUnlocked ||
+      s.phase === 'gameover' ||
+      s.flags['firstRegularClose'] === true
+    );
+  }
+
+  /**
+   * The largest order of `symbol` the account can carry RIGHT NOW — cash plus whatever the
+   * margin leverage allows on top of it. Whole shares, 0 when the account cannot carry one.
+   *
+   * Uses PRE-trade equity, which is the same basis the leverage cap itself uses: buying swaps
+   * cash for market value and leaves equity unchanged, so the cap does not shrink as the order
+   * fills. Deriving the ceiling here rather than re-deriving it inside the buy case keeps the
+   * clamp and the refusal reading one number — a view that computed its own would drift the
+   * first time leverage moved.
+   */
+  buyCap(symbol: string): number {
+    const s = this.state;
+    const asset = s.assets.find(a => a.symbol === symbol);
+    if (!asset || asset.price <= 0) return 0;
+    const room = s.accounts.brokerage + MARGIN_LEVERAGE * this.equity() - s.marginDebt;
+    return Math.max(0, Math.floor(room / asset.price));
+  }
+
   /** net account equity: cash − margin debt + net position market value */
   equity(): number {
     const s = this.state;
@@ -1987,18 +2173,97 @@ export class GameEngine {
     return this.state.assets.find(a => a.symbol === symbol)?.price ?? 0;
   }
 
+  /**
+   * Gross exposure: the absolute value of everything held, shorts counted the same way
+   * as longs. This was computed inline inside updateMargin(); it is a method now because the
+   * DOS desk needs the SAME number to draw a liquidation gauge from, and two copies of a
+   * margin ratio diverge the first time one is retuned.
+   */
+  grossExposure(): number {
+    let gross = 0;
+    for (const p of this.state.positions) gross += Math.abs(p.qty) * this.assetPrice(p.symbol);
+    return gross;
+  }
+
+  /**
+   * How close the account is to having its positions closed out, for the STATUS gauge.
+   *
+   * DERIVED, never stored — the same rule as shortSell() and afterHours(). A stored ratio
+   * survives into a save and then disagrees with the constants, which is how a retune of
+   * MARGIN_MAINT_RATIO would quietly lock somebody out of trading.
+   *
+   * `frac` is 1.0 at or above the maintenance line and 0.0 at the liquidation line, so it
+   * reads like the multiplier bar: FULL IS GOOD, and it spends as the account dies. It is
+   * deliberately the distance BETWEEN the two published lines rather than a share of equity,
+   * because the maintenance line is where the broker starts shouting and the liquidation
+   * line is where the book gets sold — a gauge that started measuring at zero would sit
+   * empty for the entire healthy range.
+   *
+   * `active` is false for a cash long-only account, which has no liquidation risk at all:
+   * updateMargin() returns early without debt or shorts, so the machinery this describes
+   * does not exist for that player and the row should not imply otherwise.
+   */
+  marginRisk(): { active: boolean; equity: number; gross: number; frac: number; called: boolean } {
+    const s = this.state;
+    const gross = this.grossExposure();
+    const hasShorts = s.positions.some(p => p.qty < 0);
+    const active = s.marginDebt > 0 || hasShorts;
+    if (!active || gross <= 0) {
+      return { active: false, equity: this.equity(), gross, frac: 1, called: !!s.marginCall };
+    }
+    const ratio = this.equity() / gross;
+    const span = MARGIN_MAINT_RATIO - MARGIN_LIQ_RATIO;
+    const frac = span > 0 ? (ratio - MARGIN_LIQ_RATIO) / span : 1;
+    return {
+      active: true,
+      equity: this.equity(),
+      gross,
+      frac: Math.max(0, Math.min(1, frac)),
+      called: !!s.marginCall,
+    };
+  }
+
+  /**
+   * Raise `marginStarted` on the moment margin machinery first EXISTS — the instant the LIQ bar
+   * has something to measure.
+   *
+   * This is the earliest honest moment to warn. The margin call itself is too late by design: by
+   * the time the broker calls, the position is already being closed out, so the warning has no
+   * decision attached to it. Here the player has bought on margin, the gauge has appeared, and
+   * nothing has been taken yet — the warning is still actionable.
+   *
+   * A TRANSITION rather than "while active", so the trigger means an event and not a state.
+   * Reset on the way out, so a player who de-levers and leverages up again is met by the trigger
+   * again; the rule carrying it is `once: true`, so they are only ever *shown* the card once,
+   * and the fire state is persisted like every other once-only rule.
+   *
+   * Deliberately NOT a state field: it is a fact about the rules bus, the save already carries
+   * which once-only rules have fired, and a second copy of that fact is one that can disagree.
+   */
+  private syncMarginStarted(active: boolean): void {
+    if (active && !this.marginStartedSeen) {
+      this.marginStartedSeen = true;
+      this.rules.raise({ trigger: 'marginStarted' });
+    } else if (!active) {
+      this.marginStartedSeen = false;
+    }
+  }
+
   /** margin interest, maintenance check, and forced liquidation — runs after price updates */
   private updateMargin(): void {
     const s = this.state;
     const hasShorts = s.positions.some(p => p.qty < 0);
+    this.syncMarginStarted(s.marginDebt > 0 || hasShorts);
     if (s.marginDebt <= 0 && !hasShorts) {
       s.marginCall = false;
       return;
     }
     if (s.marginDebt > 0) s.marginDebt *= 1 + MARGIN_RATE_PER_TICK;
 
-    let gross = 0;
-    for (const pos of s.positions) gross += Math.abs(pos.qty) * this.assetPrice(pos.symbol);
+    // The gauge on the desk reads grossExposure(), which is the one definition of this
+    // number; an inline copy here would drift the first time it is retuned, and the two
+    // would then disagree about whether the player is being liquidated.
+    const gross = this.grossExposure();
     if (gross <= 0) {
       s.marginCall = false;
       return;
@@ -2050,6 +2315,13 @@ export class GameEngine {
     s.accounts.brokerage -= repay;
     s.marginCall = false;
     this.toast(`🔨 FORCED LIQUIDATION (${reason}) — all positions closed at market.`, 'margin');
+    // Raise the teaching trigger BEFORE checkKick: the kick can move the player to the
+    // warehouse, and a card raised after it would be raised against a phase that has already
+    // changed. The rules read state, and the state this card explains is the state just made.
+    // No payload: the card is static prose (`modals.json` carries no tokens), so the reason is
+    // already in the toast and the STATUS box. A trigger that carried a field no rule could
+    // match on would only be a second place for the wording to live.
+    this.rules.raise({ trigger: 'liquidated' });
     this.checkKick();
   }
 
@@ -2070,6 +2342,20 @@ export class GameEngine {
     // choosing a first asset is the whole decision), so billing and market time must
     // not accrue against it. docs/event-system.md §10, DESIGN.md §4.8.
     if (!this.deskLive) return;
+
+    // A modal the game raised holds the clock. A card is an invitation to stop and read, and a
+    // clock that keeps running under it charges the player for reading — the liquidation card
+    // asks them to understand a loss while the market moves on the book that caused it.
+    //
+    // ABOVE the multiplier drain as well as above the simulation, so neither clock runs: the bar
+    // is real time and would otherwise bleed away while the player is reading a card the game
+    // itself put in front of them.
+    //
+    // ⚠ This is a hard gate on engine state, so every view that can be on screen when a modal
+    // is up has to DRAW it and offer a way down. A view that ignores `state.modal` freezes the
+    // game with no visible cause — the DOS view reads it through `activeNote`, the warehouse
+    // through its own card path.
+    if (s.modal) return;
 
     // The performance bar drains on REAL time, and that is why this sits above the
     // time-scale multiply rather than below it. It is a rhythm mechanic about how
@@ -2493,8 +2779,8 @@ export class GameEngine {
   }
 }
 
-function fail(message: string): CommandResult {
-  return { ok: false, message };
+function fail(message: string, code?: string): CommandResult {
+  return code ? { ok: false, message, code } : { ok: false, message };
 }
 
 // re-exported for convenience
