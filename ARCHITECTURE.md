@@ -73,9 +73,8 @@ src/render/       Three.js warehouse renderer (owns the WebGL canvas)
 GameState {
   clock: { elapsedMs, day?, calendar? }        // calendar later
   accounts: {
-    business: Money     // trading
-    brokerage: Money    // gun broker
-    savings: Money      // one-way cash-out (score)
+    cash: Money         // the ONE spendable account: trading, bills, gun proceeds
+    savings: Money      // one-way cash-out (score + progression ladder)
   }
   player: { health, dirtiness?, unlocks… }
   trading: { positions[], marketPrices, realizedPnl, pendingOrders? }
@@ -90,7 +89,7 @@ GameState {
 ### 3.4 Commands (the only write path)
 
 - UI and renderer never mutate state; they issue **commands** (`BuyAsset`, `SellAsset`, `TransferFunds`, `CashOut`, `CleanItem`, `PhotographGun`, `ShipDelivery`, `CollectHolster`, `SwitchJob`…)
-- Commands are validated in the engine (e.g., transfers require positive balances; sells require logged items or incur penalties) and either applied or rejected with a reason the UI can display
+- Commands are validated in the engine (e.g., a spend requires a positive balance; sells require logged items or incur penalties) and either applied or rejected with a reason the UI can display
 - This keeps rules in one place and makes the engine testable headlessly
 - **A retired command stays a refusal, not a deletion.** `buySlot` still exists after slots
   stopped being purchased: it answers "Desk slots unlock on their own as your savings grow."
@@ -171,14 +170,19 @@ GameState {
   that. Guarding the _state_ rather than the _command name_ means the next phase-changing command
   is covered for free. `toMenu` still flushes its own save **before** it mutates the phase, which
   is why leaving to the menu doesn't lose the last 30 s.
-- **Accounts are a closed set at runtime, so an unknown name must be refused, not defaulted.**
-  `s.accounts[cmd.from]` with a bad `from` reads as `undefined`; `amount > undefined` is `false`,
-  so the funds guard waves the command through, and `savings += amount` credits money that was
-  never debited — minting currency on the one account that is the progression ladder. `cashOut`
-  and `transfer` now check membership (`isAccount()`); `transfer` checks **both** ends, since a
-  bad `to` debits a real account and credits a junk key. Two smoke suites had been calling
+- **A money command must name the account it debits, or the type must close the set.** This one
+  bit twice. Accounts used to be `{business, brokerage, savings}` and `cashOut`/`transfer` took a
+  `from`/`to`, so an unknown name read as `undefined`: `amount > undefined` is `false`, the funds
+  guard waved the command through, and `savings += amount` credited money that was never debited —
+  minting currency on the account that IS the progression ladder. Two smoke suites had been calling
   `cashOut` with a malformed account field and **passing for the wrong reason**: they "cleared the
   back rent" by inventing $3,000. The calls were fixed, not the assertions relaxed.
+
+  With the accounts collapsed to `{cash, savings}` (§4.1 of DESIGN.md) the guard is gone entirely —
+  `isAccount()` was deleted, because `cashOut` names no account and TS closes the set at compile
+  time. **The lesson is the general one, not the helper:** a runtime membership check is the price
+  of a name that arrives as a string. Removing the name removed the need, and deleting the helper
+  rather than leaving it around unused is what makes that legible.
 - Storage: **localStorage** (proposal), keyed per slot; versioned schema with migration path (the state shape will churn a lot early on)
 - Since there is no offline progress, saves only need to capture world state — no elapsed-time reconciliation on load
 
@@ -187,7 +191,7 @@ GameState {
 Design in DESIGN.md §4.3.3. Engine-side shape: `GameState.emails: EmailItem[]` ({id, from, subject, body, atMs, read}) and `GameState.transactions: Transaction[]` ({id, kind: 'bill'|'earnings'|'transfer', status: 'pending'|'settled', amount signed, label, atMs}). Single write paths: `email(from, subject, body, delivery)` (always inbox; `delivery: 'normal'|'silent'` also fires a toast) and `tx(kind, amount, label, atMs?, status?)`. Engine balance fields stay authoritative — the ledger is a record, not a source of truth, so nothing reads balances from it.
 
 - **`amount` is signed money-in-positive, and every writer owes that.** A player reported the finance tab showing "Rent & utilities **+$250.00**" in green — the rent drawn as income. It was the data, not the renderer: the pending bill row was stored positive and negated only at payment, so the same debt read two opposite ways depending on whether it had been paid yet. Two write sites had it (creation in `renewPendingBill`, and the defer rewrite, which put the grown figure back as positive), and a third symptom showed up on screen once fixed — the desk ledger prepended its own `-` to an already-negative `toFixed`, rendering outflows as `--250`, which no positive-only row had ever exposed. Assertions in the suites had also encoded the old convention (`amount === 250`), so they were rewritten to test the contract (`-250`, and magnitude growth on defer) rather than the sign they happened to observe. **A zero row (a waived bill) renders with no sign and no colour** — "+$0" claims income that never arrived. Bill lifecycle: exactly one `pending` bill row at a time (created at newGame, follows deferrals, settles on pay/waive, renewed for the next bill); `loadSlot` migration defaults `emails`/`transactions` to `[]` and repairs a missing pending row. `readEmail` is a command (the only inbox write path from UI). Trade P&L is deliberately not ledgered (cash moves inside brokerage; only balance-settling events are).
-- **The record is complete; the P&L view is narrower.** `transfer` rows (a savings cash-out, a business → brokerage shuffle) stay in `state.transactions` but are filtered out of both ledgers, because moving money between accounts Jared owns is neither earning nor spending and `cashOut` writes only its outgoing leg, so it can't reconcile. The filter is one exported predicate — `prototype/src/app/ledger.ts` `isPnl()` — imported by `trading-dos.component.ts` and `trading.component.ts`, and applied at all three render sites (the DOS finance ledger, the DOS desk mini-ledger, the modern tables). Written twice it would have drifted; the two views are supposed to say the same thing. **Smoke assertions on this need a positive control**: the obvious test (`'Cash out' not in textContent`) passes on an empty screen, so `smoke-ledger.mjs` also asserts the pending bill _is_ on screen at the same moment.
+- **The record is complete; the P&L view is narrower.** `transfer` rows (a savings cash-out — and, before the accounts collapsed, a business → brokerage shuffle) stay in `state.transactions` but are filtered out of both ledgers, because moving money between accounts Jared owns is neither earning nor spending and `cashOut` writes only its outgoing leg, so it can't reconcile. The filter is one exported predicate — `prototype/src/app/ledger.ts` `isPnl()` — imported by `trading-dos.component.ts` and `trading.component.ts`, and applied at all three render sites (the DOS finance ledger, the DOS desk mini-ledger, the modern tables). Written twice it would have drifted; the two views are supposed to say the same thing. **Smoke assertions on this need a positive control**: the obvious test (`'Cash out' not in textContent`) passes on an empty screen, so `smoke-ledger.mjs` also asserts the pending bill _is_ on screen at the same moment.
 
 **Debug options** live under `GameState.debug` (typed `DebugOptions`, currently just `pauseOnBlur`) and serialize with the save, so playtest preferences survive reloads; `loadSlot` merges saved options over defaults. The EngineService gates its blur/visibilitychange pause handlers on this flag — disabling it lets the sim keep running while the window is unfocused (the PAUSED overlay follows the clock). Toggled from the 🛠 debug menu; written via the `debugSetOption` command.
 
@@ -1248,7 +1252,7 @@ Mosin and FG 42 walnut depend on.
 ## 7. Suggested Build Order (when we start coding)
 
 1. Engine core skeleton: clock, event bus, state store, command dispatch + headless tests
-2. Accounts + transfers + save system (slots + autosave)
+2. Accounts + cash-out + save system (slots + autosave)
 3. Trading sim vertical slice: prices, buy/sell, realized/unrealized P&L, DOM screen with chart
 4. Balance ≤ 0 → kick-to-warehouse flow (phase transitions)
 5. Warehouse renderer spike: Three.js scene + FPS controller + canvas lifecycle
