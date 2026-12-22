@@ -2132,6 +2132,25 @@ export class GameEngine {
         }
         return { ok: true };
       }
+      case 'markAllRead': {
+        // An ENGINE command rather than the view looping `readEmail`, for one reason:
+        // readEmail also sets `openEmailId`, because reading IS the reader being open.
+        // N of those would leave the last letter open on screen that the player never
+        // opened — and a view patching that field back would be a second writer to a
+        // field the engine owns.
+        //
+        // `emailOpened` fires per letter, same as readEmail does. No rule keys on it
+        // today, but the two paths raising different events is exactly the kind of
+        // divergence that bites the first time one is added.
+        let n = 0;
+        for (const m of s.emails) {
+          if (m.read) continue;
+          m.read = true;
+          n++;
+          this.rules.raise({ trigger: 'emailOpened', id: m.id, tag: m.tag });
+        }
+        return { ok: true, message: n > 0 ? `${n} LETTER${n === 1 ? '' : 'S'} MARKED READ.` : 'NOTHING UNREAD.' };
+      }
       case 'closeEmail': {
         const m = s.emails.find(e => e.id === cmd.id);
         if (!m) return fail('No such email');

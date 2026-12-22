@@ -259,6 +259,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    */
   private static readonly BAR_STATE_COL = 15;
   /**
+   * Half-period of the unread-mail flash, in ms — 1.1 s for a full on/off cycle.
+   *
+   * Deliberately slow. Anything at or above the 3 Hz photosensitivity threshold is a
+   * hazard, and a fast blink on the one row that is on screen for every screen is the
+   * kind of thing players learn to stop seeing within a minute. Around 1 Hz reads as a
+   * warning light rather than a flicker.
+   */
+  private static readonly MAIL_BLINK_MS = 550;
+  /**
    * The STATUS box's first bar row and last usable row. The divider that carries the box title
    * is `STATUS_START - 1`, so the title, the rule and the first bar are one fact rather than
    * three numbers that can drift — the same reason a UI mark is derived from the constant it
@@ -1519,9 +1528,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   /**
    * Row 0 is a classic text-mode menu bar: the active application is inverse video.
-   * MAIL carries an unread count because this game is email-driven — the uncle letter
-   * and its claim link are the entry point to the whole arc, so an unread badge here
-   * is load-bearing, not decoration.
+   *
+   * Unread mail FLASHES the tab rather than counting it. `F2 MAIL (24)` was
+   * load-bearing — the uncle letter and its claim link are the entry point to the whole
+   * arc — but a count grows, and this is the one row that is on screen for every screen,
+   * so a two-digit badge pushed the apps and the clock around as the run went on. Yellow
+   * says "there is mail" in a fixed number of columns, which is the whole signal anyone
+   * needs; how many is visible the moment they press F2.
    */
   private drawMenuBar(t: Term, s: GameState): void {
     const W = TradingDosComponent.W;
@@ -1532,19 +1545,24 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // when it reads as "the clock isn't running." `inGameNow()` is the engine's single
     // source of truth for "what time is it" — the same call the modern view's clock makes.
     const now = this.engine.engine.inGameNow();
-    // DAY rolls at in-game MIDNIGHT (calendar day), not 09:30→09:30. The engine's own
-    // daily keys (settlement, delivery) are calendar dates via isoDate, so a display day
-    // that flipped at the trading-open hour would disagree with them for half a day.
-    // Round, not floor, so a 23/25-hour DST day between the two dates can't drift it.
-    const sod = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const day = Math.round((sod(now) - sod(new Date(BASE_GAME_EPOCH_MS))) / 86_400_000) + 1;
+    const p2 = (n: number): string => String(n).padStart(2, '0');
+    // A DATE, not `DAY 2`. The ledger and the bill queue are both stamped MM/DD, so a
+    // running day count could not be compared to either without arithmetic — "is this
+    // bill due before or after that sale" meant counting up from a day one had to know
+    // the number of. Same format shortDate() prints in the columns, so the bar and the
+    // rows it is read against agree.
+    const date = `${p2(now.getMonth() + 1)}/${p2(now.getDate())}`;
     const clock = this.clockString(now);
     const unread = s.emails.filter((m) => !m.read).length;
 
     t.bar(0, C.grey, C.black);
     t.str(0, 0, ' JARED SIM 2.1 ', { fg: C.black, bg: C.grey });
 
-    let x = 14;
+    // 15, not 14. ` JARED SIM 2.1 ` is fifteen columns (0-14) and its last one is a
+    // space, so starting the next chip at 14 painted that space over with black and the
+    // grey butted straight into F1 HELP's background. One column of grey is the gap the
+    // chip needs to read as a chip.
+    let x = 15;
     // HELP comes first and is never hidden: unlike the apps it is always reachable,
     // so it is the one menu entry that cannot violate the locked-tab rule — and it is
     // what tells a player why the tabs next to it are missing.
@@ -1565,9 +1583,34 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // nothing, and the menu bar is also the mouse hit-region source, so an invisible
       // tab is the only way to remove both the affordance and the click target at once.
       if (!this.appOpen(id)) continue;
-      const text = ` ${key} ${label === 'MAIL' && unread > 0 ? `MAIL (${unread})` : label} `;
+      const text = ` ${key} ${label} `;
       const on = this.app === id;
-      t.str(x, 0, text, on ? { fg: C.white, bg: C.blue } : { fg: C.grey, bg: C.black });
+      // Unread mail FLASHES the tab: yellow ground with black text, alternating with the
+      // resting grey. Not while it is the active tab — that is already blue/white inverse,
+      // and two inverse chips side by side leave neither reading as the exception.
+      //
+      // Inverse rather than yellow TEXT because the bar's own idiom is inversion
+      // (` JARED SIM 2.1 ` is black-on-grey), so the one chip that changes ground is the
+      // one that reads as news.
+      //
+      // The phase comes off the clock, not a counter: `loop()` already redraws every
+      // frame, so a blink derived from Date.now() needs no timer, no second source of
+      // truth, and nothing to cancel on destroy.
+      const lit =
+        !on &&
+        id === 'mail' &&
+        unread > 0 &&
+        Math.floor(Date.now() / TradingDosComponent.MAIL_BLINK_MS) % 2 === 0;
+      t.str(
+        x,
+        0,
+        text,
+        on
+          ? { fg: C.white, bg: C.blue }
+          : lit
+            ? { fg: C.black, bg: C.yellow }
+            : { fg: C.grey, bg: C.black },
+      );
       // The menu bar is a menu, so it should behave like one under a pointer.
       t.hit(x, 0, text.length, 1, `app-${id}`);
       this.mouse.on(`app-${id}`, () => this.setApp(id));
@@ -1577,7 +1620,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // Top-right carries the player's ladder level, not the debug time-scale: the time-scale
     // is a playtest knob (and lives in the debug panel), while the level is the run's
     // headline progression and belongs on the always-visible bar.
-    t.strRight(0, 0, ` DAY ${day}  ${clock}  LV. ${levelOf(s.accounts.savings)} `, W, {
+    t.strRight(0, 0, ` ${date}  ${clock}  LV. ${levelOf(s.accounts.savings)} `, W, {
       fg: C.black,
       bg: C.grey,
     });
@@ -2895,7 +2938,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
           state: m ? `${this.mailSel + 1}/${mail.length}  ${this.txt(m).subject}` : 'INBOX EMPTY',
           // No navKeys(), same reason as finance: this row is what you can do in the inbox,
           // and the menu bar already carries the way out.
-          keys: ['TAB CYCLE', 'UP/DN SELECT', 'ENTER OPEN', 'ESC BACK'],
+          keys: [
+            'TAB CYCLE',
+            'UP/DN SELECT',
+            'ENTER OPEN',
+            'ESC BACK',
+          ],
         };
       }
       const mail = this.inbox(s);

@@ -402,6 +402,7 @@ export type Command =
   | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
   | { type: 'readEmail'; id: number }
+  | { type: 'markAllRead' }
   /**
    * The player dismissed an open message. Writes nothing on its own; it exists so
    * closing a letter can raise the `emailClosed` trigger through the same channel as
