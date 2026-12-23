@@ -1300,8 +1300,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       quality: grade.quality,
       note: gradeNote(grade),
       value: e.gunValue(gun),
-      // headroom at a PERFECT photo, so the player can see what another sheet is worth
-      ceiling: gun.baseValue * (1 - 0.95 * gun.rust),
+      // Headroom at a PERFECT photo, so the player can see what another sheet is worth.
+      // Asked of the engine's own `gunValue` rather than recomputed here: this used to be
+      // `gun.baseValue * (1 - 0.95 * gun.rust)`, a second copy of the price formula with the
+      // coefficient typed in. Retuning RUST_VALUE_LOSS would have left the review card quoting
+      // a ceiling the gun cannot reach, and nothing would have failed to tell us.
+      ceiling: e.gunValue({ ...gun, photo: 1 }),
       shotsLeft: gun.shotsLeft ?? null,
     });
   }

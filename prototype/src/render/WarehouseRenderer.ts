@@ -2531,7 +2531,12 @@ export class WarehouseRenderer {
       if (wins(bd, bRank)) {
         bestDist = bd;
         bestRank = bRank;
-        best = { kind: 'bench', id: carried.id, label: `clean ${carried.name} (hold F)` };
+        // No "(hold F)": it stopped being true when the bench became a MODE instead of a
+        // hold-to-scrub. One F opens it, and while it is open the handler takes F only on the
+        // initial press (`!e.repeat`), so holding it down does nothing a second tap does not.
+        // The prompt prefix already carries [F] and the verb already reads SCRUB, so the
+        // parenthetical was a third statement of the same key — and a wrong one.
+        best = { kind: 'bench', id: carried.id, label: `clean ${carried.name}` };
       }
       const pd = this.distXZ(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
       const pRank = this.viewRank(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
