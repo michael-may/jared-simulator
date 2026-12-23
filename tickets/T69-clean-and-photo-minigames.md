@@ -447,7 +447,20 @@ meter"*. So there are now **two** knobs, not three:
   - `GLOCK 19  [brown fill / grey track][grey track]  $202` with `CONDITION` and `PHOTO` under the
     halves they name. "Carrying" restated what the player could see in their hands and FOUL/PHOTO
     are the two INPUTS; what they act on is what those inputs are worth.
-  - ⚠ **EACH SERVICE GETS ITS OWN HALF OF THE BAR.** They multiply into the price and each runs
+  - **ONE TRACK, TWO STACKED SEGMENTS, and the price is CURRENT / LATENT.** *"I want it to feel like
+    condition and photo contribute to the same total, so the cyan bar stacks against the brown...
+    show the current range compared to the theoretical total."* `gunValueParts()` splits the product
+    into DOLLARS — condition owns everything up to the no-photo price, the photograph owns what it
+    added above that — so `condition$ + photo$ === gunValue(gun)` by construction and the bar is one
+    total filling in two colours. `latent` is `baseValue`, which the content file already documents
+    as "the in-game clean+photographed 100% price", so `$109 / $350` needs no new number.
+    ⚠ The two half-width meters this replaced could not say that: a full brown beside a half cyan
+    left the eye to work out whether either was near done.
+  - ⚠ **Two captions on one row need a floor between them.** The photo caption tracks the seam, so a
+    short brown segment put its `P` on top of CONDITION's `N` — **CONDITINO**. Both were drawn at a
+    column derived from the same split.
+  - ⚠ **EACH SERVICE GETS ITS OWN HALF OF THE BAR.** *(superseded by the stacking above, but the
+    overflow it records still holds and is why the segments are drawn at FRAC 1 over their own run)* They multiply into the price and each runs
     0..1, so scaling both against one track overflows it — a spotless photographed gun came to 1.85
     of the bar width and the tail painted over the price.
   - ⚠ **`meter` TINTS ITS WHOLE RUN.** An empty PHOTO half drawn in cyan was a cyan dither across

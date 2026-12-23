@@ -749,49 +749,48 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const pkg = this.carryingPkg();
     if (gun) {
       const t = new Term(cw, 2);
-      const nameW = 14;
-      const price = `$${Math.round(this.engine.engine.gunValue(gun)).toLocaleString('en-US')}`;
+      const nameW = 13;
+      const parts = this.engine.engine.gunValueParts(gun);
+      const money = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
+      // CURRENT / LATENT, not current alone. `latent` is `baseValue`, which the content file
+      // documents as "the in-game clean+photographed 100% price" — so the pair is exactly the
+      // question this bar exists for: what is it worth, and what could it have been worth.
+      const price = `${money(parts.total)} / ${money(parts.latent)}`;
       const barW = Math.max(8, cw - nameW - price.length - 4);
-      const ratios = this.engine.engine.gunServiceRatios(gun);
-      // ⚠ EACH SERVICE GETS ITS OWN HALF OF THE BAR, they do not share one track. The two ratios
-      // MULTIPLY into the price and each runs 0..1, so scaling both against the full width overflows
-      // it — a spotless, photographed gun came to 1.85 of `barW` and the tail of the bar painted
-      // over the price. Two half-width meters cannot overflow, and "clean is full, photo is half"
-      // is a more useful picture than a merged block that could mean either.
-      // CONDITION LEFT, PHOTO RIGHT: the order you do them in.
-      const halfW = Math.floor(barW / 2);
       const cx0 = nameW + 2;
       t.str(0, 0, gun.name.toUpperCase().slice(0, nameW - 1), carry);
-      // `meter`, not a hand-rolled loop of `#` and `-`: `meter` is the DOS graph bar every other
-      // readout in this game is drawn with (`█` over `░`), and an ASCII stand-in beside it reads as
-      // a different kind of widget rather than as the same one in two colours.
-      // ⚠ THE EMPTY TRACK IS NEUTRAL, painted first and overpainted by the fill. `meter` tints its
-      // WHOLE run with one colour, so an empty PHOTO half drawn in cyan was a cyan dither across
-      // the full half — which reads as a contribution the player never made, the exact thing this
-      // was changed to stop. Grey track first, colour only where something was actually banked.
+      // ⚠ ONE TRACK, TWO SEGMENTS THAT STACK. The brown is what condition is responsible for and the
+      // cyan is what the photograph ADDED on top of it — `gunValueParts` splits the product so the
+      // two sum to `gunValue` exactly — so this reads as one total being filled in two colours
+      // rather than two gauges sitting near each other. Two half-width meters could not say that:
+      // a full brown beside a half cyan left the eye to work out whether either was near done.
+      //
+      // Grey track first, then each segment over its own run at FRAC 1 — `meter` tints its whole
+      // run, so an empty segment drawn in its own colour is a contribution the player never made.
       const track = { fg: C.dgrey, bg: C.black };
-      const fill = (x: number, frac: number, fg: number): void => {
-        t.meter(x, 0, halfW, 0, track);
-        const n = Math.round(frac * halfW);
-        // width n at frac 1, NOT width halfW at frac `frac`: `meter` tints its whole run, so the
-        // latter paints the empty cells in the fill colour and a half-banked service reads as a
-        // longer full one than it is.
-        if (n > 0) t.meter(x, 0, n, 1, { fg, bg: C.black });
-      };
-      fill(cx0, ratios.condition, C.brown);
-      fill(cx0 + halfW, ratios.photo, C.lcyan);
+      t.meter(cx0, 0, barW, 0, track);
+      const cN = Math.round((parts.condition / parts.latent) * barW);
+      const pN = Math.round((parts.photo / parts.latent) * barW);
+      if (cN > 0) t.meter(cx0, 0, cN, 1, { fg: C.brown, bg: C.black });
+      if (pN > 0) t.meter(cx0 + cN, 0, pN, 1, { fg: C.lcyan, bg: C.black });
       // `strRight`'s x is the field's LEFT edge and w its width — passing `cw - 1` put a
       // 6-character price one column from the right edge, so five of its six characters were
-      // clipped away and the panel read as a bare "$". The field starts just past the bar.
-      const px = cx0 + halfW * 2 + 2;
+      // clipped away and the panel read as a bare "$".
+      const px = cx0 + barW + 2;
       t.strRight(px, 0, price, cw - px, { fg: C.lgreen, bg: C.black });
-      // The caption sits under the half it names, so it moves with the seam rather than being
-      // pinned to a column that only matches one particular split. PHOTO goes dim with its track
-      // empty: an unavailable contribution and a zero-performed one are different facts, and a
-      // bright label over an empty bar reads as "you got nothing out of a photo you took".
+      // Captions sit under the SEAM they name, and the photo caption is clipped to what is left of
+      // the row. With no photograph there is no cyan segment, so the caption says NO PHOTO in grey
+      // rather than labelling empty track — an unavailable contribution and a zero-performed one are
+      // different facts, and a bright label over an empty bar reads as "you wasted a photo".
       const shot = gun.photo !== null;
       t.str(cx0, 1, 'CONDITION', { fg: C.brown, bg: C.black });
-      t.str(cx0 + halfW, 1, 'PHOTO', { fg: shot ? C.lcyan : C.dgrey, bg: C.black });
+      // ⚠ The caption tracks the seam but never crosses the label to its left. A short brown
+      // segment put PHOTO's P on top of CONDITION's N — "CONDITINO" — because both captions are
+      // drawn at a column derived from the same split. Two captions on one row need a floor
+      // between them, and the floor is CONDITION's own width.
+      const photoX = cx0 + Math.max(cN, 'CONDITION'.length + 1);
+      if (shot) t.strFit(photoX, 1, 'PHOTO', cw - photoX, { fg: C.lcyan, bg: C.black });
+      else t.str(photoX, 1, 'NO PHOTO', { fg: C.dgrey, bg: C.black });
       this.paint(this.hudCarry, t);
     } else if (pkg) {
       const t = new Term(cw, 1);

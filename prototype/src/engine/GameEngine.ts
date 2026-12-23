@@ -3277,14 +3277,24 @@ export class GameEngine {
    * Reading a compound bar as an additive decomposition would be wrong here, which is why the
    * number is on the same row rather than left to the segments alone.
    */
-  gunServiceRatios(gun: Gun): { condition: number; photo: number } {
+  gunValueParts(gun: Gun): { condition: number; photo: number; total: number; latent: number } {
+    // ⚠ IN DOLLARS, AND THEY ADD UP TO `gunValue` EXACTLY. The two services multiply into the price,
+    // so a bar that drew them as two independent fractions could never sum to the total — and the
+    // ask was for the cyan to STACK against the brown on one shared total. Splitting the product
+    // into "the part condition is responsible for" and "the part the photograph added on top of it"
+    // is what makes them additive: condition$ + photo$ === gunValue(gun), by construction.
+    //
+    // The seam sits at `NO_PHOTO_FACTOR`: condition owns the value up to the no-photo price, and
+    // everything above it is the photograph's. A gun with no photo has an EMPTY cyan segment, which
+    // is the other half of the same rule — the bar reports work done, not work owed.
+    const clean = Math.max(0, 1 - RUST_VALUE_LOSS * gun.rust);
+    const pf = gun.photo ?? NO_PHOTO_FACTOR;
+    const total = gun.baseValue * clean * pf;
     return {
-      condition: Math.max(0, 1 - RUST_VALUE_LOSS * gun.rust),
-      // ⚠ NO PHOTOGRAPH MEANS NO CONTRIBUTION, not "half". `gunValue` still has to charge
-      // `NO_PHOTO_FACTOR` for the missing picture, but showing that as a half-full bar would be a
-      // readout claiming the player banked something they never took — the bar is a record of work
-      // done, and the dollars after it are the record of what that work is worth.
-      photo: gun.photo ?? 0,
+      condition: gun.baseValue * clean * Math.min(pf, NO_PHOTO_FACTOR),
+      photo: gun.baseValue * clean * Math.max(0, pf - NO_PHOTO_FACTOR),
+      total,
+      latent: gun.baseValue,
     };
   }
 
