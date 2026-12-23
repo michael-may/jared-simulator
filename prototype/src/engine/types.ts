@@ -165,6 +165,18 @@ export interface Delirium {
   sinceSleepMs: number;
   /** Ids of the effects currently applied, drawn from each tier's pool as tiers are crossed. */
   effects: string[];
+  /**
+   * Debug only: when set, `rampDelirium` uses THIS as the level instead of deriving it from hours
+   * awake and filth, and leaves everything downstream alone — the tier is still computed from it,
+   * effects are still drawn and dropped, the bar still draws it. Optional, so an existing save
+   * needs no migration.
+   *
+   * An override rather than a slider that writes `level` directly, because the ramp recomputes
+   * `level` every tick and would erase it before the next frame. Driving the two real inputs is
+   * not a substitute either: hours awake alone tops out at 0.55, so tier 4 is unreachable without
+   * also manufacturing filth.
+   */
+  hold?: number;
 }
 
 export type Phase = 'menu' | 'trading' | 'warehouse' | 'gameover' | 'credits';
@@ -594,6 +606,12 @@ export type Command =
   // Spendable accounts only — adding to SAVINGS would hand out ladder progress the player did
   // not earn, and `debugAddFunds` does not go through `creditSavings()`.
   | { type: 'debugAddFunds'; account: 'cash'; amount: number }
+  /**
+   * Pin the delirium level for debugging, or hand it back to the ramp with `null`. The ramp keeps
+   * running either way — `sinceSleepMs` still accrues and the tier, the drawn effects and the bar
+   * are all still derived — so this moves ONE input of a live system rather than replacing it.
+   */
+  | { type: 'debugDelirium'; level: number | null }
   /**
    * Fill the ledger with synthetic rows so a view can be tested at a length a real run
    * would never reach: paging, the abbreviating formatter and the settled/pending split

@@ -42,6 +42,32 @@
 
     <div class="row">
       <button (click)="unlockWarehouse()">🏭 Unlock warehouse</button>
+      <button
+        (click)="releaseDelirium()"
+        title="Hand the delirium level back to the ramp (hours awake + filth). Use this after dragging the slider — a pinned level does not drift, so it will sit still no matter how long you stay awake."
+      >
+        🧠 Release
+      </button>
+    </div>
+
+    <div class="row light-row">
+      <label class="slider-row"
+        title="Pin the delirium level to look at a tier. The RAMP keeps running underneath: sinceSleepMs still accrues, and the tier, the drawn effects and the DEL bar are all still derived from this value, so pinning 0.9 really does put you in tier 4 rather than just painting a bar. Release hands it back — hours awake alone tops out at 0.55, so tier 4 is otherwise unreachable without also manufacturing filth.">Delirium
+        <span class="pipped">
+          <input
+            type="range"
+            min="0" max="1" step="0.01"
+            [value]="deliriumLevel()"
+            (input)="setDelirium(+$any($event.target).value)"
+          />
+          <!-- One pip per tier boundary: these are the four crossings where a new effect pool is
+               drawn, which is exactly where you want to stop the thumb. -->
+          @for (p of deliriumPips; track p) {
+            <i class="pip pip-major" [style.left.%]="p * 100" title="tier {{ $index + 2 }} starts here"></i>
+          }
+        </span>
+        <b>{{ deliriumLevel().toFixed(2) }} · T{{ deliriumTier() }}</b>
+      </label>
     </div>
 
     <div class="row">

@@ -2815,6 +2815,21 @@ export class GameEngine {
         // The panel readout and the STATUS row itself both show it happening.
         return { ok: true, message: msg };
       }
+      case 'debugDelirium': {
+        // Pin or release the LEVEL. Everything downstream still goes through the ramp on the next
+        // tick — tier derived from the pinned level, effects drawn and dropped, bar redrawn — so
+        // this cannot strand a tier-4 effect on a player the ramp would have called calm.
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        // `?? undefined`, not the value as-is: the field is `hold?: number`, and storing a literal
+        // `null` would satisfy the ramp's `!== undefined` test and pin to nothing.
+        d.hold = cmd.level ?? undefined;
+        const msg = cmd.level === null
+          ? 'Delirium released back to the ramp.'
+          : `Delirium pinned to ${cmd.level.toFixed(2)} — the ramp is not driving it.`;
+        // No toast: bookkeeping, not game news, and row 24 is one shared channel. The STATUS bar
+        // and the panel readout both show it happening.
+        return { ok: true, message: msg };
+      }
       case 'debugTx': {
         // Rows go through `tx()` rather than being pushed by hand, so a synthetic row
         // carries exactly the shape a real one does — id sequencing included.
@@ -3133,11 +3148,18 @@ export class GameEngine {
     const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
     d.sinceSleepMs += dt;
 
-    const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
-    const span = DELIRIUM_WAKE_FULL_H - DELIRIUM_WAKE_GRACE_H;
-    const wake = Math.min(1, Math.max(0, (hoursAwake - DELIRIUM_WAKE_GRACE_H) / span));
-    const filth = this.filthFrac(s);
-    d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
+    // A pinned level (debug) replaces the DERIVATION, not the system: the tier below is still
+    // computed from whatever `level` is, effects are still drawn and dropped, and `sinceSleepMs`
+    // still accrues — so releasing the pin resumes from a coherent state rather than a stale one.
+    if (d.hold !== undefined) {
+      d.level = Math.min(1, Math.max(0, d.hold));
+    } else {
+      const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
+      const span = DELIRIUM_WAKE_FULL_H - DELIRIUM_WAKE_GRACE_H;
+      const wake = Math.min(1, Math.max(0, (hoursAwake - DELIRIUM_WAKE_GRACE_H) / span));
+      const filth = this.filthFrac(s);
+      d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
+    }
 
     // 0..4. Tier 0 is "flat", and it is NOT reserved for the gate: a player who cleans the floor
     // and sleeps has to come back to it, or the tier sticks and the effect it drew never leaves.

@@ -3,7 +3,7 @@ import { TitleMusic } from '../title-music';
 import { CommonModule } from '@angular/common';
 import { GunViewerComponent } from './gun-viewer.component';
 import { GameState } from '../../engine/types';
-import { SIM_MS_PER_GAME_MINUTE } from '../../engine/GameEngine';
+import { SIM_MS_PER_GAME_MINUTE, DELIRIUM_TIERS } from '../../engine/GameEngine';
 import { EngineService } from '../engine.service';
 import { AudioVolume } from '../audio-volume';
 import { TelemetryService, TrackedView } from '../telemetry.service';
@@ -175,6 +175,40 @@ export class DebugComponent {
 
   addFunds(amount: number): void {
     this.engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount });
+  }
+
+  /**
+   * Where the tier boundaries fall, as fractions of the 0..1 bar. Derived from `DELIRIUM_TIERS`
+   * rather than typed: the pips mark the crossings where a new effect pool is drawn, so a pip at a
+   * number the ramp no longer uses would be marking a tier that does not exist — the same reason
+   * the music pips are imported from the audio rather than retyped.
+   *
+   * The 0 and 1 ends are left out. A pip under the ends of the track marks nothing the slider can
+   * be moved TO, and six marks on a 110px track read as noise (a note already on the music slider).
+   */
+  readonly deliriumPips: number[] = Array.from(
+    { length: DELIRIUM_TIERS - 1 },
+    (_, i) => (i + 1) / DELIRIUM_TIERS,
+  );
+
+  /** The live level, read rather than mirrored — the ramp owns it and moves it on its own. */
+  protected deliriumLevel(): number {
+    this.engine.version();
+    return this.s().delirium?.level ?? 0;
+  }
+
+  protected deliriumTier(): number {
+    this.engine.version();
+    return this.s().delirium?.tier ?? 0;
+  }
+
+  /** `null` releases the pin and hands the level back to the ramp. */
+  setDelirium(v: number): void {
+    this.engine.dispatch({ type: 'debugDelirium', level: v });
+  }
+
+  releaseDelirium(): void {
+    this.engine.dispatch({ type: 'debugDelirium', level: null });
   }
 
   /**
