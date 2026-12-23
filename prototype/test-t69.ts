@@ -11,7 +11,7 @@
   removeItem(k: string) { this._m.delete(k); },
 };
 
-import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, RUST_VALUE_LOSS, photoRoomLight,
+import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, PHOTO_TIER_CEIL, RUST_VALUE_LOSS, photoRoomLight,
   photoTubeFlicker } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
@@ -482,7 +482,15 @@ if (PHOTO_SHEETS_ENABLED) {
   // the suspension: five shots, no refusal, best still wins
   ck('no sheet is spent while the budget is suspended', s.guns[0].shotsLeft === undefined,
      `${s.guns[0].shotsLeft}`);
-  ck('a 4th and 5th shot are not refused', s.guns[0].photo === 1, `${s.guns[0].photo}`);
+  // ⚠ THE PREMISE CHANGED (T69): the CAMERA TIER caps what a gun can bank, so "the best shot was
+  // 1.0" is no longer what best-shot-wins produces — it produces `min(1.0, this tier's ceiling)`.
+  // The claim under test is still "best of five wins", so it is asserted against the ceiling this
+  // savings level earns, and the ceiling itself is asserted below rather than assumed.
+  const ceil1 = PHOTO_TIER_CEIL[e.photoTier - 1];
+  ck('a 4th and 5th shot are not refused', s.guns[0].photo === ceil1,
+     `${s.guns[0].photo} vs ceiling ${ceil1}`);
+  ck('the ceiling is the tier\'s, not the shot\'s', e.photoTier === 1 && ceil1 < 1,
+     `tier ${e.photoTier} ceiling ${ceil1}`);
 }
 
 // a digital camera never runs out

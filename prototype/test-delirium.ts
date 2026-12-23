@@ -21,6 +21,18 @@ const check = (name: string, ok: boolean, extra = '') => {
 // GAME_DAY_MS is a module-private const in GameEngine.ts, so it is recomputed here the same
 // way: `elapsedMs` units are compressed by INGAME_SPEED, so a game day is not 86,400,000.
 const HOUR = (86_400_000 / INGAME_SPEED) / 24;
+/**
+ * Put the in-game clock on a given hour (T70 §5b). The awake ramp is keyed to the CLOCK from 8pm
+ * now, not to hours-awake, so a test that only sets `sinceSleepMs` measures a term that is still
+ * switched off — and reads as a broken ramp rather than as an unset premise. 02:00 is six hours in,
+ * which is a FULL ramp.
+ */
+function atHour(e: GameEngine, h: number): void {
+  // `HOUR` is ALREADY in elapsedMs units — it is derived as (86_400_000 / INGAME_SPEED) / 24, so
+  // multiplying by INGAME_SPEED here lands 60x further out and the clock comes back at NOON, which
+  // is outside the night and reads as "the ramp does not work". The epoch is 12:00.
+  e.state!.elapsedMs = ((h - 12 + 24) % 24) * HOUR;
+}
 const boot = () => {
   const e = new GameEngine();
   // newGame is a COMMAND, not a method, and it REPLACES this.state — so every state
@@ -72,6 +84,7 @@ console.log('\n§1 GATE — inert until kicked into the warehouse');
   const s2 = e.state!;
   check('the kick actually set the unlock field', s2.warehouseUnlocked === true);
   s2.delirium!.sinceSleepMs = 30 * HOUR;
+  atHour(e, 2); // 02:00 — six hours past 8pm, so the awake term is at full
   for (let i = 0; i < 20; i++) s2.trash.push({ id: `t${i}`, x: 0, z: 0 });
   e['rampDelirium'](HOUR);
   check('ramp runs after the kick', s2.delirium!.level > 0, `level=${s2.delirium!.level}`);
@@ -110,6 +123,7 @@ console.log('\n§2 RAMP — wake and filth, weighted and capped');
 
   // Two missed nights of wakefulness alone, clean floor.
   cleanFloor(s); d.sinceSleepMs = 60 * HOUR;
+  atHour(e, 2); // a clean floor still climbs on the NIGHT term alone
   e['rampDelirium'](1);
   check('a clean floor after two nights still climbs', d.level > 0.5, `level=${d.level}`);
 }
