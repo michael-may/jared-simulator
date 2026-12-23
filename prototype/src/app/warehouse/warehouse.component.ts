@@ -138,10 +138,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // effect re-runs on its own whenever the panel's checkbox moves. Guarded on the renderer
     // because this runs on construction, before the warehouse canvas has one.
     effect(() => {
-      // `cga` is NOT set here any more. Delirium turns it on and off on its own schedule (§3a
-      // tier 3/4), so it has ONE writer — `onState`, which ORs the debug flag against the game's
-      // burst every tick. Two writers on one flag is how the last one drifted: this effect would
-      // re-assert the debug value the moment anything else touched the panel, mid-burst.
+      // `cgaActive`, not `cga`: the checkbox is one of two inputs and a delirium burst is the
+      // other (DebugFlags.syncCga ORs them and owns the preset). Driving the renderer off the
+      // checkbox alone would make the burst invisible unless the developer had also ticked it.
+      this.flags.cgaActive();
+      this.renderer?.setCgaMode(this.flags.cgaActive());
       this.flags.cgaChroma();
       this.renderer?.setCgaChroma(this.flags.cgaChroma());
       this.flags.flatLens();
@@ -370,11 +371,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // effect, and a max means it still works at the top end while the game is delirious. The cost
     // is that you cannot audition a QUIETER room than the game is currently running, which is the
     // half of a debug control nobody reaches for.
-    // CGA, from either source: the debug checkbox or a delirium burst. ORed here so there is one
-    // writer, and the debug flag still WINS in the sense that ticking it on cannot be undone by a
-    // burst ending — the burst only ever adds.
-    const fx = this.engine.state.delirium?.fx;
-    this.renderer.setCgaMode(this.flags.cga() || fx?.id === 'cga');
+    // The delirium CGA burst (§3a tier 3/4) goes in through `setDeliriumCga`, which is one of the
+    // TWO inputs to the mode; `syncCga` inside DebugFlags is the one place that applies the
+    // preset and restores the old knobs. It is idempotent on a repeat call, so pushing it every
+    // tick needs no transition guard here.
+    //
+    // Not `renderer.setCgaMode` directly: that snaps the palette and nothing else, so the burst
+    // would come out as the debug look at half strength — right colours, wrong lens.
+    this.flags.setDeliriumCga(this.engine.state.delirium?.fx?.id === 'cga');
 
     const corrupt = this.engine.state.delirium?.corrupt ?? 0;
     this.renderer.setMusicCorruption(Math.max(corrupt, this.flags.musicCorrupt()));

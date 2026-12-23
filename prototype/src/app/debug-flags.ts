@@ -26,6 +26,18 @@ export class DebugFlags {
   readonly cga = signal(false);
 
   /**
+   * A delirium CGA burst is running (T67 §3a tier 3/4). Separate from `cga` — the checkbox —
+   * because the two have opposite lifetimes and sharing one field strands the mode on.
+   */
+  readonly deliriumCga = signal(false);
+
+  /**
+   * The mode actually IN FORCE: `cga` OR `deliriumCga`. This is what the renderer is driven
+   * from, and the only thing that may differ from the checkbox a player can see.
+   */
+  readonly cgaActive = signal(false);
+
+  /**
    * Drop the warehouse's barrel distortion, chromatic aberration and film grain (T51).
    *
    * Kept separate from `cga` on purpose. A real CGA card had neither the lens nor the grain,
@@ -92,16 +104,43 @@ export class DebugFlags {
    * Called from the panel's change handler rather than done inside the warehouse's `effect()`:
    * that effect reads all four signals, so writing them from inside it would re-trigger itself.
    */
+  /** The checkbox. A developer input, and NOT the mode in force — see `cgaActive`. */
   setCga(on: boolean): void {
+    this.cga.set(on);
+    this.syncCga();
+  }
+
+  /**
+   * A delirium CGA burst is running (T67 §3a tier 3/4). Its OWN field rather than a write to
+   * `cga`, because sharing one boolean is how the first version got it wrong: the burst called
+   * `setCga(true)`, which ticked the developer's checkbox, and when the burst ended the mode
+   * still read on — CGA stuck to the screen for the rest of the session with no way to see why.
+   * Two inputs to one mode have to be two fields.
+   */
+  setDeliriumCga(on: boolean): void {
+    this.deliriumCga.set(on);
+    this.syncCga();
+  }
+
+  /**
+   * The one place the preset is applied and the old knobs are restored. Both inputs funnel
+   * through here, and the early return is what makes it safe to call on every tick: the preset is
+   * re-applied only on a TRANSITION, so it cannot overwrite the chroma slider while a burst is
+   * already running.
+   *
+   * The OR is the whole point — a burst ending while the checkbox is still ticked leaves CGA on,
+   * and a burst starting underneath it changes nothing.
+   */
+  private syncCga(): void {
+    const on = this.cga() || this.deliriumCga();
+    if (on === this.cgaActive()) return;
     if (on) {
-      if (!this.cgaSaved) {
-        this.cgaSaved = {
-          exposure: this.lightExposure(),
-          points: this.lightPoints(),
-          chroma: this.cgaChroma(),
-          flatLens: this.flatLens(),
-        };
-      }
+      this.cgaSaved = {
+        exposure: this.lightExposure(),
+        points: this.lightPoints(),
+        chroma: this.cgaChroma(),
+        flatLens: this.flatLens(),
+      };
       const p = DebugFlags.CGA_PRESET;
       this.lightExposure.set(p.exposure);
       this.lightPoints.set(p.points);
@@ -114,6 +153,6 @@ export class DebugFlags {
       this.flatLens.set(this.cgaSaved.flatLens);
       this.cgaSaved = null;
     }
-    this.cga.set(on);
+    this.cgaActive.set(on);
   }
 }
