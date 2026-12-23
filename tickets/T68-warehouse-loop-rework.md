@@ -1,11 +1,13 @@
 # T68 — Warehouse loop rework: productivity multiplier, palettes, unbounded filth, rats
 
-**Status: NOT STARTED.** Captured from the user while they reviewed T67. Their words:
+**Status: IN PROGRESS.** Captured from the user while they reviewed T67, then **all five blocking
+decisions answered** (§Resolved below). Their words on arrival:
 *"they may contradict previous design decisions, but they feel like good improvements for our
-warehouse loop."* So contradictions are expected and are flagged below rather than argued away.
+warehouse loop."* So contradictions were expected and are flagged below rather than argued away —
+but they are no longer open questions.
 
-Six requirements. Three of them collide with things already settled in DESIGN.md, and one
-requires a number that **does not exist yet**.
+Six requirements. Three collided with things already settled in DESIGN.md, and one required a
+number that did not exist. Every collision now has a ruling.
 
 ---
 
@@ -173,15 +175,41 @@ filth appears, and delirium climbs faster.
 
 ---
 
-## Summary of what needs a decision before coding
+## Resolved — the user's rulings, 2026-12-22
 
-1. Does the trading-side multiplier fill survive alongside staging? What happens to the loss wipe?
-2. Where does the player learn that staging is irreversible?
-3. **LV 6 does not exist** — third palette at LV 4, extend the ladder, or drop it?
-4. What does the FILTH bar show when the number is unbounded?
-5. Do rats persist after the rush, or is it a one-time reveal?
+**1. Extend the ladder.** *"Extend the ladder, we're going to rework it."* So a rung exists at
+level 6 for the third palette, and the ladder is expected to change again later — build against
+the rung's INDEX, not a hardcoded level number, so the next rework does not orphan the palettes.
+
+**2. The bar keeps its trading behaviour; staging is a SECONDARY PATH.** *"The bar should work the
+same in the trade interface, we're just adding a secondary path. It should not wipe from the
+warehouse (unless the user is liquidated in the background)."* So:
+- §4.1a's winning-close fill **stays**. Nothing replaces it.
+- Staging **adds** fills to the same bar. One bar, two ways in.
+- **The warehouse never wipes the bar.** The loss wipe survives on the trading side, and the only
+  warehouse-adjacent wipe is a **background liquidation** — which is not a warehouse action at all,
+  so the wipe belongs to the trading rule, untouched.
+- This *resolves* the §4.1a contradiction rather than breaking it: the bar measures productivity,
+  and both trading well and shipping count as productive.
+
+**3. Pick an arbitrary "bad" scale.** *"Agreed it can't show unbounded. We'll need to pick an
+arbitrary 'bad' scale even if the number extends past the top internally."* So the internal value
+is unbounded and the **bar pegs** at a chosen threshold. The threshold is a display number and is
+labelled as such; it is not a cap the simulation respects.
+
+**4. Remove unstaging entirely.** *"Remove references to unstaging. The prompt to load into the
+gaylord should just be 'stage for sale' and we can leave it at that."* Note what this settles: the
+irreversibility is **not** warned about — the prompt simply stops offering the other direction.
+`STAGE FOR SALE` promises a load, not a retrieval, and nothing advertises a key that is gone.
+
+**5. Rats persist, and eating one is a trade.** *"Yes, they persist. Let's allow the user to
+'F CONSUME RAT' to reduce them. This should increase delirium but reduce filth."* This is the
+first item in the game where the player **deliberately spends delirium to buy cleanliness** — the
+holster goes the other way (spends delirium for relief), so the two consumables are mirror images
+and the direction has to be legible or one of them reads as a bug.
 
 ## Not done
 
-Everything. This is a capture, not an implementation. Requirements 2 and 6 need geometry work in
-Blender (`references/blender-asset-builders.py`) and 4–5 need the ramp re-based on top of T67.
+All of it, still. Geometry for the palette, gaylord and rat comes from Blender
+(`references/blender-asset-builders.py`); the filth rework and rat consumption land on top of T67.
+Blender was confirmed open and ready before work started.
