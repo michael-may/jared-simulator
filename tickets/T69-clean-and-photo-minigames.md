@@ -431,11 +431,17 @@ meter"*. So there are now **two** knobs, not three:
     zero for every term and the player is graded on what they DO to it. `framingError` needed no
     change — it already divides by a full scale.
   - Measured after: **crop and off are 0 at the reference pose for every gun in the inventory.**
-  - ⚠ **STILL BROKEN, recorded rather than left to be rediscovered:** the `ratio` yardstick swings
-    0.67 → 1.75 for the SAME gun across the inventory, and one Mosin-Nagant reads `ratio 0, crop
-    0.318, off 0.299` — its reference captured as ~zero. The deferred-frame capture in
-    `aimAtPhotoSubject` is still racing something, so the `small` term is not yet trustworthy
-    per-gun. `crop`/`off` are, because they are measured against the same frame that produced them.
+  - ⚠ **A FALSE ALARM, recorded because the wrong claim was written down first.** A probe that
+    called `setPhotoSubject`/`aimAtPhotoSubject` DIRECTLY measured `ratio` swinging 0.67 → 1.75 for
+    the same gun, and this ticket said the yardstick was still racing. **It was the harness.** Those
+    two calls skip `setPhotoCamHeld(true)` and `setLookShake(0,0)`, which the station's real F-press
+    does, so the probe was measuring a camera that was never posed. Through the real route the ratios
+    are 0.91 / 0.93 / 1.09 / 1.35 for Mosin-Nagant, AK-47, Mossberg 500 and Makarov PM — the
+    yardstick works. **Measure through the route the player takes, or the spread is the harness.**
+  - **ONE REAL RESIDUE:** the first gun opened in a session (SIG P365 in the run above) read
+    `ratio 4.866, off 0.615` while every later gun read ~1.0. Something about the FIRST
+    `aimAtPhotoSubject` of a session mis-measures — a stale reference or an aim that had not landed.
+    Narrow, reproducible, and not yet diagnosed.
 - **THE CARRYING LINE IS A VALUE BAR.** *"Remove the 'Carrying' text, but just show the name and
   then a compound bar that shows the total value... maybe color coded bar segments?"*
   - `GLOCK 19  [brown fill / grey track][grey track]  $202` with `CONDITION` and `PHOTO` under the
