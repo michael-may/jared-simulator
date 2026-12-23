@@ -232,3 +232,52 @@ answer on screen.
   balance.
 
 The 72% photograph itself graded fine — the quality is not what is crushing the number.
+
+### 10 RESOLVED — the sale-price term, not the photo penalty, was the catastrophe
+
+**Ruling (2026-12-24):** *"it's the GUN'S condition that should drive the 'dirty photo' penalty NOT
+the filth bar. it should have SOME penalty on the photo, but not be catastrophic on an otherwise
+good photo."*
+
+**First, the filth bar is exonerated.** Room litter (`state.trash.length`) touches neither
+`gunValue` nor photo quality anywhere — it drives delirium and the stink cues only. The `FILTH` bar
+was never a hidden penalty; it is a **mislabelled** one, which is the legibility half of §10 and is
+still open.
+
+**The gun's condition hits twice, and the two are very different sizes:**
+
+| charge | term | at `rust = 1.0` |
+|---|---|---|
+| **the dirty-photo penalty** | `PHOTO_FOUL_LOSS * rust` | a 96% shot becomes **72%** — a nudge |
+| **the sale-price tax** | `1 - RUST_VALUE_LOSS * rust` | condition **0.05** — catastrophic |
+
+So the user's 72% photograph was a near-perfect shot that the photo penalty had already reduced.
+**That half was working as designed and has been capped by an earlier ruling** (*"a full fouling
+level shouldn't drop the photo's value by more than 25%"*). What sat on top of it was the value
+term: `350 × 0.05 × 0.72 = $13`.
+
+**`RUST_VALUE_LOSS` 0.95 → 0.6.** A good photo on a filthy gun was worth 4% of latent; it is now
+worth 29%.
+
+| rust | before | after |
+|---|---|---|
+| 1.00 | $13 (4%) | **$187 (29%)** |
+| 0.45 (tier-1 clean floor) | $144 (41%) | **$342 (53%)** |
+| 0.25 (tier-2 floor) | $192 (55%) | $398 (61%) |
+| 0.00 | $252 (72%) | $468 (72%) |
+
+**⚠ This overrules T46, which RAISED the constant 0.8 → 0.95.** The part of that ruling that still
+holds is **the shape, not the depth**: a filthy gun is still worth well below its ideal, and cleaning
+still roughly doubles it (29% → 53%). What did not survive is the depth — at 5% the review card was
+functionally lying about a photograph the player had taken well.
+
+Verified live (`/tmp/rustval.mjs` 4/4, base $650): 29 / 53 / 61 / 72%, and
+`condition$ + photo$ === total` still holds at every rung.
+
+**Test premises repaired, not relaxed:** `test-t69` asserted tier 2 lands on 76% and tier 1 below
+65% — both derived from 0.95. They now assert 85% and below 80%, with a comment recording that they
+TRACK the coefficient. test-t69 120/120, test-rules 267/267, `ng build` clean.
+
+**Still open from §10:** the `FILTH` bar reads room litter beside a gun whose *own* fouling is what
+costs the money. Nothing on screen reads `gun.rust` directly, so "is my gun filthy or is my photo
+bad?" still has no answer.

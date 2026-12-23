@@ -104,14 +104,28 @@ function senderName(from: string): string {
 // now always usable, and the number survives only as the goal the HUD counts toward.
 export const BROKER_GOAL = 5_000;
 /**
- * How much of a gun's value fouling destroys at rust = 1.0. RAISED from 0.8 to 0.95 in
- * T46 (a fully fouled gun keeps 5%, not 20%) because the run now starts with every gun
- * maximally fouled and no deliveries: the struggle is meant to be selling inventory well
- * below its ideal value. ⚠ This constant was declared and documented in types.ts but
- * NEVER USED before T46 — `gunValue` computed `1 - rust`, so a fully fouled gun sold for
- * exactly $0. If you touch the fouling economy, check both sites.
+ * How much of a gun's value fouling destroys at rust = 1.0. LOWERED from 0.95 to 0.6 on a
+ * playtest ruling (2026-12-24): *"it should have SOME penalty on the photo, but not be
+ * catastrophic on an otherwise good photo."*
+ *
+ * ⚠ THIS OVERRULES T46, which RAISED it from 0.8 to 0.95 — "the run now starts with every gun
+ * maximally fouled and no deliveries: the struggle is meant to be selling inventory well below
+ * its ideal value." **The part of that ruling that still holds is the shape, not the depth:** a
+ * filthy gun is still worth well below its ideal, and cleaning still roughly doubles it (29% → 53%
+ * at the tier-1 floor). What did not survive is the DEPTH: at 0.95 a fully fouled gun kept 5%, so
+ * a 72% photograph of one was worth $13 of $350 and the review card read as a lie. At 0.6 the same
+ * shot is worth $101.
+ *
+ * ⚠ THIS IS NOT THE "DIRTY PHOTO" PENALTY — that is `PHOTO_FOUL_LOSS` in station-rigs, and the
+ * user already capped it at a quarter ("a full fouling level shouldn't drop the photo's value by
+ * more than 25%"). A 72% shot off a filthy gun was a near-perfect 96% shot reduced BY that nudge;
+ * the nudge was never the problem. The catastrophe was this sale-price term multiplying on top.
+ *
+ * ⚠ This constant was declared and documented in types.ts but NEVER USED before T46 — `gunValue`
+ * computed `1 - rust`, so a fully fouled gun sold for exactly $0. If you touch the fouling
+ * economy, check both sites.
  */
-export const RUST_VALUE_LOSS = 0.95;
+export const RUST_VALUE_LOSS = 0.6;
 // pipeline (T03) — prototype tuning
 export const CLEAN_STEP = 0.06; // fouling removed per scrub tick
 
@@ -122,7 +136,9 @@ export const CLEAN_STEP = 0.06; // fouling removed per scrub tick
  * ⚠ This replaces `CLEAN_CAP_BASELINE = 0.25`, which moved DOWN A RUNG on the user's ruling:
  * "76 is way too high for tier 1 — that should likely be tier 2, with tier 3 being 100." So
  * 0.25 is now tier 2's floor and tier 3 reaches spotless outright. Value is
- * `1 - RUST_VALUE_LOSS * fouling`, so these are 57%, 76% and 100% of clean value.
+ * `1 - RUST_VALUE_LOSS * fouling`, so at the current 0.6 these are 73%, 85% and 100% of clean
+ * value. ⚠ Those percentages TRACK `RUST_VALUE_LOSS` — they are not independent numbers, and
+ * `test-t69` asserts them, so retuning the coefficient means re-deriving them here too.
  *
  * ⚠ THE FIRST ENTRY IS NOT A FREE NUMBER. Stink is the stage-2 cloud and stage 2 is
  * `rust >= 0.5` (`FOUL_STAGE_BREAKS`), so tier 1's floor must sit strictly BELOW 0.5 or the

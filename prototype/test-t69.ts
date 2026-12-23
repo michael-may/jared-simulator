@@ -57,9 +57,13 @@ at(20000); ck('clean3 + photo3 at L8', e.cleanTier === 3 && e.photoTier === 3);
 // ---------------------------------------------------------------- cleaning floors
 const val = (f: number) => 1 - RUST_VALUE_LOSS * f;
 ck('tier1 floor kills the stink (< 0.5)', CLEAN_FOUL_FLOOR[0] < 0.5, `${CLEAN_FOUL_FLOOR[0]}`);
-ck('tier2 lands on 76%', Math.abs(val(CLEAN_FOUL_FLOOR[1]) - 0.7625) < 1e-9);
+// ⚠ These two percentages TRACK `RUST_VALUE_LOSS`, they are not independent tuning. They read 76%
+// and <65% while the coefficient is 0.95, and 85% / <80% at 0.6 — retuning the coefficient means
+// re-deriving them here, not relaxing them. The ASSERTION is unchanged: tier 2 lands where the
+// constant says, and tier 1 is well short of it.
+ck('tier2 lands on 85%', Math.abs(val(CLEAN_FOUL_FLOOR[1]) - 0.85) < 1e-9);
 ck('tier3 lands on 100%', val(CLEAN_FOUL_FLOOR[2]) === 1);
-ck('tier1 is well short of tier2', val(CLEAN_FOUL_FLOOR[0]) < 0.65,
+ck('tier1 is well short of tier2', val(CLEAN_FOUL_FLOOR[0]) < 0.80,
    `${(val(CLEAN_FOUL_FLOOR[0]) * 100).toFixed(1)}%`);
 
 at(3000); gun(1.0);
