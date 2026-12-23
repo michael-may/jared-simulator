@@ -136,3 +136,99 @@ bottom-left with `FILTH / DEL / MUL x1`.
 - [x] 5b. awake acceleration — now clock-driven from 8pm; `DELIRIUM_NIGHT_SPAN_H = 6`
 - [ ] 6. rats confined to the dock
 - [ ] 7. settlement jitter *(magnitude awaiting a ruling)*
+---
+
+## 8. "I took a 67% photo and got no bar update" — the bar was rounding its own evidence away
+
+**Observed:** a 67% photograph banked correctly and the carry bar did not move.
+
+**It banked.** The bar had already switched to the `PHOTO` caption, so the photograph was on the
+gun. What did not move was the **bar**, and the cause is arithmetic, not wiring:
+
+On a fully-fouled Makarov (`rust = 1.0`, `RUST_VALUE_LOSS = 0.95` → `condition = 0.05`):
+
+| | dollars | cells of a 29-wide bar |
+|---|---|---|
+| condition (no photo) | $8.75 | `round` → 1 |
+| the photograph's contribution | $2.98 | `round` → **0** |
+
+The photo's honest share of the bar is a **quarter of one cell**. `Math.round` sent it to zero, so
+the segment the player had just earned was drawn as nothing — while the price beside it (`$9 → $11`)
+was already telling the truth. The bar and the price disagreed about whether anything had happened.
+
+**Fixed** with a floor of ONE cell for any nonzero contribution (`cells()` in the carry panel). The
+floor only ever re-adds a cell that rounding had thrown away, so a gun with room to show more still
+shows more — a clean gun still fills the whole track (verified: 32 of 32 cells).
+
+**Verified live:** `█ → ██`, `$38 → $50`, caption `NO PHOTO → PHOTO` on a filthy AK-47; a clean gun
+still fills the bar. `/tmp/filthbar.mjs` 6/6.
+
+⚠ **The probe's own trap, twice:** row 0 of the panel is the box's FRAME TITLE and carries no block
+glyphs at all, so counting `█` there reported "0 → 0 cells" on a bar that had visibly gained one.
+And the panel repaints on an **engine notify**, so a fixed `waitForTimeout` after a direct field
+write reads the pre-photo panel — the run then looks exactly like the bug it was testing for.
+Wait on the painted text (`waitForFunction` on the caption), never on the clock.
+
+---
+
+## 9. Photo attribution audited — clean, and one labelling gap
+
+**Ask:** make sure the photograph is not being saved to a different gun's data.
+
+**It is not.** The chain has one id and it is the same id at every step:
+
+1. `nearby()` resolves the gun the player is standing at → `target.id`.
+2. `openPhoto(target.id)` passes that **same** id to `setPhotoSubject(id)` (camera + table) and to
+   `station.set({ id })`.
+3. The shutter dispatches `{ type: 'photographGun', id: st.id }`.
+4. The engine looks the gun up by `cmd.id` and **refuses if `!gun.carried`** — so a stale id fails
+   rather than banking on the wrong gun.
+5. `gun.photo` is best-shot-wins (`Math.max`), keyed per gun.
+
+Two things that could have broken it and do not:
+
+- **`st.id` cannot go stale mid-station.** The E pick-up/drop toggle sits *behind* the station block
+  in `onKey`, which returns first, so the carried gun cannot be swapped while the station is open.
+- **The table clears.** `setPhotoSubject(null)` re-poses every non-carried gun, so a previous
+  subject is not still sitting on the table for the next shot to be graded against.
+
+**Verified** (`/tmp/attrib.mjs`, 7/7, three runs with three different random inventories):
+station id === camera subject id === the only gun that gained a photo, and every other gun stayed
+`null`.
+
+**⚠ Finding, not a bug: the PHOTO SCORE review card does not name the gun it reviewed.** The carry
+box puts the name in its frame title (`┌─ MAKAROV PM ─┐`); the review card shows
+`PHOTO SCORE … 58%` and no name anywhere. It reads fine in context — the player is standing at the
+table looking at the gun — but the two cards disagree about what they label. **TBD:** add the name
+to the review card's frame, or leave it.
+
+---
+
+## 10. "The dirtiness penalty may be too high" — deliberate, but the screen mislabels the cause
+
+**Data point from a 72% photograph:** `MAKAROV PM … $12 / $350  CONDITION PHOTO`, with the STATUS
+`FILTH` bar reading roughly 30%.
+
+**The penalty is intentional and documented.** T46 raised `RUST_VALUE_LOSS` from 0.8 to 0.95 "because
+the run now starts with every gun maximally fouled and no deliveries: the struggle is meant to be
+selling inventory well below its ideal value." A fully-fouled gun keeping 5% is the design.
+`RUST_FULL_MS = 180_000` — three game-minutes to full rust — and rusting is **paused** while a gun
+is carried, handled, staged or packed, so `rust = 1.0` is the resting state of anything left on a
+shelf. The arithmetic on the screenshot closes exactly: `350 × 0.05 × 0.68 ≈ $12`.
+
+**⚠ But the player cannot see the term that is destroying the price.** The STATUS panel's `FILTH`
+bar is `state.trash.length` — **room litter**, not the gun's fouling. So the screen shows a dirt
+meter reading 30% beside a gun worth 3% of latent, and the two dirt quantities are unrelated. The
+carry box does carry the consequence (the brown condition segment is 1 of 32 cells, which is true),
+but nothing reads the gun's `rust` directly, so "is my gun filthy or is my photograph bad?" has no
+answer on screen.
+
+**Two candidate fixes, both need a ruling — neither is invented here:**
+
+- **(a) Lower the penalty.** `RUST_VALUE_LOSS` 0.95 → something gentler, or a floor on
+  `gunValue`. Changes the whole economy T46 was built around; it is a balance call, not a bug fix.
+- **(b) Read the gun's fouling.** A fouling readout on the carry box or the station card, so the
+  term the player is actually paying for is visible. This is the legibility half and does not touch
+  balance.
+
+The 72% photograph itself graded fine — the quality is not what is crushing the number.

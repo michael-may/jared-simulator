@@ -774,8 +774,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // run, so an empty segment drawn in its own colour is a contribution the player never made.
       const track = { fg: C.dgrey, bg: C.black };
       t.meter(cx0, 1, barW, 0, track);
-      const cN = Math.round((parts.condition / parts.latent) * barW);
-      const pN = Math.round((parts.photo / parts.latent) * barW);
+      // ⚠ A NONZERO CONTRIBUTION MUST BE VISIBLE, even when the gun is filthy enough that its
+      // honest share of the bar is a fraction of one cell. On a fully-fouled Makarov the photo
+      // added $3 to a $9 gun: `Math.round` sent that to 0 cells, so the bar did not move at the
+      // shutter and the shot read as having done nothing — while the price beside it was already
+      // telling the truth. The floor is one cell, not a percentage: what it guarantees is that
+      // banking a photograph is never invisible, and it only ever ADDS a cell the rounding had
+      // thrown away, so a gun with room to show more still shows more.
+      const cells = (dollars: number): number =>
+        dollars > 0 ? Math.max(1, Math.round((dollars / parts.latent) * barW)) : 0;
+      const cN = cells(parts.condition);
+      const pN = cells(parts.photo);
       if (cN > 0) t.meter(cx0, 1, cN, 1, { fg: C.brown, bg: C.black });
       if (pN > 0) t.meter(cx0 + cN, 1, pN, 1, { fg: C.lcyan, bg: C.black });
       // `strRight`'s x is the field's LEFT edge and w its width — passing `cw - 1` put a
