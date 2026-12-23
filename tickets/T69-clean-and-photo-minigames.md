@@ -4,6 +4,12 @@
 pass, per the request. Everything under **Open questions** is a decision the brief did not make
 and that I should not invent; the proposals there are mine, flagged as proposals.
 
+**2026-12-23 rulings, second pass:** Q1 ruled (permanent, not consumable), Q7 ruled (a shot budget:
+3 polaroids at tier 1, unlimited digital from tier 2), Q8 ruled (stink is a function of fouling —
+and verified it already is, so there is nothing to build). Q2 half-ruled: tier 2 and tier 3 are
+pinned, tier 1 is still a number, and §1.1 now carries a constraint that decides it. Still open:
+**Q3, Q4, Q5, Q6, Q9, and the new Q10.**
+
 The user's brief, in their words:
 
 > 1. Cleaning room: we want this to be a minigame where the user brings a gun to the desk and is
@@ -61,17 +67,34 @@ The bench names the supplies it has: **`[F] CLEAN <gun> WITH PAPER TOWELS + WATE
 whatever the highest unlocked supply tier is — never chosen by the player, never a consumable the
 player carries (see **Q1**, this reverses a recorded ruling).
 
-| tier | rung | supplies | fouling floor | reads as |
-|---|---|---|---|---|
-| 1 | 4 — the room's own unlock | paper towels + water | **TBD (Q2)** | the stink goes, the rust stays |
-| 2 | 6 | brake cleaner + rags | **TBD (Q2)** | dirt out, patina still there |
-| 3 | 8 | professional solvents + patches | **≈ 0** | clean |
+| tier | rung | supplies | fouling floor | value it reaches | reads as |
+|---|---|---|---|---|---|
+| 1 | 4 — the room's own unlock | paper towels + water | **< 0.5, see below** | ~57% | the stink goes, the rust stays |
+| 2 | 6 | brake cleaner + rags | **0.25** *(ruled)* | **76%** | dirt out, patina still there |
+| 3 | 8 | professional solvents + patches | **0.0** *(ruled)* | **100%** | clean |
 
-⚠ **"The lowest tier should only remove the stink effect and maybe some of the dirt. It should
-unlock some value, but not much" is in tension with a number already in the build.** Today's
-`CLEAN_CAP_BASELINE = 0.25` is *generous*: it takes a fouled gun from 5% of value to **76%**. Under
-the brief, tier 1 must be worth much less than that. So tier 1's floor is a new number and 0.25 is
-no longer the baseline cap — it becomes roughly tier 2's floor. See **Q2**.
+**Ruled 2026-12-23: the old baseline number moves down a rung.** "76 is way too high for tier 1 —
+that should likely be tier 2, with tier 3 being 100." So `CLEAN_CAP_BASELINE = 0.25` stops being the
+*baseline* cap and becomes **tier 2's** floor, and tier 3 reaches fouling 0 outright. Value is
+`1 − 0.95 × fouling`, so those are 76.25% and 100% exactly.
+
+⚠ **Tier 1's floor is not a free number, and the constraint is in the art, not the economy.** Stink
+is stage 2 and stage 2 is `rust ≥ 0.5` (`FOUL_STAGE_BREAKS = [0.12, 0.5]`, and the stink cloud is
+gated on `stage === 2`). The brief says tier 1 "should only remove the stink effect", so **tier 1's
+floor must land strictly below 0.5** or the gun it cleans still stinks and the tier does not do the
+one thing it was described as doing.
+
+**That collides with "maybe some of the dirt."** The opening pile is at fouling 1.0, so getting
+below 0.5 means removing **more than half the fouling** — there is no floor that both kills the
+stink and leaves most of the dirt. The two halves of that sentence cannot both be literal.
+Proposal: **floor 0.45** — stink gone, 57% of value, and still a clear 19-point gap under tier 2's
+76% so the ladder means something. The alternative, if playtest says tier 1 feels like too much
+progress, is to **raise the stink threshold** (stage 2 starting higher than 0.5) so a shallow wipe
+can clear the smell while leaving the grime — that is an art change affecting every gun, not a
+cleaning number. **Q2 is therefore half-open: the number is still to be picked.**
+
+⚠ Whatever it is, `gun-fouling.ts`'s breaks must still straddle it, and the file's own warning says
+so — the old `[0.34, 0.67]` let a baseline wipe render spotless while `gunValue` still charged 23.75%.
 
 ### 1.2 The minigame
 
@@ -118,11 +141,21 @@ steps. **Q4**: whether an un-turned face is *immovable* (real gating) or merely 
 
 ### 2.3 Tiers
 
-| tier | rung | what it fixes | what is left to the player |
-|---|---|---|---|
-| 1 | 3 — the room's own unlock | nothing; poor lighting, hand-held, manual everything | focus, aperture, exposure, sway |
-| 2 | 5 | **fixed lighting + automatic light balancing** | focus, aperture, sway |
-| 3 | 7 | **tripod** — sway gone | line up the shot and shoot |
+| tier | rung | gear | shots | what it fixes | what is left to the player |
+|---|---|---|---|---|---|
+| 1 | 3 — the room's own unlock | **polaroid**, poor light, hand-held, manual everything | **3** | nothing | focus, aperture, exposure, sway, and *spending the shots* |
+| 2 | 5 | **digital** — fixed lighting + auto light balance | **unlimited** | the light | focus, aperture, sway |
+| 3 | 7 | **tripod** | unlimited | sway | line up the shot and shoot |
+
+**Ruled 2026-12-23: the shot budget is the answer to the retake loop.** *"Maybe tier 1 gives you 3
+tries, polaroid style; tier 2 gives you unlimited tries, digital camera."* That is the scarcity the
+mechanic needed, and it arrives dressed as gear rather than as a rule — the player experiences "I
+have three sheets of film" rather than "this feature is rate-limited". It also lands on the same
+rung as the lighting fix, so tier 2 is a genuine upgrade in two ways at once.
+
+Note what this does to tier 1's decision: with only three sheets **and** the value estimate on
+screen (req. 2e), the player is now making a real choice about when to stop — which is what makes
+the estimate worth showing at all. See **Q10** for the one thing still undecided about it.
 
 The brief's (f) says *"a camera with automatic controls and a tripod"*; (g) then splits that across
 two rungs and names only **light balancing** for tier 2 and **the tripod** for tier 3. **(g) is the
@@ -169,14 +202,15 @@ Two consequences that are easy to miss and must be handled:
 
 These are the ones I should not invent. Proposals are mine and flagged as such.
 
-**Q1 — Are supplies a consumable or a permanent unlock?** ⚠ **This reverses a recorded ruling.**
-DESIGN §4.4 line 406 says the supply tiers are *"a **consumable** tier ladder"* and DESIGN §4.4.1
-still carries the unanswered note about *"which account pays"* for cleaning supplies. The brief says
-*"whatever is unlocked with the ladder"*, which is a permanent gear tier with no cost and no restock.
-The permanent reading is simpler, removes an unanswered economic question, and matches the photo
-ladder's shape — **proposal: permanent, and the consumable ruling in §4.4 is overruled.** But it is
-a real reversal with a real cost: a consumable is a *recurring business expense*, which is the one
-kind of pressure this sim is otherwise short of. Worth a deliberate yes rather than a default.
+**Q1 — ✅ RULED 2026-12-23: permanent, for now.** *"Let's say they're permanent for now. Maybe we
+tie that to a ledger item later, like a monthly fee, but not now."*
+
+This **overrules DESIGN §4.4 line 406**, which called the supply tiers *"a **consumable** tier
+ladder"* — corrected there in the same pass, with the monthly-fee idea recorded as the deferred
+option rather than deleted, because it is the answer to the *"which account pays"* note §4.4.1 has
+been carrying unanswered. A recurring supply fee would be a business expense, which is the one kind
+of pressure this sim is short of; it is simply not this ticket. **Prototype saves need no migration**
+— nothing about supplies is stored, the tier is derived from the ladder on read.
 
 **Q2 — What are the three fouling floors?** The brief only says tier 1 is "not much". Today's
 `CLEAN_CAP_BASELINE 0.25` yields 76% of value, which is *a lot* for a paper towel. Proposal: tier 1
@@ -202,29 +236,29 @@ numeric keys. Needs a ruling because the key row is a promise and this screen wi
 **Q6 — Does tier 3 automate focus and aperture?** Proposal: **yes.** *"basically just has to line up
 the shot and shoot"* cannot survive hand-focusing, and (g) already supersedes (f)'s grouping.
 
-**Q7 — ⚠ If retakes are free and the value estimate is exact, photography is "repeat until 100%".**
-This is the one I think is a genuine hole in the brief rather than a detail. `gunValue` is
-deterministic in `photo`, so an exact estimate plus unlimited retakes plus no cost makes the photo
-a pure loop with no decision — the player just re-shoots until the number stops moving. The brief
-asks for the estimate (*"we should estimate the value increase"*) and for retakes (*"allowing them
-to retake if they want"*) as separate features, and together they eat the mechanic. Three ways out,
-**not interchangeable**:
-1. **Retakes cost time** — the game clock runs, so a perfectionist pays in game-hours. Cheapest to
-   build, and it makes the in-game clock matter in the warehouse.
-2. **A shot budget** — film per gun, so the count is the resource. Reads as period-appropriate but
-   adds an inventory the player has to manage.
-3. **The estimate is not exact** — the buyer's number is a range, so "better" is never provable.
-   Preserves the gamble but weakens the readout the brief asked for.
-Proposal: **(1)**, because the clock is already the scarce resource in this game and it needs no new
-economy. **Needs a ruling.**
+**Q7 — ✅ RULED 2026-12-23: a shot budget, not a clock cost.** *"Maybe tier 1 gives you 3 tries,
+polaroid style; tier 2 gives you unlimited tries, digital camera."* Of the three ways out, this is
+**(2)** — my proposal was **(1)**, retakes costing game-clock time, and it was not taken. Recorded
+because the rejected option is not worthless: the clock route would have made the in-game clock
+matter in the warehouse, and if the shot budget turns out not to bind, that lever is still there.
 
-**Q8 — Does cleaning remove the stink, or is stink a function of fouling?** The brief says tier 1
-*"should only remove the stink effect and maybe some of the dirt"*, which reads as two separate
-things. But DESIGN §4.4 settles that there is **one unified fouling bar** — *"no separate rust stat
-and grime stat"* — and the stink motes are fouling's presentation. Proposal: **stink is a function
-of fouling and is not separately removable**; tier 1 gets the stink to stop by getting the fouling
-down to where the motes thin out. That keeps one number. If the brief really wants stink gone while
-rust remains, that is a second stat and a ruling against §4.4.
+The hole it closes: `gunValue` is deterministic in `photo`, so an exact estimate plus unlimited
+retakes plus no cost was a loop with no decision — re-shoot until the number stops moving. Three
+sheets of film is a resource the player can run out of, and it arrives as *gear* rather than as a
+rule. **Q10 below is the one thing the ruling leaves open.**
+
+**Q8 — ✅ RULED 2026-12-23: stink is a function of the cleaning bar.** *"For the stink, just make
+that a function of the cleaning bar and resolve that first, maybe?"*
+
+**Verified before recording: this is already true in the code, so there is nothing to build.** The
+stink cloud is gated on `stage === 2` (`WarehouseRenderer.ts:4774`) and `foulingStage()` puts stage 2
+at `rust ≥ 0.5` — stink is already a pure function of the one fouling number, with no second stat
+anywhere. A cleaner gun stops stinking on its own, which the code even comments ("a cleaner gun must
+not still be stinking").
+
+So the ruling costs nothing **except that it turns into a constraint on Q2**: if stink must go, the
+tier-1 floor must be below 0.5, and that is what §1.1 now says. Had this been checked after the
+numbers were picked, tier 1 would have shipped not doing the thing it was described as doing.
 
 **Q9 — Prerequisite found while surveying, not part of the brief:** the `bench`, `photo` and `stage`
 targets still use the **old distance-only comparison** (`bd < bestDist`) and never went through
@@ -232,6 +266,21 @@ targets still use the **old distance-only comparison** (`bd < bestDist`) and nev
 2.5 m of the bench prompts "clean" **regardless of which way you are facing** — the exact defect
 fixed for litter and doors. Both of these minigames are entered from those prompts, so the prompt
 quality is now load-bearing. **Proposal: fold all three into `wins()` in the same pass.**
+
+---
+
+**Q10 — NEW, opened by the Q7 ruling: after the third sheet, does the gun keep the BEST shot or the
+LAST one?** The budget decides how many shots you get; it does not say what happens to the ones you
+took. Proposal: **the best.** Taking the last would mean shot 3 could leave you worse off than shot
+1, which reads as the game punishing you for having taken a shot at all — and a player who has just
+spent a scarce resource should never come out behind for spending it. It also keeps the estimate on
+screen honest: with "best of three" the number shown is the number that sticks.
+
+⚠ Related and worth a look at the same time: at tier 1 the player has three sheets **and** the value
+estimate. If the estimate updates live as they focus and open up, the first shot is usually already
+the best they can do in three, and the budget stops being a decision. **Q11**: does the estimate only
+appear **after** a shot is taken, or continuously while framing? Proposal: **only after a shot** —
+three guesses you have to commit to is a minigame; a live number is a settings menu.
 
 ---
 
