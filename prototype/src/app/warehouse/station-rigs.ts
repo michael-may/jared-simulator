@@ -347,20 +347,54 @@ export function focusError(focus: number, subjectM: number): number {
 }
 
 /**
+ * The most of the photo a filthy gun may cost, at `rust = 1.0`. Scales linearly below that.
+ *
+ * The user's ceiling: "a full fouling level shouldn't drop the photo's value by more than 25%."
+ * It is a NUDGE, not the main event — `RUST_VALUE_LOSS` takes up to 95% off the sale price of the
+ * same gun, and a photo that was already halved by 25% more would leave nothing to chase. A quarter
+ * is enough to make "scrub it first" the obvious order of operations without making the first
+ * photograph (taken before the cleaning bench exists, on a gun the player cannot clean yet) dead.
+ */
+export const PHOTO_FOUL_LOSS = 0.25;
+
+/**
+ * The smallest failure the review is allowed to BLAME. A term below this is not a cause.
+ *
+ * `quality` is multiplicative, so a term alone costs exactly `x` of the shot — a misfocus of 0.05
+ * is a 5% loss, whatever else happened. Naming that "OUT OF FOCUS" is a diagnosis of something
+ * the player cannot see and cannot fix, which is worse than no diagnosis: it sends them to turn a
+ * ring that is already right.
+ *
+ * 0.12 is where the defocus radius is about one canvas pixel (the shader draws `misfocus * 7.0` in
+ * a buffer at half resolution) — the smallest softening a person would call soft. Below it the
+ * frame is sharp whether or not the ring is exact, and the grade's own number says so.
+ *
+ * THE FLOOR IS ALSO THE MARK'S GREEN CUT. See `FOCUS_MARK_BANDS`: the two were separate numbers and
+ * the mark said SHARP on a shot the review called OUT OF FOCUS, which is the one contradiction a
+ * readout cannot have.
+ */
+export const NOTE_FLOOR = 0.12;
+
+/**
  * The focus mark's three bands, cut from `focusError`'s OWN 0..1 range — the same number the lens
  * shader blurs by and the grade scores out of. A mark with its own threshold would be a second
  * opinion about one knob: it would say SHARP on the frame that was already going soft, and the
  * player would learn to distrust it exactly when they needed it.
  *
- * The cuts are at a third and two thirds because `quality` is LINEAR in misfocus
- * (`(1 - misfocus) * ...`), so those are the points where the shot itself is a third and two
- * thirds gone — the mark describes the photograph, not an opinion about it.
+ * **The green cut IS `NOTE_FLOOR`, and that is the load-bearing part.** It guarantees the mark can
+ * never be green on a shot the review is going to blame focus for. The old cut was a third of the
+ * range, chosen because `quality` is linear in misfocus — which sounds rigorous and produced
+ * "green mark, then OUT OF FOCUS" on every shot between a fifth and a third off.
  *
- * ⚠ Unplaytested. A bracket that flips colour is a much smaller thing to get wrong than a smear
- * radius, but the middle band in particular is a guess: if it flickers between near and sharp while
- * the tremor moves the ring, widen the gap before moving the cuts.
+ * The red cut is the same radius argument one step up: 0.5 is ~3.5 canvas pixels of defocus, which
+ * is unmistakable mush rather than a hair of softness. It also happens to be where misfocus alone
+ * has cost half the shot, so both readings agree on it.
+ *
+ * One wheel notch moves misfocus by ~0.1 at the table, so the green band is about one notch wide:
+ * "you are within a notch" is a teachable rule, and the amber band is right there to catch the
+ * player who stops one short.
  */
-export const FOCUS_MARK_BANDS = [0.34, 0.67] as const;
+export const FOCUS_MARK_BANDS = [NOTE_FLOOR, 0.5] as const;
 
 /** 0 = sharp, 1 = drifting, 2 = off. Feeds the viewfinder's `[ ]` mark. */
 export function focusBand(misfocus: number): 0 | 1 | 2 {
@@ -393,6 +427,24 @@ export interface PhotoInputs {
    * lit. Feeding the flicker into `rig.light` instead would make the meter lie about the room.
    */
   liveLight?: number;
+  /**
+   * How filthy the SUBJECT is, 0..1 — `gun.rust`. A property of what is in the frame, not of the
+   * gear, which is why it sits beside `subjectM` and not on `PhotoRig`: the same camera grades a
+   * spotless pistol and a caked rifle differently.
+   *
+   * THIS IS A SECOND TAX, and knowingly so. `gunValue` already takes up to 95% off a dirty gun via
+   * `1 - RUST_VALUE_LOSS * rust`; the photo takes up to `PHOTO_FOUL_LOSS` more off the shot itself.
+   * The reason is that the two taxes land on different decisions. `gunValue` punishes SELLING a
+   * dirty gun, which a player can learn to ignore by selling later; this punishes PHOTOGRAPHING one,
+   * which is the step that produces the number they are chasing. It is also what makes the ORDER
+   * matter — `gun.photo` is stored at the moment of the shot, so cleaning first and shooting second
+   * scores higher than shooting first and cleaning second, and only the first order pays.
+   *
+   * Capped at a quarter (see `PHOTO_FOUL_LOSS`) because the run STARTS with every gun maximally
+   * fouled and the cleaning bench is several rungs away: uncapped, this would make the first
+   * photograph worthless rather than merely worse.
+   */
+  fouling?: number;
 }
 
 export interface PhotoGrade {
@@ -405,6 +457,11 @@ export interface PhotoGrade {
   exposureErr: number;
   /** signed stops at the moment of the shutter. Negative is under, positive is over. */
   stops: number;
+  /**
+   * The share of the shot the subject's filth cost, 0..1 — `PHOTO_FOUL_LOSS * fouling`.
+   * Already a quality-loss fraction, so it ranks and floors alongside the other three.
+   */
+  foulLoss: number;
   /** the frame was BRIGHT-side wrong, so the note can say "faster" rather than "slower" */
   blown: boolean;
   /** the tube was down at the shutter — the one exposure error no knob can answer */
@@ -420,10 +477,11 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
  * player WHICH one they got wrong — "73%" with no reason is a slot machine, and a player who
  * cannot tell a smeared frame from a dark one cannot fix either.
  *
- * The three are: focus (a knob), motion smear (the shutter against the hand), and exposure (the
- * shutter against the room). Note that the SAME control drives two of them in opposite directions,
- * which is the whole trade — and the reason a tripod, which takes the tremor to zero, is an
- * upgrade that costs nothing else.
+ * The four are: focus (a knob), motion smear (the shutter against the hand), exposure (the shutter
+ * against the room), and the SUBJECT's filth (the one thing no control on this screen can touch).
+ * Note that the SAME control drives two of the first three in opposite directions, which is the
+ * whole trade — and the reason a tripod, which takes the tremor to zero, is an upgrade that costs
+ * nothing else.
  */
 export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
   const misfocus = focusError(inp.focus, inp.subjectM);
@@ -446,27 +504,60 @@ export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
   const over = clamp01((stops - 0.6) / 1.6);
   const exposureErr = Math.max(under, over);
 
-  const quality = clamp01((1 - misfocus) * (1 - blur) * (1 - 0.85 * exposureErr));
+  // THE FILTH OF THE THING BEING PHOTOGRAPHED, and it is the only failure on this screen the
+  // player cannot fix with a control in front of them — the fix is to leave and scrub. Scaled to
+  // `PHOTO_FOUL_LOSS` so it stays a nudge toward the cleaning bench rather than a second 95% tax.
+  const fouling = Math.min(1, Math.max(0, inp.fouling ?? 0));
+  const foulLoss = PHOTO_FOUL_LOSS * fouling;
+
+  const quality = clamp01(
+    (1 - misfocus) * (1 - blur) * (1 - 0.85 * exposureErr) * (1 - foulLoss));
   // "Failed" is the deep part of the stutter specifically (below half the room's design light),
   // not any dip: a 26% ember costs some exposure but the player who sees it coming can wait.
-  return { quality, blur, misfocus, exposureErr, stops, blown: over > under,
+  return { quality, blur, misfocus, exposureErr, foulLoss, stops, blown: over > under,
     lightFailed: live < rig.light * 0.5 };
 }
 
 /**
- * A one-line diagnosis, worst failure first — or nothing when the shot is good.
+ * A one-line diagnosis — the worst failure that is ACTUALLY big enough to have caused this, or
+ * nothing when there is none to report.
  *
  * Player-facing prose, so it lives with the math that produced it rather than in a component
  * that would have to re-derive which term dominated.
+ *
+ * ⚠ This used to take `Math.max` over the three terms and print it as a verdict, which meant the
+ * note fired whenever a term merely OUT-RANKED the others. A shot with a fifth of its quality gone
+ * to misfocus was called OUT OF FOCUS while the viewfinder's mark called it sharp, and a near-perfect
+ * frame with a hair of smear was called SMEARED. Every failure now has to clear `NOTE_FLOOR` before
+ * it is allowed to be the reason, because a diagnosis the player cannot see or fix is worse than
+ * none — it is a direction to turn a control that is already right.
  */
 export function gradeNote(g: PhotoGrade): string {
   if (g.quality > 0.85) return '';
-  const worst = Math.max(g.misfocus, g.blur, g.exposureErr);
-  if (worst === g.misfocus) return 'OUT OF FOCUS';
+  // Ranked by magnitude, which is the same ranking by log-loss because every term is already
+  // normalised to "fraction of this shot the failure costs" — a bigger term is always the bigger
+  // contributor to a multiplicative quality.
+  const named = [
+    { k: 'focus', v: g.misfocus },
+    { k: 'smear', v: g.blur },
+    { k: 'fouling', v: g.foulLoss },
+    { k: 'exposure', v: g.exposureErr },
+  ].filter((t) => t.v >= NOTE_FLOOR).sort((a, b) => b.v - a.v);
+  // Nothing cleared the floor, so nothing is the cause. Saying nothing is the truth here: the value
+  // bar reports that the shot is off, and inventing a culprit would be the bug this floor exists to
+  // remove. (Bounded at the other end: with every term just under the floor, quality bottoms out
+  // near 0.70, so this is a "70–85% with no single culprit" note and not a silent failure.)
+  if (named.length === 0) return '';
+  const worst = named[0].k;
+  // Every note names the CONTROL, because "what went wrong" without "what to do" sends the player
+  // back to the same knob they already turned.
+  if (worst === 'focus') return 'OUT OF FOCUS — TURN THE RING';
+  if (worst === 'smear') return 'SMEARED — FASTER SHUTTER';
+  // Last of the fixable-sounding ones, because it is the one this screen cannot fix: the note has
+  // to send the player OUT of the station, not to a knob in it.
+  if (worst === 'fouling') return 'DIRTY GUN — CLEAN IT FIRST';
   // The light failing is not something the shutter can fix, so naming the shutter would send the
   // player to turn a control that cannot help. It outranks the exposure term and nothing else.
   if (g.lightFailed && g.exposureErr > 0.2) return 'THE LIGHT FAILED — WAIT FOR IT';
-  if (worst === g.blur) return 'SMEARED — FASTER SHUTTER';
-  if (g.blown) return 'BLOWN OUT — FASTER SHUTTER';
-  return 'TOO DARK — SLOWER SHUTTER';
+  return g.blown ? 'BLOWN OUT — FASTER SHUTTER' : 'TOO DARK — SLOWER SHUTTER';
 }

@@ -318,11 +318,52 @@ meter"*. So there are now **two** knobs, not three:
 - **A focus mark on the viewfinder.** `[ ]` at dead centre: green `[·]` sharp, amber `[ ]` drifting,
   **red `[×]` off** — *"a little too hard to tell when it's in focus when everything is going on. I
   like the chaos, but a small indicator will help."* The glyph changes shape as well as the colour,
-  so it still reads without the red. It is cut from the SAME `focusError` the lens shader blurs by
-  (`focusBand`, cuts at a third and two thirds because `quality` is linear in misfocus), so it cannot
-  report SHARP over a soft frame. The `+` crosshair **stands down while it is up** — two marks at
-  dead centre is one mark too many in the busiest frame in the game. ⚠ The two band cuts are
-  unplaytested; if the middle one flickers while the tremor moves the ring, widen the gap first.
+  so it still reads without the red. It is cut from the SAME `focusError` the lens shader blurs by,
+  so it cannot report SHARP over a soft frame. The `+` crosshair **stands down while it is up** —
+  two marks at dead centre is one mark too many in the busiest frame in the game.
+- **⚠ A CONTRADICTION FOUND IN PLAYTEST, and the rule it produced: a readout's thresholds must not
+  be independent of the verdict it is supposed to predict.** *"I'm getting 'out of focus' for an
+  image that said it was in focus in the viewfinder."* Both halves were computing correctly and the
+  pair was incoherent:
+  - `gradeNote` took `Math.max` over the three failure terms and printed the winner **as a verdict**.
+    That is a superlative answering an absolute question — a shot with a fifth of its quality gone to
+    misfocus is "OUT OF FOCUS", and so, technically, is a near-perfect frame with a hair of smear,
+    because misfocus merely out-ranked the others.
+  - The mark's green ran to a THIRD of the range, on the reasoning that `quality` is linear in
+    misfocus. Which is why a 0.20 misfocus — quality 0.80, under the good line, blamed on focus —
+    still wore a green `[·]`. Reproduced: `mf 0.200, band 0 (SHARP), q 0.80 → "OUT OF FOCUS"`.
+  - **The fix is one shared cut, not two tuned ones.** `NOTE_FLOOR = 0.12` is the smallest failure
+    the review may BLAME — below it a term is not a cause, it is a thing the player cannot see and
+    cannot fix, and naming it sends them to turn a control that is already right. `FOCUS_MARK_BANDS`
+    now opens AT that number, which makes "the mark is green ⟹ the note cannot say OUT OF FOCUS"
+    structural rather than a promise. The red cut is the same radius argument one step up (0.5 is
+    ~3.5 canvas px of defocus, which is mush rather than a hair of softness).
+  - Every note now names the CONTROL too — `OUT OF FOCUS — TURN THE RING` — because what-went-wrong
+    without what-to-do sends the player back to the knob they already turned.
+  - When NOTHING clears the floor the note says nothing, deliberately: inventing a culprit is the
+    bug. Bounded at the other end — with every term just under the floor quality bottoms out near
+    0.70, so this is a "70–85% with no single culprit" note, not a silent failure.
+- **THE PHOTO GRADE TAXES THE SUBJECT'S FILTH.** *"Let's make sure the shot grade takes into account
+  the filth level of the gun. I know this is a bit of a double tax but the payoff is making sure the
+  user cleans the gun before taking the picture once they can. A full fouling level shouldn't drop
+  the photo's value by more than 25%."* `PHOTO_FOUL_LOSS = 0.25`, linear in `gun.rust`, so full
+  fouling costs exactly a quarter of the shot.
+  - **It IS a second tax and it is deliberately so.** `gunValue` already takes up to 95% off the
+    SALE (`1 - RUST_VALUE_LOSS * rust`); the photo takes up to 25% more off the shot. They land on
+    different decisions — the sale tax punishes selling dirty, which a player can dodge by selling
+    later, while this punishes PHOTOGRAPHING dirty, which is the step that produces the number they
+    are chasing.
+  - **It is what makes the ORDER matter.** `gun.photo` is stored at the shutter, so clean-then-shoot
+    outscores shoot-then-clean, and only the first order pays. That is the payoff being asked for.
+  - Capped at a quarter because the run STARTS with every gun maximally fouled and the cleaning
+    bench is several rungs away: uncapped, the first photograph would be worthless rather than worse.
+  - Fouling sits in `PhotoInputs` beside `subjectM`, **not** on `PhotoRig` — it is a property of what
+    is in the frame, and the same camera should grade a spotless pistol and a caked rifle differently.
+  - The note is `DIRTY GUN — CLEAN IT FIRST`, which is the only diagnosis that sends the player OUT
+    of the station instead of to a knob in it. Below the floor it is not mentioned at all.
+  - Measured live: pinned-light pairs, **ratio 0.7500 exactly**; dirty `DIRTY GUN — CLEAN IT FIRST`,
+    clean no note. The ceiling (`gunValue` with `photo: 1`) is untouched by the tax, so the review's
+    bar still reads as "fraction of the best possible".
 - **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
   (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
   it tells you which way the shutter has to go. That matters because the light **moves**: the

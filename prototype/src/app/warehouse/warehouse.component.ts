@@ -1609,6 +1609,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const st = this.station();
     if (st?.kind !== 'photo') return;
     const rig = photoRig(st.tier);
+    // The gun being photographed, resolved BEFORE the grade: its filth is an input to it, and it is
+    // no good looking the gun up after `photographGun` has already been handed a quality number
+    // computed without the filth in it.
+    const gun = this.s().guns.find(g => g.id === st.id);
     const grade = gradeShot(
       { focus: this.rig.focus, shutter: this.rig.shutter,
         // PIXELS THE PICTURE TRAVELLED while the shutter was open, measured off the camera by the
@@ -1619,7 +1623,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // the grade has to describe the frame that was actually taken.
         subjectM: this.renderer.photoSubjectDistance,
         // the tube's state at THIS shutter, published by the renderer that is drawing it
-        liveLight: this.renderer.photoLightNow },
+        liveLight: this.renderer.photoLightNow,
+        // and HOW FILTHY the subject is, read at the shutter for the same reason as everything
+        // else here. Absent means clean rather than dirty, so a station with no gun behind it
+        // grades a clean frame instead of charging a filth it cannot see.
+        fouling: gun?.rust ?? 0 },
       rig,
     );
     const res = this.engine.dispatch({ type: 'photographGun', id: st.id, quality: grade.quality });
@@ -1627,7 +1635,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (res.message) this.engine.engine.bus.emit({ type: 'toast', message: res.message });
       return;
     }
-    const gun = this.s().guns.find(g => g.id === st.id);
     if (!gun) { this.closeStation(); return; }
     const e = this.engine.engine;
     this.shot.set({

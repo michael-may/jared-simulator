@@ -19,6 +19,7 @@ import {
   offFaceFromYaw, TILT_YAW_MAX,
   photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, exposureTravelPx,
   focusBand, focusError, defaultShutter, SMEAR_PX_FULL, SHUTTERS, FOCUS_MARK_BANDS,
+  NOTE_FLOOR, PHOTO_FOUL_LOSS, FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, type PhotoInputs, type PhotoGrade,
   FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, METER_STOPS,
   SHUTTERS, SHUTTER_LABELS, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
@@ -211,7 +212,104 @@ ck('a good shot is actually good', (() => {
 
 ck('misfocus is its own failure', (() => {
   const g = gradeShot({ focus: 0, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2);
-  return g.misfocus > g.blur && gradeNote(g) === 'OUT OF FOCUS';
+  return g.misfocus > g.blur && gradeNote(g) === 'OUT OF FOCUS — TURN THE RING';
+})());
+
+// ---- a note may only blame a failure big enough to have caused this -----------------------------
+// Every term is a fraction of THIS shot's quality, so "the biggest term" and "the biggest cause"
+// agree — but only above some size. Below it the note is a diagnosis of something the player cannot
+// see, and it sends them to a control that is already right.
+const ringFor = (mf: number, d = SUBJECT_M): number =>
+  Math.log((d / Math.pow(2, FOCUS_OCTAVES * mf)) / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
+const perfect = (over: Partial<PhotoInputs> = {}): PhotoGrade =>
+  gradeShot({ focus: ringFor(0), shutter: 2, travelPx: 0, subjectM: SUBJECT_M, ...over }, r2);
+ck('a hair of misfocus is never the reason', (() => {
+  const g = perfect({ fouling: 0 });
+  // 0.08 is below the floor and is ALSO the biggest term (the others are 0), which is exactly the
+  // case the old `Math.max` note called OUT OF FOCUS.
+  const near = gradeShot({ focus: ringFor(0.08), shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2);
+  // `ringFor` round-trips through log2/pow, so compare with a tolerance rather than ===.
+  return Math.abs(near.misfocus - 0.08) < 1e-9
+    && near.misfocus > Math.max(near.blur, near.exposureErr)
+    && gradeNote(near) === '';
+})(), `q ${perfect({}).quality.toFixed(2)}`);
+ck('a hair of smear is never the reason', (() => {
+  const g = perfect({ travelPx: SMEAR_PX_FULL * 0.06 });
+  return g.blur > 0 && g.blur < NOTE_FLOOR && gradeNote(g) === '';
+})(), `blur ${perfect({ travelPx: SMEAR_PX_FULL * 0.06 }).blur.toFixed(3)}`);
+// THE CONTRADICTION THE USER HIT: the viewfinder said sharp and the review said OUT OF FOCUS.
+// Both were "correct" — the mark's green ran to a third of the range while the note fired on the
+// biggest of three terms. They now share one cut, so it cannot happen at any misfocus.
+ck('a SHARP mark can never be graded OUT OF FOCUS', (() => {
+  for (let mf = 0; mf <= FOCUS_MARK_BANDS[0]; mf += 0.005) {
+    const g = gradeShot({ focus: ringFor(mf), shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2);
+    if (focusBand(g.misfocus) === 0 && gradeNote(g).startsWith('OUT OF FOCUS')) return false;
+  }
+  return true;
+})(), `green cut ${FOCUS_MARK_BANDS[0]}`);
+ck('THE MARKS GREEN CUT IS THE NOTE FLOOR', FOCUS_MARK_BANDS[0] === NOTE_FLOOR,
+   `${FOCUS_MARK_BANDS[0]} vs ${NOTE_FLOOR}`);
+ck('an amber mark CAN be the reason', (() => {
+  const g = gradeShot({ focus: ringFor(FOCUS_MARK_BANDS[0] + 0.15), shutter: 2, travelPx: 0,
+    subjectM: SUBJECT_M }, r2);
+  return focusBand(g.misfocus) === 1 && gradeNote(g).startsWith('OUT OF FOCUS');
+})());
+ck('no culprit means no invented culprit', (() => {
+  // Every term under the floor AND quality still under the "good" line, so the FLOOR is what keeps
+  // the note quiet rather than the early return. Blur 0.115 + a 45%-filthy gun (foulLoss 0.1125)
+  // lands quality at ~0.79 with nothing big enough to name.
+  const over = { travelPx: SMEAR_PX_FULL * 0.115, fouling: 0.45 };
+  const g = perfect(over);
+  return g.quality <= 0.85 && Math.max(g.blur, g.foulLoss, g.misfocus, g.exposureErr) < NOTE_FLOOR
+    && gradeNote(g) === '';
+})(), `q ${perfect({ travelPx: SMEAR_PX_FULL * 0.115, fouling: 0.45 }).quality.toFixed(3)}`);
+
+// ---- the subject's filth costs the photo, capped --------------------------------------------------
+ck('a spotless gun costs nothing', perfect().foulLoss === 0);
+ck('a filthy gun costs exactly the cap', (() => {
+  const g = perfect({ fouling: 1 });
+  return Math.abs(g.foulLoss - PHOTO_FOUL_LOSS) < 1e-12
+    && Math.abs(g.quality - (1 - PHOTO_FOUL_LOSS)) < 1e-12;
+})(), `${PHOTO_FOUL_LOSS}`);
+ck('FULL FOULING NEVER COSTS MORE THAN A QUARTER', (() => {
+  // The user's ceiling, asserted as the ceiling: nothing above 25% at any fouling.
+  for (let f = 0; f <= 1.0001; f += 0.01) {
+    const g = perfect({ fouling: f });
+    if (g.foulLoss > 0.25 + 1e-9) return false;
+  }
+  return true;
+})());
+ck('the filth tax is linear in fouling', (() => {
+  return Math.abs(perfect({ fouling: 0.5 }).foulLoss - PHOTO_FOUL_LOSS * 0.5) < 1e-12;
+})());
+ck('filth is not clamped away by an out-of-range gun', (() => {
+  const a = perfect({ fouling: 4 }).quality, b = perfect({ fouling: 1 }).quality;
+  const c = perfect({ fouling: -2 }).quality;
+  return a === b && c === perfect().quality;
+})());
+ck('a dirty gun is named, and named as something to do elsewhere', (() => {
+  const g = perfect({ fouling: 1 });
+  return gradeNote(g) === 'DIRTY GUN — CLEAN IT FIRST';
+})(), gradeNote(perfect({ fouling: 1 })));
+// a clean-enough gun is not scolded: below the floor the note stays quiet about it
+ck('a gun under the floor is not scolded for being dirty', (() => {
+  // Paired with a smear so quality falls under the good line: on a clean 0.90 frame the early
+  // return would answer for the floor and prove nothing.
+  const over = { fouling: 0.4, travelPx: SMEAR_PX_FULL * 0.115 };
+  const g = perfect(over);
+  return g.quality <= 0.85 && g.foulLoss < NOTE_FLOOR && gradeNote(g) !== 'DIRTY GUN — CLEAN IT FIRST'
+    && gradeNote(g) === '';
+})(), `foulLoss ${perfect({ fouling: 0.4 }).foulLoss.toFixed(3)}`);
+// and it LOSES to the failures the player can actually fix in the station
+ck('filth does not outrank a real smear', (() => {
+  const g = perfect({ fouling: 0.6, travelPx: SMEAR_PX_FULL * 0.9 });
+  return g.blur > g.foulLoss && gradeNote(g).startsWith('SMEARED');
+})());
+// ORDER MATTERS: gun.photo is stored at the shutter, so cleaning first pays and cleaning after
+// does not. That is the whole point of taxing the shot and not only the sale.
+ck('shooting clean beats cleaning afterwards', (() => {
+  const dirty = gradeShot({ focus: ringFor(0), shutter: 2, travelPx: 0, subjectM: SUBJECT_M, fouling: 1 }, r2);
+  return dirty.quality < perfect().quality;
 })());
 ck('a good shot gets no complaint',
    gradeNote(gradeShot({ focus: RING, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2)) === '');
