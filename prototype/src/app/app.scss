@@ -185,11 +185,10 @@ app-debug.dos-debug {
      paused, and the panel is a tool rather than a screen. */
   z-index: 6;
   background: rgba(0, 0, 0, 0.62);
-  /* The soft focus, applied to the GLASS behind the card rather than to the card. `.dos-crt`
-     blurs the whole screen by 1px and that is the shipped look; doing the same to a 34x6 card
-     would merge its scanlines into a grey wash, which is the artifact dos-crt.scss goes out of
-     its way to avoid on the boot screen. */
-  backdrop-filter: blur(1px);
+  /* NO backdrop-filter. The desk underneath already carries `filter: blur(1px)` from
+     `.dos-screen` (dos-crt.scss), so a second blur here did not match the view — it made the
+     screen 2px soft for exactly as long as the player was paused, and snapped back when they
+     returned. Matching means adding nothing to what is already there. */
   pointer-events: none;
 }
 
@@ -205,18 +204,28 @@ app-debug.dos-debug {
   font-size: min(1.9vw, 3.3vh);
   line-height: 1.12;
 
-  /* The phosphor glow, copied from `.dos-crt` rather than reinvented: 2px of the text's own
-     colour plus a wide green haze. Without it the card is the only sharp thing on a screen
-     that is otherwise glowing, and it reads as a sticker rather than as light on the glass. */
+  /*
+    The SAME three declarations `.dos-crt` puts on every text-mode screen, copied value for
+    value so the card sits on the tube rather than beside it:
+
+      filter: blur(1px)   — the desk is blurred by `.dos-screen`; an unblurred card was the
+                            only sharp thing on the screen and read as a sticker.
+      text-shadow         — 2px of the text's own colour plus the wide green haze.
+      box-shadow          — the monitor's inset wash and its outer falloff.
+
+    The blur softens the scanlines below along with everything else, and that is correct: on
+    the real terminal the `::after` stripes live INSIDE the blurred element and soften too.
+    dos-crt.scss excludes the boot screen from the blur because chunky pixel art has no
+    business being resampled — the rest of the view accepts it, and this is the rest of the
+    view.
+  */
+  filter: blur(1px);
   text-shadow:
     0 0 2px currentColor,
     0 0 7px rgba(120, 255, 160, 0.14);
-
-  /* Sits ON the tube: the same halo the monitor's bezel casts, so the card and the screen
-     behind it share one light source. */
   box-shadow:
     0 0 44px rgba(0, 255, 120, 0.05) inset,
-    0 0 26px rgba(0, 0, 0, 0.75);
+    0 0 30px rgba(0, 0, 0, 0.9);
 }
 
 /*
