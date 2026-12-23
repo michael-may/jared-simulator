@@ -89,6 +89,20 @@ export class Ambience {
    * still D2, and the call site still halves it.
    */
   private static readonly RED_RIFF = [0, 0, 2, 0, 3, 2, 0, 1];
+  /**
+   * EXPERIMENT — expected to be reverted. Redline doubled the beat to sixteenths but left the LEAD
+   * at roughly one pluck per two beats, so the top of the bed went from "sparse with a pulse"
+   * straight to "a pulse with nothing on it". This is the missing middle: a sixteenth-note
+   * arpeggio that gives the sixteenth kicks something to sit against.
+   *
+   * Indices into `AMB_SCALE`, up and back down rather than a monotone climb — the same reasoning as
+   * the riff, and the reason the previous commit had to replace semitone offsets. A rising-only arp
+   * never resolves, so it reads as a bug in the synth rather than as a part.
+   */
+  private static readonly RED_ARP = [0, 2, 4, 6, 7, 6, 4, 2];
+  /** Sits under the riff on the same bus, so it inherits RED_LEVEL and the stage's fade. This is
+   *  the arp's share of that, and it is low on purpose: a fill that is loud is a second lead. */
+  private static readonly RED_ARP_LEVEL = 0.34;
 
   // ---- state ----
   private ambGain: GainNode | null = null;
@@ -424,6 +438,16 @@ export class Ambience {
       }
       // The riff. Outside the drum gate on purpose — it is a line, not a kit, and a bed that
       // reaches redline with the drums already up should still get it.
+      // REDLINE ARP. Four notes per beat, so it moves at the same rate as the doubled kick and
+      // fills the space the lead leaves. Gated at 0.25 rather than 0.4: the flam gate above is
+      // about two KICKS on one subdivision, and an arp landing there is not a flam — it is the
+      // only thing that would explain why the sixteenths started.
+      if (red > 0.25) {
+        for (let k = 0; k < 4; k++) {
+          const i = (this.beatIdx * 4 + k) % Ambience.RED_ARP.length;
+          this.playArp(S[Ambience.RED_ARP[i]] * 2, t + spb * 0.25 * k * human, spb * 0.22, red);
+        }
+      }
       if (sawOn) {
         const step = this.beatIdx % Ambience.RED_RIFF.length;
         // Index 0 of the scale is the root at ~73 Hz; the riff sits an octave under the lead and
@@ -592,6 +616,35 @@ export class Ambience {
    * Built per note like every other voice here rather than held open, so the riff stops when
    * the stage drops without a tail hanging over a bed that has moved on.
    */
+  /**
+   * A redline arp note: short, high, and duller than everything around it. The lowpass is the
+   * whole design — at 142 BPM a bright square on every sixteenth is piercing within a bar, and
+   * this layer's job is DENSITY, not attention. Two octaves over the root keeps it clear of both
+   * the riff (which is under D1) and the lead (which walks over D3..A4).
+   */
+  private playArp(freq: number, when: number, dur: number, amount: number): void {
+    const ctx = this.src.context();
+    const bus = this.sawGain;
+    if (!ctx || !bus) return;
+    const g = ctx.createGain();
+    const lvl = Ambience.RED_ARP_LEVEL * (0.14 + 0.1 * amount);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(lvl, when + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1800 + 2200 * amount;
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = this.corruptFreq(freq);
+    o.connect(lp);
+    lp.connect(g);
+    g.connect(bus);
+    o.start(when);
+    o.stop(when + dur + 0.02);
+  }
+
   private playSaw(freq: number, when: number, dur: number, amount: number): void {
     const ctx = this.src.context();
     const bus = this.sawGain;
