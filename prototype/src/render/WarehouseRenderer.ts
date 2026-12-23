@@ -1617,7 +1617,10 @@ export class WarehouseRenderer {
         // avoid. `updateMatrixWorld` alone is not enough — `project()` reads the inverse.
         this.camera.updateMatrixWorld(true);
         this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
-        this.photoFillRef = this.photoSubjectCoverage().fill;
+        const cov = this.photoSubjectCoverage();
+        this.photoFillRef = cov.fill;
+        this.photoCropRef = cov.crop;
+        this.photoOffRef = cov.off;
       }
       this.animateDoors(dt);
       this.applyDoorEscalation(dt);
@@ -4275,7 +4278,18 @@ export class WarehouseRenderer {
     const { fill, crop, off } = this.photoSubjectCoverage();
     // No reference means no yardstick, and grading framing as 0 is honest: inventing a baseline
     // would score a gun against a size it was never measured at.
-    return { ratio: this.photoFillRef > 0 ? fill / this.photoFillRef : 0, crop, off };
+    // ⚠ ALL THREE TERMS ARE EXCESSES OVER THE POSE THE STATION HANDS THE PLAYER, not absolutes.
+    // Grading `crop` and `off` against fixed thresholds charged a Mosin-Nagant a FULL framing
+    // penalty for the pose the game gave it for free — measured crop 0.55-0.61 and off up to 0.78
+    // against a full scale of 0.34 and a free band of 0.30, because a 1.1 m rifle at a fixed
+    // camera distance genuinely does not fit the backdrop. A long gun was being scored for the
+    // station's framing, not for the player's. So the opening pose is the zero for every term, and
+    // the player is graded on what they do to it.
+    return {
+      ratio: this.photoFillRef > 0 ? fill / this.photoFillRef : 0,
+      crop: Math.max(0, crop - this.photoCropRef),
+      off: Math.max(0, off - this.photoOffRef),
+    };
   }
 
   /** How much of the frame the subject covers, 0..1 — raw coverage, before the per-gun reference. */
@@ -4289,6 +4303,9 @@ export class WarehouseRenderer {
    * Zero means "no reference yet", which grades framing as 0 rather than inventing a baseline.
    */
   private photoFillRef = 0;
+  /** The opening pose's own crop and off-centre, for the same reason as `photoFillRef`. */
+  private photoCropRef = 0;
+  private photoOffRef = 0;
   /** Set by `aimAtPhotoSubject()`; measured on the next frame once the camera matrix is real. */
   private photoRefPending = false;
 
