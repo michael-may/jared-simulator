@@ -350,14 +350,15 @@ export function focusError(focus: number, subjectM: number): number {
  * The most of the photo a filthy gun may cost, at `rust = 1.0`. Scales linearly below that.
  *
  * The user's ceiling: "a full fouling level shouldn't drop the photo's value by more than 25%."
- * It is a NUDGE, not the main event — `RUST_VALUE_LOSS` takes up to 60% off the sale price of the
+ * It is a NUDGE, not the main event — `RUST_VALUE_LOSS` takes up to 95% off the sale price of the
  * same gun, and a photo that was already halved by 25% more would leave nothing to chase. A quarter
  * is enough to make "scrub it first" the obvious order of operations without making the first
  * photograph (taken before the cleaning bench exists, on a gun the player cannot clean yet) dead.
  *
- * ⚠ This cap has HELD. A 72% shot off a fully fouled gun is a near-perfect 96% shot reduced by
- * this term, and that is the working as designed — the 95% sale-price tax that used to sit on top
- * of it is what made a good photograph look worthless (see RUST_VALUE_LOSS, lowered to 0.6).
+ * ⚠ THIS IS THE LEVER FOR "a good photo on a dirty gun looks worthless" — NOT `RUST_VALUE_LOSS`.
+ * That constant was lowered and reverted the same day for exactly this complaint; see the note on
+ * it. A 70% shot off a filthy gun is a ~93% shot this term already reduced, and the review card's
+ * `− Cleanliness` line is the player seeing it work.
  */
 export const PHOTO_FOUL_LOSS = 0.25;
 

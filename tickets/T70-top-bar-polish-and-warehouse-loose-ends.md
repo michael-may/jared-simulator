@@ -281,3 +281,41 @@ TRACK the coefficient. test-t69 120/120, test-rules 267/267, `ng build` clean.
 **Still open from §10:** the `FILTH` bar reads room litter beside a gun whose *own* fouling is what
 costs the money. Nothing on screen reads `gun.rust` directly, so "is my gun filthy or is my photo
 bad?" still has no answer.
+
+### 10 REVERTED — I lowered the wrong term, and the screen proved it
+
+*e467aab* lowered `RUST_VALUE_LOSS` 0.95 → 0.6. Reverted the same day on:
+
+> *"make sure the right thing was fixed. we weren't adjusting the actual condition ramp, that seemed
+> fine, we were just wanting to change how it affected the PHOTO"*
+
+**The observable that caught it:** *"the CONDITION bar got bigger without cleaning."* Correct — and
+that is precisely what lowering the coefficient does. The same `rust = 1.0` went from painting **1**
+brown cell to **6**, with no scrubbing, so the bar stopped describing what cleaning does. A change
+the player can see happening when they did nothing is a change to the wrong term.
+
+`RUST_VALUE_LOSS` is back to 0.95, the `test-t69` premises back to 76% / <65%, and both files now
+carry a ⚠ pointing at the other one: **`RUST_VALUE_LOSS` is the sale-price ramp; `PHOTO_FOUL_LOSS`
+is how fouling costs the shot.** The next person to reach for the former to fix a photo complaint
+should find the reason written on it.
+
+**What the screenshot actually shows**, and why the two numbers do not line up the way they read:
+
+- The review card's **70%** is the shot quality *after* `− Cleanliness` already bit. Unpacked: the
+  other four terms multiplied to 0.933, and `(1 − PHOTO_FOUL_LOSS × rust)` = 0.75 took it to 0.70.
+  So fouling cost **23 points of a 93% shot**. That is "some penalty, not catastrophic" — it is
+  working, and the card names it.
+- The carry bar's smallness is **not** the photo penalty. It is `condition = 0.05` at `rust = 1.0`,
+  multiplied into the whole price. `350 × 0.05 × 0.70 = $12`.
+
+**So the ask and the code disagree about which term is which, and that needs a ruling, not a guess.**
+Three readings, and they are not the same change:
+
+| reading | the change | what the player sees |
+|---|---|---|
+| **(a)** the bar should show the PHOTO more strongly | the photo's contribution stops being scaled by the full condition factor | a 70% photo fills cyan even on a filthy gun |
+| **(b)** fouling should cost the shot less | `PHOTO_FOUL_LOSS` 0.25 → lower | the card scores higher; the bar barely moves |
+| **(c)** the bar is right and only unreadable | nothing mechanical; label/normalise it | same numbers, clearer meaning |
+
+**(a)** and **(c)** leave the economy alone. **(b)** contradicts the earlier cap (*"a full fouling
+level shouldn't drop the photo's value by more than 25%"*) unless that ruling is reopened.
