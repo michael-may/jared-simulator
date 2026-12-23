@@ -762,7 +762,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // CURRENT / LATENT, not current alone. `latent` is `baseValue`, which the content file
       // documents as "the in-game clean+photographed 100% price" — so the pair is exactly the
       // question this bar exists for: what is it worth, and what could it have been worth.
-      const price = `${money(parts.total)} / ${money(parts.latent)}`;
+      // ⚠ THE CURRENT FIGURE IS AN ESTIMATE, so it carries a `~`. The auction rolls each gun ±
+      // SETTLE_JITTER at settlement (T70 item 7) and the roll is deliberately NOT shown as a range —
+      // DESIGN.md §4.2 has it hidden until the day closes — so the disclosure is the tilde and
+      // nothing else. LATENT is exact: it is `baseValue`, a content-file number, not a quote.
+      const price = `~${money(parts.total)} / ${money(parts.latent)}`;
       // Inside the frame. Three columns of slack, not two: the price is right-aligned into
       // `cw - px - 2` and a figure long enough to eat its own gutter was touching the right wall.
       const barW = Math.max(8, cw - price.length - 10);

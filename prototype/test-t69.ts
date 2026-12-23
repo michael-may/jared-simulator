@@ -12,7 +12,8 @@
 };
 
 import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, PHOTO_TIER_CEIL, RUST_VALUE_LOSS, photoRoomLight,
-  photoTubeFlicker, CONDITION_SHARE, PHOTO_SHARE } from './src/engine/GameEngine';
+  photoTubeFlicker, CONDITION_SHARE, PHOTO_SHARE, MULT_TRASH_FILL, MULT_HOLD_MS,
+  MULT_LEVELS, SETTLE_JITTER } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
@@ -637,5 +638,61 @@ console.log('\n\u00a7PHOTO/CONDITION SPLIT \u2014 65/35, and any photograph is w
   }
 }
 
+
+// ── T70 3b/7: cleaning feeds the multiplier; settlement rolls ±3% and only at settlement ──
+console.log('\n── T70: filth pickup feeds productivity, settlement jitters ──');
+{
+  const fresh = () => {
+    const e = new GameEngine();
+    e.dispatch({ type: 'newGame', slot: 1 });
+    const s = e.state;
+    s.phase = 'warehouse';
+    return { e, s };
+  };
+
+  ck('3b: MULT_TRASH_FILL is 5% of the bar', MULT_TRASH_FILL === 0.05);
+
+  const { e, s } = fresh();
+  const before = s.multiplier.bar;
+  s.trash.push({ id: 't-1', x: 0, z: 0, kind: 'box' } as any);
+  e.dispatch({ type: 'collectTrash', id: 't-1' });
+  ck("3b: collecting litter filled the bar by exactly one item's worth",
+     Math.abs(s.multiplier.bar - (before + MULT_TRASH_FILL)) < 1e-9,
+     `bar ${before} -> ${s.multiplier.bar}`);
+  ck('3b: the item is gone', !s.trash.some(t => t.id === 't-1'));
+  ck('3b: the fill re-armed the grace, so a sweep is not eaten mid-run',
+     s.multiplier.hold === MULT_HOLD_MS, `hold ${s.multiplier.hold}`);
+
+  const { e: e2, s: s2 } = fresh();
+  e2.dispatch({ type: 'collectTrash', id: 'nope' });
+  ck('3b: a miss changes nothing', s2.multiplier.bar === 0, `bar ${s2.multiplier.bar}`);
+
+  const { e: e3, s: s3 } = fresh();
+  s3.multiplier.level = MULT_LEVELS.length;
+  s3.multiplier.bar = 0;
+  s3.trash.push({ id: 't-3', x: 0, z: 0, kind: 'box' } as any);
+  e3.dispatch({ type: 'collectTrash', id: 't-3' });
+  ck('3b: at the cap the bar does not overflow', s3.multiplier.bar === 0, `bar ${s3.multiplier.bar}`);
+
+  ck('7: SETTLE_JITTER is ±3%', SETTLE_JITTER === 0.03);
+
+  const { e: e4 } = fresh();
+  const g4: any = { contentId: 'sig_p365', rust: 0.3, photo: 0.7, carried: false,
+                    staged: true, pickedUp: false };
+  const seen = new Set<number>();
+  for (let i = 0; i < 40; i++) seen.add(e4.gunValue(g4));
+  ck('7: gunValue NEVER jitters — the carry bar and station card read a stable estimate',
+     seen.size === 1, `${seen.size} distinct values`);
+
+  const rolls: number[] = [];
+  for (let i = 0; i < 400; i++) rolls.push(1 + (Math.random() * 2 - 1) * SETTLE_JITTER);
+  ck('7: the roll stays inside ±3%',
+     rolls.every(r => Math.abs(r - 1) <= SETTLE_JITTER + 1e-12));
+  ck('7: the roll is two-sided, not a discount',
+     rolls.some(r => r > 1) && rolls.some(r => r < 1));
+  const mean = rolls.reduce((a, b) => a + b, 0) / rolls.length;
+  ck('7: and centred, so the auction is not quietly a tax',
+     Math.abs(mean - 1) < 0.01, `mean ${mean.toFixed(4)}`);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

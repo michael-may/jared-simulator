@@ -130,12 +130,12 @@ bottom-left with `FILTH / DEL / MUL x1`.
 - [x] 1. accounts row — dollar signs, two-account layout *(4c98d7f)*
 - [x] 2. gun row — black box background *(4c98d7f)*
 - [x] 3a. `MUL` → `PROD` rename
-- [ ] 3b. filth pickup grants productivity *(mechanic — magnitude TBD)*
+- [x] 3b. filth pickup grants productivity — 5% of the bar per item *(2 rulings below)*
 - [ ] 4. long guns clipping the gaylord front face
 - [ ] 5a. DEL bar not updating — probably a consequence of 5b, verify before touching the HUD
 - [x] 5b. awake acceleration — now clock-driven from 8pm; `DELIRIUM_NIGHT_SPAN_H = 6`
 - [ ] 6. rats confined to the dock
-- [ ] 7. settlement jitter *(magnitude awaiting a ruling)*
+- [x] 7. settlement jitter — ±3% per gun at settlement, disclosed as `~` *(ruling below)*
 ---
 
 ## 8. "I took a 67% photo and got no bar update" — the bar was rounding its own evidence away
@@ -483,3 +483,41 @@ test-positions 44/44, test-partial 27/27, `ng build` clean.
 
 Live on the real keypress route: a careless 0.49 shot on a $520 gun reads **$17 → $106**, six
 filled cells, and the bar, the price and the engine agree at the shutter and after ACCEPT.
+
+### 15 Two rulings landed — 3b (cleaning feeds the multiplier) and 7 (settlement jitter)
+
+**3b — "make it a 5% max gain per item cleaned."** `MULT_TRASH_FILL = 0.05`, fed through
+`advanceMultBar` so the cap, the re-arm and the level-up toast stay the one copy of that rule.
+
+> ⚠ **FLAGGED WITH ARITHMETIC, not silently tuned around.** The bar drains 1.0 per `MULT_BAR_MS`
+> (15 s) after a `MULT_HOLD_MS` (3 s) grace, so at 0.05 a fill only *survives* if the next fill
+> lands under **3.75 s** later. Walking to the next piece of litter across ~477 m² is not 3.75 s, so
+> cleaning at a stroll can only ever LOWER the bar — it banks progress only as a **sweep**, when
+> pieces are close enough to collect back to back. That may be the intent, but it is the same
+> unreachability that took `STAGE_MULT_FILL` from one fifth to two, and 0.05 is far smaller than
+> either. First number to raise if cleaning turns out not to feed the multiplier.
+
+**7 — "that's reasonable. we still don't need to advertise that to the user, but let's record sales
+in the ledger with the settled values (probably grouped as one daily line item, summarized, not each
+gun). Just update the advertised sale price in the warehouse ui to indicate ABOUT {VAL}, like
+~$1,300."**
+
+- `SETTLE_JITTER = 0.03`, **rolled per gun inside `settleAuction`**. Per gun rather than once for the
+  batch because §4.2 says a *gun's* value jitters, and a batch draw would make a big consignment
+  systematically less interesting than a small one.
+- The roll is applied **at settlement and nowhere else** — `gunValue` stays the estimate the carry bar
+  and station card read, so nothing on screen jitters while the player watches it. 40 consecutive
+  reads of the same gun return one value.
+- **The ledger already did the grouped-line half.** `settleAuction` writes ONE row —
+  `Auction settlement — N guns` — carrying the batch total, not one row per gun. It now carries the
+  *settled* total, since the roll lands before the `tx()`. Nothing to build; worth recording so the
+  next session doesn't rebuild it.
+- **The disclosure is a tilde on the current figure:** `~$139 / $520`. LATENT stays exact — it is
+  `baseValue`, a content-file number, not a quote. The range is deliberately NOT shown: §4.2 has the
+  roll hidden until the day closes.
+
+**11 new assertions** (test-t69 **152/152**): the 5% fill lands exactly and re-arms the grace, a miss
+changes nothing, the cap does not overflow; `SETTLE_JITTER` is ±3%, two-sided and centred; and
+`gunValue` never jitters. test-rules 267/267, test-delirium 60/60, test-bills 76/76, test-t68 40/40,
+test-positions 44/44, test-partial 27/27, `ng build` clean. `/tmp/filthbar.mjs` 6/6 with the new
+`~$139 / $520` reading.

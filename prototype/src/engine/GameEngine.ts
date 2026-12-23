@@ -740,6 +740,40 @@ export const PALETTE_RUNGS = [0, 3, 6];
 export const STAGE_MULT_FILL = 0.4;
 
 /**
+ * T70 item 7 — the settlement roll, ±3%, as ruled 2026-12-26. A gun's auction price is not the
+ * number the carry bar showed you: at SETTLEMENT each one takes a draw and the auction pays that.
+ *
+ * ⚠ THE ROLL IS PER GUN AND IT HAPPENS **AT SETTLEMENT**, which is the part DESIGN.md §4.2 already
+ * settled: *"the roll happens at settlement, hidden until the day closes."* So the carry bar stays a
+ * POINT ESTIMATE — showing a range there would hand the player the settlement range before the day
+ * closed, and the bar is a reading of what the gun is worth NOW, not a forecast. The warehouse UI
+ * marks the figure approximate (`~`) and that is the whole disclosure.
+ *
+ * Rolled per gun rather than once for the batch: §4.2 talks about a GUN's value jitters, and a
+ * batch draw would make a big consignment systematically less interesting than a small one. The
+ * LEDGER is still one summarized line for the day (see `settleAuction`) — the granularity of the
+ * roll and the granularity of the report are different questions.
+ */
+export const SETTLE_JITTER = 0.03;
+
+/**
+ * T70 item 3b — how much of the productivity bar ONE piece of litter is worth: 5%, as ruled
+ * 2026-12-26. The third feed on the shared bar, after a winning close and staging.
+ *
+ * ⚠ FLAGGED WITH ARITHMETIC, NOT SILENTLY TUNED AROUND. At a fifth (0.2) the bar grew only while
+ * fills landed under 9 s apart; the drain is 1 bar per MULT_BAR_MS (15 s) after MULT_HOLD_MS (3 s),
+ * so at 0.05 the gap has to be under **3.75 s** for the bar to grow AT ALL — the fill has to beat
+ * `(gap - hold) / MULT_BAR_MS`. Walking to the next piece of trash over ~477 m² of floor is not
+ * 3.75 s, so cleaning SLOWLY can only ever LOWER the bar; it banks progress only in a sweep, when
+ * pieces are close enough to collect back to back.
+ *
+ * That may be exactly the intent (sweeping a dense patch is a real activity), but it is the same
+ * unreachability that made STAGE_MULT_FILL one fifth and then two, and this number is far smaller
+ * than either. It is the first thing to raise if cleaning turns out not to feed the multiplier.
+ */
+export const MULT_TRASH_FILL = 0.05;
+
+/**
  * T68 req. 5/6 — rats. ⚠ PROTOTYPE TUNING, INVENTED AND UNPLAYTESTED like the rest of this
  * ticket's numbers. `RAT_SPAWN` is in the dock, away from the sale floor so a rat is never standing
  * on the one patch of floor that does not count as filth.
@@ -2659,6 +2693,11 @@ export class GameEngine {
         const item = s.trash.find(t => t.id === cmd.id);
         if (!item) return fail('Nothing to clean up');
         s.trash = s.trash.filter(t => t.id !== cmd.id);
+        // T70 item 3b: cleaning up is PRODUCTIVITY, on the same shared bar staging and a winning
+        // close feed. It goes through `advanceMultBar` rather than touching `m.bar` so the cap, the
+        // re-arm and the level-up toast are the one copy of that rule (two routes to one flag is a
+        // bug waiting to disagree with itself).
+        this.advanceMultBar(s, MULT_TRASH_FILL);
         return { ok: true };
       }
       case 'consumeRat': {
@@ -3281,7 +3320,9 @@ export class GameEngine {
     }
     let total = 0;
     for (const gun of staged) {
-      const value = this.gunValue(gun);
+      // T70 item 7: the roll. Applied HERE and nowhere else — `gunValue` stays the estimate the
+      // carry bar and the station card read, so nothing on screen jitters while the player watches.
+      const value = this.gunValue(gun) * (1 + (Math.random() * 2 - 1) * SETTLE_JITTER);
       total += value;
       gun.pickedUp = true;
       gun.staged = false;
