@@ -296,5 +296,71 @@ console.log('\n§6 FILTH — one ceiling, and collectTrash really removes');
   check('and the ramp agrees with the meter', s.delirium!.level > 0);
 }
 
+// ---- §10 TIMED EFFECTS — a burst runs, counts down, and expires --------------
+console.log('\n§10 TIMED EFFECTS — the duration half');
+{
+  const e = boot();
+  toWarehouse(e);
+  const s = e.state!;
+  const d = s.delirium!;
+  cleanFloor(s);
+
+  // THE COUNTDOWN IS TESTED BY SETTING THE FIELD, and the roll is tested separately. Fought
+  // together they cannot both be right: a burst lasts 10-30 GAME seconds, and to make the
+  // per-hour rate land in a few dozen tries the tick has to be a good fraction of an hour —
+  // which is longer than the burst, so the same tick that starts it also expires it. The
+  // countdown is arithmetic on `leftMs` and deserves an exact test; whether the RNG ever picks
+  // it is a probability and belongs in its own assertion with its own number of trials.
+  cleanFloor(s);
+  d.hold = 0.9;
+  d.fx = { id: 'cga', leftMs: 20_000 };
+  e['rampDelirium'](5_000);
+  check('it counts down by the dt handed in', d.fx !== undefined && d.fx.leftMs === 15_000,
+    `leftMs=${d.fx?.leftMs}`);
+
+  // Nothing new starts on top of a running one: one slot, and the roll is gated on `d.fx`.
+  // Ten ticks, not twenty — twenty would run past the end and the burst would have expired, which
+  // is correct behaviour and the wrong thing to be asserting about. The first attempt here asked
+  // for `-5_000` and failed because the ramp clears at zero rather than going negative.
+  for (let i = 0; i < 10; i++) e['rampDelirium'](1_000);
+  check('a running burst is not overwritten', d.fx?.leftMs === 5_000,
+    JSON.stringify(d.fx));
+
+  // ...and it expires rather than latching, clearing on the tick that takes it to zero.
+  for (let i = 0; i < 5; i++) e['rampDelirium'](1_000);
+  check('an expired burst is cleared on the next tick', d.fx === undefined, JSON.stringify(d.fx));
+
+  // A PAUSED WORLD does not burn it down. dt is all the ramp is handed, so zero dt is the world
+  // being held — by a modal, or by the tab losing focus — and the burst has to survive that, or
+  // reading a card costs the player the effect they were in the middle of.
+  d.fx = { id: 'cga', leftMs: 20_000 };
+  for (let i = 0; i < 10; i++) e['rampDelirium'](0);
+  check('a paused world does not burn the burst down', d.fx.leftMs === 20_000,
+    `leftMs=${d.fx.leftMs}`);
+  d.fx = undefined;
+
+  // THE ROLL. p is clamped to 0.5 per tick, so a miss is a coin flip and a long run of misses is
+  // not luck. Trials are sized so a pass is near-certain and a failure is not.
+  cleanFloor(s);
+  d.hold = 0.9;                                  // tier 4
+  let started = 0;
+  for (let i = 0; i < 400; i++) {
+    if (d.fx) { d.fx = undefined; started++; }  // clear it and count the next one
+    e['rampDelirium'](3_000);
+  }
+  check('a burst can start at tier 4', started > 0, `started=${started}`);
+
+  // A burst cannot start below its tier. §3a puts CGA at 3, and tier 2 is two rungs under it.
+  d.hold = 0.4;
+  let early = 0;
+  for (let i = 0; i < 400; i++) {
+    e['rampDelirium'](3_000);
+    if (d.fx?.id === 'cga') early++;
+  }
+  check('no CGA burst below tier 3', early === 0, `early=${early}`);
+  d.hold = undefined;
+}
+
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

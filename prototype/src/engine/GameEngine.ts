@@ -441,6 +441,14 @@ export interface DeliriumEffectDef {
   kind: 'level' | 'event';
   /** Expected events per in-game hour at its own tier. `event` only. */
   rate?: number;
+  /**
+   * How long a TIMED effect runs, in GAME milliseconds, at its first tier. The upper bound is
+   * scaled by the tier's prevalence, which is §3a's "mid-to-long duration" at tier 4 without a
+   * second entry for it: one effect, two readings, and the difference is one number.
+   *
+   * `event` effects without a duration fire and are gone — a notification sound has no length.
+   */
+  dur?: [minMs: number, maxMs: number];
 }
 
 /**
@@ -456,6 +464,11 @@ export const DELIRIUM_EFFECTS: readonly DeliriumEffectDef[] = [
   // "Notification sound", §3a tier 1. The dock bell — the same one a real 08:00 delivery rings,
   // so a ding with no crate on it leaves the player unable to say whether anything arrived.
   { id: 'ding', tier: 1, kind: 'event', rate: 0.2 },
+  // §3a tier 3's "short CGA palette mode", and tier 4's "mid-to-long duration". The renderer's
+  // T51 mode is a boolean, so the effect is HOW LONG it stays on rather than how strongly.
+  // 10-30 game seconds is a few real seconds at INGAME_SPEED 60 — long enough to be noticed and
+  // not long enough to be the game.
+  { id: 'cga', tier: 3, kind: 'event', rate: 0.25, dur: [10_000, 30_000] },
 ];
 
 /**
@@ -3209,6 +3222,15 @@ export class GameEngine {
     // jumps inside a bar that is drawn continuously.
     d.corrupt = Math.min(1, Math.max(0, (d.level - 1 / DELIRIUM_TIERS) / (1 - 1 / DELIRIUM_TIERS)));
 
+    // A timed effect already running keeps running: it is counted down BEFORE anything is rolled,
+    // and nothing new starts on top of it. One slot means one effect at a time, and the ordering
+    // matters — rolling first would let a new burst overwrite the last one's remaining time and
+    // every burst would look like it lasted exactly as long as its own roll said.
+    if (d.fx) {
+      d.fx.leftMs -= dt;
+      if (d.fx.leftMs <= 0) d.fx = undefined;
+    }
+
     if (tier === 0) return;
 
     // Event effects. Rolled against real dt, every tick, at whatever the current tier makes them
@@ -3217,12 +3239,17 @@ export class GameEngine {
     const dtHours = dt / DELIRIUM_GAME_HOUR_MS;
     const prev = DELIRIUM_PREVALENCE[Math.min(tier, DELIRIUM_PREVALENCE.length) - 1];
     for (const e of DELIRIUM_EFFECTS) {
-      if (e.kind !== 'event' || e.rate === undefined || e.tier > tier) continue;
+      if (e.kind !== 'event' || e.rate === undefined || e.tier > tier || d.fx) continue;
       // Poisson-ish: p = rate * dtHours, clamped. At 0.2/hour and a 60× clock a tick is nowhere
       // near the rate, so the clamp is a guard against a stalled frame, not part of the model.
       const p = Math.min(0.5, e.rate * prev * dtHours);
-      if (p > 0 && Math.random() < p) {
-        if (e.id === 'ding') this.bus.emit({ type: 'sfx', name: 'ding' });
+      if (!(p > 0) || Math.random() >= p) continue;
+      if (e.dur) {
+        // The upper bound carries the tier, which is where §3a's "mid-to-long" at tier 4 lives.
+        const span = e.dur[1] - e.dur[0];
+        d.fx = { id: e.id, leftMs: e.dur[0] + span * Math.random() * (tier - e.tier + 1) };
+      } else if (e.id === 'ding') {
+        this.bus.emit({ type: 'sfx', name: 'ding' });
       }
     }
   }

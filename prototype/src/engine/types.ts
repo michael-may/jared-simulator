@@ -174,6 +174,19 @@ export interface Delirium {
    */
   corrupt?: number;
   /**
+   * One ACTIVE timed effect, counting DOWN. Present only while something is firing.
+   *
+   * A countdown rather than an end timestamp because the two clocks in this game do not agree:
+   * `sinceSleepMs` and the bill schedule are GAME milliseconds, the presentation runs on real
+   * ones, and a burst that ends "in 12 s" would run for twelve game-minutes at INGAME_SPEED 60 or
+   * not at all while the clock is held by a modal. `leftMs` is decremented by the same `dt` the
+   * ramp is handed, so it stops exactly when the world stops.
+   *
+   * ONE slot, not a list: two effects fighting for the screen is not something §3a asks for, and
+   * a list would need an expiry policy of its own on day one.
+   */
+  fx?: { id: string; leftMs: number };
+  /**
    * Debug only: when set, `rampDelirium` uses THIS as the level instead of deriving it from hours
    * awake and filth, and leaves everything downstream alone — the tier is still computed from it,
    * effects are still drawn and dropped, the bar still draws it. Optional, so an existing save
