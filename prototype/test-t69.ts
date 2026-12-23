@@ -12,7 +12,7 @@
 };
 
 import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, PHOTO_TIER_CEIL, RUST_VALUE_LOSS, photoRoomLight,
-  photoTubeFlicker, NO_PHOTO_FACTOR, photoValueFactor, MIN_PHOTO_GAIN } from './src/engine/GameEngine';
+  photoTubeFlicker, CONDITION_SHARE, PHOTO_SHARE } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
@@ -568,49 +568,72 @@ ck('the rig and the room are the SAME light',
   ck('the stutter still bites inside a bright stretch', stutter > 0, `${stutter} windows`);
 }
 
-console.log('\n\u00a7PHOTO FLOOR \u2014 a weak shot must never be worth less than no shot');
+console.log('\n\u00a7PHOTO/CONDITION SPLIT \u2014 65/35, and any photograph is worth something');
 {
-  // The tier CAPS were documented as sitting above NO_PHOTO_FACTOR "deliberately" so no camera
-  // could be a downgrade. Nothing applied that to the SHOT'S QUALITY, so a careless shot banked
-  // below the floor and the gun sold for LESS than if it had never been photographed at all.
-  // Observed as "taking photos doesn't seem to be updating the bar" \u2014 it was not updating it,
-  // because for any shot under 0.5 the price moved DOWN.
-  // ⚠ A TAKEN shot floors ABOVE the no-photo price now, not at it: "ANY photo should be worth
-  // something… always worth the time to take one compared to just banking the guns." The floor is
-  // `NO_PHOTO_FACTOR + MIN_PHOTO_GAIN`, so a 0.48 shot still lifts the gun clear of staging it bare.
-  ck('a weak taken shot floors above the no-photo price',
-     photoValueFactor(0.481) === NO_PHOTO_FACTOR + MIN_PHOTO_GAIN,
-     `${photoValueFactor(0.481)} vs floor ${NO_PHOTO_FACTOR + MIN_PHOTO_GAIN}`);
-  ck('a null photo is the no-photo price', photoValueFactor(null) === NO_PHOTO_FACTOR, '');
-  ck('undefined is the no-photo price', photoValueFactor(undefined) === NO_PHOTO_FACTOR, '');
-  ck('a good shot passes through untouched', photoValueFactor(0.7) === 0.7, '');
-  ck('a perfect shot passes through untouched', photoValueFactor(1) === 1, '');
-  // monotonic: improving a shot never lowers its factor
-  let mono = true;
-  for (let q = 0; q < 1; q += 0.01) {
-    if (photoValueFactor(q + 0.01) < photoValueFactor(q) - 1e-12) mono = false;
-  }
-  ck('the factor never DECREASES as the shot improves', mono, '');
+  // "make sure condition outweighs the photo overall. probably a 65/35 split."
+  // "ANY photo should be worth something\u2026 always worth the time to take one compared to just
+  // banking the guns."
+  ck('the shares are 65/35', Math.abs(CONDITION_SHARE - 0.65) < 1e-9 && Math.abs(PHOTO_SHARE - 0.35) < 1e-9,
+     `${CONDITION_SHARE} / ${PHOTO_SHARE}`);
+  ck('condition outweighs the photo overall', CONDITION_SHARE > PHOTO_SHARE,
+     `${CONDITION_SHARE} vs ${PHOTO_SHARE}`);
 
-  // and through the engine, which is the number the bar and the sale both read
   const e = new GameEngine();
   e.dispatch({ type: 'newGame', slot: 1 });
   const st = e.state!;
   const g = st.guns[0];
-  g.rust = 1.0; g.photo = null;
-  const bare = e.gunValue(g);
-  const weak = (() => { g.photo = 0.481; return e.gunValue(g); })();
-  const good = (() => { g.photo = 0.7; return e.gunValue(g); })();
-  ck('a weak photograph BEATS no photograph, not merely ties it', weak > bare + 1e-9,
-     `$${bare.toFixed(2)} -> $${weak.toFixed(2)}`);
-  ck('a good photograph still beats no photograph', good > bare, `$${bare.toFixed(2)} -> $${good.toFixed(2)}`);
-  // the bar's two segments must still add up to the price the sale uses
-  for (const q of [null, 0.481, 0.55, 0.7, 1.0]) {
+  g.baseValue = 1000;
+
+  // spotless + perfect reaches latent EXACTLY, which is what makes them shares rather than a ratio
+  g.rust = 0; g.photo = 1.0;
+  const full = e.gunValueParts(g);
+  ck('spotless + perfect reaches latent exactly', Math.abs(full.total - full.latent) < 1e-9,
+     `$${full.total} of $${full.latent}`);
+  ck('at full the split is 65/35',
+     Math.abs(full.condition / full.total - 0.65) < 1e-9 && Math.abs(full.photo / full.total - 0.35) < 1e-9,
+     `${(full.condition / full.total * 100).toFixed(1)}% / ${(full.photo / full.total * 100).toFixed(1)}%`);
+
+  // no photograph contributes nothing
+  g.photo = null;
+  const bare = e.gunValueParts(g);
+  ck('no photograph contributes nothing', bare.photo === 0, `$${bare.photo}`);
+
+  // ANY taken shot adds value \u2014 including the worst one the clamp allows
+  for (const q of [0.15, 0.3, 0.48, 0.5, 0.7, 1.0]) {
     g.photo = q;
     const parts = e.gunValueParts(g);
-    ck(`condition$ + photo$ === gunValue at photo ${q}`,
-       Math.abs(parts.condition + parts.photo - parts.total) < 1e-9,
-       `${parts.condition.toFixed(2)} + ${parts.photo.toFixed(2)} vs ${parts.total.toFixed(2)}`);
+    ck(`a ${q} photograph adds value`, parts.photo > 0, `$${parts.photo.toFixed(2)}`);
+  }
+
+  // monotonic in quality: a better print never pays less
+  g.rust = 1.0;
+  let prev = -1, mono = true;
+  for (let q = 0.15; q <= 1.0001; q += 0.01) {
+    g.photo = q;
+    const v = e.gunValue(g);
+    if (v < prev - 1e-9) mono = false;
+    prev = v;
+  }
+  ck('a better photograph never pays less', mono, '');
+
+  // the photograph's share must NOT collapse with the gun's condition
+  g.photo = 0.7;
+  const dirtyPhoto = e.gunValueParts(g);
+  g.rust = 0;
+  const cleanPhoto = e.gunValueParts(g);
+  ck('the photograph adds the SAME dollars on a filthy gun as a clean one',
+     Math.abs(dirtyPhoto.photo - cleanPhoto.photo) < 1e-9,
+     `$${dirtyPhoto.photo.toFixed(2)} vs $${cleanPhoto.photo.toFixed(2)}`);
+
+  // and the sale price and the bar are one expression
+  for (const [r, q] of [[1.0, null], [1.0, 0.7], [0.45, 0.7], [0.0, 1.0]] as [number, number | null][]) {
+    g.rust = r; g.photo = q;
+    const parts = e.gunValueParts(g);
+    ck(`condition$ + photo$ === gunValue at rust ${r} photo ${q}`,
+       Math.abs(parts.condition + parts.photo - e.gunValue(g)) < 1e-9,
+       `${parts.condition.toFixed(2)} + ${parts.photo.toFixed(2)}`);
+    ck(`the bar's two segments still fit inside latent at rust ${r} photo ${q}`,
+       parts.condition + parts.photo <= parts.latent + 1e-9, `$${parts.total}`);
   }
 }
 

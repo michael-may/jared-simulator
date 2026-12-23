@@ -425,3 +425,61 @@ NO_PHOTO_FACTOR`; a taken shot now floors *above* it, so it asserts the new floo
 it" — the old assertion would have passed on a photo worth exactly nothing.
 
 test-t69 133/133, test-rules 267/267, test-delirium 60/60, test-bills 76/76, `ng build` clean.
+
+### 14 The 65/35 split — condition owns the larger half
+
+**Ruling (2026-12-24):** *"that feels a little better. make sure condition outweighs the photo
+overall. probably a 65/35 split."*
+
+**Two additive shares of latent, neither multiplied by the other:**
+
+```
+condition$ = base × clean × CONDITION_SHARE            0.65 of latent, spotless
+photo$     = base × (gun.photo ?? 0) × PHOTO_SHARE    0.35 of latent, tier-3 perfect
+```
+
+Spotless + perfect is `0.65b + 0.35b = b` **exactly**, so full latent still needs both services and
+the shares are ceilings rather than a ratio applied to any one gun.
+
+| $1,300 gun | no photo | 0.70 | perfect |
+|---|---|---|---|
+| filthy | $42.25 | **$360.75** | $497.25 |
+| tier-1 clean | $483.76 | $802.26 | $938.76 |
+| spotless | $845.00 | $1,163.50 | **$1,300.00** |
+
+**`NO_PHOTO_FACTOR = 0.5`, `photoValueFactor()` and `MIN_PHOTO_GAIN` are all DELETED.** They had one
+job between them and the split does it better:
+
+- *"staged without a photo sells at half price"* **stopped being true** — a spotless gun with no
+  photograph is now worth 65% of latent. A comment claiming otherwise would be a label that lies.
+- The 0.65 floor I had put on a weak shot was a **patch over a cliff**. The cliff is gone: there is
+  no longer a threshold to fall below, so the worst shot the clamp allows (0.15) simply adds
+  `0.35 × 0.15 = 5.25%` of latent. *"Any photo is worth something"* is now structural rather than
+  something a floor had to guarantee.
+- `types.ts` carried the old product as a documented contract on `Gun.rust`; it now documents the
+  split.
+
+**⚠ Flagged consequence, not an oversight:** on a FILTHY gun the photograph is the larger of the two,
+because condition is near nothing there. Concretely, on a $1,300 gun:
+
+| | value |
+|---|---|
+| filthy + **perfect** print | $497.25 |
+| tier-1 cleaned (rust 0.45), **no** print | $483.76 |
+| **spotless**, no print | $845.00 |
+
+So a perfect print on a *filthy* gun barely edges out a tier-1-cleaned gun with no print at all —
+the two services are close to interchangeable in the middle of the ladder. **Cleaning is still not
+skippable:** a spotless unphotographed gun ($845) clearly beats a filthy photographed one ($497), and
+full latent still requires both. That is the intended reading of "part of the core loop", and it is
+the thing to revisit if cleaning starts to feel pointless.
+
+**18 assertions replace the 13 floor ones** (test-t69 **141/141**), including: the shares are 65/35;
+condition outweighs photo; spotless+perfect hits latent exactly; no photograph contributes zero;
+**every** quality from 0.15 to 1.0 adds value; a better print never pays less; and **the photograph
+adds the same dollars on a filthy gun as on a clean one** — which is the property the old multiplier
+destroyed. test-rules 267/267, test-delirium 60/60, test-bills 76/76, test-t68 40/40,
+test-positions 44/44, test-partial 27/27, `ng build` clean.
+
+Live on the real keypress route: a careless 0.49 shot on a $520 gun reads **$17 → $106**, six
+filled cells, and the bar, the price and the engine agree at the shutter and after ACCEPT.

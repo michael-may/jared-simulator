@@ -147,7 +147,27 @@ export const CLEAN_FOUL_FLOOR = [0.45, 0.25, 0.0] as const;
  * prompt NAMES the supplies and a prompt is a promise — but the numbers above are the tuning.
  */
 export const CLEAN_SUPPLY_NAMES = ['PAPER TOWELS + WATER', 'BRAKE CLEANER + RAGS', 'SOLVENTS + PATCHES'] as const;
-export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half price
+/**
+ * THE 65/35 SPLIT. Of a gun's latent value, condition owns 65% and the photograph 35%.
+ *
+ * "that feels a little better. make sure condition outweighs the photo overall. probably a 65/35
+ * split." (2026-12-24)
+ *
+ * These are SHARES OF LATENT, and they are the ceiling of each service, not a ratio applied to any
+ * one gun: a spotless gun with a perfect print reaches `0.65 + 0.35 = 1.0` of latent exactly. A
+ * filthy gun reaches neither, and on a filthy gun the photograph is the larger of the two — which is
+ * the point of the previous ruling ("ANY photo should be worth something"), not a violation of it.
+ * What the split guarantees is that the CEILING of condition is nearly double the ceiling of the
+ * camera, so the gun you handled is worth more than the one you only looked at.
+ *
+ * ⚠ THESE REPLACE `NO_PHOTO_FACTOR = 0.5`, which said "staged without a photo sells at half price".
+ * That stopped being true and a comment claiming it would be a label that lies: a spotless gun with
+ * no photograph is now worth 65% of latent, not 50%. The old factor also forced the photograph to
+ * be worth something only ABOVE 0.5, which is why a 0.48 shot used to be worth less than none — the
+ * split removes the cliff instead of flooring over it.
+ */
+export const CONDITION_SHARE = 0.65;
+export const PHOTO_SHARE = 0.35;
 
 /**
  * THE BEST SHOT EACH CAMERA CAN BANK, as a photo factor (tickets/T69).
@@ -156,51 +176,16 @@ export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half pric
  * shot) and tier 3 cleaning will bring a gun to its full latent value for sale."
  *
  * The tier caps the quality that can be BANKED, rather than scaling the shot down. A tier-1 camera
- * given a perfect shot banks 0.7; a tier-3 camera banks 1.0. So the ladder is 0.5 (no photo at
- * all) -> 0.7 -> 0.85 -> 1.0, and the top rung needs BOTH tier-3 services: cleaning is the other
- * half of the ceiling, since `CLEAN_FOUL_FLOOR[2]` is 0.
+ * given a perfect shot banks 0.7; a tier-3 camera banks 1.0. So the photograph's ceiling is
+ * `PHOTO_SHARE × this`, and the top rung needs BOTH tier-3 services: cleaning is the other half,
+ * since `CLEAN_FOUL_FLOOR[2]` is 0.
  *
- * ⚠ THE CAPS SIT ABOVE `NO_PHOTO_FACTOR`, deliberately. A camera that could not beat no photo at
- * all would make the first room unlock a downgrade, and "the room is worse than doing nothing" is
- * not a progression the player can read.
+ * ⚠ "A camera that could not beat no photo at all would make the first room unlock a downgrade" is
+ * now guaranteed STRUCTURALLY rather than by these caps sitting above an old floor: the photograph
+ * is an ADDITIVE share, so any banked shot — 0.15 included — adds value that no amount of filth
+ * multiplies away.
  */
 export const PHOTO_TIER_CEIL = [0.7, 0.85, 1.0];
-
-/**
- * What a banked photograph is worth, in value-factor terms.
- *
- * ⚠ THE FLOOR IS ON THE SHOT, not just on the caps. `PHOTO_TIER_CEIL` was documented as sitting
- * above `NO_PHOTO_FACTOR` "deliberately" so that no camera could be a downgrade — but that only
- * capped the BEST a tier could bank. Nothing stopped a WEAK shot from banking below the floor, and
- * a weak shot is the common case, not the edge: a first-time player who presses SPACE at the
- * station without touching a control scores ~0.48, which made the gun worth **less** than leaving
- * it unstaged (`520 × 0.05 × 0.481 = $12.51` against `$13.00` for no photo at all). The game was
- * taxing the attempt at the service.
- *
- * Observed as "taking photos doesn't seem to be updating the bar" — and it genuinely was not:
- * the shot banked, the price did not move, and for any shot under 0.5 it moved DOWN.
- *
- * ONE EXPORT because two call sites compute this (`gunValue` and `gunValueParts`) and they must
- * never disagree about the same photograph — the bar and the sale price read it independently.
- */
-export function photoValueFactor(photo: number | null | undefined): number {
-  if (photo === null || photo === undefined) return NO_PHOTO_FACTOR;
-  // ANY photograph, however poor, clears the no-photo price by at least `MIN_PHOTO_GAIN`.
-  return Math.max(NO_PHOTO_FACTOR + MIN_PHOTO_GAIN, photo);
-}
-
-/**
- * The smallest thing a photograph may add, as a share of latent value.
- *
- * "ANY photo should be worth something. it should be part of the core loop. it should also always
- * be worth the time to take one compared to just banking the guns." (2026-12-24)
- *
- * A floor rather than a curve: a shot that scores 0.15 still lifts the gun above what staging it
- * unphotographed would have fetched. The review card keeps reporting the TRUE quality — this moves
- * what the photograph is WORTH, not what the shot was, so the card and the bar never tell the
- * player their print was better than it was.
- */
-export const MIN_PHOTO_GAIN = 0.15;
 
 /** The photo factor a shot of this quality banks on this camera. Pure, for the tests. */
 export function photoFactorOf(quality: number, photoTier: number): number {
@@ -3335,32 +3320,30 @@ export class GameEngine {
     // into "the part condition is responsible for" and "the part the photograph added on top of it"
     // is what makes them additive: condition$ + photo$ === gunValue(gun), by construction.
     //
-    // The seam sits at `NO_PHOTO_FACTOR`: condition owns the value up to the no-photo price, and
-    // everything above it is the photograph's. A gun with no photo has an EMPTY cyan segment, which
-    // is the other half of the same rule — the bar reports work done, not work owed.
+    // A gun with no photo has an EMPTY cyan segment — the bar reports work done, not work owed.
     const clean = Math.max(0, 1 - RUST_VALUE_LOSS * gun.rust);
-    const pf = photoValueFactor(gun.photo);
-    // ⚠ THE PHOTOGRAPH'S SHARE IS **NOT** MULTIPLIED BY CONDITION. This is the change that makes a
-    // photograph worth the time, and it answers: *"ANY photo should be worth something… it should
-    // also always be worth the time to take one compared to just banking the guns."*
+    // ⚠ TWO ADDITIVE SHARES OF LATENT, NEITHER MULTIPLIED BY THE OTHER: a 65/35 split in which
+    // condition owns the larger half.
     //
-    // The old model was `base × clean × pf`, which multiplied the photo's gain by condition too —
-    // so on a fully fouled gun (clean 0.05) a 72% photograph of a $1,300 rifle added **$13** over
-    // staging it unphotographed. Thirteen dollars for walking to another room, pressing F, working
-    // two knobs and reading a review card. The shot was fine; the MULTIPLIER was eating it, and no
-    // amount of skill at the minigame could outrun a 0.05.
+    //   condition$ = base × clean × CONDITION_SHARE          0.65 of latent, spotless
+    //   photo$     = base × (gun.photo ?? 0) × PHOTO_SHARE  0.35 of latent, on a tier-3 perfect shot
     //
-    // Condition now owns the half-price baseline and the photograph ADDS on top of it, in dollars:
+    // Spotless + perfect is `0.65b + 0.35b = b` exactly, so full latent still needs BOTH services.
     //
-    //   condition$ = base × clean × NO_PHOTO_FACTOR     what the gun's state is worth
-    //   photo$     = base × (pf − NO_PHOTO_FACTOR)      what the photograph added
+    // ⚠ WHY THE PHOTOGRAPH IS NOT MULTIPLIED BY CONDITION. The old `base × clean × pf` multiplied
+    // the photo's gain by condition too, so on a fully fouled gun (clean 0.05) a 72% photograph of a
+    // $1,300 rifle added **$13** over staging it unphotographed — thirteen dollars for the walk, the
+    // F press, two knobs and a review card. No amount of skill at the minigame could outrun a 0.05.
+    // *"ANY photo should be worth something… always worth the time to take one compared to just
+    // banking the guns."* An additive share also removes the CLIFF that made a 0.48 shot worth less
+    // than no shot at all: there is no longer a threshold to fall below.
     //
-    // They still sum to the price exactly, and BOTH services are still required for full latent:
-    // clean + perfect = 0.5b + 0.5b = b, and cleaning alone (0.5b) is still worth more than a
-    // photograph alone on a filthy gun (0.025b + 0.20b = 0.225b). What changed is that the
-    // photograph's contribution no longer collapses with the gun it was taken of.
-    const condition = gun.baseValue * clean * NO_PHOTO_FACTOR;
-    const photo = gun.baseValue * Math.max(0, pf - NO_PHOTO_FACTOR);
+    // ⚠ The consequence, stated rather than hidden: on a FILTHY gun the photograph is the larger of
+    // the two (condition is near nothing), and a perfect print on a filthy gun outvalues a cleaned
+    // but unphotographed one. That is the intended reading of "part of the core loop" — but it does
+    // make the camera the stronger service in practice, and it is a flag, not an oversight.
+    const condition = gun.baseValue * clean * CONDITION_SHARE;
+    const photo = gun.baseValue * Math.max(0, gun.photo ?? 0) * PHOTO_SHARE;
     return {
       condition,
       photo,

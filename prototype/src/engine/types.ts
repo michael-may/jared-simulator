@@ -61,7 +61,14 @@ export interface Gun {
   baseValue: number;
   /** visual/physical archetype — which placeholder model to draw (superseded by contentId, T38) */
   model: GunModel;
-  /** 0..1 fouling level (rust/contamination unified) — value = baseValue * (1 - RUST_VALUE_LOSS * rust) * photoFactor */
+  /**
+   * 0..1 fouling level (rust/contamination unified).
+   *
+   * Value is TWO ADDITIVE SHARES of baseValue, not one product:
+   *   condition$ = baseValue * (1 - RUST_VALUE_LOSS * rust) * CONDITION_SHARE   (0.65 of latent)
+   *   photo$     = baseValue * (photo ?? 0) * PHOTO_SHARE                       (0.35 of latent)
+   * so fouling scales the condition share only and never multiplies the photograph away.
+   */
   rust: number;
   /** photo quality 0..1 once photographed at the photo station; null = not yet */
   photo: number | null;
