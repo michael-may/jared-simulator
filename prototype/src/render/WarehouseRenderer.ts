@@ -5275,6 +5275,39 @@ export class WarehouseRenderer {
       for (const m of this.ratMeshes.values()) this.scene.remove(m);
       this.ratMeshes.clear();
     });
+    // T69 station dressing: a camera on a tripod in the photo room and a supply kit on the
+    // cleaning bench. Both were empty tables while the game named their contents in the prompt
+    // ("SOLVENTS + PATCHES"), which is the gap these close.
+    //
+    // Decoration ONLY — no collider, no per-object behaviour, never read back. So unlike the
+    // staged furniture they are plain scene children with no rebuild path, and on a load failure
+    // they are simply ABSENT rather than replaced by a box stand-in: the room then looks exactly
+    // as it does today, which beats a second copy of the prop that has to be kept in step.
+    const dress = (url: string, at: [number, number, number], yaw: number): void => {
+      grab(url, g => {
+        g.position.set(at[0], at[1], at[2]);
+        g.rotation.y = yaw;
+        g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.receiveShadow = true; });
+        this.scene.add(g);
+      });
+    };
+    // The tripod faces +X out of the builder. Object yaw maps +X to (cos yaw, 0, -sin yaw), so
+    // to aim the lens along (dx, dz) the yaw is atan2(-dz, dx).
+    //
+    // Aimed at the BACKDROP, derived from where the backdrop actually is rather than typed as a
+    // constant: the tripod stands beside the table (PHOTO_INTERACT is 0.8 m from the table
+    // centre and a 1.5 m tripod there is inside the player), so a flat PI/2 would point the lens
+    // PARALLEL to the backdrop — a camera set up to photograph the side wall. Moving the photo
+    // table now moves the aim with it.
+    const photoRoom = ROOMS.find((r) => r.name === 'Photo Room');
+    const backdropZ = (photoRoom?.z0 ?? -12) + WALL_T / 2 + RAIL_T;
+    const CAM_X = -2.5;
+    const CAM_Z = -10.4;
+    dress('/models/props/cameratripod.glb', [CAM_X, 0, CAM_Z],
+      Math.atan2(-(backdropZ - CAM_Z), PHOTO_POS[0] - CAM_X));
+    // Bench top is 0.1 thick centred at y 0.9, so its surface is 0.95. The kit's origin is at
+    // its base, so that is the y it goes at — anything less and the tray sinks into the wood.
+    dress('/models/props/benchkit.glb', [BENCH_POS[0] + 0.2, 0.95, BENCH_POS[1]], Math.PI);
   }
 
   /** Drop the staged furniture so the next frame redraws it with the GLBs that just landed. */
