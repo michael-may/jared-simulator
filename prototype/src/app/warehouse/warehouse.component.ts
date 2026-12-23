@@ -5,7 +5,7 @@ import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
-import { BROKER_GOAL } from '../../engine/GameEngine';
+import { BROKER_GOAL, MULT_LEVELS, multLevel } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -370,6 +370,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // half of a debug control nobody reaches for.
     const corrupt = this.engine.state.delirium?.corrupt ?? 0;
     this.renderer.setMusicCorruption(Math.max(corrupt, this.flags.musicCorrupt()));
+
+    // ENERGY IS THE MULTIPLIER. T60 named the pair "energy and corruption" and gave corruption a
+    // driver while leaving energy on the debug slider alone, which meant the bed never changed as
+    // the run went anywhere. `multLevel` is 1..4 and maps onto 0..1: x1 is the baseline pad (which
+    // is not silence — 0 means "no bed on top", per Ambience) and x4 is the full bed.
+    //
+    // A RATHER blunt instrument on purpose: the multiplier is the run's one visible measure of
+    // momentum, and the bed is how the room should feel like it is keeping up with it.
+    const m = this.engine.state.multiplier;
+    const energy = (multLevel(m.level) - 1) / (MULT_LEVELS.length - 1);
+    this.renderer.setMusicEnergy(Math.max(energy, this.flags.musicEnergy()));
     this.heading.set(this.renderer.heading);
     const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
     this.nearby.set(t);
@@ -585,7 +596,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // purpose is to feed all belong on the screen where they can be watched.
     //
     // Order is cause then effect: FILTH and DEL are the condition, MUL is what it is costing you.
+    //
+    // ROW GEOMETRY, shared by all three so their bars end on one column. The level field is
+    // the last two interior columns and only MUL uses it, but FILTH and DEL keep the bar the
+    // same width anyway: three bars of different lengths in one box read as three different
+    // meters rather than three readings of one place.
     const mw = 30;
+    const BAR_X = 9;
+    const LVL_X = 27;
+    const LVL_W = 2;
+    const BW = LVL_X - 1 - BAR_X; // 18 cells, ending on the column before the level field
     const s = new Term(mw, 5);
     // STATUS, not SHIFT (T67). "SHIFT" named the sprint key, which this panel has nothing to do
     // with — two SHIFTs on one screen, one a control and one a readout.
@@ -602,7 +622,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // The same rule applies to DEL: a fraction, no number. An exact figure beside a felt
     // condition turns it into a quota, and delirium is the most felt condition in the game.
     s.str(2, 1, 'FILTH', label);
-    s.meter(9, 1, mw - 11, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
+    s.meter(BAR_X, 1, BW, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
 
     // DEL — blank until the warehouse is open, which is the ramp's own gate. A gauge that cannot
     // move must not be drawn: a dead bar at the bottom of a panel reads as a broken meter.
@@ -610,26 +630,37 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     if (st.warehouseUnlocked === true && del) {
       const tier = Math.min(del.tier, DELIRIUM_RAMP.length - 1);
       s.str(2, 2, 'DEL', label);
-      // `1 - level`: every other meter here fills as the thing it measures GOES UP, and a bar
-      // that fills as you get worse is the one the player will read backwards. What grows is
-      // how much of you is left.
-      s.meter(9, 2, mw - 11, 1 - del.level, { fg: DELIRIUM_RAMP[tier] });
+      // FILLS AS YOU COME UNGLOUED, and this took a player looking at it to get right. It shipped
+      // as the complement (`1 - level`, "how much of you is left") on the reasoning that every
+      // other meter here fills as its subject goes up — which reads as a BROKEN meter, because a
+      // nearly-empty bar is not what anyone expects from "you are very delirious".
+      //
+      // The desk was never wrong and is NOT being changed: its DEL row also passes `1 - level`, but
+      // with `bar: 'keep'`, which anchors the solid block at the label and counts what is GONE — so
+      // the inversion cancels and level 1 paints solid there too. `Term.meter` has no 'keep'; its
+      // filled cells are simply the first `frac` of them. Two painters, one meaning, and the
+      // complement belongs to the one that counts what is gone.
+      s.meter(BAR_X, 2, BW, del.level, { fg: DELIRIUM_RAMP[tier] });
     }
 
-    // MUL — the productivity the staging and the winning closes are both feeding (T68). Same
-    // track/fill rule the desk uses: the colour is the TIER, not the fill, so every cell changes
-    // together when the level does.
+    // MUL — the productivity the staging and the winning closes are both feeding (T68).
     //
     // ONE colour, not the desk's two. The desk's row draws the tier you are ON in solid and the
     // tier you are climbing toward in dots, which needs a bespoke painter; `Term.meter` takes one
     // style for both halves. Taking the ON colour keeps the panel internally consistent (every
     // row here is one colour) and keeps the reading that matters — the colour is the rung, not
     // the fill — without importing a second bar idiom into the same three rows.
+    //
+    // THE x VALUE IS SHOWN, because the bar alone cannot tell x1-at-zero-progress from x4-at-
+    // zero-progress, and those are very different runs. Same field and same colours as the desk:
+    // dim grey at x1, yellow from x2 up.
     const m = st.multiplier;
+    const x = `x${multLevel(m.level)}`;
     s.str(2, 3, 'MUL', label);
-    s.meter(9, 3, mw - 11, m.bar, {
+    s.meter(BAR_X, 3, BW, m.bar, {
       fg: TIER_RAMP[Math.min(Math.max(m.level - 1, 0), TIER_RAMP.length - 1)],
     });
+    s.strRight(LVL_X, 3, x, LVL_W, { fg: x === 'x1' ? C.dgrey : C.yellow });
 
     this.paint(this.hudShift, s);
 
