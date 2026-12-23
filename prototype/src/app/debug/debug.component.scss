@@ -16,16 +16,34 @@
    ~30px-wide host at x=16 and its 260px min-width ran off the side of the screen.
    `:host(.class)` is the only way to reach this from inside the component: a parent sheet
    cannot style a child's template under emulated encapsulation. */
-/* The DOS view pins the toggle to the BOTTOM RIGHT (app.scss), so the panel has to open the
-   other way: UP, with its right edge level with the toggle's. Left as `top: 110%` it grew
-   downward off the bottom of the screen; left at `right: 0` against a toggle now at the right
-   edge it hung most of its 260px off the side. This is the same trap the toggle's own move out
-   of the topbar hit — the panel's anchor cannot live in the parent's stylesheet. */
 :host(.dos-debug) .debug-panel {
-  left: auto;
-  right: 0;
-  top: auto;
-  bottom: 110%;
+  left: 0;
+  right: auto;
+}
+
+/* The BUTTON alone moves to the bottom right (2026-12-23). The panel stays exactly where it was —
+   top left, opening right and down — because it is 286px of furniture that needs the space, and
+   covering the terminal's right column is what the left anchor was chosen to avoid.
+
+   It has to be written HERE, not in app.scss: `.debug-toggle` is in this component's template, so
+   a rule in the parent compiles to `.debug-toggle[_ngcontent-<app>]` and matches nothing. That is
+   the same encapsulation trap app.scss's own comment warns about, and it was walked into first —
+   the build went green and the button never moved. Only the HOST may be styled from app.scss.
+
+   `position: fixed`, and safe here: `app-debug` is a SIBLING of `<main>`, not inside it, and the
+   CRT collapse/expand transforms live on `main.content`. Inside a transformed ancestor `fixed`
+   resolves against that element's box and the button would fly off during clock-in.
+
+   Out of flow, so it stops giving the host its height — app.scss carries a `min-height` to keep the
+   panel's `top: 110%` landing where it always did. */
+:host(.dos-debug) .debug-toggle {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  /* Above the panel's z-index. The panel opens from the top left and can grow down past where the
+     button now sits; a button unreachable because a panel painted over it is the same failure as
+     the debug menu having no way back in. */
+  z-index: 110;
 }
 
 .debug-panel {

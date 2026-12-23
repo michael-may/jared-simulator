@@ -144,13 +144,17 @@
    it: the panel is absolute against the host, so the host has to be somewhere. */
 app-debug.dos-debug {
   position: fixed;
-  /* BOTTOM RIGHT, moved from the top left on request. The panel's anchor has to travel with it
-     — see `:host(.dos-debug) .debug-panel` in debug.component.scss, which now opens UP and to
-     the LEFT. Moving the toggle alone left the panel hanging off the right edge of the screen. */
-  top: auto;
-  bottom: 16px;
-  right: 16px;
-  left: auto;
+  top: 10px;
+  /* LEFT, not right. The panel hangs off the RIGHT of its toggle by default and grows
+     downward, which in the DOS view put it straight over the right column — including the
+     STATUS box, which is the one thing a developer may want to look at WHILE the panel is
+     open (the mult-bar tiers are set from here). Anchored left, it clears that column. */
+  left: 16px;
+  /* The button's height, kept on the host even though the button has moved out of flow (see
+     below). The panel hangs off the host at `top: 110%`, so a host that collapsed to zero would
+     pull the panel up to y 10 — the button was supposed to move, not the panel. 32px is the
+     toggle's measured box; it is here to hold a position still, not to describe the button. */
+  min-height: 32px;
   z-index: 60;
   /* The PANEL's anchor is NOT set here. A parent stylesheet cannot reach into a child
      component's template under emulated encapsulation — this rule compiles to
@@ -159,3 +163,9 @@ app-debug.dos-debug {
      `:host(.dos-debug)`. Setting it here left the panel on `right: 0` against a toggle that
      had moved to the left edge, which hung 260px of panel off the side of the screen. */
 }
+
+/* ⚠ The BUTTON's own rule is NOT here. `.debug-toggle` lives in debug.component's template, so a
+   selector in this file compiles to `... .debug-toggle[_ngcontent-<app>]` and matches nothing —
+   the same trap the note above describes, walked into once already. It lives in
+   debug.component.scss as `:host(.dos-debug) .debug-toggle`. Only the HOST may be styled here,
+   because the host element is the one written in app.html. */
