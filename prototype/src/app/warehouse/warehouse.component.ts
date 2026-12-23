@@ -14,9 +14,9 @@ import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card'
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
 import {
-  METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS, TILT_PITCH_MAX, TILT_RATE,
-  TILT_YAW_MAX, exposureStops, focusError, gradeNote, gradeShot, handTremor, idealFocus,
-  motionSmear, offFaceFromYaw, photoRig, scrubFactor,
+  FOCUS_NEAR_M, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS, TILT_PITCH_MAX,
+  TILT_RATE, TILT_YAW_MAX, exposureStops, focalDistance, focusError, gradeNote, gradeShot,
+  handTremor, motionSmear, offFaceFromYaw, photoRig, scrubFactor,
 } from './station-rigs';
 
 /**
@@ -947,7 +947,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // "Instant camera", not "Polaroid": a brand name is one the player could recognise and one
     // the game has no licence for — the same rule that keeps the real gun names out of the data.
     const cam = st.tier === 1 ? 'INSTANT CAMERA' : st.tier === 2 ? 'DIGITAL' : 'DIGITAL + TRIPOD';
-    panelField(t, W, h, ' PHOTO STATION ');
+    // NO FIELDSET TITLE. The box said ' PHOTO STATION ' and the room the player is standing in
+    // is labelled PHOTO ROOM two lines above it on the HUD bar — the card was naming the room it
+    // was already in, and a title costs the top row of a card that has six rows of live numbers.
+    panelField(t, W, h, '');
     t.strFit(2, 1, sh ? cam : `${cam}${st.tier === 1 ? ' — 3 SHEETS' : ''}`, W - 4, { fg: C.yellow });
     t.strFit(2, 2, sh ? name : name, W - 4, dim);
 
@@ -984,6 +987,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       t.strRight(KEY_X, row, key, KEY_W, dim);
     };
     knob(4, 'FOCUS', st.focus, !rig.manualFocus, 'SCROLL');
+    // WHAT THE RING IS POINTED AT, in metres. The bar alone says where the ring is; the number
+    // says what it is set TO, and that is the thing the player compares against the room. Focus is
+    // a function of distance now, so the readout is a distance — and the live feedback is the
+    // PICTURE, which goes soft as the ring falls off (see `focusError` → the lens shader).
+    if (rig.manualFocus) {
+      t.str(33, 4, `${focalDistance(st.focus).toFixed(1)}m`, { fg: C.brown });
+    }
     // The shutter prints its SPEED where a bar would go. A bar for a five-position dial would be
     // a bar with five states in it, and the number is the thing the player is actually choosing.
     t.str(2, 5, 'SHUTTER', dim);
@@ -1404,8 +1414,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    * walking already worked and only the comment said otherwise. What the brief was reaching for
    * is that the TIER-3 rig is immovable, and `photoRig(3).sway === 0` is where that lives.
    *
-   * The knobs start mid-scale rather than at the ideal, because the ideal is per-gun
-   * (`idealFocus`) and a station that opened already-correct would have nothing to adjust.
+   * The ring starts mid-scale rather than on the subject, so a station that opened already-correct
+   * would have nothing to adjust — but there is no per-gun ideal any more: focus is a function of
+   * DISTANCE, and the distance the player is standing at is whatever they walked to.
    */
   private openPhoto(id: string): void {
     const gun = this.s().guns.find(g => g.id === id);
@@ -1449,11 +1460,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       const stops = exposureStops(st.shutter, this.renderer.photoLightNow);
       const gain = Math.min(1.9, Math.max(0.45, Math.pow(2, stops * 0.5)));
       const smear = motionSmear(st.shutter, tr.mag);
+      // THE SUBJECT'S DISTANCE, measured every frame. This is what makes focus a function of
+      // distance rather than of a hidden constant: step in and the picture goes soft until the ring
+      // follows you. It is read here rather than stored on open because the player can walk WHILE
+      // the station is up — that is the ask framing was added for.
+      const subjectM = this.renderer.photoSubjectDistance;
       // The smear runs along the hand's own motion, so the direction is the tremor's velocity.
       const dY = tr.yaw - this.lastTremor.yaw;
       const dP = tr.pitch - this.lastTremor.pitch;
       const mag = Math.hypot(dY, dP);
-      this.renderer.setPhotoSim(true, gain, focusError(st.focus, st.id), smear,
+      this.renderer.setPhotoSim(true, gain, focusError(st.focus, subjectM), smear,
         mag > 1e-6 ? dY / mag : 1, mag > 1e-6 ? -dP / mag : 0);
       this.lastTremor = { yaw: tr.yaw, pitch: tr.pitch };
       // FALSE MOUSE-LOOK: the tremor is written into the camera's own aim, so the view the player
@@ -1508,7 +1524,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const rig = photoRig(st.tier);
     const grade = gradeShot(
       { focus: this.rig.focus, shutter: this.rig.shutter,
-        swayOffset: this.swayOffset, gunId: st.id,
+        swayOffset: this.swayOffset,
+        // MEASURED at the shutter, not at open: the player can walk while the station is up, and
+        // the grade has to describe the frame that was actually taken.
+        subjectM: this.renderer.photoSubjectDistance,
         // the tube's state at THIS shutter, published by the renderer that is drawing it
         liveLight: this.renderer.photoLightNow },
       rig,

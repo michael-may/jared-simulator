@@ -11,12 +11,14 @@
   removeItem(k: string) { this._m.delete(k); },
 };
 
-import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, RUST_VALUE_LOSS, photoRoomLight } from './src/engine/GameEngine';
+import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, RUST_VALUE_LOSS, photoRoomLight,
+  photoTubeFlicker } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
   offFaceFromYaw, TILT_YAW_MAX,
-  photoRig, idealFocus, gradeShot, gradeNote, exposureStops, motionSmear, focusError, METER_STOPS,
+  photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, focusError,
+  FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, METER_STOPS,
   SHUTTERS, SHUTTER_LABELS, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
 
@@ -115,16 +117,40 @@ ck('one shutter step is exactly one stop',
 ck('a normally lit room is exposed at 1/60', Math.abs(exposureStops(2, 1)) < 1e-9);
 ck('every speed has a label', SHUTTER_LABELS.length === SHUTTERS.length);
 ck('speeds run slow to fast', SHUTTERS.every((v, i) => i === 0 || v < SHUTTERS[i - 1]));
-ck('ideal focus is stable per gun', idealFocus('mosin') === idealFocus('mosin'));
-ck('ideal focus varies between guns', idealFocus('mosin') !== idealFocus('fg42'));
-ck('ideal focus stays in a reachable band', idealFocus('mosin') >= 0.2 && idealFocus('mosin') <= 0.8);
+// FOCUS IS A FUNCTION OF DISTANCE. The per-gun hash this replaces made the sweet spot a property
+// of WHICH GUN you held — invisible, unlearnable, and not something a lens does. These pin the
+// replacement's shape: a ring that maps to a real distance, log-scaled, with a log-scaled tolerance.
+ck('the ring spans a reachable range', Math.abs(focalDistance(0) - FOCUS_NEAR_M) < 1e-9 &&
+   Math.abs(focalDistance(1) - FOCUS_FAR_M) < 1e-9);
+ck('the ring is monotonic', focalDistance(0.25) < focalDistance(0.5) && focalDistance(0.5) < focalDistance(0.75));
+ck('the ring is LOG-scaled, not linear',
+   // Linear would put the dial's midpoint at half the metre range; log puts it at the geometric
+   // mean. This is the assertion that fails if someone "simplifies" the curve.
+   Math.abs(focalDistance(0.5) - Math.sqrt(FOCUS_NEAR_M * FOCUS_FAR_M)) < 1e-6,
+   focalDistance(0.5).toFixed(3));
+ck('a ring set to the subject distance is sharp', focusError(0.5, focalDistance(0.5)) === 0);
+ck('focus error rises with DISTANCE', focusError(0.5, 6.0) > focusError(0.5, 2.0) &&
+   focusError(0.5, focalDistance(0.5) * 2) > focusError(0.5, focalDistance(0.5) * 1.05));
+// Tolerance, not `=== 1`: the input is a PRODUCT (`focalDistance × 2^OCTAVES`) and the quotient
+// that comes back out is 0.7499999… rather than 0.75, so exact equality here would be asserting
+// something about float rounding. The claim is "an octave is the ceiling", which a 1e-9 band states
+// honestly — and the clamp itself is pinned exactly, two octaves out.
+ck('one octave off is fully soft',
+   focusError(0.5, focalDistance(0.5) * Math.pow(2, FOCUS_OCTAVES)) >= 1 - 1e-9);
+ck('the error CLAMPS rather than running past 1',
+   focusError(0.5, focalDistance(0.5) * 8) === 1 && focusError(0.5, 0.01) === 1);
+ck('the table distance sits inside the ring\'s range',
+   focalDistance(0) < 1.7 && 1.7 < focalDistance(1), 'standing eye ~1.7m');
 
 // THE SHUTTER TRADE: light against motion. The old pair was aperture (light vs depth of field)
 // plus an exposure knob; both consequences were invisible, so this is the version where one knob's
 // two costs are things the player can see — a dark or blown frame, and a smeared one.
-const want = idealFocus('mosin');
-const slow = gradeShot({ focus: want, shutter: 0, swayOffset: 0.8, gunId: 'mosin' }, r2);
-const fast = gradeShot({ focus: want, shutter: 4, swayOffset: 0.8, gunId: 'mosin' }, r2);
+// The subject stands 1.7 m off — the distance a player at the photo table actually is — and the
+// ring is set to POINT at it, so every shot below isolates the term being measured.
+const SUBJECT_M = 1.7;
+const RING = Math.log(SUBJECT_M / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
+const slow = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.8, subjectM: SUBJECT_M }, r2);
+const fast = gradeShot({ focus: RING, shutter: 4, swayOffset: 0.8, subjectM: SUBJECT_M }, r2);
 ck('a slow shutter smears the hand', slow.blur > fast.blur,
    `${slow.blur.toFixed(2)} vs ${fast.blur.toFixed(2)}`);
 ck('a fast shutter freezes it', fast.blur < 0.05, `${fast.blur.toFixed(2)}`);
@@ -136,48 +162,48 @@ ck('a slow shutter in a bright room blows out',
    slow.stops > 1 && gradeNote(slow).startsWith('BLOWN'), `${slow.stops.toFixed(2)} stops`);
 // the meter's centre is reachable at every tier: this is a skill, not a coin flip
 ck('a lit room has a correct speed', (() => {
-  const g = gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2);
+  const g = gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2);
   return Math.abs(g.stops) < 0.01 && g.exposureErr === 0;
 })());
 ck('a dark room is correct one step slower', (() => {
-  const g = gradeShot({ focus: want, shutter: 1, swayOffset: 0, gunId: 'mosin' }, r1);
+  const g = gradeShot({ focus: RING, shutter: 1, swayOffset: 0, subjectM: SUBJECT_M }, r1);
   return g.exposureErr === 0 && gradeNote(g) === '';
 })());
 ck('the meter pins at full scale', (() => {
-  const g = gradeShot({ focus: want, shutter: 0, swayOffset: 0, gunId: 'mosin' },
+  const g = gradeShot({ focus: RING, shutter: 0, swayOffset: 0, subjectM: SUBJECT_M },
     { ...photoRig(2), light: 0.01 });
   return Math.abs(exposureStops(0, 0.01)) > METER_STOPS;
 })());
 ck('a good shot is actually good', (() => {
-  const g = gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2);
+  const g = gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2);
   return g.quality > 0.85;
 })(), '');
 
 // the tripod takes the tremor to zero, which is what makes a slow shutter safe on it
 ck('sway blurs at tier 1 on a slow shutter', (() => {
-  const g = gradeShot({ focus: want, shutter: 0, swayOffset: 0.9, gunId: 'mosin' }, r1);
+  const g = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.9, subjectM: SUBJECT_M }, r1);
   return g.blur > 0.2 && g.quality < 0.85;
 })());
 // The claim is about MOTION, not about the frame being good: at 1/15 in a lit room a tripod's
 // shot is still over-exposed, and no tripod in the world fixes that. Asserting quality here
 // would be asserting something about the meter, which is a different check two rows up.
 ck('tripod makes sway irrelevant even at 1/15', (() => {
-  const hand = gradeShot({ focus: want, shutter: 0, swayOffset: 0.9, gunId: 'mosin' }, r1);
-  const trip = gradeShot({ focus: want, shutter: 0, swayOffset: 0.9, gunId: 'mosin' }, r3);
+  const hand = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.9, subjectM: SUBJECT_M }, r1);
+  const trip = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.9, subjectM: SUBJECT_M }, r3);
   return trip.blur === 0 && hand.blur > 0.2;
 })());
 ck('misfocus is its own failure', (() => {
-  const g = gradeShot({ focus: 0, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2);
+  const g = gradeShot({ focus: 0, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2);
   return g.misfocus > g.blur && gradeNote(g) === 'OUT OF FOCUS';
 })());
 ck('a good shot gets no complaint',
-   gradeNote(gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2)) === '');
+   gradeNote(gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2)) === '');
 // the preview draws the SAME misfocus the grade charges — one opinion about one knob
 ck('focusError is what the grade charges',
-   focusError(0, 'mosin') === gradeShot({ focus: 0, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2).misfocus);
+   focusError(0, SUBJECT_M) === gradeShot({ focus: 0, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2).misfocus);
 // the tube failing mid-shutter is a failure the shutter CANNOT answer, and the note says so
 ck('a tube dropout is named, not the shutter', (() => {
-  const g = gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin', liveLight: 0.02 }, r2);
+  const g = gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M, liveLight: 0.02 }, r2);
   return g.lightFailed && g.exposureErr > 0.2 && gradeNote(g) === 'THE LIGHT FAILED — WAIT FOR IT';
 })());
 ck('motionSmear is zero when the hand is still', motionSmear(0, 0) === 0);
@@ -220,10 +246,54 @@ ck('the rig and the room are the SAME light',
 {
   // At ONE fixed speed, so the difference measured is the ROOM's and not the player's choice of
   // dial. A shutter chosen per room would expose the same frame twice and prove nothing.
-  const dim = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), shutter: 2, swayOffset: 0.5 }, photoRig(1));
-  const lit = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), shutter: 2, swayOffset: 0.5 }, photoRig(2));
+  const dim = gradeShot({ subjectM: SUBJECT_M, focus: RING, shutter: 2, swayOffset: 0.5 }, photoRig(1));
+  const lit = gradeShot({ subjectM: SUBJECT_M, focus: RING, shutter: 2, swayOffset: 0.5 }, photoRig(2));
   ck('a dim room costs a hand-held shot quality', dim.quality < lit.quality,
      `${dim.quality.toFixed(2)} vs ${lit.quality.toFixed(2)}`);
+}
+
+// ------------------------------------------------------------------ the tube
+//
+// The flicker is TWO layers and the slow one is the mechanic, so both halves get pinned: the
+// stutter that reads as a failing tube, and the SAG that makes the shutter a decision rather than
+// a lottery. Before the sag existed every dark moment was shorter than a blink, so the right play
+// was to press the button and hope — the room was dimmed on a schedule the player could not act on.
+{
+  const HZ = 60;
+  const N = 60 * HZ;
+  const v: number[] = [];
+  for (let i = 0; i < N; i++) v.push(photoTubeFlicker(i / HZ));
+  ck('the flicker is deterministic in t', photoTubeFlicker(12.34) === photoTubeFlicker(12.34));
+  ck('the flicker stays inside 0..1', v.every(x => x >= 0 && x <= 1));
+
+  const winMean = (secs: number): number[] => {
+    const w = Math.round(secs * HZ);
+    const out: number[] = [];
+    for (let i = 0; i + w <= N; i += w) {
+      let sum = 0;
+      for (let k = i; k < i + w; k++) sum += v[k];
+      out.push(sum / w);
+    }
+    return out.sort((a, b) => a - b);
+  };
+  const oneSec = winMean(1);
+  const dark = oneSec[0];
+  const bright = oneSec[oneSec.length - 1];
+  ck('there is a WHOLE SECOND the room is dark', dark < 0.45, dark.toFixed(3));
+  ck('and there is a WHOLE SECOND it is bright', bright > 0.75, bright.toFixed(3));
+  // THE CLAIM THE SAG EXISTS FOR: darkness arrives in STRETCHES, so a 1 s stretch is far darker
+  // than another. Flutter alone would make every 1 s window average out to roughly the same
+  // middling number, which is the "just flashing" failure this replaced.
+  ck('darkness comes in STRETCHES, not evenly spread', dark < bright * 0.5,
+     `${dark.toFixed(2)} vs ${(bright * 0.5).toFixed(2)}`);
+  // …and the stutter is still ON TOP of the sag, inside a bright stretch.
+  let stutter = 0;
+  for (let i = 0; i + Math.round(0.2 * HZ) < N; i++) {
+    let sum = 0;
+    for (let k = i; k < i + Math.round(0.2 * HZ); k++) sum += v[k];
+    if (sum / Math.round(0.2 * HZ) > 0.8 && v.some((x, j) => j > i && j < i + Math.round(0.2 * HZ) && x < 0.3)) stutter++;
+  }
+  ck('the stutter still bites inside a bright stretch', stutter > 0, `${stutter} windows`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

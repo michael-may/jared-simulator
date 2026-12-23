@@ -574,10 +574,11 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  /* INSIDE the viewfinder's window (its inset is 13% top and bottom), not hanging off the
-     bottom of the screen over the black. The card is the camera's own readout, so it belongs
-     in the frame the camera is looking through. */
-  padding-bottom: 15vh;
+  /* INSIDE the viewfinder's window, not hanging off the bottom of the screen over the black.
+     The card is the camera's own readout, so it belongs in the frame the camera is looking
+     through — and with the window at 7%/9% rather than 13%/18% there is less dead black under it
+     than there used to be. */
+  padding-bottom: 9vh;
 
   /* Same cells as .hud-panel. Scoped rather than inherited because the card sits OUTSIDE
      `.dos-hud`, which is where that font-family is declared. */
@@ -603,11 +604,18 @@
   /* THE WINDOW. The 3D scene is full-viewport and always was; what says "you are looking
      through a viewfinder" is this mask — everything outside the frame is knocked back, so the
      room reads as seen through a piece of glass rather than as the warehouse with a dot on it.
-     CSS rather than a Term because it is a picture of the room, not a readout. */
+     CSS rather than a Term because it is a picture of the room, not a readout.
+
+     ⚠ THIS WAS DELETED ONCE AND PUT BACK. "Get the UI more integrated, the box can go edge to
+     edge" was read as "remove the mask", and the mask came back immediately: it is the single
+     strongest cue that the station is a MODE over the live room rather than a new screen, and
+     without it the warehouse just has a card on it. What "more integrated" actually wanted is the
+     WINDOW BIGGER — 7%/9% instead of 13%/18% — which is what the inset below is. Removing a
+     presentation is not free, and the cost here was the whole read of the mode. */
   &::before {
     content: '';
     position: absolute;
-    inset: 13% 18%;
+    inset: 7% 9%;
     box-shadow:
       /* PURE BLACK, not a knock-back: the point of the frame is that everything outside the
          window is not the photograph, and a translucent surround leaves the room faintly

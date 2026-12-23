@@ -877,6 +877,24 @@ backdrop. The table height is just `PHOTO_TABLE_TOP`; the model's origin already
 The rule generalises: **a normalisation applied at construction is an invariant, not a suggestion —
 re-measuring it later measures everything else that moved in.**
 
+**A hidden target is a target the player cannot learn, so make it a property of the ROOM.** The
+photo station's focus ring used to hash the gun's id and hide the sweet spot inside it. That is not
+a lens behaviour, it is not visible on screen, and it could only be learned by failing a shot and
+being told which. Focus is now a function of the camera's **distance** to the subject — a ring that
+maps 0..1 to 0.6–7 m logarithmically, graded in octaves off the measured distance — and the distance
+comes from the renderer, which owns the subject's position. Two things fell out for free: the knob
+is no longer blind (the lens shader draws the defocus, so the player scrolls until it snaps, exactly
+as on a real camera), and it now **ties focus to WASD**, because stepping in throws the ring out.
+The general rule: **a tuning target the player cannot see belongs to a system they can observe.**
+
+**A hazard shorter than a blink is not a hazard, it is a lottery.** The photo room's failing tube
+stepped every ~143 ms, which reads as a flicker and is ignorable: every dark moment is over before
+the player could act on it, so the correct play is to press the shutter and hope. A second, slower
+layer — a ~1.15 s cell sitting under the flutter — makes the room dim for a *stretch*, so the meter
+drops and stays down and the player has a decision (slow the shutter and take the smear, or wait).
+Measured over 60 s: darkest whole second 0.16, brightest 0.94. **If a random hazard cannot be
+reacted to within its own duration, it is not difficulty — extend the duration or remove it.**
+
 ### 4.4 Test tiering — targeted before end-to-end
 
 The warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader: a

@@ -127,12 +127,14 @@ import { PHOTO_SHOTS_TIER1, photoRoomLight } from '../../engine/GameEngine';
  * dot up and never fight for the frame. Driving false mouse-look means the view itself wanders
  * and the reticle stays put, which is what "you are holding a camera" feels like.
  *
- * 0.045 rad is ~2.6°, about 4% of the frame at the station's field of view — felt, not sickening.
- * These two numbers and VF_DOT are ONE tremor seen three ways; moving one without the others
- * breaks the agreement between what the view does and what the marker claims.
+ * ⚠ 0.045 rad read as WEAK in playtest — "the mouse easily overrides it". These are roughly double
+ * that (~4.9° yaw / ~3.2° pitch), and amplitude is only half the fix: see the lobe rates below,
+ * because the two failures are different. A small amplitude is a tremor you can see and ignore;
+ * a FAST slow-lobe is one the mouse outruns between corrections. The lengthened lobe is what makes
+ * the aim drift somewhere the player has to keep chasing.
  */
-export const SHAKE_YAW = 0.045;
-export const SHAKE_PITCH = 0.030;
+export const SHAKE_YAW = 0.085;
+export const SHAKE_PITCH = 0.055;
 
 export interface HandTremor {
   /** false mouse-look, radians */
@@ -158,14 +160,18 @@ export interface HandTremor {
  *    that stopping the mouse lets the shot drift out of frame.
  *  - The fast lobes are why it still *feels* like a hand and not a slow pan.
  *
- * ⚠ Tuning numbers, unplaytested: 0.55 / 0.30 / 0.15 is the first mix that read as fighting
- * rather than as vibration. If the shot becomes unwinnable, lengthen the slow lobe's period
- * before touching SHAKE_YAW — a longer period drifts further per second of correction.
+ * The slow lobes run at 0.42 / 0.37 rad/s — a 15-17 s period, down from 0.8 / 0.63. That is the
+ * playtested correction: at the old rates a lobe completed a cycle inside the time it takes to
+ * move the mouse twice, so the aim sprang back before the player had committed to a correction
+ * and the whole thing read as jitter on a steady aim.
+ *
+ * ⚠ Still tuning numbers. If the shot becomes unwinnable, lengthen the slow lobe's period further
+ * before touching SHAKE_YAW.
  */
 export function handTremor(t: number, amp: number): HandTremor {
   const a = Math.max(0, Math.min(1, amp));
-  const yaw = a * SHAKE_YAW * (0.55 * Math.sin(t * 0.8) + 0.30 * Math.sin(t * 3.1) + 0.15 * Math.sin(t * 7.3 + 1.2));
-  const pitch = a * SHAKE_PITCH * (0.50 * Math.sin(t * 0.63 + 2.1) + 0.30 * Math.sin(t * 2.3 + 0.7) + 0.20 * Math.sin(t * 8.1));
+  const yaw = a * SHAKE_YAW * (0.55 * Math.sin(t * 0.42) + 0.30 * Math.sin(t * 3.1) + 0.15 * Math.sin(t * 7.3 + 1.2));
+  const pitch = a * SHAKE_PITCH * (0.50 * Math.sin(t * 0.37 + 2.1) + 0.30 * Math.sin(t * 2.3 + 0.7) + 0.20 * Math.sin(t * 8.1));
   const mag = a * Math.min(1, Math.abs(0.5 * Math.sin(t * 3.1) + 0.22 * Math.sin(t * 7.3)) * 2);
   return { yaw, pitch, mag };
 }
@@ -206,10 +212,12 @@ const SHUTTER_REF = 1 / 60;
 /**
  * How much hand movement smears per second of open shutter, 0..1 units.
  *
- * ⚠ Tuning number, unplaytested. It is the whole reason a slow shutter is a mistake rather than
- * a free upgrade, so it is the number to move first if the trade never bites.
+ * ⚠ 6 was too weak in playtest — "the motion blur smearing needs to be a little stronger". At 11,
+ * 1/15 smears a whole frame and 1/60 still reads as soft, so every rung of the dial has a
+ * consequence rather than only its slowest two. It is the whole reason a slow shutter is a mistake
+ * rather than a free upgrade, so it stays the number to move first.
  */
-const SMEAR_PER_SEC = 6;
+export const SMEAR_PER_SEC = 11;
 /** The meter's full-scale deflection, in stops. Past this the needle pins. */
 export const METER_STOPS = 3;
 
@@ -237,17 +245,49 @@ export function motionSmear(shutterIdx: number, tremor: number): number {
   return clamp01(SHUTTERS[i] * SMEAR_PER_SEC * clamp01(tremor));
 }
 
-/** Where focus lands for a given gun, 0..1 — stable per gun, so it is learnable. */
-export function idealFocus(gunId: string): number {
-  // FNV-1a, the same hash the litter instancer uses. A hash rather than a random roll so the
-  // same gun always focuses at the same place: a player who learns the Mosin's sweet spot
-  // should be able to use that, and a random target would teach nothing.
-  let h = 0x811c9dc5;
-  for (let i = 0; i < gunId.length; i++) {
-    h ^= gunId.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return 0.2 + 0.6 * (((h >>> 8) & 0xffff) / 0xffff);
+// ------------------------------------------------------------------ focus
+//
+// FOCUS IS A FUNCTION OF DISTANCE. The per-gun hash it replaces made the sweet spot a property of
+// WHICH GUN you were holding — not something a lens does, not something a player can see, and
+// learnable only by failing the shot and being told. Distance is a property of the room, it is
+// what a real focus ring is set against, and it ties the knob to WASD: step in closer and the
+// ring is wrong again.
+//
+// The live preview is the feedback. An out-of-focus frame is drawn SOFT — `focusError` feeds the
+// lens shader — so the player scrolls until the gun snaps, which is how a focus ring is used on
+// any real camera. The knob is therefore never blind, and it needs no marker on the card.
+
+/** Where the ring bottoms out and tops out, in metres. The table sits ~1.7 m from a standing eye. */
+export const FOCUS_NEAR_M = 0.6;
+export const FOCUS_FAR_M = 7.0;
+/**
+ * How far off, in OCTAVES, the frame is fully soft.
+ *
+ * Logarithmic, because focus error is logarithmic: half a metre at arm's length is a catastrophe
+ * and half a metre across the room is nothing, and a linear window would make the far end of the
+ * dial useless. Three-quarters of an octave (~19% of the distance) is the band either side of true
+ * that still reads as sharp.
+ */
+export const FOCUS_OCTAVES = 0.75;
+
+/** The focal distance a ring setting points at, in metres. 0..1 → near..far, logarithmically. */
+export function focalDistance(focus: number): number {
+  const f = Math.min(1, Math.max(0, focus));
+  return FOCUS_NEAR_M * Math.pow(FOCUS_FAR_M / FOCUS_NEAR_M, f);
+}
+
+/**
+ * How far out of focus the frame is, 0..1, given the ring and how far away the subject ACTUALLY
+ * is. One octave off is 1.0.
+ *
+ * `subjectM` is a MEASUREMENT, not a knob value: the renderer publishes the camera-to-subject
+ * distance every frame, and the grade reads the same number the preview blurs by. Two opinions
+ * about one knob — the player tunes to the picture and is marked out of the picture — is the
+ * failure this signature exists to prevent.
+ */
+export function focusError(focus: number, subjectM: number): number {
+  const d = Math.max(1e-3, subjectM);
+  return Math.min(1, Math.abs(Math.log2(d / focalDistance(focus))) / FOCUS_OCTAVES);
 }
 
 export interface PhotoInputs {
@@ -256,7 +296,11 @@ export interface PhotoInputs {
   shutter: number;
   /** 0..1, how far the frame has wandered at the moment of capture (from the sway) */
   swayOffset: number;
-  gunId: string;
+  /**
+   * How far the camera is from the subject, in METRES. Measured, not typed: focus is a function of
+   * distance, and a grade that guessed would grade a different picture than the viewfinder drew.
+   */
+  subjectM: number;
   /**
    * The room's light at the INSTANT of the shutter — design light × tube flicker. Absent means
    * "the room was as bright as the rig says" (every other room, and every non-flickering tier).
@@ -300,20 +344,8 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
  * which is the whole trade — and the reason a tripod, which takes the tremor to zero, is an
  * upgrade that costs nothing else.
  */
-/**
- * How far off focus the frame is, 0..1.
- *
- * Extracted rather than inlined in `gradeShot` because the viewfinder now DRAWS it (a defocused
- * lens is a blurred preview), and a preview that blurred by a different amount than the grade
- * charged for would be two opinions about one knob — the player would tune to the picture and be
- * marked out of the picture.
- */
-export function focusError(focus: number, gunId: string): number {
-  return clamp01(Math.abs(focus - idealFocus(gunId)) / 0.28);
-}
-
 export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
-  const misfocus = focusError(inp.focus, inp.gunId);
+  const misfocus = focusError(inp.focus, inp.subjectM);
 
   // `rig.sway` gates it HERE rather than being left to the caller: the component's tremor is
   // already amp-scaled, but a grade that only worked when the caller pre-multiplied would be a

@@ -169,6 +169,16 @@ export function photoRoomLight(tier: number): number {
   return PHOTO_ROOM_LIGHT[Math.min(PHOTO_ROOM_LIGHT.length - 1, Math.max(0, Math.round(tier) - 1))];
 }
 
+/** One hashed cell value, 0..1. A plain integer mix so the engine layer does not depend on a
+ *  render file (`hashUnitInt` lives there, hashing geometry ids). */
+function hashCell(cell: number, salt: number): number {
+  let h = Math.imul(cell ^ salt, 0x85eb_ca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2_ae35);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
 /**
  * A failing fluorescent tube, 0..1 — the flicker stacked on top of `photoRoomLight`.
  *
@@ -176,29 +186,37 @@ export function photoRoomLight(tier: number): number {
  * room and the shot is graded by the engine, and a flicker only one of them knows about is a room
  * that goes black while the photograph comes out fine. Same reason `photoRoomLight` is here.
  *
- * Steps rather than sine-wobbles — a smooth dip reads as a slow pulse, and what reads as a FAILING
- * tube is the light being off and then on. Deterministic in `t` (a hash of the cell, no
- * `Math.random`), so a screenshot of a flicker is reproducible.
+ * Deterministic in `t` (hashes of cells, no `Math.random`), so a screenshot of a flicker is
+ * reproducible.
  *
- * ⚠ Tuning numbers, unplaytested, and the two that matter are the DEPTH and the RATE. An earlier
- * mix (72% full / 20% at 0.34 / 8% at 0.10, stepping 11×/s) barely registered: at 90 ms a cell the
- * deep dropouts were shorter than a blink and the shallow ones cost almost nothing, so the room
- * read as dim rather than as failing. Now 45% of cells are meaningfully dark, the floor is near
- * zero, and a cell lasts ~143 ms — long enough to SEE and long enough that pressing the shutter
- * during one ruins the frame, which is the point: the light is a hazard the player can watch and
- * wait out, not a tax on every shot.
+ * TWO LAYERS, and the slow one is the mechanic.
+ *
+ *  - **The FLUTTER** (7 cells/s, ~143 ms) is what reads as a failing tube: the light being off and
+ *    then on, in steps rather than sine-wobbles, because a smooth dip reads as a slow pulse.
+ *  - **The SAG** (a 1.15 s cell) is what makes the shutter a decision. Flutter alone is a hazard
+ *    you can ignore — every dropout is shorter than a blink, so the frame you get is a lottery and
+ *    the right play is to press the button and hope. A sag lasts a second or three at a visibly
+ *    lower level, so the room is measurably dark for a stretch, the meter drops and stays down,
+ *    and the player has to choose: slow the shutter and take the smear, or wait for it to come
+ *    back. That is the fight the request was after — "dim for a bit rather than JUST flashing".
+ *
+ * The two multiply, so the deepest moment is a dropout inside a sag, and the mildest is a full
+ * tube in a bright stretch.
+ *
+ * ⚠ Tuning numbers, unplaytested. An earlier flutter-only mix (72% full / 20% at 0.34 / 8% at
+ * 0.10, stepping 11×/s) barely registered for the reason above; the depth and rate fixes are in
+ * the flutter, and the SAG levels/duty are new and unjudged. `SAG_LEVELS`' first entry is the
+ * number to raise if the room spends too long unusable.
  */
 export function photoTubeFlicker(t: number): number {
-  const cell = Math.floor(t * 7);
-  // hashUnitInt lives in the renderer (it hashes geometry ids); this is a plain integer mix so
-  // the engine layer does not depend on a render file.
-  let h = Math.imul(cell ^ 0x9e37, 0x85eb_ca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2_ae35);
-  h ^= h >>> 16;
-  const r = (h >>> 0) / 4294967296;
-  const f = r < 0.55 ? 1 : r < 0.80 ? 0.26 : 0.04;
-  return f * (0.94 + 0.06 * Math.sin(t * 31));
+  // SAG: how dark the room is sitting, held for about a second at a time.
+  const sagCell = Math.floor(t / 1.15);
+  const sr = hashCell(sagCell, 0x9e37);
+  const sag = sr < 0.62 ? 1 : sr < 0.86 ? 0.80 : 0.55;
+  // FLUTTER: the stutter on top of whatever level the sag has the room at.
+  const fr = hashCell(Math.floor(t * 7), 0x51ed);
+  const f = fr < 0.55 ? 1 : fr < 0.80 ? 0.26 : 0.04;
+  return sag * f * (0.94 + 0.06 * Math.sin(t * 31));
 }
 // The staging patch inside the Outgoing (sale floor) room. Single source for the
 // engine's stage-slot grid AND the renderer's green floor marking — they were two

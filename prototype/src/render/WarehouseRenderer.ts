@@ -641,13 +641,19 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
           n += 4.0;
         }
         if (simSmear > 0.004) {
-          // A LINE smear along the hand's motion, three taps each side. The direction comes from
+          // A LINE smear along the hand's motion, four taps each side. The direction comes from
           // the tremor's own velocity, so a slow shutter smears the way the hand actually moved
           // rather than in whatever direction the shader felt like.
+          //
+          // ⚠ The RADIUS is in PIXELS and it is the number that decides whether this reads. At 14
+          // px across three taps the smear was visible in a screenshot and invisible in play —
+          // "needs to be a little stronger". 26 px over four taps puts a full-frame drag at
+          // roughly a twelfth of the frame width, which is what a 1/15 second hand-held exposure
+          // actually does to a subject at this distance.
           vec2 dir = normalize(simSmearDir + vec2(0.0001));
-          float r = simSmear * 14.0;
-          for (int k = 1; k <= 3; k++) {
-            float t = float(k) / 3.0 * r;
+          float r = simSmear * 26.0;
+          for (int k = 1; k <= 4; k++) {
+            float t = float(k) / 4.0 * r;
             acc += texture2D(tDiffuse, d + simPx * dir * t);
             acc += texture2D(tDiffuse, d - simPx * dir * t);
             n += 2.0;
@@ -4138,6 +4144,21 @@ export class WarehouseRenderer {
    * routine the sync loop uses — closing the station re-poses the gun back out of the table, which
    * is the only reason it does not stay floating there.
    */
+  /**
+   * How far the camera is from the photo subject, in METRES — published for the focus model.
+   *
+   * A MEASUREMENT the component cannot make for itself: `PHOTO_SUBJECT` is this file's constant and
+   * the eye height is this file's business. Focus is a function of distance now, and a component
+   * that re-derived the distance from a typed table position would grade a different picture than
+   * the one the viewfinder is drawing the moment the player walks — which is the whole point of
+   * tying focus to distance in the first place.
+   */
+  get photoSubjectDistance(): number {
+    if (!this.photoSubjectId) return 0;
+    const c = this.camera.getWorldPosition(new THREE.Vector3());
+    return c.distanceTo(new THREE.Vector3(PHOTO_SUBJECT[0], PHOTO_SUBJECT[1], PHOTO_SUBJECT[2]));
+  }
+
   setPhotoSubject(id: string | null): void {
     this.photoSubjectId = id;
     const st = this.lastState;

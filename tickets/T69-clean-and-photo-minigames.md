@@ -252,6 +252,27 @@ meter"*. So there are now **two** knobs, not three:
 
 - **`[` / `]` step the SHUTTER** through `1/15 → 1/30 → 1/60 → 1/125 → 1/250` — whole stops. The
   shutter is the exposure control; there is no separate exposure value to learn.
+- **FOCUS IS A FUNCTION OF DISTANCE**, ruled on a later playtest pass: *"make sure focus is a
+  function of distance"*. The ring maps 0..1 → **0.6 m .. 7 m** logarithmically, and the error is
+  measured in **octaves** off the subject's real distance (three-quarters of an octave is the sharp
+  band). The per-gun hash this replaced made the sweet spot a property of *which gun you were
+  holding* — invisible, unlearnable, and not something a lens does. Distance is a property of the
+  room, it is what a real focus ring is set against, and it ties the knob to WASD: **step in and
+  the picture goes soft until the ring follows you.** The card prints the ring's focal distance in
+  metres; the live feedback is the picture itself, which the lens shader blurs.
+- **The viewfinder window stays, and got BIGGER.** The letterboxed mask (`inset 13% 18%` with a
+  pure-black surround) was deleted on a misreading of *"the box can go edge to edge"* and put back
+  immediately. It is the strongest cue that a station is a **MODE over the live room** rather than
+  a new screen, and without it the warehouse just has a card on it. The inset is now **7% / 9%**,
+  which is what "more integrated" actually wanted. **The card's fieldset title is gone** — it read
+  `PHOTO STATION` two lines under a HUD bar that already said `PHOTO ROOM`, i.e. it named the room
+  the player was standing in.
+- **The tube now DIMS FOR A STRETCH, not just flashes.** Flutter alone (7 cells/s) is a hazard you
+  can ignore — every dropout is shorter than a blink, so the right play is to press the button and
+  hope. A second, slower layer (a ~1.15 s cell at 1.0 / 0.80 / 0.55) sits under it, so the room is
+  measurably dark for a second or three, the meter drops and STAYS down, and the player has to
+  choose: slow the shutter and take the smear, or wait. Measured over 60 s the darkest whole second
+  averages 0.16 against a brightest of 0.94 — that contrast is the mechanic.
 - **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
   (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
   it tells you which way the shutter has to go. That matters because the light **moves**: the
@@ -260,7 +281,16 @@ meter"*. So there are now **two** knobs, not three:
 - **A slow shutter smears.** Below ~1/30 the frame's own motion — the hand tremor dragging the aim,
   and the player walking mid-shot — smears the picture directionally. This is the cost side of the
   trade: fast enough to freeze the sway, slow enough to gather the dim room's light, and **both at
-  once is impossible**. `SMEAR_PER_SEC` is the dial; it is unplaytested.
+  once is impossible**. `SMEAR_PER_SEC` is the dial; it is unplaytested — and it was **raised
+  6 → 11**, with the shader's smear radius **14 px → 26 px over four taps**, because the first pass
+  read as too weak: at 14 px the smear was visible in a screenshot and invisible in play.
+- **The hand tremor got stronger and SLOWER.** *"Sway against mouse needs to be stronger still, it
+  feels like the mouse easily overrides it"* — amplitude went **0.045 → 0.085 rad yaw / 0.030 →
+  0.055 pitch**, and the slow lobe's period went **0.8/0.63 → 0.42/0.37 rad/s** (15–17 s). Amplitude
+  alone was half the fix: at the old rate a lobe completed a cycle inside the time it takes to move
+  the mouse twice, so the aim sprang back before the player had committed to a correction and the
+  whole thing read as jitter on a steady aim. The slow lobe is what makes the aim drift somewhere
+  the player has to keep chasing.
 
 **Q6 — Does tier 3 automate focus and the shutter?** Proposal: **yes** for focus. **The shutter is
 ruled NO** — see the ⚠ note under §2.3 above; automating it would auto-compensate the failing tube
