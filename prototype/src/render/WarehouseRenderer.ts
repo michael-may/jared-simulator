@@ -2423,8 +2423,15 @@ export class WarehouseRenderer {
     // arbitrary: the front door (T06), the cot, and everything keyed to a gun or crate you are
     // CARRYING are not things you look at — they are things you are holding or standing in.
     let bestRank = 0;
+    // `d < INTERACT_RANGE` is the ABSOLUTE gate and must stay first. Without it a higher rank
+    // outranks distance so completely that a target 25 m away and merely inside the view wedge
+    // beat everything: the trading desk's interaction point is at (10.7, -9.1), so from across
+    // the loading dock it is ~26 m out, and the prompt read USE COMPUTER while the player was
+    // staring at a wall. Rank decides between candidates that are BOTH in reach; it does not
+    // extend reach.
     const wins = (d: number, rank: number) =>
-      rank > bestRank || (rank === bestRank && d < bestDist);
+      d < INTERACT_RANGE &&
+      (rank > bestRank || (rank === bestRank && d < bestDist));
     const dd = this.distXZ(DESK_INTERACT[0], DESK_INTERACT[1]);
     const deskRank = this.viewRank(DESK_INTERACT[0], DESK_INTERACT[1]);
     if (wins(dd, deskRank)) {
