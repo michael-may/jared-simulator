@@ -557,9 +557,15 @@
       "2 sheets left" rendered as "eft". Measured in a screenshot, not reasoned about.
 
    The TOP bar stays: FOUL and PHOTO are live numbers the player is acting on.
-   Deliberately NOT the DOS terminal chrome: these are overlays on a 3D room, not
-   screens, and the room shows through. Same ink language as the gate card so
-   they read as the same machine, but no opaque field — the gun stays visible. */
+
+   The card itself IS the DOS terminal — one `Term`, painted through the same funnel as
+   every other panel, on the same Px437 cells. It used to be hand-rolled HTML with its
+   own 15px Courier and a 1px border, which sat next to the real HUD as a lookalike of
+   the machine the rest of the view is drawn on. Two things about the styling are worth
+   keeping: the field is OPAQUE (the `Term` fills its own cells black — text over a
+   sunlit wall is unreadable) while the wrapper stays transparent so the room shows
+   through, and there is NO `min-width`/`font-size` here, because the box is now exactly
+   as large as the text it holds. */
 .station {
   position: absolute;
   inset: 0;
@@ -570,107 +576,23 @@
   justify-content: center;
   padding-bottom: 9vh;
 
+  /* Same cells as .hud-panel. Scoped rather than inherited because the card sits OUTSIDE
+     `.dos-hud`, which is where that font-family is declared. */
   .station-card {
-    font-family: 'Courier New', Courier, monospace;
-    font-size: 15px;
-    line-height: 1.45;
-    letter-spacing: 0.06em;
-    color: #d8ffe4;
-    background: rgba(4, 12, 8, 0.82);
-    border: 1px solid #4a7a5c;
-    box-shadow: 0 0 22px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.6) inset;
-    padding: 10px 16px;
-    min-width: 460px;
-    text-shadow: 0 0 2px rgba(120, 255, 160, 0.25);
-
-    &.review { min-width: 520px; }
-  }
-
-  .station-title {
-    color: #ffe9a8;
-    margin-bottom: 7px;
-    letter-spacing: 0.12em;
-  }
-
-  .station-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-
-    &.dim { opacity: 0.55; margin-top: -2px; }
-  }
-
-  .station-label {
-    width: 84px;
-    flex: none;
-    color: #8fd6a8;
-
-    &.dim { color: #6f9c80; width: auto; }
-  }
-
-  .station-key { width: 54px; flex: none; color: #8fd6a8; text-align: right; }
-
-  /* min-width, not width: "$390.00" is wider than 58px at this font size and overflowed
-     straight into the next span, rendering "$390.00best case $2,600" as one token. Caught in
-     a screenshot — the markup was right and the box was not. */
-  .station-num { min-width: 58px; flex: none; text-align: right; white-space: nowrap; }
-
-  /* The fouling bar. `i` is the filled part; the track behind it is the whole
-     cleanable range, so the bar fills to the TIER FLOOR rather than to spotless —
-     a ceiling the player can see is the point (T69 Q3). */
-  .station-bar {
-    position: relative;
-    flex: 1 1 auto;
-    height: 13px;
-    background: #10241a;
-    border: 1px solid #2f5442;
-    overflow: hidden;
-
-    i {
-      display: block;
-      height: 100%;
-      background: #6fdc9c;
-    }
-
-    &.auto {
-      border-color: #6a6a3a;
-      i { background: #5c5c3c; }
-    }
-  }
-
-  /* The floor marker on the row beneath the bar: where these supplies stop. */
-  .station-track {
-    position: relative;
-    flex: 1 1 auto;
-    height: 4px;
-    background: #10241a;
-
-    i {
-      position: absolute;
-      top: -3px;
-      width: 2px;
-      height: 10px;
-      background: #ffe9a8;
-    }
-  }
-
-  .station-note { color: #9fc9ae; margin-top: 6px; font-size: 13px; }
-
-  .station-keys {
-    margin-top: 9px;
-    padding-top: 7px;
-    border-top: 1px solid #2f5442;
-    color: #8fd6a8;
-    font-size: 13px;
-    letter-spacing: 0.1em;
-
-    b { color: #ffe9a8; }
+    margin: 0;
+    white-space: pre;
+    width: max-content;
+    font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+    font-size: min(1.9vw, 3.3vh);
+    line-height: 1.12;
   }
 }
 
-/* The viewfinder: the sway dot over a ring, with the rig card below. The old
-   steadiness frame is gone — the dot now moves with the rig's own amplitude, so a
-   tripod stops it in one place instead of the overlay having a second idea. */
+/* The viewfinder: the sway dot and the print, and nothing that reads. It is a PICTURE
+   of the room, like the crosshair, so it stays CSS; the card beside it is the DOS
+   terminal and answers for it. The old steadiness frame is gone — the dot now moves
+   with the rig's own amplitude, so a tripod stops it in one place instead of the
+   overlay having a second idea. */
 .viewfinder {
   position: absolute;
   inset: 0;

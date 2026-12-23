@@ -12,7 +12,6 @@ import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer'
 import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
 import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
-import { DecimalPipe } from '@angular/common';
 import { clockText } from '../clock-text';
 import {
   SCRUB_PX_PER_TICK, TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX,
@@ -43,11 +42,23 @@ interface Shot {
   shotsLeft: number | null;
 }
 
+/**
+ * An opaque black field with a titled border — the shape every HUD panel in this view sits in.
+ *
+ * Module-level rather than a closure inside `drawDosHud` because the station cards need it too
+ * (a shared fact used by two callers is extracted, not copied). The field is OPAQUE on purpose:
+ * the overlay as a whole is transparent so the room stays visible, but text drawn straight over a
+ * sunlit warehouse wall is unreadable, and a real text-mode program would fill exactly this much.
+ */
+function panelField(t: Term, w: number, h: number, title: string): void {
+  t.fill(0, 0, w, h, ' ', { fg: C.lgreen, bg: C.black });
+  t.box(0, 0, w, h, { fg: C.green }, title);
+}
+
 @Component({
   selector: 'app-warehouse',
   templateUrl: './warehouse.component.html',
   styleUrl: './warehouse.component.scss',
-  imports: [DecimalPipe],
 })
 export class WarehouseComponent implements AfterViewInit, OnDestroy {
   // method, not computed: engine state is mutated in place (see trading.component.ts)
@@ -87,6 +98,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   @ViewChild('hudPrompt') private hudPrompt?: ElementRef<HTMLElement>;
   @ViewChild('hudShift') private hudShift?: ElementRef<HTMLElement>;
   @ViewChild('hudDone') private hudDone?: ElementRef<HTMLElement>;
+  /** The station card. Also a `Term` funnel — see `drawStationCard`. */
+  @ViewChild('stationCard') private stationCard?: ElementRef<HTMLElement>;
   @ViewChild('dbgCoords') private dbgCoords?: ElementRef<HTMLElement>;
   private mouse!: DosMouse;
 
@@ -544,10 +557,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // Panels get an OPAQUE black field. The overlay as a whole is transparent so the room
     // stays visible, but text drawn straight over a sunlit warehouse wall is unreadable —
     // a real text-mode program would fill exactly this much.
-    const panel = (t: Term, w: number, h: number, title: string): void => {
-      t.fill(0, 0, w, h, ' ', { fg: C.lgreen, bg: C.black });
-      t.box(0, 0, w, h, { fg: C.green }, title);
-    };
+    const panel = panelField;
 
     // ---- STATUS, top bar. ----
     // Was a 44x8 box in the top-left corner: four of those rows were border and rule
@@ -847,6 +857,124 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     } else {
       this.paint(this.hudDone, null);
     }
+
+    this.drawStationCard();
+  }
+
+  // ---- the station card (tickets/T69) ----
+
+  /**
+   * The clean-bench and photo-station card, on the same machine as everything else in this view.
+   *
+   * It used to be hand-rolled HTML with its own SCSS: 15px Courier, a 1px border, `min-width` in
+   * pixels. That is a lookalike of the terminal every other panel here is drawn on — the exact
+   * failure `system-card.ts` was extracted to stop ("right words, wrong machine") — and with the
+   * DOS HUD beside it the two typefaces shared one window. One `Term`, one funnel (`paint`), and
+   * the card's size is the text's size, so nothing has to be re-measured when the font scales.
+   *
+   * The knob bars still draw the AUTOMATED ones filled and dimmed rather than hiding them: a knob
+   * the tripod is holding is still a knob the player can see, and a control that vanishes reads as
+   * a control that was never there.
+   */
+  private drawStationCard(): void {
+    const st = this.station();
+    if (!st) { this.paint(this.stationCard, null); return; }
+    const gun = this.s().guns.find(g => g.id === st.id);
+    const t = st.kind === 'clean'
+      ? this.cleanCard(st, gun?.name ?? '')
+      : this.photoCard(st, gun?.name ?? '');
+    this.paint(this.stationCard, t);
+  }
+
+  /**
+   * Clean bench. The bar reads CLEANLINESS (it fills as you work) while the number beside it and
+   * the tier floor read FOULING (that is the field the price is computed from) — two directions in
+   * one card, so the floor marker is drawn on the BAR row rather than compared against the number.
+   */
+  private cleanCard(st: Extract<Station, { kind: 'clean' }>, name: string): Term {
+    const W = 52;
+    const t = new Term(W, 10);
+    panelField(t, W, 10, ' CLEAN BENCH ');
+    const dim = { fg: C.dgrey };
+    t.strFit(2, 1, st.supply, W - 4, { fg: C.yellow });
+    t.strFit(2, 2, name, W - 4, dim);
+    t.str(2, 4, 'FOULING', dim);
+    const bx = 11, bw = 26;
+    t.meter(bx, 4, bw, 1 - st.rust, { fg: C.lgreen });
+    // Where these supplies stop, marked ON the bar. A separate "stops at 25%" line below the
+    // number made the player map two different percentages onto one scale by hand.
+    t.px(bx + Math.round((1 - st.floor) * (bw - 1)), 4, '↑', { fg: C.white });
+    t.strRight(W - 2 - 8, 4, `${Math.round(st.rust * 100)}%`, 8, { fg: C.lgreen });
+    t.strFit(2, 6, `these supplies stop at ${Math.round(st.floor * 100)}% fouling`, W - 4, dim);
+    // A blank row above the keys, as on the photo card. The old markup had a rule there; the
+    // desk's key row is separated by whitespace instead, so the whitespace is what it gets.
+    t.strFit(2, 8, 'WASD TURN GUN  MOUSE SCRUB  ESC STOP', W - 4, dim);
+    return t;
+  }
+
+  /**
+   * Photo station, two faces: the rig while shooting, the review after. One card, because the
+   * player does not switch screens between them — the print appears in the viewfinder above and
+   * the card answers for it.
+   */
+  private photoCard(st: Extract<Station, { kind: 'photo' }>, name: string): Term {
+    const W = 52;
+    const sh = this.shot();
+    const dim = { fg: C.dgrey };
+    const auto = { fg: C.brown };
+    const rig = photoRig(st.tier);
+    const h = sh ? 9 : 10;
+    const t = new Term(W, h);
+    // `strRight`'s third argument is a WIDTH and its first is the LEFT edge, so a column that is
+    // meant to end at the border has to be written as `W - 2 - w`. Passing `W - 2` as the edge
+    // put the key column past the end of the buffer, where it is silently dropped — the rig card
+    // rendered with no keys on it at all, which looks like a card that was never told its keys.
+    const KEY_W = 10;
+    const KEY_X = W - 2 - KEY_W;
+    const VAL_W = 12;
+    const VAL_X = W - 2 - VAL_W;
+    const cam = st.tier === 1 ? 'POLAROID' : st.tier === 2 ? 'DIGITAL' : 'DIGITAL + TRIPOD';
+    panelField(t, W, h, ' PHOTO STATION ');
+    t.strFit(2, 1, sh ? cam : `${cam}${st.tier === 1 ? ' — 3 SHEETS' : ''}`, W - 4, { fg: C.yellow });
+    t.strFit(2, 2, sh ? name : name, W - 4, dim);
+
+    if (sh) {
+      // The grade is the one number that decides what to do next, so it gets the title row rather
+      // than a percentage buried in a line. `note` is the production diagnosis (gradeNote) — not
+      // re-derived here, or this card could name a different failure than the shot was graded on.
+      t.strFit(2, 3, `${Math.round(sh.quality * 100)}% — ${sh.note || 'A CLEAN SHOT'}`, W - 4,
+        sh.note ? { fg: C.yellow } : { fg: C.lgreen });
+      const money = (v: number): string => `$${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+      // Two labelled rows rather than one row holding both numbers. "of $75   $11" put the
+      // ceiling to the LEFT of the price it ceilings and read as a fragment; a column pair
+      // under one label column reads as what it is — what this shot is worth, and what a
+      // perfect shot would have been.
+      t.str(2, 4, 'BEST CASE', dim);
+      t.strRight(VAL_X, 4, money(sh.ceiling), VAL_W, dim);
+      t.str(2, 5, 'VALUE', dim);
+      t.strRight(VAL_X, 5, money(sh.value), VAL_W, { fg: C.lgreen });
+      if (sh.shotsLeft !== null) {
+        t.strFit(2, 6, `${sh.shotsLeft} sheet${sh.shotsLeft === 1 ? '' : 's'} left`, W - 4, dim);
+      }
+      // SPACE stays on the row only while there is film to spend it. Once the last sheet is used
+      // it can only refuse, and a row that advertises a dead key is worse than a row that drops
+      // it. `shotsLeft === null` is the digital camera, which never runs out, so it keeps SPACE.
+      const dead = sh.shotsLeft !== null && sh.shotsLeft === 0;
+      t.strFit(2, 7, dead ? 'ESC KEEP AND LEAVE' : 'SPACE RETAKE  ESC KEEP AND LEAVE', W - 4, dim);
+      return t;
+    }
+
+    const knob = (row: number, label: string, frac: number, isAuto: boolean, key: string): void => {
+      t.str(2, row, label, dim);
+      t.meter(12, row, 20, isAuto ? 1 : frac, { fg: isAuto ? C.brown : C.lgreen });
+      if (isAuto) t.str(33, row, 'AUTO', auto);
+      t.strRight(KEY_X, row, key, KEY_W, dim);
+    };
+    knob(4, 'FOCUS', st.focus, !rig.manualFocus, 'SCROLL');
+    knob(5, 'APERTURE', st.aperture, !rig.manualAperture, '[ ]');
+    knob(6, 'EXPOSURE', st.exposure, !rig.manualExposure, '- =');
+    t.strFit(2, 8, 'SPACE SHOOT  ESC LEAVE', W - 4, dim);
+    return t;
   }
 
   /**
