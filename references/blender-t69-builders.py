@@ -56,6 +56,12 @@ cloth_grey = make_mat('PropClothGrey', (0.30, 0.29, 0.27), 0.0, 0.92)
 cloth_white = make_mat('PropClothWhite', (0.80, 0.79, 0.75), 0.0, 0.95)
 
 
+def plywood_like():
+    """The brush handle uses the SAME olive wood as the T52 paneling, not a fresh orange: a
+    prop that matches the room's wood reads as belonging to it."""
+    return make_mat('Plywood', (0.41, 0.33, 0.16), 0.0, 0.75)
+
+
 def purge(prefixes):
     for obj in list(bpy.data.objects):
         if obj.type == 'MESH' and any(obj.name.startswith(p) for p in prefixes):
@@ -276,6 +282,54 @@ def build_bench_kit():
 if __name__ == '__main__' or not bpy.app.background:
     pass
 
+def build_peg_wrench():
+    """An open-end spanner, hanging. Origin at the base, per convention.
+
+    The pegboards were three boards with 180 holes and nothing on them, which reads as
+    "storage planned" rather than "somebody works here".
+    """
+    purge(['pw_'])
+    parts = []
+    add_cube('pw_handle', (0, 0, 0.12), (0.032, 0.018, 0.20), steel, parts)
+    # Jaw base, then two prongs with a gap: an open-end wrench is a C, and a C built from
+    # boxes is three cubes, not a torus.
+    add_cube('pw_jawbase', (0, 0, 0.205), (0.086, 0.018, 0.030), steel, parts)
+    for sx in (-0.030, 0.030):
+        add_cube(f'pw_prong{sx}', (sx, 0, 0.245), (0.026, 0.018, 0.055), steel, parts)
+    # Box end at the other tip: a short cylinder lying on its side.
+    add_cyl('pw_box', (0, 0, 0.030), 0.032, 0.018, dark_steel, parts,
+            rot=(math.pi / 2, 0, 0), vertices=10)
+    return join_export('pw_', 'PegWrench', OUT_PROPS)
+
+
+def build_peg_brush():
+    """A solvent brush: wood handle, ferrule, dark bristles."""
+    purge(['pb_'])
+    parts = []
+    add_cube('pb_handle', (0, 0, 0.10), (0.026, 0.022, 0.17), plywood_like(), parts)
+    add_cube('pb_ferrule', (0, 0, 0.196), (0.040, 0.026, 0.022), chrome, parts)
+    add_cube('pb_bristle', (0, 0, 0.234), (0.046, 0.030, 0.055), cloth_grey, parts)
+    return join_export('pb_', 'PegBrush', OUT_PROPS)
+
+
+def build_peg_rule():
+    """A steel straightedge. The tallest and highest-contrast thing on the list, and at
+    warehouse distance the only one of the three that reads at all — so it goes on every
+    board and the other two are the seasoning."""
+    purge(['pr_'])
+    parts = []
+    # 0.36, not 0.52: the boards are 1.0 m and a tool that overhangs them reads as a mistake
+    # rather than as a long tool. A gun-smith's straightedge is a short one anyway.
+    add_cube('pr_bar', (0, 0, 0.18), (0.040, 0.008, 0.36), chrome, parts)
+    # End tabs, so it is not a bare stick and does not read as a pipe.
+    for sz in (0.012, 0.348):
+        add_cube(f'pr_tab{sz}', (0, 0, sz), (0.052, 0.010, 0.024), steel, parts)
+    return join_export('pr_', 'PegRule', OUT_PROPS)
+
+
 build_camera_tripod()
 build_bench_kit()
+build_peg_wrench()
+build_peg_brush()
+build_peg_rule()
 print('T69 props done')

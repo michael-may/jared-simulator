@@ -3491,6 +3491,11 @@ export class WarehouseRenderer {
     // Three boards spread across the wall, clear of the room divider at x = 5 and the door.
     const centres = [-2.4, 0, 2.4];
     const holes: THREE.BufferGeometry[] = [];
+    // Board-independent, so hoisted out of the loop: `hangPegTools` needs the same counts to
+    // place tools on the grid, and leaving them loop-scoped made that a compile error rather
+    // than a silent wrong answer.
+    const nx = Math.floor((BOARD_W - HOLE) / PEG) + 1;
+    const ny = Math.floor((BOARD_H - HOLE) / PEG) + 1;
 
     for (const cx of centres) {
       const board = new THREE.Mesh(new THREE.BoxGeometry(BOARD_W, BOARD_H, BOARD_T), boardMat);
@@ -3499,10 +3504,9 @@ export class WarehouseRenderer {
       board.receiveShadow = true;
       this.scene.add(board);
 
-      // Grid centred on the board. Counts come from the floor of the span, so the pattern is
-      // genuinely uniform rather than fitted to however many happened to look right.
-      const nx = Math.floor((BOARD_W - HOLE) / PEG) + 1;
-      const ny = Math.floor((BOARD_H - HOLE) / PEG) + 1;
+      // Grid centred on the board (nx/ny derived above). Counts come from the floor of the
+      // span, so the pattern is genuinely uniform rather than fitted to however many
+      // happened to look right.
       const x0 = cx - ((nx - 1) * PEG) / 2;
       const y0 = boardY - ((ny - 1) * PEG) / 2;
       for (let i = 0; i < nx; i++) {
@@ -3522,6 +3526,78 @@ export class WarehouseRenderer {
       const mesh = new THREE.Mesh(merged, holeMat);
       mesh.name = 'pegboard-holes';
       this.scene.add(mesh);
+    }
+
+    // Hang tools ON the grid the holes were just laid out on. The boards were 180 empty holes,
+    // which reads as "storage planned" rather than "somebody works here" (T69).
+    //
+    // The hang points come from x0/y0/PEG above rather than being typed, so changing the board
+    // size or the pitch moves the tools with it instead of leaving them floating between holes.
+    this.hangPegTools(centres, boardY, PEG, nx, ny, BOARD_H, faceZ - BOARD_T);
+  }
+
+  /**
+   * T69 — hang tools off the pegboard grid.
+   *
+   * Which hole gets which tool comes from a HASH of the slot, never `Math.random()`: a random
+   * arrangement is a different wall every reload, and a screenshot taken to report a bug then
+   * cannot be reproduced. The rule the litter instancer follows.
+   *
+   * Tools hang BELOW their hook, so the placement y is the hole minus the tool's own height,
+   * read off the loaded geometry. Typing a per-tool drop would strand every one of them the
+   * first time a prop is rescaled.
+   */
+  private hangPegTools(
+    centres: number[], boardY: number, peg: number,
+    nx: number, ny: number, boardH: number, faceZ: number,
+  ): void {
+    // One rule per board — it is the tallest and reads at warehouse distance — plus two hashed
+    // seasoning tools. Kept sparse on purpose: a board full of tools stops reading as holes.
+    const kinds = [
+      { url: '/models/props/pegrule.glb', cols: [2, 7] },
+      { url: '/models/props/pegwrench.glb', cols: [4] },
+      { url: '/models/props/pegbrush.glb', cols: [9] },
+    ];
+    const grab = (url: string, set: (g: THREE.Group) => void): void => {
+      const cached = takeGlb(url);
+      if (cached) { set(cached); return; }
+      new GLTFLoader().load(url, g => set(g.scene), undefined,
+        () => console.warn(`glb failed to load: ${url} — pegboards stay bare`));
+    };
+
+    for (const kind of kinds) {
+      grab(kind.url, g => {
+        const box = new THREE.Box3().setFromObject(g);
+        const drop = box.max.y - box.min.y; // height, from the geometry not a typed number
+        const z = faceZ - 0.03;             // just proud of the board face, like the holes
+        for (let b = 0; b < centres.length; b++) {
+          for (const col of kind.cols) {
+            if (col >= nx) continue;
+            // A tool HANGS below its hook, so the lowest row it can use is set by its own
+            // length: a rule longer than the board has no valid row at all and is skipped
+            // rather than hung off the bottom edge. `boardY` is the board's centre and the
+            // grid is centred on it, so the board's foot is (ny-1)/2 pitches below centre.
+            const footPitch = (ny - 1) / 2;
+            const rowLo = Math.ceil((drop / peg) + footPitch - boardH / 2 / peg + 0.04 / peg);
+            const rowHi = ny - 1;
+            if (rowLo > rowHi) {
+              console.warn(`peg tool too long for the board: ${kind.url} drop=${drop.toFixed(2)}m`);
+              continue;
+            }
+            // Row is hashed per (board, column) so the three boards are not a wallpaper repeat.
+            const h = (b * 31 + col * 17) % 100;
+            const row = rowLo + (h % (rowHi - rowLo + 1));
+            const inst = g.clone(true);
+            // Same centred-on-the-board derivation the holes use, per board — x0/y0 inside
+            // buildPegboards are loop-scoped to one board, so they cannot be passed in.
+            const bx0 = centres[b] - ((nx - 1) * peg) / 2;
+            const by0 = boardY - ((ny - 1) * peg) / 2;
+            inst.position.set(bx0 + col * peg, by0 + row * peg - drop, z);
+            inst.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true; });
+            this.scene.add(inst);
+          }
+        }
+      });
     }
   }
 
