@@ -51,6 +51,25 @@ const NOTE_GAP_MS = 25;
  * a keypress — dozens a session — and a confirmation you hear every time has to sit
  * under an announcement you hear rarely.
  */
+/**
+ * The shipment landing at DELIVERY_HOUR (08:00).
+ *
+ * One pitch, struck twice — nothing else in this set does that. The mail chime
+ * rises through three notes and the accept/reject pair go up a fifth, so every
+ * other sound in the game is a small melody; this is a struck bell, and it is
+ * deliberately the only one. A long second strike is what separates it from a
+ * truncated chime.
+ *
+ * It is also the one sound on the delirium notification pool (T67 §3a): it fires
+ * once for the real delivery, so when it fires again with no crate arriving, the
+ * player has no way to tell which was which. That is the point of it being here.
+ */
+const DING_NOTES: readonly [hz: number, ms: number][] = [
+  [1568, 130], // G6 — struck
+  [1568, 320], // the same pitch again, and held longer. The second strike is the sound.
+];
+const DING_GAP_MS = 70;
+
 const ACCEPT_NOTES: readonly [hz: number, ms: number][] = [
   [1046, 35], // C6
   [1568, 55], // G6 — up a fifth, the shortest possible "yes"
@@ -166,6 +185,33 @@ export class PcSpeaker implements OnDestroy {
     this.play(ctx);
   }
 
+  /**
+   * The shipment has landed at the dock. Routed from the engine's bus, because the
+   * moment lives in the simulation and the sound lives here: the delivery branch in
+   * GameEngine sets `lastDeliveryDay` and the toast, and both of those are already
+   * the wrong places to be making noise.
+   */
+  ding(): void {
+    this.stats.attempted++;
+    const ctx = this.ensure();
+    if (!ctx) {
+      this.stats.noAudio++;
+      return;
+    }
+    if (ctx.state !== 'running') {
+      // Same suspended-context handling as `chime`, for the same reason.
+      this.stats.refusedSuspended++;
+      void ctx
+        .resume()
+        .then(() => this.notes(ctx, DING_NOTES, DING_GAP_MS, CHIME_VOLUME))
+        .catch(() => {
+          this.stats.noAudio++;
+        });
+      return;
+    }
+    this.notes(ctx, DING_NOTES, DING_GAP_MS, CHIME_VOLUME);
+  }
+
   /** The command worked. */
   accept(): void {
     this.answer(ACCEPT_NOTES, NOTE_GAP_MS);
@@ -203,6 +249,7 @@ export class PcSpeaker implements OnDestroy {
     ctx: AudioContext,
     notes: readonly [number, number][],
     gapMs: number,
+    level = ANSWER_VOLUME,
   ): void {
     if (ctx.state !== 'running') {
       this.stats.noAudio++;
@@ -210,7 +257,7 @@ export class PcSpeaker implements OnDestroy {
     }
     let at = ctx.currentTime + LOOKAHEAD_S;
     for (const [hz, ms] of notes) {
-      this.beep(ctx, hz, ms / 1000, at, ANSWER_VOLUME);
+      this.beep(ctx, hz, ms / 1000, at, level);
       at += (ms + gapMs) / 1000;
     }
     this.stats.played++;

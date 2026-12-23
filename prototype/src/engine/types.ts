@@ -218,6 +218,17 @@ export interface EmailItem {
 export type DeliveryMode = 'normal' | 'silent';
 
 /**
+ * The sounds the simulation can ask for. Kept to a union rather than a string so a
+ * misspelling fails at the emit site instead of arriving at the speaker and
+ * matching nothing — which is the failure mode the command-name traps all shared.
+ *
+ * `ding` is the shipment landing at 08:00, and it doubles as a delirium effect
+ * (T67 §3a, tier 1's "notification sound"): hearing it with no crate on the dock
+ * is meant to leave the player unable to say whether anything arrived.
+ */
+export type SfxName = 'ding';
+
+/**
  * An authored letter waiting out its delay. `remainingMs` counts **down in wall-clock
  * milliseconds**, not game time — the intro runs with the game clock frozen (see the
  * `deskLive` gate in `GameEngine.tick`), so a game-time delay would never fire at all.
@@ -799,4 +810,14 @@ export type EngineEvent =
    * unannounced, so anything that reacts to arrivals (the toast, the PC-speaker
    * chime) has to gate on this rather than beep for every mail in the world.
    */
-  | { type: 'email'; from: string; delivery: DeliveryMode };
+  | { type: 'email'; from: string; delivery: DeliveryMode }
+  /**
+   * A sound the presentation layer owns but the simulation decides on.
+   *
+   * The bus exists so the engine can say a thing happened without knowing what it
+   * sounds like. `sfx` is that channel: GameEngine emits when the shipment lands,
+   * `EngineService` picks the note. Deliberately a NAME and not a callback, so the
+   * engine stays free of anything with an AudioContext in it — the same reason
+   * `email` carries `delivery` rather than a boolean.
+   */
+  | { type: 'sfx'; name: SfxName };

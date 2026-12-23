@@ -38,6 +38,11 @@ export class EngineService implements OnDestroy {
       // top of that would be two announcements for one event. Same gate as the
       // toast itself, so the two never disagree about which mail is news.
       this.speaker.chime();
+    } else if (e.type === 'sfx') {
+      // The engine names a sound; picking the note stays down here. One branch per
+      // name on purpose: a lookup table would swallow an unrecognised one silently,
+      // and this switch's exhaustiveness is checked by the compiler.
+      if (e.name === 'ding') this.speaker.ding();
     }
   });
 

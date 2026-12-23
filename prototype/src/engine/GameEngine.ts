@@ -3538,11 +3538,16 @@ export class GameEngine {
       this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
       // silent: the toast already announces it; the inbox keeps the record
       this.mail('delivery-full', { count: pkg.count });
+      // …and the dock gets a sound of its own. The mail chime is the mailbox
+      // talking; a crate arriving should be audible without looking at anything,
+      // which is the one thing a toast cannot do.
+      this.bus.emit({ type: 'sfx', name: 'ding' });
       s.lastDeliveryDay = dayKey;
     } else if (dueNow && stockLeft && dayIndex(now) % TRICKLE_DAYS === 0) {
       const pkg = spawnDelivery(s);
       this.toast(`📦 One crate left at the dock — you have enough problem already`);
       this.mail('delivery-partial', { count: pkg.count });
+      this.bus.emit({ type: 'sfx', name: 'ding' });
       s.lastDeliveryDay = dayKey;
     }
 
