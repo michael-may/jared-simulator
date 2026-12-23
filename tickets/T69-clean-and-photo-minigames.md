@@ -260,13 +260,21 @@ meter"*. So there are now **two** knobs, not three:
   room, it is what a real focus ring is set against, and it ties the knob to WASD: **step in and
   the picture goes soft until the ring follows you.** The card prints the ring's focal distance in
   metres; the live feedback is the picture itself, which the lens shader blurs.
-- **The viewfinder window stays, and got BIGGER.** The letterboxed mask (`inset 13% 18%` with a
-  pure-black surround) was deleted on a misreading of *"the box can go edge to edge"* and put back
-  immediately. It is the strongest cue that a station is a **MODE over the live room** rather than
-  a new screen, and without it the warehouse just has a card on it. The inset is now **7% / 9%**,
-  which is what "more integrated" actually wanted. **The card's fieldset title is gone** — it read
+- **The viewfinder window stays SMALL, and the CARD is what goes edge to edge.** The letterboxed
+  mask (pure-black surround) was deleted once on a misreading of *"the box can go edge to edge"* and
+  put back at once — it is the strongest cue that a station is a **MODE over the live room** rather
+  than a new screen. It was then ENLARGED to 7%/9% on the theory that "more integrated" meant a
+  bigger window, and that was wrong too: *"it looked good small, I was just saying the UI could go
+  edge to edge instead of showing a tiny sliver of viewfinder"*. So the window is **13% / 18%** and
+  the card runs down to the bottom of the screen. **The card's fieldset title is gone** — it read
   `PHOTO STATION` two lines under a HUD bar that already said `PHOTO ROOM`, i.e. it named the room
   the player was standing in.
+  ⚠ **The two numbers are one SCSS variable, because the mask is PURE BLACK.** Anything whose box
+  reaches into the masked band is not dimmed — it is not drawn. The first pass at "card to the
+  bottom edge" put 88 px of the review card under the black at 1100×800: `BEST CASE` printed,
+  `VALUE` did not, and the border stopped mid-box. `$vf-inset-v/h` and a clearance derived from it
+  (`calc($vf-inset-v + 1vh)`), and note that a percentage `padding-bottom` resolves against WIDTH,
+  so the vertical inset had to become `vh` for the derivation to be on the right axis.
 - **The tube now DIMS FOR A STRETCH, not just flashes.** Flutter alone (7 cells/s) is a hazard you
   can ignore — every dropout is shorter than a blink, so the right play is to press the button and
   hope. A second, slower layer (a ~1.15 s cell at 1.0 / 0.80 / 0.55) sits under it, so the room is
@@ -278,12 +286,26 @@ meter"*. So there are now **two** knobs, not three:
   it tells you which way the shutter has to go. That matters because the light **moves**: the
   failing tube makes the meter wander, so the player times the shutter to the room instead of
   setting it once and walking away.
-- **A slow shutter smears.** Below ~1/30 the frame's own motion — the hand tremor dragging the aim,
-  and the player walking mid-shot — smears the picture directionally. This is the cost side of the
-  trade: fast enough to freeze the sway, slow enough to gather the dim room's light, and **both at
-  once is impossible**. `SMEAR_PER_SEC` is the dial; it is unplaytested — and it was **raised
-  6 → 11**, with the shader's smear radius **14 px → 26 px over four taps**, because the first pass
-  read as too weak: at 14 px the smear was visible in a screenshot and invisible in play.
+- **A slow shutter smears — by a MEASURED DISTANCE.** Three.js has no motion-blur pass worth using
+  here: `AfterimagePass` exists but its fragment is `max(new, old)`, a light *trail*, which would
+  paint the white backdrop's ghost over the gun. So the smear is a measured **exposure integral**:
+  `exposureTravelPx(pxPerSec, shutterIdx)` = how far the image travelled while the shutter was open,
+  in **pixels**, measured every frame off the camera's own aim through a pinhole conversion
+  (`focal = (height/2)/tan(fov/2)`) and clamped to 220 px. `SMEAR_PER_SEC` and the shader's
+  unitless radius are gone; the radius is `travel × 0.5 px` over four taps each side. This is the
+  fix for a smear that *"felt a bit disconnected"*: the mouse, the posture settle and the tremor all
+  land in one number, **the grade reads the same getter the shader does**, so the preview and the
+  score cannot disagree. Two riders:
+  - **The `rig.sway` gate came OFF.** The tripod's benefit is that the tremor stops *moving the
+    frame*; gating the grade on the rig on top of that also switched off the smear from the player's
+    own pan, and a tripod does not freeze a pan.
+  - **The station opens on the shutter the room is exposed for** (`defaultShutter(light)`, the step
+    closest to correct) rather than the top of the dial, which in a dim room guaranteed a dark first
+    shot and a scold before the player had touched anything.
+  - **A camera snap is not motion.** `aimAtPhotoSubject()` snaps the aim, so without
+    `resetCameraMotion()` the frame after the station opens measures the jump and smears the first
+    half-second over a camera the player never moved.
+  `SMEAR_PX_FULL = 150` (one full smear at that much travel) is **unplaytested**.
 - **The hand tremor got stronger and SLOWER.** *"Sway against mouse needs to be stronger still, it
   feels like the mouse easily overrides it"* — amplitude went **0.045 → 0.085 rad yaw / 0.030 →
   0.055 pitch**, and the slow lobe's period went **0.8/0.63 → 0.42/0.37 rad/s** (15–17 s). Amplitude
@@ -421,7 +443,7 @@ bugs, and both are worth recording because they will look like bugs again:
 | Q2 fouling floors | **Half-ruled.** `[0.45, 0.25, 0.0]` shipped. Tier 2/3 are the ruling; **tier 1's 0.45 is invented** and unplaytested. |
 | Q3 which maximum | Built as proposed — the tier's own floor; the remainder is dead track. |
 | Q4 un-turned face | Built as proposed — slower, not locked out. `scrubFactor` 1.0 → 0.35. |
-| Q5 keys | **Overruled by a later request.** Wheel focus, `[` `]` **shutter**. Aperture and the `-` `=` exposure knob are deleted; exposure is a read-only meter. **Awaiting confirmation**: the key row is a promise. |
+| Q5 keys | **Overruled by a later request.** Wheel focus, `[` `]` **shutter**. Aperture and the `-` `=` exposure knob are deleted; exposure is a read-only meter. The wheel is in **notches** (`deltaY/120 × 0.03`), so a trackpad's small deltas move proportionally less than a mouse click — *"too sensitive on a trackpad"* was a units bug, not a sensitivity one. **Awaiting confirmation**: the key row is a promise. |
 | Q6 tier 3 automation | **Half-ruled.** Autofocus and no sway, as proposed. **No auto-shutter** — it would compensate the failing tube away. |
 | Q7 shot budget | Ruled. Three polaroid sheets at tier 1, unlimited digital after. |
 | Q8 stink ∝ fouling | Ruled, and verified **already true** — zero lines. It produced the constraint that tier 1 must land under 0.5. |

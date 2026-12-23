@@ -14,9 +14,9 @@ import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card'
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
 import {
-  FOCUS_NEAR_M, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS, TILT_PITCH_MAX,
-  TILT_RATE, TILT_YAW_MAX, exposureStops, focalDistance, focusError, gradeNote, gradeShot,
-  handTremor, motionSmear, offFaceFromYaw, photoRig, scrubFactor,
+  FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS,
+  TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX, defaultShutter, exposureStops, focalDistance,
+  focusError, gradeNote, gradeShot, handTremor, offFaceFromYaw, photoRig, scrubFactor,
 } from './station-rigs';
 
 /**
@@ -159,7 +159,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private photoStart = 0;
   private lastScrub = 0;
   /** The previous frame's tremor, so the smear has a DIRECTION and not just a strength. */
-  private lastTremor = { yaw: 0, pitch: 0 };
+
 
   // ---- stations (tickets/T69) ----
   /**
@@ -1342,11 +1342,27 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    * `preventDefault` because a wheel that also scrolls the page moves the whole warehouse out
    * of frame mid-shot, which reads as the game breaking rather than as a knob.
    */
+  /**
+   * Scroll wheel steps FOCUS, scaled by the wheel's OWN delta rather than counted per event.
+   *
+   * ⚠ Counting events was the bug: a mouse delivers one event per notch and a trackpad delivers a
+   * dozen per flick, so the same physical travel moved the ring half an octave further on a
+   * trackpad — "the wheel is a bit too sensitive on a trackpad". Dividing by a NOTCH (120, the
+   * unit every wheel spec reports a line in) makes the ring's travel proportional to the distance
+   * the finger or wheel actually moved, which is the same on both devices, and it makes the ring
+   * continuous instead of snapping in five-per-half-turn steps.
+   *
+   * The step is also smaller (0.03 of the log dial per notch, was 0.05): focus is graded in
+   * OCTAVES now and three-quarters of an octave is the sharp band, so 0.05 was a quarter of the
+   * whole tolerance in one click.
+   */
   private onWheel = (ev: WheelEvent): void => {
     const st = this.station();
     if (st?.kind !== 'photo') return;
     ev.preventDefault();
-    this.nudgeRig('focus', ev.deltaY < 0 ? 1 : -1);
+    const notches = ev.deltaY / 120;
+    if (notches === 0) return;
+    this.nudgeRig('focus', notches, notches * FOCUS_WHEEL_PER_NOTCH);
   };
 
   private onScrubMove = (ev: MouseEvent): void => {
@@ -1396,7 +1412,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.photoUp.set(false);
     this.renderer.setPhotoCamHeld(false);
     this.renderer.setPhotoSubject(null);
-    this.renderer.setPhotoSim(false, 1, 0, 0, 1, 0);
+    this.renderer.setPhotoSim(false, 1, 0);
+    // …and the shutter stops being asked for. Without this the LAST station's exposure would keep
+    // smearing every frame the player walked around in, which reads as a broken lens.
+    this.renderer.setPhotoExposure(0);
     // the tremor has been moving the player's REAL aim all session, so it is subtracted here —
     // a zero push would leave the last frame's offset standing in their heading
     this.renderer.releaseLookShake();
@@ -1422,11 +1441,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const gun = this.s().guns.find(g => g.id === id);
     if (!gun) return;
     const tier = this.engine.engine.photoTier;
-    this.rig = { focus: 0.5, shutter: SHUTTERS.length - 1 };
+    // The shutter opens on the speed THIS ROOM is exposed for, not on the top of the dial. It used
+    // to open at 1/250, which in a dim room guaranteed a dark first shot and a "TOO DARK" scold
+    // before the player had touched a control — the common case is the default.
+    const shutter = defaultShutter(photoRig(tier).light);
+    this.rig = { focus: 0.5, shutter };
     this.shot.set(null);
     this.photoStart = performance.now();
     this.nearby.set(null);
-    this.station.set({ kind: 'photo', id, tier, focus: 0.5, shutter: SHUTTERS.length - 1, sway: 0 });
+    this.station.set({ kind: 'photo', id, tier, focus: 0.5, shutter, sway: 0 });
+    this.renderer.setPhotoExposure(SHUTTERS[shutter]);
     // ⚠ Set here, not incidentally. The signal used to be the sway dot's POSITION, and the only
     // writer of a non-null value was the dot's own per-frame write — so "the photo minigame is
     // up" was true only because a marker happened to be drawn. The dot is gone; the flag needs
@@ -1459,19 +1483,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // does not blind the photographer.
       const stops = exposureStops(st.shutter, this.renderer.photoLightNow);
       const gain = Math.min(1.9, Math.max(0.45, Math.pow(2, stops * 0.5)));
-      const smear = motionSmear(st.shutter, tr.mag);
       // THE SUBJECT'S DISTANCE, measured every frame. This is what makes focus a function of
       // distance rather than of a hidden constant: step in and the picture goes soft until the ring
       // follows you. It is read here rather than stored on open because the player can walk WHILE
       // the station is up — that is the ask framing was added for.
       const subjectM = this.renderer.photoSubjectDistance;
       // The smear runs along the hand's own motion, so the direction is the tremor's velocity.
-      const dY = tr.yaw - this.lastTremor.yaw;
-      const dP = tr.pitch - this.lastTremor.pitch;
-      const mag = Math.hypot(dY, dP);
-      this.renderer.setPhotoSim(true, gain, focusError(st.focus, subjectM), smear,
-        mag > 1e-6 ? dY / mag : 1, mag > 1e-6 ? -dP / mag : 0);
-      this.lastTremor = { yaw: tr.yaw, pitch: tr.pitch };
+      this.renderer.setPhotoSim(true, gain, focusError(st.focus, subjectM));
       // FALSE MOUSE-LOOK: the tremor is written into the camera's own aim, so the view the player
       // is correcting is the view that is moving. It is never added to the renderer's yaw/pitch —
       // that would compound into their aim and outlive the station — and the mouse delta still
@@ -1484,7 +1502,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   /** A control the station's tier has automated is not a control the player can turn. */
-  private nudgeRig(which: 'focus' | 'shutter', dir: number): void {
+  private nudgeRig(which: 'focus' | 'shutter', dir: number, rawStep?: number): void {
     const st = this.station();
     if (st?.kind !== 'photo' || this.shot()) return;
     if (which === 'focus' && !photoRig(st.tier).manualFocus) {
@@ -1503,8 +1521,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         Math.max(0, Math.round(this.rig.shutter) + dir));
       if (n === this.rig.shutter) return; // at the end of the dial
       this.rig.shutter = n;
+      // The renderer measures the smear, so it needs the EXPOSURE the dial is now on.
+      this.renderer.setPhotoExposure(SHUTTERS[n]);
     } else {
-      this.rig.focus = Math.min(1, Math.max(0, this.rig.focus + dir * 0.05));
+      // `rawStep` when the caller has a real distance to convert (the wheel); a whole step for the
+      // keys, which have no distance and should keep moving in notches.
+      const step = rawStep ?? dir * FOCUS_WHEEL_PER_NOTCH;
+      this.rig.focus = Math.min(1, Math.max(0, this.rig.focus + step));
     }
     this.station.update(v => (v && v.kind === 'photo'
       ? { ...v, focus: this.rig.focus, shutter: this.rig.shutter } : v));
@@ -1524,7 +1547,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const rig = photoRig(st.tier);
     const grade = gradeShot(
       { focus: this.rig.focus, shutter: this.rig.shutter,
-        swayOffset: this.swayOffset,
+        // PIXELS THE PICTURE TRAVELLED while the shutter was open, measured off the camera by the
+        // renderer — the same number the preview smeared by, so the score and the picture are one
+        // opinion. It includes the player's own mouse, which is the point.
+        travelPx: this.renderer.photoTravelPx,
         // MEASURED at the shutter, not at open: the player can walk while the station is up, and
         // the grade has to describe the frame that was actually taken.
         subjectM: this.renderer.photoSubjectDistance,

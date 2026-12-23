@@ -531,7 +531,7 @@ const LensGrainShader = {
      *  - `simDefocus` a soft blur for a lens that is not focused. Before this, focus was a knob
      *    whose only consequence was a number in the grade: the player could not see what the
      *    wheel did, so the wheel taught nothing.
-     *  - `simSmear` + `simSmearDir` a DIRECTIONAL smear along the hand's actual motion. This is
+     *  - `simSmear` (PIXELS of image travel during the exposure) + `simSmearDir` its direction. This is
      *    what a slow shutter is: the frame records the whole wander instead of one instant of it.
      *  - `simPx` the drawing buffer's pixel size in UV, so the radii above are in pixels and not
      *    in grain cells. `res` is deliberately in CSS pixels (see the resize handler), which is
@@ -627,7 +627,7 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
       // closes the string three lines early; the compiler then reports a TypeScript error about
       // an untyped variable three screens away. The barrel block above has carried this warning
       // since T51, and it was worth re-learning the hard way.
-      if (simDefocus > 0.004 || simSmear > 0.004) {
+      if (simDefocus > 0.004 || simSmear > 0.5) {
         vec4 acc = mid;
         float n = 1.0;
         if (simDefocus > 0.004) {
@@ -640,18 +640,19 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
           acc += texture2D(tDiffuse, d + simPx * r * vec2(0.0,-1.0));
           n += 4.0;
         }
-        if (simSmear > 0.004) {
-          // A LINE smear along the hand's motion, four taps each side. The direction comes from
-          // the tremor's own velocity, so a slow shutter smears the way the hand actually moved
-          // rather than in whatever direction the shader felt like.
+        if (simSmear > 0.5) {
+          // A LINE smear along the camera's ACTUAL motion, four taps each side. simSmear is now
+          // a DISTANCE IN PIXELS — how far the picture travelled while the shutter was open,
+          // measured off the camera every frame — so there is no scale factor here any more. The
+          // old "simSmear * 26.0" was a guess about a magnitude; this is the measurement.
+          // (NO GRAVE ACCENTS — see the warning above.)
           //
-          // ⚠ The RADIUS is in PIXELS and it is the number that decides whether this reads. At 14
-          // px across three taps the smear was visible in a screenshot and invisible in play —
-          // "needs to be a little stronger". 26 px over four taps puts a full-frame drag at
-          // roughly a twelfth of the frame width, which is what a 1/15 second hand-held exposure
-          // actually does to a subject at this distance.
+          // The taps span ±r/2 so the SMEAR ITSELF is r pixels long, which is the thing being
+          // represented. Under-sampling a long smear bands it, which is why the tap count is four
+          // rather than three; at 220 px that is a sample every 27 px, close enough at this
+          // resolution and this grain level.
           vec2 dir = normalize(simSmearDir + vec2(0.0001));
-          float r = simSmear * 26.0;
+          float r = simSmear * 0.5;
           for (int k = 1; k <= 4; k++) {
             float t = float(k) / 4.0 * r;
             acc += texture2D(tDiffuse, d + simPx * dir * t);
@@ -1372,6 +1373,15 @@ export class WarehouseRenderer {
   private lookShakeTotal = { yaw: 0, pitch: 0 };
   /** The gun the photo station has set on the table, so the viewfinder has something to frame. */
   private photoSubjectId: string | null = null;
+  /** Previous frame's aim, for the motion-blur measurement. */
+  private camPrevYaw = 0;
+  private camPrevPitch = 0;
+  /** Smoothed screen-space speed of the camera, pixels per second. */
+  private camPxPerSec = 0;
+  /** Smoothed screen-space direction of that motion, in UV (+x right, +y up). */
+  private camSmearDir = new THREE.Vector2(1, 0);
+  /** The exposure the photo station is currently asking for, in SECONDS. */
+  private photoExposureSec = 0;
   /** Receives the whole open/shut map whenever a leaf moves. See `noteDoors`. */
   doorStateSink: ((open: Record<string, boolean>) => void) | null = null;
   private nearbyKey = '';
@@ -1599,6 +1609,12 @@ export class WarehouseRenderer {
       // Grain has to re-roll every frame or it is a static texture, not film — and has to
       // STOP re-rolling on a pause, or the one effect that never freezes is the loudest.
       this.lensPass.uniforms['time'].value = now / 1000;
+      // The photo station's motion blur, measured off THIS camera. It has to sit here rather than
+      // in the component's station tick because the component does not own the camera: the
+      // per-frame yaw/pitch it would have to difference is written by the mouse handler, the
+      // posture settle, the walk handler AND the tremor, and differencing the result once here
+      // catches all four without having to know about any of them.
+      this.trackCameraMotion(dt);
       // Persist the player position through the engine state so a load returns you where
       // you were standing (T46). Two number writes per frame; the alternative is the save
       // having no idea where the player is, because `pos` lives here and not in GameState.
@@ -2000,6 +2016,7 @@ export class WarehouseRenderer {
     this.pos.set(x, this.pos.y, z);
     this.yaw = yaw;
     this.pitch = pitch;
+    this.resetCameraMotion();
     const overlay = document.querySelector('.click-to-play') as HTMLElement | null;
     if (overlay) overlay.style.display = 'none';
   }
@@ -4192,6 +4209,84 @@ export class WarehouseRenderer {
     this.pitch = THREE.MathUtils.clamp(
       Math.atan2(PHOTO_SUBJECT[1] - this.pos.y, flat), -1.4, 1.4,
     );
+    // A SNAP is not motion the shutter integrated. `trackCameraMotion` measures the aim the frame
+    // ended up with, so the frame after this one sees a jump of however far the player was looking
+    // and the low-pass holds that speed for a couple of hundred ms — a smear over the first frames
+    // of the station, from a camera the player never moved.
+    this.resetCameraMotion();
+  }
+
+  /** Forget the previous frame's aim, so the next measurement starts from a standstill. */
+  private resetCameraMotion(): void {
+    this.camPrevYaw = this.yaw;
+    this.camPrevPitch = this.pitch;
+    this.camPxPerSec = 0;
+  }
+
+  /**
+   * Measure how fast the camera is turning, in PIXELS of image travel per second, and publish it.
+   *
+   * Every frame, from the aim the frame actually ended up with — so the mouse, the posture settle,
+   * WASD and the hand tremor all land in one number without this having to know about any of
+   * them. That is the whole fix for a smear that "felt disconnected": the blur now corresponds to
+   * a distance on screen rather than to a magnitude in the grade.
+   *
+   * The conversion is a pinhole one. A turn of `d` radians moves the image by `d × focal` pixels,
+   * where `focal = (height / 2) / tan(fov / 2)` — which is exact for small angles and close enough
+   * at the station's field of view. Yaw moves the picture horizontally and pitch vertically, and
+   * the sign of each is the one that makes the smear run WITH the motion rather than against it.
+   */
+  private trackCameraMotion(dt: number): void {
+    if (dt <= 0) return;
+    const h = this.renderer.domElement.height; // drawing-buffer pixels, NOT CSS pixels
+    const focal = h / 2 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    const dYaw = this.yaw - this.camPrevYaw;
+    const dPitch = this.pitch - this.camPrevPitch;
+    this.camPrevYaw = this.yaw;
+    this.camPrevPitch = this.pitch;
+    const dx = dYaw * focal;
+    const dy = dPitch * focal;
+    const inst = Math.hypot(dx, dy) / dt; // px/s
+    // Low-passed, because one frame of jitter would otherwise read as an enormous speed and the
+    // smear would strobe. ~170 ms of memory: long enough to be stable, short enough to follow a pan.
+    this.camPxPerSec += (inst - this.camPxPerSec) * Math.min(1, dt * 6);
+    const m = Math.hypot(dx, dy);
+    if (m > 1e-5) {
+      const k = Math.min(1, dt * 10);
+      this.camSmearDir.x += (dx / m - this.camSmearDir.x) * k;
+      this.camSmearDir.y += (dy / m - this.camSmearDir.y) * k;
+    }
+    if (this.photoExposureSec > 0) {
+      // THE SMEAR, in pixels: how far the picture travelled while the shutter was open. Clamped so
+      // a flick of the mouse cannot ask the shader for a thousand-tap radius.
+      const travel = Math.min(220, this.camPxPerSec * this.photoExposureSec);
+      const u = this.lensPass.uniforms;
+      u['simSmear'].value = travel;
+      u['simSmearDir'].value.copy(this.camSmearDir).normalize();
+    }
+  }
+
+  /**
+   * The photo station's shutter, in SECONDS. Zero (the default, and what every non-station frame
+   * gets) switches the smear off.
+   *
+   * The station hands over its dial and this file does the measuring, rather than the component
+   * sending a smear it would have to guess at — see `trackCameraMotion`.
+   */
+  setPhotoExposure(seconds: number): void {
+    this.photoExposureSec = Math.max(0, seconds);
+    if (this.photoExposureSec === 0) this.lensPass.uniforms['simSmear'].value = 0;
+  }
+
+  /**
+   * Pixels the picture travelled while the shutter was open — published for the GRADE.
+   *
+   * The preview and the score read this one number, which is the reason the smear can be a
+   * measurement: a preview that blurred by a different amount than the grade charged for is two
+   * opinions about one knob, and the player tunes to the picture and is marked out of the picture.
+   */
+  get photoTravelPx(): number {
+    return this.camPxPerSec * this.photoExposureSec;
   }
 
   setPhotoCamHeld(on: boolean): void {
@@ -4369,11 +4464,19 @@ export class WarehouseRenderer {
    * things the old aperture-and-exposure pair modelled and never showed on screen. Everything
    * zeroes on `false`, so the warehouse frame outside a station is untouched.
    */
-  setPhotoSim(on: boolean, gain: number, defocus: number, smear: number, dirX: number, dirY: number): void {
+  /**
+   * The photo station's lens: an exposure gain and a defocus.
+   *
+   * THE SMEAR IS NOT AN ARGUMENT ANY MORE. It used to be two numbers the component computed from a
+   * tremor magnitude — a length with no unit relation to the screen and a direction from the
+   * tremor's own velocity, neither of which the player's mouse could affect. It is measured off the
+   * camera now (see `trackCameraMotion`), so this takes what the STATION knows — how bright the
+   * frame should be and how far out of focus — and nothing about motion.
+   */
+  setPhotoSim(on: boolean, gain: number, defocus: number): void {
     const u = this.lensPass.uniforms;
     u['simDefocus'].value = on ? defocus : 0;
-    u['simSmear'].value = on ? smear : 0;
-    (u['simSmearDir'].value as THREE.Vector2).set(dirX || 1, dirY);
+    if (!on) u['simSmear'].value = 0;
     this.expPhotoGain = on ? gain : 1;
     this.applyExposure();
   }

@@ -2444,7 +2444,7 @@ export class GameEngine {
         // what makes the value estimate on the review screen a DECISION rather than a loop:
         // `gunValue` is deterministic in `photo`, so unlimited retakes plus an exact number
         // was "re-shoot until it stops moving" with nothing to weigh.
-        if (tier < 2) {
+        if (tier < 2 && !s.unlimitedSheets) {
           const left = gun.shotsLeft ?? PHOTO_SHOTS_TIER1;
           if (left <= 0) {
             return fail('No film left — a digital camera unlocks at LEVEL ' + this.gearLevelOf('photo2'));
@@ -2459,7 +2459,8 @@ export class GameEngine {
         gun.photo = gun.photo === null ? q : Math.max(gun.photo, q);
         this.toast(
           `${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%` +
-            (gun.shotsLeft !== undefined ? ` · ${gun.shotsLeft} sheet${gun.shotsLeft === 1 ? '' : 's'} left` : ''),
+            (gun.shotsLeft !== undefined && !s.unlimitedSheets
+              ? ` · ${gun.shotsLeft} sheet${gun.shotsLeft === 1 ? '' : 's'} left` : ''),
         );
         return { ok: true };
       }
@@ -2890,6 +2891,10 @@ export class GameEngine {
       case 'debugUnlockWarehouse': {
         s.warehouseUnlocked = true;
         if (s.phase === 'trading') s.phase = 'warehouse';
+        return { ok: true };
+      }
+      case 'debugUnlimitedSheets': {
+        s.unlimitedSheets = cmd.on;
         return { ok: true };
       }
       case 'doorOpened': {

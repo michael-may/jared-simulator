@@ -17,7 +17,8 @@ import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
   offFaceFromYaw, TILT_YAW_MAX,
-  photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, focusError,
+  photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, exposureTravelPx,
+  focusError, defaultShutter, SMEAR_PX_FULL, SHUTTERS,
   FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, METER_STOPS,
   SHUTTERS, SHUTTER_LABELS, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
@@ -149,11 +150,40 @@ ck('the table distance sits inside the ring\'s range',
 // ring is set to POINT at it, so every shot below isolates the term being measured.
 const SUBJECT_M = 1.7;
 const RING = Math.log(SUBJECT_M / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
-const slow = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.8, subjectM: SUBJECT_M }, r2);
-const fast = gradeShot({ focus: RING, shutter: 4, swayOffset: 0.8, subjectM: SUBJECT_M }, r2);
+// A hand-held pan, in pixels per second of image travel. Measured, not guessed: this is the number
+// the renderer publishes and the grade consumes, so pinning it here pins the units end to end.
+const HAND_PX_PER_SEC = 900;
+const still = 0;
+const slow = gradeShot({ focus: RING, shutter: 0,
+  travelPx: exposureTravelPx(HAND_PX_PER_SEC, 0), subjectM: SUBJECT_M }, r2);
+const fast = gradeShot({ focus: RING, shutter: 4,
+  travelPx: exposureTravelPx(HAND_PX_PER_SEC, 4), subjectM: SUBJECT_M }, r2);
 ck('a slow shutter smears the hand', slow.blur > fast.blur,
    `${slow.blur.toFixed(2)} vs ${fast.blur.toFixed(2)}`);
 ck('a fast shutter freezes it', fast.blur < 0.05, `${fast.blur.toFixed(2)}`);
+// THE SMEAR IS A DISTANCE, so the shutter's whole job is how long it is left open.
+ck('travel is exposure time × screen speed',
+   Math.abs(exposureTravelPx(HAND_PX_PER_SEC, 0) - HAND_PX_PER_SEC / 15) < 1e-9 &&
+   Math.abs(exposureTravelPx(HAND_PX_PER_SEC, 4) - HAND_PX_PER_SEC / 250) < 1e-9);
+ck('a still camera never smears, at any speed',
+   exposureTravelPx(still, 0) === 0 && motionSmear(0) === 0);
+ck('one full smear-length of travel is a full smear',
+   motionSmear(SMEAR_PX_FULL) === 1 && motionSmear(SMEAR_PX_FULL * 4) === 1);
+ck('the smear is monotonic in travel',
+   motionSmear(20) < motionSmear(60) && motionSmear(60) < motionSmear(120));
+// THE TRIPOD IS NO LONGER A GATE, and that is a recorded divergence rather than an oversight: the
+// tremor is what the tripod removes, so the tremor stops contributing pixels and the smear falls
+// with it. Gating the grade on `rig.sway` on top of that would also have switched off the smear
+// from the player's OWN pan on a tripod — and a tripod does not freeze a pan.
+ck('the grade does NOT gate the smear on the rig',
+   gradeShot({ focus: RING, shutter: 0, travelPx: 80, subjectM: SUBJECT_M }, r1).blur ===
+   gradeShot({ focus: RING, shutter: 0, travelPx: 80, subjectM: SUBJECT_M }, r3).blur);
+ck('a tripod removes the smear by removing the MOTION, not the term', (() => {
+  const hand = gradeShot({ focus: RING, shutter: 0,
+    travelPx: exposureTravelPx(HAND_PX_PER_SEC, 0), subjectM: SUBJECT_M }, r1);
+  const trip = gradeShot({ focus: RING, shutter: 0, travelPx: 0, subjectM: SUBJECT_M }, r3);
+  return hand.blur > 0.2 && trip.blur === 0;
+})());
 // and the same knob costs light, so neither end is free
 ck('a fast shutter in a dark room is underexposed',
    fast.stops < -1 && gradeNote(fast).startsWith('TOO DARK'),
@@ -162,51 +192,52 @@ ck('a slow shutter in a bright room blows out',
    slow.stops > 1 && gradeNote(slow).startsWith('BLOWN'), `${slow.stops.toFixed(2)} stops`);
 // the meter's centre is reachable at every tier: this is a skill, not a coin flip
 ck('a lit room has a correct speed', (() => {
-  const g = gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2);
+  const g = gradeShot({ focus: RING, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2);
   return Math.abs(g.stops) < 0.01 && g.exposureErr === 0;
 })());
 ck('a dark room is correct one step slower', (() => {
-  const g = gradeShot({ focus: RING, shutter: 1, swayOffset: 0, subjectM: SUBJECT_M }, r1);
+  const g = gradeShot({ focus: RING, shutter: 1, travelPx: 0, subjectM: SUBJECT_M }, r1);
   return g.exposureErr === 0 && gradeNote(g) === '';
 })());
 ck('the meter pins at full scale', (() => {
-  const g = gradeShot({ focus: RING, shutter: 0, swayOffset: 0, subjectM: SUBJECT_M },
+  const g = gradeShot({ focus: RING, shutter: 0, travelPx: 0, subjectM: SUBJECT_M },
     { ...photoRig(2), light: 0.01 });
   return Math.abs(exposureStops(0, 0.01)) > METER_STOPS;
 })());
 ck('a good shot is actually good', (() => {
-  const g = gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2);
+  const g = gradeShot({ focus: RING, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2);
   return g.quality > 0.85;
 })(), '');
 
-// the tripod takes the tremor to zero, which is what makes a slow shutter safe on it
-ck('sway blurs at tier 1 on a slow shutter', (() => {
-  const g = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.9, subjectM: SUBJECT_M }, r1);
-  return g.blur > 0.2 && g.quality < 0.85;
-})());
-// The claim is about MOTION, not about the frame being good: at 1/15 in a lit room a tripod's
-// shot is still over-exposed, and no tripod in the world fixes that. Asserting quality here
-// would be asserting something about the meter, which is a different check two rows up.
-ck('tripod makes sway irrelevant even at 1/15', (() => {
-  const hand = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.9, subjectM: SUBJECT_M }, r1);
-  const trip = gradeShot({ focus: RING, shutter: 0, swayOffset: 0.9, subjectM: SUBJECT_M }, r3);
-  return trip.blur === 0 && hand.blur > 0.2;
-})());
 ck('misfocus is its own failure', (() => {
-  const g = gradeShot({ focus: 0, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2);
+  const g = gradeShot({ focus: 0, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2);
   return g.misfocus > g.blur && gradeNote(g) === 'OUT OF FOCUS';
 })());
 ck('a good shot gets no complaint',
-   gradeNote(gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2)) === '');
+   gradeNote(gradeShot({ focus: RING, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2)) === '');
 // the preview draws the SAME misfocus the grade charges — one opinion about one knob
 ck('focusError is what the grade charges',
-   focusError(0, SUBJECT_M) === gradeShot({ focus: 0, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M }, r2).misfocus);
+   focusError(0, SUBJECT_M) === gradeShot({ focus: 0, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2).misfocus);
 // the tube failing mid-shutter is a failure the shutter CANNOT answer, and the note says so
 ck('a tube dropout is named, not the shutter', (() => {
-  const g = gradeShot({ focus: RING, shutter: 2, swayOffset: 0, subjectM: SUBJECT_M, liveLight: 0.02 }, r2);
+  const g = gradeShot({ focus: RING, shutter: 2, travelPx: 0, subjectM: SUBJECT_M, liveLight: 0.02 }, r2);
   return g.lightFailed && g.exposureErr > 0.2 && gradeNote(g) === 'THE LIGHT FAILED — WAIT FOR IT';
 })());
-ck('motionSmear is zero when the hand is still', motionSmear(0, 0) === 0);
+// The station OPENS on a speed the room is exposed for. It used to open at the top of the dial,
+// which in a dim room guaranteed a dark first shot and a scold before the player touched anything.
+ck('the station opens exposed for a lit room', defaultShutter(photoRig(2).light) === 2);
+ck('the station opens exposed for a dim room', defaultShutter(photoRig(1).light) === 1,
+   `${defaultShutter(photoRig(1).light)} → ${exposureStops(defaultShutter(photoRig(1).light), photoRig(1).light).toFixed(1)}`);
+ck('the opening speed is never worse than the dial\'s ends', (() => {
+  for (const light of [0.2, 0.42, 0.7, 1.0]) {
+    const i = defaultShutter(light);
+    const err = Math.abs(exposureStops(i, light));
+    for (let k = 0; k < SHUTTERS.length; k++) {
+      if (Math.abs(exposureStops(k, light)) < err - 1e-9) return false;
+    }
+  }
+  return true;
+})());
 
 // ---------------------------------------------------------------- the film budget
 at(3000); gun(1.0);
@@ -220,6 +251,15 @@ const fourth = e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any
 ck('fourth shot refused', fourth.ok === false, JSON.stringify(fourth));
 ck('refusal NAMES the rung that fixes it', /LEVEL \d/.test(String((fourth as any).message)), String((fourth as any).message));
 ck('a worse 4th would not have replaced it', s.guns[0].photo === 0.9);
+// The DEBUG override is a debug one, so it lives on the state rather than in the cap's arithmetic,
+// and it is an optional field — which per the save rules means no migration.
+e.dispatch({ type: 'debugUnlimitedSheets', on: true } as any);
+ck('unlimited sheets makes the cap go away',
+   e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any).ok === true &&
+   s.guns[0].shotsLeft === 0);
+e.dispatch({ type: 'debugUnlimitedSheets', on: false } as any);
+ck('and turning it back off restores the cap',
+   e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any).ok === false);
 
 // a digital camera never runs out
 at(20000); gun(1.0);
@@ -246,8 +286,8 @@ ck('the rig and the room are the SAME light',
 {
   // At ONE fixed speed, so the difference measured is the ROOM's and not the player's choice of
   // dial. A shutter chosen per room would expose the same frame twice and prove nothing.
-  const dim = gradeShot({ subjectM: SUBJECT_M, focus: RING, shutter: 2, swayOffset: 0.5 }, photoRig(1));
-  const lit = gradeShot({ subjectM: SUBJECT_M, focus: RING, shutter: 2, swayOffset: 0.5 }, photoRig(2));
+  const dim = gradeShot({ subjectM: SUBJECT_M, focus: RING, shutter: 2, travelPx: 0 }, photoRig(1));
+  const lit = gradeShot({ subjectM: SUBJECT_M, focus: RING, shutter: 2, travelPx: 0 }, photoRig(2));
   ck('a dim room costs a hand-held shot quality', dim.quality < lit.quality,
      `${dim.quality.toFixed(2)} vs ${lit.quality.toFixed(2)}`);
 }

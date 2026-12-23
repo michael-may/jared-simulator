@@ -209,15 +209,73 @@ export const SHUTTER_LABELS = ['1/15', '1/30', '1/60', '1/125', '1/250'];
  * 0.0 means "this body, this room, this speed" and the meter has a zero at all.
  */
 const SHUTTER_REF = 1 / 60;
+// ------------------------------------------------------- motion blur, in PIXELS
+//
+// THE SMEAR IS A MEASUREMENT OF REAL SCREEN MOTION, and the previous model was a guess about it.
+// It used to be `shutterSeconds × SMEAR_PER_SEC × a 0..1 tremor magnitude` — a number with no
+// unit relation to how far the picture actually moved, which is why it "felt disconnected": the
+// blur did not correspond to anything on screen, and swinging the mouse as hard as you liked did
+// not lengthen it at all.
+//
+// What a slow shutter physically does is INTEGRATE the scene over the exposure, so the smear is
+// literally *how many pixels the image travelled while the shutter was open*, in the direction it
+// travelled. The renderer measures that (it owns the camera), converts it to pixels per second,
+// and multiplies by the exposure time. Both the preview and the grade read the same number, so
+// there is still one opinion about it.
+//
+// ⚠ THREE.JS HAS NO MOTION-BLUR PASS, and the one that looks like it is the wrong shape.
+// `examples/jsm/postprocessing/AfterimagePass` is real and ships with three, but its fragment is
+// `gl_FragColor = max(texelNew, texelOld)` — a MAX blend, i.e. a light TRAIL that keeps the
+// brightest of the current and previous frame. In this room that paints the white backdrop's ghost
+// OVER the gun, which is the opposite of motion blur. An exposure integral is an AVERAGE over the
+// shutter's samples along the motion vector, which is what the lens shader's line taps do.
+
 /**
- * How much hand movement smears per second of open shutter, 0..1 units.
+ * Pixels of image travel that count as a full smear.
  *
- * ⚠ 6 was too weak in playtest — "the motion blur smearing needs to be a little stronger". At 11,
- * 1/15 smears a whole frame and 1/60 still reads as soft, so every rung of the dial has a
- * consequence rather than only its slowest two. It is the whole reason a slow shutter is a mistake
- * rather than a free upgrade, so it stays the number to move first.
+ * A FRAME-RELATIVE unit would be nicer, but the frame size is a render fact and this file has no
+ * business knowing it — so this is the standing pose's number (~1/8 of a 1280-wide frame at the
+ * station's field of view) and the renderer clamps the pixel travel it hands over.
+ *
+ * ⚠ Tuning number, unplaytested. It is the whole reason a slow shutter is a mistake rather than a
+ * free upgrade, so it stays the number to move first.
  */
-export const SMEAR_PER_SEC = 11;
+export const SMEAR_PX_FULL = 150;
+
+/**
+ * How far the picture travelled while the shutter was open, in pixels.
+ *
+ * `pxPerSec` is the renderer's smoothed screen-space speed of the camera, which INCLUDES the
+ * player's own mouse — that is the point. A tripod takes the tremor to zero and the smear with it,
+ * but swinging the mouse on a tripod still smears, which is what a tripod actually does.
+ */
+export function exposureTravelPx(pxPerSec: number, shutterIdx: number): number {
+  const i = Math.min(SHUTTERS.length - 1, Math.max(0, Math.round(shutterIdx)));
+  return Math.abs(pxPerSec) * SHUTTERS[i];
+}
+
+/** How much that travel smears the frame, 0..1. One `SMEAR_PX_FULL` of travel is a full smear. */
+export function motionSmear(travelPx: number): number {
+  return clamp01(travelPx / SMEAR_PX_FULL);
+}
+
+/**
+ * The shutter speed to OPEN at for a given room — the step closest to correct.
+ *
+ * The station used to open at the fastest speed in the list, which in a dim room guaranteed a dark
+ * first shot and a "TOO DARK" scold before the player had touched a thing. The common case is the
+ * default: open on the speed the room is actually exposed for, and let the meter show them what
+ * the tube does to it.
+ */
+export function defaultShutter(light: number): number {
+  let best = 0;
+  let bestErr = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < SHUTTERS.length; i++) {
+    const err = Math.abs(exposureStops(i, light));
+    if (err < bestErr) { bestErr = err; best = i; }
+  }
+  return best;
+}
 /** The meter's full-scale deflection, in stops. Past this the needle pins. */
 export const METER_STOPS = 3;
 
@@ -231,18 +289,6 @@ export const METER_STOPS = 3;
 export function exposureStops(shutterIdx: number, light: number): number {
   const i = Math.min(SHUTTERS.length - 1, Math.max(0, Math.round(shutterIdx)));
   return Math.log2(SHUTTERS[i] / SHUTTER_REF) + Math.log2(Math.max(1e-3, light));
-}
-
-/**
- * How much the hand smeared the frame at this speed, 0..1.
- *
- * The product of the exposure time and the tremor's magnitude: a fast shutter is over before the
- * hand has moved, a slow one records the whole wander. This is `blur` in the grade, and it
- * replaced the old depth-of-field term along with the aperture that produced it.
- */
-export function motionSmear(shutterIdx: number, tremor: number): number {
-  const i = Math.min(SHUTTERS.length - 1, Math.max(0, Math.round(shutterIdx)));
-  return clamp01(SHUTTERS[i] * SMEAR_PER_SEC * clamp01(tremor));
 }
 
 // ------------------------------------------------------------------ focus
@@ -269,6 +315,16 @@ export const FOCUS_FAR_M = 7.0;
  * that still reads as sharp.
  */
 export const FOCUS_OCTAVES = 0.75;
+/**
+ * How much of the dial one wheel NOTCH moves.
+ *
+ * A notch is the unit every wheel spec reports in (120 units of `deltaY`), so a caller with a real
+ * wheel delta divides by 120 and multiplies by this — which makes the ring's travel proportional to
+ * the distance actually moved rather than to the number of events, and identical on a mouse and a
+ * trackpad. At 0.03 a full sweep of the dial is ~33 notches, and one notch is a tenth of the sharp
+ * band, so the ring is adjustable rather than coarse.
+ */
+export const FOCUS_WHEEL_PER_NOTCH = 0.03;
 
 /** The focal distance a ring setting points at, in metres. 0..1 → near..far, logarithmically. */
 export function focalDistance(focus: number): number {
@@ -294,8 +350,12 @@ export interface PhotoInputs {
   focus: number;
   /** index into SHUTTERS, slowest first */
   shutter: number;
-  /** 0..1, how far the frame has wandered at the moment of capture (from the sway) */
-  swayOffset: number;
+  /**
+   * Pixels the picture travelled while the shutter was open — measured, not estimated. See the
+   * motion-blur section above; this replaced a 0..1 tremor magnitude that had no relation to the
+   * screen and could not be lengthened by the player moving the mouse.
+   */
+  travelPx: number;
   /**
    * How far the camera is from the subject, in METRES. Measured, not typed: focus is a function of
    * distance, and a grade that guessed would grade a different picture than the viewfinder drew.
@@ -347,10 +407,11 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
 export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
   const misfocus = focusError(inp.focus, inp.subjectM);
 
-  // `rig.sway` gates it HERE rather than being left to the caller: the component's tremor is
-  // already amp-scaled, but a grade that only worked when the caller pre-multiplied would be a
-  // tripod the grade itself did not know about — and `swayOffset` is a field, not a promise.
-  const blur = motionSmear(inp.shutter, inp.swayOffset * rig.sway);
+  // NO `rig.sway` GATE, and that is a consequence of the smear becoming a measurement: the tripod
+  // takes the TREMOR to zero, so the tremor stops contributing pixels, and the blur falls with it.
+  // Gating here on top of that would also have switched off the smear from the player's OWN mouse
+  // on a tripod — and a tripod does not freeze a pan, so it should not.
+  const blur = motionSmear(inp.travelPx);
 
   // The room's light at the shutter, not its design light: a tube that drops out mid-exposure
   // starves the frame however the speed is set, and that is a hazard the player can WATCH and

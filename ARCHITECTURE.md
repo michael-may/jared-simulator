@@ -895,6 +895,40 @@ drops and stays down and the player has a decision (slow the shutter and take th
 Measured over 60 s: darkest whole second 0.16, brightest 0.94. **If a random hazard cannot be
 reacted to within its own duration, it is not difficulty — extend the duration or remove it.**
 
+**A blur has to be measured in the units the player sees, or it is a second opinion about the
+first.** The photo station's motion smear used to be `motionSmear(shutterIdx, tremor)` — a magnitude
+built from two inputs that have nothing to do with each other, gated on `rig.sway` so a tripod
+switched it off entirely. It "felt disconnected" because it was: the number could not be checked
+against the picture. It is now `exposureTravelPx(pxPerSec, shutterIdx)` — **how far the image
+travelled while the shutter was open, in pixels** — measured every frame off the camera's own aim
+(`focal = (height/2)/tan(fov/2)`, low-passed ~170 ms) and clamped to 220 px. The mouse, the posture
+settle and the hand tremor all land in that one number without the measurer knowing about any of
+them, and the **grade reads the same getter the shader does**, so the preview and the score cannot
+disagree. Two consequences worth keeping: the `rig.sway` gate came off (the tripod's benefit is that
+the tremor stops *moving the frame*; gating on top of it also killed the smear from the player's own
+pan, and a tripod does not freeze a pan), and **a camera snap is not motion** — `aimAtPhotoSubject`
+now calls `resetCameraMotion()`, or the frame after the station opens measures the jump and smears
+the first half-second over a camera the player never moved.
+
+**One fact that two CSS rules depend on is one SCSS variable, and the axis has to match.** The
+viewfinder mask knocks everything outside its window to pure black, and the station card is sized
+and placed independently — so when the mask went back to 13%/18% and the card's clearance went to
+`padding-bottom: 2vh`, **88 px of the review card was under the black**: `BEST CASE` printed and
+`VALUE` did not, and the card's own border stopped mid-box. Two separate bugs in one number. The
+inset is now `$vf-inset-v: 13vh` / `$vf-inset-h: 18vw`, and the clearance is
+`calc($vf-inset-v + 1vh)` derived from it — and vh/vw rather than %, because `.viewfinder` is
+`inset: 0` so the numbers are equal, but **a percentage `padding-bottom` resolves against WIDTH**,
+which is why the old percentage would have cleared the wrong axis anyway. **A black mask is not an
+overlay: anything under it is not dimmed, it is gone.** The screenshot showed it; the assertion that
+keeps it fixed compares the card's bottom to the window's bottom edge.
+
+**A debug override of a resource cap is a FIELD on the state, not a change to the cap's
+arithmetic.** `debugUnlimitedSheets` sets `GameState.unlimitedSheets?: boolean` and the tier-1 guard
+becomes `if (tier < 2 && !s.unlimitedSheets)`; an optional field means no save migration. It exists
+because the sheet cap made "SPACE takes pictures" untestable — three presses worked and the fourth
+was silently refused by design, which reads exactly like a dead key. The debug panel grew a 🎞
+Unlimited sheets row alongside the other overrides.
+
 ### 4.4 Test tiering — targeted before end-to-end
 
 The warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader: a

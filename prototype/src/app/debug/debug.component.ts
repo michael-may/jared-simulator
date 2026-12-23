@@ -173,6 +173,21 @@ export class DebugComponent {
     this.open.set(false); // closing the menu after unlocking is the common flow
   }
 
+  /**
+   * Take the tier-1 film budget off, and back on.
+   *
+   * A TOGGLE, and it reads its own state back rather than tracking what was clicked: the button is
+   * the only route to this flag, but a save can carry it, and a toggle that guesses would be wrong
+   * for exactly the session that needed it.
+   */
+  unlimitedSheets(): void {
+    this.engine.dispatch({ type: 'debugUnlimitedSheets', on: !this.engine.state.unlimitedSheets });
+  }
+
+  get sheetsUnlimited(): boolean {
+    return !!this.engine.state.unlimitedSheets;
+  }
+
   addFunds(amount: number): void {
     this.engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount });
   }
