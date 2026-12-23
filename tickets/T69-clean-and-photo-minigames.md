@@ -418,6 +418,24 @@ meter"*. So there are now **two** knobs, not three:
     and the bar disagreeing about the same photograph.
   - ⚠ **THE CAPS SIT ABOVE `NO_PHOTO_FACTOR`, deliberately.** A camera that could not beat no photo
     would make the first room unlock a downgrade.
+- **⚠ LONG GUNS WERE BEING GRADED FOR THE STATION'S FRAMING, not the player's.** *"Make sure good
+  photos can be taken of longer guns. They might be getting too much of a framing penalty since you
+  can't keep them in front of the backdrop."* Confirmed by measurement, and worse than a tuning
+  number: `ratio` was per-gun but `crop` and `off` were graded against FIXED thresholds. At the pose
+  the station hands the player for free, a Mosin-Nagant measured **crop 0.55–0.61** against
+  `FRAMING_CROP_FULL = 0.34` and **off up to 0.78** against `FRAMING_OFF_FREE = 0.30` — a FULL
+  framing penalty for the opening pose, unavoidable by skill, because the camera distance is fixed by
+  where the player stands and a 1.1 m rifle genuinely does not fit the backdrop at it.
+  - **ALL THREE TERMS ARE NOW EXCESSES OVER THE POSE THE STATION HANDS YOU.** `photoFraming()`
+    subtracts the reference crop and off from the live ones, floored at 0, so the opening pose is the
+    zero for every term and the player is graded on what they DO to it. `framingError` needed no
+    change — it already divides by a full scale.
+  - Measured after: **crop and off are 0 at the reference pose for every gun in the inventory.**
+  - ⚠ **STILL BROKEN, recorded rather than left to be rediscovered:** the `ratio` yardstick swings
+    0.67 → 1.75 for the SAME gun across the inventory, and one Mosin-Nagant reads `ratio 0, crop
+    0.318, off 0.299` — its reference captured as ~zero. The deferred-frame capture in
+    `aimAtPhotoSubject` is still racing something, so the `small` term is not yet trustworthy
+    per-gun. `crop`/`off` are, because they are measured against the same frame that produced them.
 - **THE CARRYING LINE IS A VALUE BAR.** *"Remove the 'Carrying' text, but just show the name and
   then a compound bar that shows the total value... maybe color coded bar segments?"*
   - `GLOCK 19  [brown fill / grey track][grey track]  $202` with `CONDITION` and `PHOTO` under the
