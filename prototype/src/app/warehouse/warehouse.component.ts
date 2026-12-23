@@ -382,6 +382,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('mousemove', this.onScrubMove);
+    window.addEventListener('mousedown', this.onScrubDown);
+    window.addEventListener('mouseup', this.onScrubUp);
     // The DOS font size is `min(1.9vw, 3.3vh)`, so a resize changes how many columns the
     // top bar has. Drop the measurement and let the next paint take a new one.
     window.addEventListener('resize', this.onResize);
@@ -405,6 +407,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('mousemove', this.onScrubMove);
+    window.removeEventListener('mousedown', this.onScrubDown);
+    window.removeEventListener('mouseup', this.onScrubUp);
     this.closeStation();
     this.unsub();
     this.renderer?.dispose();
@@ -1033,7 +1037,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // ENTER, not ESC: the browser eats the Escape that drops the pointer lock, so a card that
     // promised it was promising a key the page never receives. ENTER confirms the face — which
     // off the rig means "done", and off the review means "keep it".
-    t.strFit(2, 8, 'WASD TURN GUN  MOUSE SCRUB  ENTER STOP', W - 4, dim);
+    // ⚠ THE KEY ROW NAMES ONLY KEYS THAT STILL DO SOMETHING (T70). It read "WASD TURN GUN", and
+    // WASD no longer turns anything — the gun floats and the player does not walk — so the row was
+    // advertising a dead key on the one screen whose whole job is to say what the hands do. The
+    // mouse is the hand now: hold the button to spray, move to polish.
+    t.strFit(2, 8, 'HOLD LMB SPRAY  MOUSE POLISH  ENTER STOP', W - 4, dim);
     return t;
   }
 
@@ -1435,9 +1443,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       return;
     }
     this.cleanFrom = gun.rust;
-    this.cleanYaw = 0;
-    this.cleanPitch = 0;
     this.scrubPx = 0;
+    // T70: the gun FLOATS in its carry pose and the player does not walk while they clean it.
+    this.renderer.movementLocked = true;
+    this.renderer.setCleanAim(0, 0);
+    this.renderer.setCleanSupply(true, this.engine.engine.cleanTier);
     this.nearby.set(null);
     this.station.set({
       kind: 'clean',
@@ -1446,7 +1456,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       supply: CLEAN_SUPPLY_NAMES[this.engine.engine.cleanTier - 1],
       rust: gun.rust,
     });
-    this.renderer.setCarriedTilt(0, 0);
     const tick = (nowMs: number): void => {
       if (this.station()?.kind !== 'clean') { this.cleanTickMs = 0; return; }
       const st = this.station() as { kind: 'clean'; id: string };
@@ -1461,8 +1470,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         ? Math.min(0.1, Math.max(0, (nowMs - this.cleanTickMs) / 1000))
         : 1 / 60;
       this.cleanTickMs = nowMs;
-      this.cleanTiltFromKeys(dt);
-      this.renderer.setCarriedTilt(this.cleanYaw, this.cleanPitch);
+      // The spray runs off the same real-delta clock as everything else here, and only while the
+      // button is down — a held button is a continuous mist, a released one clears the air.
+      if (this.cleanHeld) this.renderer.sprayStep(dt);
       // A gun that became uncleanable while the bench was open (it cannot, today — but the
       // loop must not assume) ends the mode instead of spinning on a full bar.
       if (g.rust <= this.stationFloor()) { this.finishClean(); return; }
@@ -1477,13 +1487,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return st?.kind === 'clean' ? st.floor : 0;
   }
 
-  /** WASD turns the gun while the bench is open. Movement is NOT running — see onKey. */
-  private cleanTiltFromKeys(dt: number): void {
-    const y = (this.held.has('KeyD') ? 1 : 0) - (this.held.has('KeyA') ? 1 : 0);
-    const p = (this.held.has('KeyS') ? 1 : 0) - (this.held.has('KeyW') ? 1 : 0);
-    this.cleanYaw = WarehouseComponent.clamp(this.cleanYaw + y * TILT_RATE * dt, -TILT_YAW_MAX, TILT_YAW_MAX);
-    this.cleanPitch = WarehouseComponent.clamp(this.cleanPitch + p * TILT_RATE * dt, -TILT_PITCH_MAX, TILT_PITCH_MAX);
-  }
+  // ⚠ `cleanTiltFromKeys` IS GONE (T70). A/D used to yaw the gun and W/S pitch it, which meant
+  // the minigame was mostly re-aiming a fixture, and the off-face multiplier that hung off the
+  // yaw had no subject left to measure. The gun floats and the mouse is the hand now; the spray
+  // and the polish are both the mouse. The rig's TILT_* exports are still exported and tested —
+  // they are pure functions — but nothing in the view calls them any more.
 
   /**
    * Mouse travel buys fouling ticks. Called from a `mousemove` listener registered only while
@@ -1495,6 +1503,23 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** WASD is held, not tapped: the gun keeps turning while the key is down. */
   private onKeyUp = (ev: KeyboardEvent): void => {
     this.held.delete(ev.code);
+  };
+
+  /**
+   * The button is what puts the spray down. Held, it mists continuously (the bench's rAF calls
+   * `sprayStep`); released, the air clears before the next press.
+   */
+  private cleanHeld = false;
+  private cleanAimX = 0;
+  private cleanAimY = 0;
+
+  private onScrubDown = (): void => {
+    if (this.station()?.kind !== 'clean') return;
+    this.cleanHeld = true;
+  };
+
+  private onScrubUp = (): void => {
+    this.cleanHeld = false;
   };
 
   /**
@@ -1532,13 +1557,18 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const st = this.station();
     if (st?.kind !== 'clean') return;
     const travel = Math.abs(ev.movementX) + Math.abs(ev.movementY);
-    // The off-face multiplier is applied to the TRAVEL, before it is counted — so turning the
-    // gun away buys fewer ticks per pixel, which is the whole point of turning it back. An
-    // earlier version computed this and then discarded it with a comment claiming the rig
-    // applied it; the rig does not, and a comment asserting a contract the code does not have
-    // is worse than no comment at all.
-    const off = offFaceFromYaw(this.cleanYaw);
-    this.scrubPx += travel * scrubFactor(off);
+    // ⚠ POINTER LOCK, so there is no cursor position to read — `clientX/Y` sits wherever the
+    // lock took it and never moves. The hand therefore follows the mouse by INTEGRATING the
+    // deltas, clamped to a small travel around its rest so it cannot be driven off-screen. That
+    // is also what "the mouse follows their movement to polish" means here: the supply is in the
+    // player's hand and the hand is the deltas.
+    this.cleanAimX = WarehouseComponent.clamp(this.cleanAimX + ev.movementX / 420, -1, 1);
+    this.cleanAimY = WarehouseComponent.clamp(this.cleanAimY - ev.movementY / 420, -1, 1);
+    this.renderer.setCleanAim(this.cleanAimX, this.cleanAimY);
+    // Travel buys fouling ticks. The off-face multiplier that used to scale it went with the key
+    // tilt: with the gun fixed there is no facing to be wrong about, and a multiplier with no
+    // subject is just a slower minigame.
+    this.scrubPx += travel;
     const want = Math.floor(this.scrubPx / SCRUB_PX_PER_TICK);
     if (want <= 0) return;
     this.scrubPx -= want * SCRUB_PX_PER_TICK;
@@ -1569,6 +1599,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('mousemove', this.onScrubMove);
     this.renderer.clearCarriedTilt();
+    // T70: the bench put the supplies in the player's hand and stopped their feet. Both have to
+    // come back off here or the NEXT station opens with a spray bottle in frame and a player who
+    // cannot walk — and `movementLocked` is a query the render loop reads, so nothing else would
+    // have cleared it.
+    this.renderer.setCleanSupply(false, 0);
+    this.renderer.movementLocked = false;
+    this.cleanHeld = false;
+    this.cleanAimX = 0;
+    this.cleanAimY = 0;
     this.held.clear();
     this.shot.set(null);
     this.station.set(null);

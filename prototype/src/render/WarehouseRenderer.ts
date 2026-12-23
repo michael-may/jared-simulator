@@ -248,6 +248,12 @@ const GUN_SCALE = 1.6;
  */
 const CARRY_POSE: [number, number, number] = [0.12, -0.6, 0.22];
 /**
+ * How long a spray mote lives, in seconds. ⚠ PROTOTYPE TUNING. Short enough that a released
+ * button clears the air before the next press, long enough that a held button reads as a mist
+ * rather than a stroboscope.
+ */
+const SPRAY_LIFE = 0.45;
+/**
  * Where the stink cloud starts and finishes fading with camera distance (T48).
  *
  * This REPLACED a hard cull, and the reason is that a hard cull is only invisible if it
@@ -4760,6 +4766,164 @@ export class WarehouseRenderer {
     this.applyCarriedTilt();
   }
 
+  // ---- clean-bench supplies (T70) ----
+  /**
+   * What the mouse is holding at the clean bench, and the spray it puts down.
+   *
+   * The bench was a bench: the gun sat on a surface and A/D turned it while W/S pitched it, so
+   * the player spent the minigame re-aiming a fixture and the scrubbing itself was a keypress.
+   * The gun now floats in the carry pose and **the mouse IS the hand** — it carries a supply
+   * prop matched to the tier the player has earned and follows their movement, and holding the
+   * button puts down a spray of whatever chemical that tier actually uses.
+   *
+   * THREE supplies, one per rung, and the difference is COLOUR AND SPRAY SHAPE rather than a
+   * stat: `CLEAN_SUPPLY_NAMES` is ['PAPER TOWELS + WATER', 'BRAKE CLEANER + RAGS', 'SOLVENTS +
+   * PATCHES'], so tier 1 is a pale wet wipe with a fine mist, tier 2 an amber rag with a heavier
+   * spray, tier 3 a dark solvent bottle with the widest cone. What they DO is the ladder's
+   * `CLEAN_FOUL_FLOOR`; this only has to look like the thing the card names, or the card is
+   * advertising a prop the player never sees.
+   *
+   * ⚠ Boxes and cylinders only — cones are banned project-wide. The nozzle is a cylinder and
+   * the spray is a pool of small boxes, not a cone mesh.
+   *
+   * ⚠ ON THE OVERLAY LAYER, with the carried gun. The supplies are held in the player's hand, so
+   * they are viewmodel furniture: on LAYER_OVERLAY they ride the same pass the gun does and SSAO
+   * never sees them. Put them in the scene and the 0.4 m AO kernel would darken a prop held
+   * 0.5 m from the camera into a black smear.
+   */
+  private cleanSupply: THREE.Group | null = null;
+  private cleanAim = { x: 0, y: 0 };
+  /** pooled spray motes; recycled rather than allocated, because this runs every scrub frame */
+  private sprayPool: THREE.Mesh[] = [];
+  private sprayLive: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
+
+  /**
+   * Show or hide the supply in the mouse's hand. `tier` is 1-based and picks the look.
+   * Built lazily and then reused: the bench opens and closes many times a run.
+   */
+  setCleanSupply(on: boolean, tier: number): void {
+    if (!on) {
+      if (this.cleanSupply) this.cleanSupply.visible = false;
+      for (const m of this.sprayPool) m.visible = false;
+      this.sprayLive.length = 0;
+      return;
+    }
+    if (!this.cleanSupply) {
+      const g = new THREE.Group();
+      // The body: a short box, held like a bottle or a folded wad.
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.1, 0.05),
+        new THREE.MeshStandardMaterial({ color: 0xd8d4c8, roughness: 0.7 }),
+      );
+      body.position.set(0, 0, 0);
+      // The nozzle: a CYLINDER, lying along +Z so it points away from the hand at the gun.
+      const nozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.016, 0.05, 8),
+        new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.5, metalness: 0.3 }),
+      );
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(0, 0.03, -0.05);
+      g.add(body, nozzle);
+      g.layers.set(LAYER_OVERLAY);
+      g.traverse(o => o.layers.set(LAYER_OVERLAY));
+      this.camera.add(g);
+      this.cleanSupply = g;
+    }
+    // One keyed table, three rungs — the same rule the tier colours follow everywhere else.
+    const LOOK = [
+      { body: 0xd8d4c8, spray: 0xbfd4e0, size: 0.012 }, // paper towels + water
+      { body: 0xc08a3e, spray: 0xe0c07a, size: 0.016 }, // brake cleaner + rags
+      { body: 0x4a5a6a, spray: 0x9fe0d0, size: 0.022 }, // solvents + patches
+    ];
+    const look = LOOK[Math.min(Math.max(tier, 1), 3) - 1];
+    const [bodyMat] = this.cleanSupply.children as THREE.Mesh[];
+    (bodyMat.material as THREE.MeshStandardMaterial).color.setHex(look.body);
+    this.cleanSprayColor = look.spray;
+    this.cleanSpraySize = look.size;
+    this.cleanSupply.visible = true;
+  }
+
+  private cleanSprayColor = 0xbfd4e0;
+  private cleanSpraySize = 0.012;
+
+  /**
+   * Where the supply is, in NDC-ish halves: −1..1 across the view, +1 at the top. The component
+   * owns the mouse and the renderer owns what that means in camera space, so the mapping cannot
+   * drift between the prompt and the prop.
+   */
+  setCleanAim(x: number, y: number): void {
+    this.cleanAim.x = Math.max(-1, Math.min(1, x));
+    this.cleanAim.y = Math.max(-1, Math.min(1, y));
+  }
+
+  /**
+   * Put down a spray. Called once per scrub tick while the button is held; the pool keeps it
+   * allocation-free. Motes fly forward from the nozzle and fade, so a held button reads as a
+   * continuous mist rather than a puff that appears and vanishes.
+   */
+  sprayStep(dt: number): void {
+    const g = this.cleanSupply;
+    if (!g || !g.visible) return;
+    // Advance and retire what is already flying.
+    for (let i = this.sprayLive.length - 1; i >= 0; i--) {
+      const p = this.sprayLive[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        this.sprayLive.splice(i, 1);
+        continue;
+      }
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      const mat = p.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, p.life / SPRAY_LIFE);
+    }
+    // Two motes per call, so the mist thickens with the scrub rate rather than with frame rate.
+    for (let k = 0; k < 2; k++) {
+      const mesh = this.sprayPool.pop() ?? this.makeSprayMote();
+      if (!mesh) break;
+      mesh.visible = true;
+      mesh.position.set(0, 0.03, -0.09);
+      const s = this.cleanSpraySize * (0.6 + Math.random() * 0.8);
+      mesh.scale.setScalar(s / 0.02);
+      (mesh.material as THREE.MeshBasicMaterial).color.setHex(this.cleanSprayColor);
+      (mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+      this.sprayLive.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 0.12,
+        vy: (Math.random() - 0.5) * 0.12 - 0.05,
+        vz: -(0.5 + Math.random() * 0.4),
+        life: SPRAY_LIFE * (0.7 + Math.random() * 0.6),
+      });
+    }
+    // Keep the supply itself parked where the mouse put it. Called here too so the prop is never
+    // one frame behind the spray it is producing.
+    this.placeCleanSupply();
+  }
+
+  private makeSprayMote(): THREE.Mesh | null {
+    if (this.sprayPool.length + this.sprayLive.length > 90) return null;
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(0.02, 0.02, 0.02),
+      new THREE.MeshBasicMaterial({ color: 0xbfd4e0, transparent: true, opacity: 1 }),
+    );
+    m.layers.set(LAYER_OVERLAY);
+    this.camera.add(m);
+    this.sprayPool.push(m);
+    return m;
+  }
+
+  /** Park the supply in front of the camera at the aim point. */
+  private placeCleanSupply(): void {
+    const g = this.cleanSupply;
+    if (!g) return;
+    // A hand's distance out, and the aim mapped across roughly a third of the view — far enough
+    // that the prop travels visibly without leaving the frame or covering the gun it is cleaning.
+    const d = 0.55;
+    g.position.set(this.cleanAim.x * 0.22, this.cleanAim.y * 0.16 - 0.1, -d);
+  }
+
   clearCarriedTilt(): void {
     this.carriedTilt = null;
     this.applyCarriedTilt();
@@ -6467,11 +6631,22 @@ export class WarehouseRenderer {
     return false;
   }
 
+  /**
+   * T70 — set by the clean bench. The bench is a MODE the player stands in, not a place they walk
+   * to and keep walking: the gun floats in front of them and the mouse is the hand, so WASD would
+   * only ever carry them away from the thing they are cleaning.
+   *
+   * ⚠ A QUERY THE LOOP READS, not a flag pushed from an effect. The renderer owns the key set and
+   * adds to it on its own listener, so the component eating the keydown is not enough — that is
+   * exactly the two-drivers trap `busy` already documents.
+   */
+  movementLocked = false;
+
   private movePlayer(dt: number): void {
     // While the rig is being flown to a posture, WASD is a NOOP. The component already eats
     // the keydown, but it does not own this listener — the renderer adds to `keys` on its own
     // — and steering a camera that is simultaneously being eased to the chair is two drivers.
-    if (this.busy) return;
+    if (this.busy || this.movementLocked) return;
     const forward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -

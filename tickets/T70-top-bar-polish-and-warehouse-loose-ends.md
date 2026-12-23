@@ -650,3 +650,52 @@ the machine is in swap on top of it. Do not "fix" the constant from a headless m
 **Verified live:** 5 rats, homes spread across both rects, 3/5 moved within 4 s (the other two were
 mid-pause), none on the sale floor, and a screenshot with the `[F] CONSUME RAT` prompt on one at its
 simulated position. All seven suites green.
+
+## 20. The clean bench is mouse-driven now — and the hand is still behind the card
+
+**The ask:** *"the gun should basically float in front of the player and they shouldn't be able to
+move. the mouse should hold scrubbing supplies equivalent to the current tier and follow their
+movement to polish. we should basically animate a 'spray' of whatever chemical they currently have,
+then let them polish."*
+
+**What changed.** The bench was a FIXTURE: the gun sat in the hands and A/D yawed it while W/S
+pitched it, so most of the minigame was re-aiming a table, and the scrub itself was a keypress.
+
+- **Movement is locked** — `WarehouseRenderer.movementLocked`, read by `movePlayer` every frame.
+  A query, not a flag pushed from an effect, because the renderer owns the key set on its own
+  listener: the component eating the keydown is not enough, which is the two-drivers trap `busy`
+  already documents.
+- **`cleanTiltFromKeys` is deleted**, along with the off-face multiplier that hung off the yaw.
+  With the gun fixed there is no facing to be wrong about, and a multiplier with no subject is
+  just a slower minigame. The rig's `TILT_*` exports stay (pure functions, still tested) but
+  nothing in the view calls them.
+- **The mouse is the hand.** `setCleanAim` / `setCleanSupply` put a supply prop in the player's
+  hand on the overlay layer with the carried gun, coloured per rung off one keyed table —
+  paper towels + water (pale, fine mist), brake cleaner + rags (amber, heavier), solvents +
+  patches (dark, widest cone). **Boxes and cylinders only**; the nozzle is a cylinder, the mist a
+  pool of small boxes, because cones are banned project-wide.
+- **⚠ Pointer lock means there is no cursor position to read.** `clientX/Y` sits wherever the lock
+  took it and never moves, so the hand follows the mouse by **integrating the deltas**, clamped to
+  a small travel around its rest. That is what "follow their movement" has to mean under a lock.
+- **Holding LMB puts the spray down** — a pooled, allocation-free mist that thickens with the
+  scrub rate, cleared before the next press. Spraying and polishing are the same gesture: move.
+- **The key row was advertising a dead key.** It read `WASD TURN GUN`; WASD no longer turns
+  anything. It now reads `HOLD LMB SPRAY  MOUSE POLISH  ENTER STOP`.
+
+**Verified:** the bench opens on the real F route, fouling goes **90% → 18%** from mouse travel
+alone, and the spray is in frame in the screenshot.
+
+### ⚠ OPEN, and the next thing to do
+
+**The supply prop and the floating gun both sit BEHIND the clean card.** The spray motes are
+visible only because they drift upward out from under it. At rest the hand is at
+`(aim.x*0.22, aim.y*0.16 - 0.1, -0.55)` in camera space — below centre, which is exactly where the
+card is drawn. So the feature works and **cannot be seen**, which is the same failure as a loaded
+gaylord reading as empty (§16).
+
+Two ways out, and it is a ruling rather than a tweak because they are different games:
+1. **Raise the hand** above the card and shrink the card, or
+2. **Shrink the card to a strip** while the bench is open — the FOULING bar is the only row that
+   has to be readable mid-scrub, and the card is currently ~40% of the screen.
+
+Do not "fix" this by moving the spray: the motes are only visible by accident of their drift.
