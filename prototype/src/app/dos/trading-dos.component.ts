@@ -541,6 +541,20 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
 
   private raf = 0;
   private mouse!: DosMouse;
+  /**
+   * The picture as currently in the DOM, so an unchanged frame can skip the write.
+   *
+   * MEASURED, not assumed: on a live world (`elapsedMs` moving 941 ms/s) **92.1% of frames
+   * produced a byte-identical buffer** — 221 of 240. Every one of those still tore the whole
+   * terminal down, rebuilt it, re-laid it out, re-painted it and re-blurred the entire CRT
+   * surface, because `.dos-crt` carries `filter: blur(1px)` plus a two-layer text glow. That is
+   * compositor work, which is why it showed up as a laggy screen with an almost-idle CPU: a JS
+   * profile cannot see it, and the first profile I ran found nothing here.
+   *
+   * Skipping an identical write cannot change what the player sees — the DOM already holds those
+   * exact bytes.
+   */
+  private lastHtml: string | null = null;
 
   /* `exitView` lived here and was bound to the shell's `toggleDos()`, which swapped the
      whole presentation for the modern interface. ESC now leaves the DESK (see leaveDesk);
@@ -1583,7 +1597,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
     this.drawStatusBar(t, s);
 
-    this.host.nativeElement.innerHTML = t.toHTML();
+    const html = t.toHTML();
+    if (html === this.lastHtml) return;
+    this.lastHtml = html;
+    this.host.nativeElement.innerHTML = html;
   }
 
   /**

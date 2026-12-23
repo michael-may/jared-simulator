@@ -396,8 +396,31 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     //
     // A RATHER blunt instrument on purpose: the multiplier is the run's one visible measure of
     // momentum, and the bed is how the room should feel like it is keeping up with it.
+    //
+    // ⚠ CONTINUOUS, via the bar as well as the level. Passing `multLevel` alone fed the stage
+    // windows an INTEGER with four possible values, and those windows are smoothsteps drawn for a
+    // continuous input — so the ladder they describe could not be walked. Measured, x1..x4:
+    //
+    //      x   energy   lead    drums   industrial  redline
+    //      x1  0.00     off     off     off         off
+    //      x2  0.33     0.26    off     off         off
+    //      x3  0.67     1.00    0.21    OFF         off
+    //      x4  1.00     1.00    1.00    1.00        1.00
+    //
+    // Industrial and redline were both dead below x4 and then arrived TOGETHER at the top: energy
+    // jumped 0.67 -> 1.0 in one step, so `IND_AT` (0.72) and `RED_AT` (0.86) never got a frame in
+    // which to ramp. The handover the windows exist for could not happen. `bar` is already a 0..1
+    // fraction of the next rung, so adding it makes the bed climb as the bar fills — which is the
+    // only reading of "energy" that matches a meter drawn continuously right next to it.
     const m = this.engine.state.multiplier;
-    const energy = (multLevel(m.level) - 1) / (MULT_LEVELS.length - 1);
+    //
+    // ⚠ The `Math.min(1, …)` is load-bearing. At the top rung the bar can still hold a fraction
+    // (`advanceMultBar` stops filling at the cap but does not clear what is there), so the raw sum
+    // reaches 1.12 — measured, `{level:4, bar:0.37}`. Every stage mix clamps its own input so it
+    // would have looked fine, which is exactly why it needed writing down: an out-of-range value in
+    // a 0..1 field is a latent bug that the next consumer will not clamp.
+    const energy =
+      Math.min(1, (multLevel(m.level) - 1 + Math.min(1, Math.max(0, m.bar))) / (MULT_LEVELS.length - 1));
     this.renderer.setMusicEnergy(Math.max(energy, this.flags.musicEnergy()));
     this.heading.set(this.renderer.heading);
     const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
@@ -754,12 +777,23 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  /** Swap a panel's contents in. A null term empties it, which also drops its hit
-   *  regions — a control that isn't drawn isn't clickable. */
+  /**
+   * Swap a panel's contents in. A null term empties it, which also drops its hit
+   * regions — a control that isn't drawn isn't clickable.
+   *
+   * Keyed by ELEMENT, not one field: this is the single funnel for every HUD panel and they are
+   * painted independently, so each needs its own last picture. Same reasoning as the DOS desk's
+   * `lastHtml` — a frame whose bytes did not change still costs a full teardown, reflow and
+   * repaint of a blurred surface if we write it anyway.
+   */
+  private paintedHtml = new Map<HTMLElement, string>();
   private paint(ref: ElementRef<HTMLElement> | undefined, t: Term | null): void {
     const el = ref?.nativeElement;
     if (!el) return;
-    el.innerHTML = t ? t.toHTML() : '';
+    const html = t ? t.toHTML() : '';
+    if (this.paintedHtml.get(el) === html) return;
+    this.paintedHtml.set(el, html);
+    el.innerHTML = html;
   }
 
   /** A line held on the prompt band: a refusal, or news the room has to deliver. See `say`. */

@@ -874,7 +874,26 @@ function makeDeliveryGuns(pkgIdx: number, count: number): Gun[] {
  */
 const START_FOULING = 1.0;
 const START_GUN_COUNT = 34;
-const START_TRASH_COUNT = 14;
+/**
+ * 60, up from 14, as ruled: the place starts EXTREMELY filthy rather than half filthy.
+ *
+ * The arithmetic, because it decides the shape of the whole opening. `filthDensity` counts every
+ * unstaged gun and every scrap over `FILTH_AREA_M2` (~477 m²), and the HUD pegs at
+ * `FILTH_BAD_DENSITY` = 0.20, which is ~95 items. 34 guns + 60 scraps = 94, so the floor opens at
+ * **0.985 — effectively pegged**, where 14 scraps opened at 0.50.
+ *
+ * ⚠ The consequence to notice rather than discover: the meter now opens AT its ceiling, so
+ * "letting rats breed pegs it" is no longer a distinct condition — there is no headroom above the
+ * opening reading left to peg INTO. That is the trade for an opening that reads as filthy, and it
+ * is why this is a count change and not a `FILTH_BAD_DENSITY` change: lowering the threshold to
+ * peg the old 48 items would have flattened the meter's top end everywhere, permanently, instead
+ * of only at start-up.
+ *
+ * Delirium rides along, because it is wired to this same number (0.45 of the level): a pegged
+ * floor is 0.45 of the bar before the player has been awake for a minute, which is tier 2 rather
+ * than the tier 1 the old opening produced.
+ */
+const START_TRASH_COUNT = 60;
 
 /**
  * Interior of the Loading Dock, inset from `ROOMS` in the renderer (which says

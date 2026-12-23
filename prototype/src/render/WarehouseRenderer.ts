@@ -4761,13 +4761,43 @@ export class WarehouseRenderer {
       this.scene.add(g);
       return g as unknown as THREE.Mesh;
     } else if (kind === 'pee') {
-      // A puddle: flat, dark, and WIDER than the rest, because liquid spreads. It carries the
-      // gun stink cue so it smells like the fouled guns rather than inventing a second smell.
+      // A SPILL, not a coin. It read as plastic for three separate reasons and all three are fixed:
+      //   1. `roughness: 0.35` put a specular sheen on it — a sheen on a flat opaque disc is
+      //      precisely what a plastic token looks like. Now 0.62: damp, not lacquered.
+      //   2. A perfect 10-sided polygon is a shape nobody spilled. The rim is now jittered per
+      //      vertex, so the outline is mostly round with a few lobes missing.
+      //   3. Fully opaque, so it sat ON the floor. Now 0.62 transparent with depthWrite off, so it
+      //      reads as soaked IN.
+      // Thinner as well (0.012 -> 0.006): a puddle this size is a film, not a puck.
+      const R = 0.42;
+      const geo = new THREE.CylinderGeometry(R, R, 0.006, 28, 1);
+      // Bracket access: `attributes` is an index signature, so dot access is a TS4111 here.
+      const pos = geo.attributes['position'] as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        if (Math.hypot(x, z) < 1e-4) continue; // the cap centres: moving these lifts the middle
+        const a = Math.atan2(z, x);
+        // TWO frequencies, not one. A single sine wobble reads as a flower or a gear tooth; a spill
+        // is mostly round with irregularity in it. Keyed on angle alone so the top and bottom rims
+        // move together and the film stays flat.
+        const k = 1 + 0.17 * Math.sin(a * 3 + 1.2) + 0.09 * Math.sin(a * 7);
+        pos.setX(i, x * k);
+        pos.setZ(i, z * k);
+      }
+      geo.computeVertexNormals();
       mesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.42, 0.42, 0.012, 10),
-        new THREE.MeshStandardMaterial({ color: 0x4a441f, roughness: 0.35 }),
+        geo,
+        new THREE.MeshStandardMaterial({
+          color: 0x4a441f,
+          roughness: 0.62,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+        }),
       );
-      mesh.position.set(item.x, 0.006, item.z);
+      mesh.position.set(item.x, 0.003, item.z);
+      mesh.rotation.y = Math.random() * 3; // so two puddles never share an outline
       // ⚠ PARTIAL (T67): this reuses the stink AURA — same texture, same `STINK_COLOR`, same
       // additive blend the gun haze uses — but NOT the animated motes. The mote pipeline lives
       // inside the gun-dressing sync (`animateFouling`, driven off `this.dressings`), so hanging
@@ -4795,6 +4825,8 @@ export class WarehouseRenderer {
       mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
     }
     // The pee branch returns its own group above, so everything reaching here casts a shadow.
+    // (A flat transparent film must NOT cast one — a shadow under a puddle is the single fastest
+    // way to give the plastic read back.)
     mesh.castShadow = true;
     return mesh;
   }

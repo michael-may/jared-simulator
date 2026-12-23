@@ -97,6 +97,9 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
   /** Every keypress types the next letter of this, whatever the key was. */
   private static readonly GAG_NAME = 'JARED';
   private raf = 0;
+  /** Same guard as the desk's `lastHtml`: 92% of frames here are byte-identical too, and the CRT
+   *  blur is repainted for every one of them unless the write is skipped. */
+  private lastHtml: string | null = null;
   private mouse!: DosMouse;
 
   constructor(
@@ -343,7 +346,10 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
 
     if (this.showLicenses) this.drawLicenses(t);
 
-    this.host.nativeElement.innerHTML = t.toHTML();
+    const html = t.toHTML();
+    if (html === this.lastHtml) return;
+    this.lastHtml = html;
+    this.host.nativeElement.innerHTML = html;
   }
 
   /** The erase confirm: grey card over the list it is asking about, black text.
