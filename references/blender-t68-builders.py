@@ -142,7 +142,10 @@ def build_gaylord():
     palette's top height rather than this file having to know the palette's height.
     """
     purge(['GAY_'])
-    W, D, H, t = 1.00, 0.82, 0.90, 0.025
+    # ⚠ SHALLOW ON PURPOSE. At H 0.90 the walls hid everything staged inside: from eye height the
+    #   player could not tell a loaded gaylord from an empty one, which made "guns stage in the box"
+    #   unreadable. `GAYLORD_DIMS.h` in GameEngine.ts MUST match this number.
+    W, D, H, t = 1.00, 0.82, 0.46, 0.025
     # floor
     add_cube('GAY_floor', (0, 0, t / 2), (W, D, t), corrugated_dark, [])
     # four walls; the two long ones get a printed band so the box is not a flat brown blob

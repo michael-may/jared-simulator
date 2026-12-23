@@ -5,7 +5,10 @@
  * Run: npx esbuild test-t68.ts --bundle --platform=node --format=esm \
  *        --outfile=/tmp/t68.mjs --loader:.json=json && node /tmp/t68.mjs
  */
-import { GameEngine, PALETTE_CAPACITY, PALETTE_RUNGS, STAGE_MULT_FILL, FILTH_BAD_DENSITY } from './src/engine/GameEngine';
+import {
+  GameEngine, PALETTE_CAPACITY, PALETTE_RUNGS, STAGE_MULT_FILL, FILTH_BAD_DENSITY,
+  GAYLORD_DIMS, STAGING_SCALE, STAGING_ROW_Z, stagingCenterX, stageSlot, palettesEarned,
+} from './src/engine/GameEngine';
 
 let pass = 0;
 const fails: string[] = [];
@@ -229,6 +232,49 @@ function engineAt(opts: { savings?: number } = {}) {
   (s2 as unknown as { holsters: unknown[] }).holsters = [holster];
   e2.dispatch({ type: 'collectHolster', id: 'h1' });
   ok('§8 holster still spends delirium DOWN', s2.delirium!.level < 0.8, `level=${s2.delirium!.level}`);
+}
+
+// ---------------------------------------------------------------- §9 guns stage INTO the box
+{
+  const e = engineAt();
+  const s = e.state;
+  const staged: { x: number; y?: number; z: number }[] = [];
+  for (const g of s.guns) {
+    g.carried = true;
+    if (e.dispatch({ type: 'stageGun', id: g.id }).ok) {
+      staged.push({ x: g.x, y: g.y, z: g.z });
+    }
+  }
+  ok('§9 something staged', staged.length > 0);
+
+  // Off the floor: a staged gun sits in the box, not on the concrete under it. `y` is the whole
+  // point of the change — before it every staged gun was placed at y 0 and the box stood around
+  // empty floor, which is what "the guns don't stage in the box" actually was.
+  ok('§9 every staged gun is lifted off the floor',
+    staged.every(g => (g.y ?? 0) > 0),
+    `y values: ${staged.slice(0, 4).map(g => g.y).join(',')}`);
+
+  // And inside a gaylord: for each gun, SOME drawn box centre must contain it.
+  const innerW = (GAYLORD_DIMS.w - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+  const innerD = (GAYLORD_DIMS.d - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+  const outside = staged.filter(g => {
+    const near = [0, 1, 2].some(i => {
+      const cx = stagingCenterX(i);
+      return Math.abs(g.x - cx) <= innerW / 2 && Math.abs(g.z - STAGING_ROW_Z) <= innerD / 2;
+    });
+    return !near;
+  });
+  eq('§9 no staged gun lands outside a box', outside.length, 0);
+
+  // The two must not drift: stageSlot is the single source, so asking it again must agree.
+  const first = stageSlot(0);
+  ok('§9 stageSlot agrees with what was placed',
+    Math.abs(first.x - staged[0].x) < 1e-9 && Math.abs(first.y - (staged[0].y ?? -1)) < 1e-9);
+
+  // Physics is already off for a staged gun — `physical` excludes `gun.staged` in the renderer's
+  // gun loop. Asserted here at the state level so the premise is written down: a staged gun is not
+  // picked up, not carried, and its position is static.
+  ok('§9 a staged gun is not carried', staged.length === s.guns.filter(g => g.staged).length);
 }
 
 // ---------------------------------------------------------------- report

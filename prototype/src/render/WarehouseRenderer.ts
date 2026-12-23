@@ -12,7 +12,10 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
-import { OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT } from '../engine/GameEngine';
+import {
+  OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT,
+  STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
+} from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
@@ -2001,7 +2004,7 @@ export class WarehouseRenderer {
       } else {
         this.removeBody(gun.id);
         group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
-        group.position.set(gun.x, 0, gun.z); // staged guns snap to auction slots
+        group.position.set(gun.x, gun.y ?? 0, gun.z); // staged guns snap to auction slots
       }
       this.applyFouling(gun);
     }
@@ -2216,6 +2219,7 @@ export class WarehouseRenderer {
         // a dead key is how "we removed the references to unstaging" lands in the prompt: the
         // player simply never sees the offer, and nothing advertises a key that is gone.
         if (gun.staged) continue;
+        best = { kind: 'gun', id: gun.id, label: gun.name };
       }
     }
     // Rats (T68 req. 5/6). `promptKey` gives every non-gun/package target F, so this reads
@@ -4165,7 +4169,7 @@ export class WarehouseRenderer {
       group.add(body);
     }
     group.scale.setScalar(GUN_SCALE);
-    group.position.set(gun.x, 0, gun.z);
+    group.position.set(gun.x, gun.y ?? 0, gun.z);
     // Only matters before the physics step takes the transform over; once a body exists
     // the step writes mesh.quaternion from it every frame.
     group.rotation.y = gun.rot ?? 0;
@@ -4809,36 +4813,39 @@ export class WarehouseRenderer {
    * only ever grew would leave a second palette standing after a save loaded at a lower rung.
    */
   private syncStagingProps(state: GameState): void {
-    const cap = Math.max(1, Math.round(state.guns.filter(g => g.staged).length / PALETTE_CAPACITY));
     // A palette is drawn for the capacity EARNED, and at least one always — an empty staging area
     // still needs somewhere to put the first gun.
-    const want = Math.max(1, cap);
+    const want = Math.min(STAGING_SLOTS, palettesEarned(state.accounts.savings));
     while (this.stagingMeshes.length < want) {
       const i = this.stagingMeshes.length;
       const group = new THREE.Group();
-      const cx = (STAGE_FOOTPRINT.x0 + STAGE_FOOTPRINT.x1) / 2;
-      // Palettes line up along +Z, behind the grid, so they never sit under a gun's feet.
-      const cz = STAGE_FOOTPRINT.z1 + 0.9 + i * 1.2;
+      const paletteH = PALLET_DIMS.h;
+      // Position and scale come from the ENGINE's layout — the same `stageSlot()` that decided
+      // where the gun landed. A second copy of these numbers here is how a gun ends up hovering
+      // over empty floor beside a box that is somewhere else.
+      group.position.set(stagingCenterX(i), 0, STAGING_ROW_Z);
+      group.scale.setScalar(STAGING_SCALE);
       if (this.paletteGlb) {
         const p = this.paletteGlb.clone(true);
         p.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
         group.add(p);
       } else {
-        group.add(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.177, 0.9),
+        group.add(new THREE.Mesh(
+          new THREE.BoxGeometry(PALLET_DIMS.w, paletteH, PALLET_DIMS.d),
           new THREE.MeshStandardMaterial({ color: 0x69551e, roughness: 0.75 })));
       }
       if (this.gaylordGlb) {
         const g = this.gaylordGlb.clone(true);
-        g.position.y = 0.177;
+        g.position.y = paletteH;
         g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true; });
         group.add(g);
       } else {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.82),
+        const box = new THREE.Mesh(
+          new THREE.BoxGeometry(GAYLORD_DIMS.w, GAYLORD_DIMS.h, GAYLORD_DIMS.d),
           new THREE.MeshStandardMaterial({ color: 0x8a7048, roughness: 0.9 }));
-        box.position.y = 0.177 + 0.45;
+        box.position.y = paletteH + GAYLORD_DIMS.h / 2;
         group.add(box);
       }
-      group.position.set(cx, 0, cz);
       this.scene.add(group);
       this.stagingMeshes.push(group);
     }

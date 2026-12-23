@@ -185,6 +185,103 @@ export const STAGE_FOOTPRINT = {
   z0: STAGE_Z0 - 0.65,
   z1: STAGE_Z0 + 0.65,
 };
+
+// --------------------------------------------------------------------------- staging furniture
+//
+// ⚠ THE LAYOUT LIVES HERE, NOT IN THE RENDERER. The engine decides where a staged gun goes and
+// the renderer decides where the box it goes into stands; if those are two sets of numbers they
+// drift, and the gun ends up hovering over empty floor. Everything below is read by BOTH sides.
+//
+// ⚠ `PALLET_DIMS`/`GAYLORD_DIMS` MUST MATCH references/blender-t68-builders.py. The GLBs are built
+// to these numbers; changing one without the other means the guns sit in a box that does not fit
+// them. The builder carries the matching note.
+
+/** Wooden palette, metres, pre-scale. Origin at its base. */
+export const PALLET_DIMS = { w: 1.10, d: 0.90, h: 0.177 };
+/** Open gaylord sitting ON the palette, metres, pre-scale. Wall thickness is not interior. */
+// ⚠ `h` is shallow on purpose and MUST match `build_gaylord()` in blender-t68-builders.py: at
+// 0.90 the walls hid every staged gun and a loaded box was indistinguishable from an empty one.
+export const GAYLORD_DIMS = { w: 1.00, d: 0.82, h: 0.46, wall: 0.025 };
+
+/**
+ * Uniform scale applied to both props.
+ *
+ * ⚠ CAPPED BY SIGHTLINE, NOT BY TASTE. At 1.25 a gaylord on its palette tops out around 1.37 m,
+ * under eye height (~1.7 m), so the row reads as staging equipment. Raising this is a decision
+ * about whether the sale floor gets a wall across it.
+ */
+export const STAGING_SCALE = 1.25;
+
+/**
+ * How many palette+gaylord units stand in the row. Sized so THREE fit across Outgoing: the row
+ * sits in the free strip BEHIND the gun grid (last row z 15.6, wall 18.4, so 2.8 m of depth), and
+ * three units at `STAGING_SPACING` leave room on both sides. Today's ladder earns at most two.
+ */
+export const STAGING_SLOTS = 3;
+export const STAGING_SPACING = 2.9;
+export const STAGING_ROW_Z = 17.0;
+
+/**
+ * Where the guns sit INSIDE a gaylord: a pile, not a tidy grid. A gun is ~0.8 m long and the box
+ * interior is ~1.2 m across at scale, so ten of them cannot tile — they read as LOADED IN, which
+ * is what staging a gun to auction actually looks like.
+ *
+ * Offsets are DERIVED FROM THE INDEX, never `Math.random()`: the position is game state that gets
+ * saved, and a random pile would reshuffle on load.
+ */
+const STAGE_IN = { cols: 5, rows: 1, layers: 2, layerH: 0.14, inset: 0.16 };
+
+/**
+ * How many palette+gaylord units the player has EARNED, from savings alone.
+ *
+ * ⚠ Earned, not USED. The renderer used to derive this from `round(staged / PALETTE_CAPACITY)`,
+ * which was wrong twice: it flipped at 15 guns instead of 11, and it hid the second palette until
+ * the player had staged 15 guns — so the ladder reward arrived late and by the wrong arithmetic.
+ * The furniture must reflect what the ladder grants, whether or not anything is in the boxes yet.
+ */
+export function palettesEarned(savings: number): number {
+  const level = levelOf(savings);
+  let n = 0;
+  for (const rung of PALETTE_RUNGS) if (level >= rung) n += 1;
+  return Math.max(1, n);
+}
+
+/** Centre of gaylord `i` in the row, world X. */
+export function stagingCenterX(i: number): number {
+  const cx = (STAGE_FOOTPRINT.x0 + STAGE_FOOTPRINT.x1) / 2;
+  return cx + (i - (STAGING_SLOTS - 1) / 2) * STAGING_SPACING;
+}
+
+/**
+ * The world position staged gun number `n` takes, IN THE BOX it belongs to.
+ *
+ * `n` counts every staged gun, so gun 0..9 land in the first gaylord, 10..19 in the second, and so
+ * on — the same arithmetic `paletteCapacity` earns them with, which is the point of keeping both
+ * here.
+ */
+export function stageSlot(n: number): { x: number; y: number; z: number } {
+  const perBox = STAGE_IN.cols * STAGE_IN.rows * STAGE_IN.layers;
+  const box = Math.floor(n / perBox);
+  const k = n % perBox;
+  const col = k % STAGE_IN.cols;
+  const row = Math.floor(k / STAGE_IN.cols) % STAGE_IN.rows;
+  // The pile climbs: the first layer fills the floor of the box, the next sits on it. With one row
+  // deep and two layers, PALETTE_CAPACITY guns make a 5-across, 2-high stack that reads as LOADED.
+  const layer = Math.floor(k / (STAGE_IN.cols * STAGE_IN.rows));
+  const innerW = (GAYLORD_DIMS.w - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+  const innerD = (GAYLORD_DIMS.d - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+  const usableW = Math.max(0.05, innerW - STAGE_IN.inset);
+  const usableD = Math.max(0.05, innerD - STAGE_IN.inset);
+  // A staggered lattice: alternating rows push half a cell along X, so the pile does not read as
+  // a grid printed on the floor of the box.
+  const stagger = row % 2 === 1 ? 0.5 / STAGE_IN.cols : 0;
+  const fx = STAGE_IN.cols === 1 ? 0.5 : (col + stagger) / (STAGE_IN.cols - 1 + stagger);
+  const x = stagingCenterX(box) + (fx - 0.5) * usableW;
+  const z = STAGING_ROW_Z + (STAGE_IN.rows === 1 ? 0 : (row / (STAGE_IN.rows - 1) - 0.5) * usableD);
+  // Base is the palette top; each layer above it lifts by one gun's worth of height.
+  const y = PALLET_DIMS.h * STAGING_SCALE + layer * STAGE_IN.layerH;
+  return { x, y, z };
+}
 // bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
 // The catalog entry controls the schedule (interval `afterMs`/`everyMs`, a one-shot `fixed`
 // date, or a `cron` day-of-month), the amount, escalation and the occurrence bound.
@@ -1352,10 +1449,7 @@ export class GameEngine {
    * its own the day the reworked ladder has an index 6. Nothing here has to be edited then.
    */
   paletteCapacity(s: GameState): number {
-    const level = levelOf(s.accounts.savings);
-    let n = 0;
-    for (const rung of PALETTE_RUNGS) if (level >= rung) n += 1;
-    return Math.max(1, n) * PALETTE_CAPACITY;
+    return palettesEarned(s.accounts.savings) * PALETTE_CAPACITY;
   }
 
   private syncSlotLadder(): void {
@@ -2007,8 +2101,13 @@ export class GameEngine {
         }
         gun.carried = false;
         gun.staged = true;
-        gun.x = STAGE_X0 + (n % 5) * STAGE_DX;
-        gun.z = STAGE_Z0 + Math.floor(n / 5) * STAGE_DZ;
+        // INTO THE BOX, not onto the floor under it. The slot comes from the same layout the
+        // renderer draws the furniture from, so a gun cannot land beside an empty patch of floor
+        // (or inside a gaylord that is not there).
+        const slot = stageSlot(n);
+        gun.x = slot.x;
+        gun.y = slot.y;
+        gun.z = slot.z;
         // T68 req. 1/2 (settled): staging feeds the SAME productivity bar a winning close fills.
         // One bar, two paths — the bar measures PRODUCTIVITY, and loading a pallet is work.
         // Filling it here is what makes the warehouse a second engine for the same reward.

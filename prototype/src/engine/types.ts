@@ -72,6 +72,14 @@ export interface Gun {
   /** still sealed inside a delivery package — not in the world yet */
   packed: boolean;
   x: number;
+  /**
+   * Height off the floor, metres. T68.
+   *
+   * Optional: every gun that is not staged sits at y 0 and the renderer already treated a missing
+   * y as 0, so a save written before this needs no migration. A staged gun gets one from
+   * `stageSlot()` so it lands INSIDE the gaylord rather than on the floor underneath it.
+   */
+  y?: number;
   z: number;
   /**
    * Yaw at spawn, radians (T46). Gun bodies are DYNAMIC with axis-aligned box colliders,
