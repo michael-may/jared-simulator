@@ -13,6 +13,7 @@ import { EngineService } from '../engine.service';
 import { PcSpeaker } from '../pc-speaker';
 import { CrtAudio } from '../crt-audio';
 import { modalDef, fillModal, ModalDef } from '../../engine/modal-content';
+import { Session } from '../../engine/MarketCalendar';
 import { AccountName, Bill, EmailItem, GameState } from '../../engine/types';
 import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
@@ -337,6 +338,33 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * vocabulary changes between builds, so the value is checked against the real screen list
    * before it is used as one — an unknown name would leave the terminal drawing nothing.
    */
+  /**
+   * The session bar: one background per market state, and the ink that survives on each.
+   *
+   * `ink` and `accent` are stored WITH the background because legibility is a property of the
+   * pair. The bar used to hardcode `C.white` for its text and swap only the background, which
+   * was fine while the two backgrounds were blue and red — both dark. A yellow bar breaks that:
+   * white on yellow is the brightest possible mistake, the bar goes bright and every word on it
+   * vanishes.
+   *
+   * Two of the three go monochrome. Yellow-on-red is mud, and on yellow there is no accent that
+   * stays readable while still reading as a different weight — so the label and the state
+   * separate by POSITION (the state column is fixed) rather than by colour. That is the same
+   * call the red bar already made.
+   *
+   * Keyed by `Session`, so a fourth session is a compile error rather than a bar that silently
+   * keeps the morning's blue.
+   */
+  private static readonly SESSION_BAR: Record<Session, { bg: number; ink: number; accent: number }> = {
+    // Blue: the market is open and the player may trade. Yellow text, as it always was.
+    'regular': { bg: C.blue, ink: C.white, accent: C.yellow },
+    // Yellow: prices are moving but the desk is not the full desk. BLACK text — the only ink
+    // that reads on yellow at this brightness.
+    'after-hours': { bg: C.yellow, ink: C.black, accent: C.black },
+    // Red: shut. Reserved for this and nothing else.
+    'closed': { bg: C.red, ink: C.white, accent: C.white },
+  };
+
   private static readonly RESUME: readonly DosApp[] = ['mail', 'desk', 'finance', 'help'];
 
   /** close-price history per symbol, newest last (see the note above) */
@@ -3363,31 +3391,42 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         { label: ' HELP ', state: topicTitle(this.helpFrom), keys: [], flags: [], msgBarBg: C.black },
         C.blue,
         C.white,
+        // Not a session bar: help is not about the market, so it takes no session colour.
+        C.white,
       );
       return;
     }
 
-    // T24: red means "you cannot trade right now" — but only on the DESK, where that is
+    // T24: colour means "what may I do right now" — but only on the DESK, where that is
     // true and where the banner says so in words. Tried it on every screen first: a red
     // strip over the inbox explains nothing, because nothing on the mail screen is about
     // the market, and red-without-a-referent reads as an alarm. An unexplained alarm is
     // worse than no signal, so the colour stays where the meaning is.
-    // After-hours keeps the blue bar on the desk too: it runs 4:00–9:30 and 16:00–20:00,
-    // over half the game day, and a permanently amber banner is a banner nobody reads.
     const sess = this.engine.engine.session();
-    const closed = sess === 'closed' && this.app === 'desk';
-    // T26: out of hours the ladder may refuse new risk outright. The bar stays BLUE — the
-    // market is open and prices are moving, this is a permission the player has not earned
-    // yet, not an emergency. Red is reserved for "the market is shut"; the words carry the
-    // difference, which is why three states do not need three colors.
+    const onDesk = this.app === 'desk';
+    const closed = sess === 'closed' && onDesk;
     const ahGate = this.engine.engine.afterHours;
+    // T26: out of hours the ladder may refuse new risk outright. That is a PERMISSION, and
+    // permissions do not get the market's colour — after-hours with buys locked is still
+    // after-hours, and the words on row 22 carry the difference.
     const buysLocked = sess === 'after-hours' && !ahGate.unlocked;
-    const barBg = closed ? C.red : C.blue;
-    // Yellow on red is mud. The banner keeps its label/value hierarchy by going
-    // monochrome-white when it is red, rather than by dimming one half of it.
-    const accent = closed ? C.white : C.yellow;
-    t.bar(22, barBg, C.white);
-    this.drawBarRows(t, this.barModel(s, closed, buysLocked), barBg, accent);
+    // One colour per session, so the bar reads as a clock rather than as an alarm. It used to
+    // be two: blue for everything that was not shut, which made after-hours and the regular
+    // session indistinguishable and left the player to read the words to find out which half
+    // of the day it was. The three states now each own a colour, and off the desk the bar stays
+    // neutral blue — T24's reasoning still holds for the mail and finance screens.
+    const bar = onDesk
+      ? TradingDosComponent.SESSION_BAR[sess]
+      : TradingDosComponent.SESSION_BAR['regular'];
+    const barBg = bar.bg;
+    // The ink comes from the SAME table as the background, because legibility is a property of
+    // the PAIR and picking one without the other is how a yellow bar ends up with white text on
+    // it. White on yellow is the specific failure: the bar goes bright and every word on it
+    // disappears.
+    const ink = bar.ink;
+    const accent = bar.accent;
+    t.bar(22, barBg, ink);
+    this.drawBarRows(t, this.barModel(s, closed, buysLocked), barBg, accent, ink);
   }
 
   /**
@@ -3396,11 +3435,17 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * keys from col 1 truncated to leave room for flags, flags right-aligned. Both are skipped
    * when empty, so a screen with nothing to say does not draw a row of spaces.
    */
-  private drawBarRows(t: Term, m: BarModel, barBg: number, accent: number): void {
+  private drawBarRows(
+    t: Term,
+    m: BarModel,
+    barBg: number,
+    accent: number,
+    ink: number,
+  ): void {
     const W = TradingDosComponent.W;
     const right = m.accounts ? ` ${m.accounts} ` : '';
 
-    t.str(1, 22, m.label, { fg: C.white, bg: barBg });
+    t.str(1, 22, m.label, { fg: ink, bg: barBg });
     if (m.state) {
       t.strFit(
         TradingDosComponent.BAR_STATE_COL,
@@ -3410,7 +3455,7 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         { fg: accent, bg: barBg },
       );
     }
-    if (right) t.strRight(0, 22, right, W, { fg: C.white, bg: barBg });
+    if (right) t.strRight(0, 22, right, W, { fg: ink, bg: barBg });
 
     // Flags get the right end and keys are truncated around them: a long key list and a
     // long flag (`· BUYS LOCKED OUT OF HOURS`) used to concatenate into one dim string
