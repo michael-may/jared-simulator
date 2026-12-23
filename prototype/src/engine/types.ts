@@ -185,7 +185,20 @@ export interface Delirium {
    * ONE slot, not a list: two effects fighting for the screen is not something §3a asks for, and
    * a list would need an expiry policy of its own on day one.
    */
-  fx?: { id: string; leftMs: number };
+  fx?: {
+    id: string;
+    leftMs: number;
+    /**
+     * For a flickering effect (`flicker` on its definition): how long the current phase has left,
+     * and whether that phase is ON. Undefined for an effect that simply holds.
+     *
+     * In the engine rather than the presentation because it has to run on the burst's clock. A
+     * strobe driven off a real-time timer keeps flashing through a pause while the world it
+     * belongs to is frozen, which is the same disagreement the countdown avoids by using `dt`.
+     */
+    phaseLeftMs?: number;
+    on?: boolean;
+  };
   /**
    * Debug only: when set, `rampDelirium` uses THIS as the level instead of deriving it from hours
    * awake and filth, and leaves everything downstream alone — the tier is still computed from it,

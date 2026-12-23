@@ -351,6 +351,12 @@ console.log('\n§10 TIMED EFFECTS — the duration half');
   check('a burst can start at tier 4', started > 0, `started=${started}`);
 
   // A burst cannot start below its tier. §3a puts CGA at 3, and tier 2 is two rungs under it.
+  //
+  // Cleared first, because the loop above clears at the TOP of each iteration — so whatever it
+  // started on its LAST iteration is still running when this section begins. That leak made this
+  // check flaky (one run in five reported `early=11` for a burst that had started at tier 4), and
+  // the flake was the premise, not the ramp: §3a's gate was never wrong.
+  d.fx = undefined;
   d.hold = 0.4;
   let early = 0;
   for (let i = 0; i < 400; i++) {
@@ -361,6 +367,69 @@ console.log('\n§10 TIMED EFFECTS — the duration half');
   d.hold = undefined;
 }
 
+
+// ---- §11 THE STROBE — a flickering effect actually flickers ------------------
+console.log('\n§11 STROBE — the CGA burst flashes rather than holding');
+{
+  const e = boot();
+  toWarehouse(e);
+  const s = e.state!;
+  const d = s.delirium!;
+  cleanFloor(s);
+  d.hold = 0.9;
+
+  // Force a burst by hand — the roll is §10's business; this is the SHAPE.
+  d.fx = { id: 'cga', leftMs: 30_000, on: true, phaseLeftMs: 500 };
+
+  // Sample the picture over 30 seconds of wall clock at frame-sized steps, and count the
+  // transitions. A held effect makes exactly zero; a strobe makes dozens.
+  let on = 0, off = 0, flips = 0, last = d.fx.on;
+  let shortestOn = Infinity, shortestOff = Infinity;
+  let phaseLeft = d.fx.phaseLeftMs!;
+  for (let i = 0; i < 30_000; i += 16) {
+    e['rampDelirium'](16);
+    if (!d.fx) break;
+    if (d.fx.on !== last) { flips++; last = d.fx.on; }
+    if (d.fx.on) on++; else off++;
+  }
+  check('the burst strobes rather than holding solid', flips > 10, `flips=${flips}`);
+  check('both phases actually occur', on > 0 && off > 0, `on=${on} off=${off}`);
+  // THE DUTY CYCLE, and this is the assertion the first version of the strobe failed. The ask was
+  // "less solid", and the first phase ranges measured 76% of frames LIT — solid, with extra steps.
+  // Dark has to outnumber lit, or the effect has not actually become a flash.
+  check('more time dark than lit (the ask was LESS solid)', off > on,
+    `lit=${(100*on/(on+off)).toFixed(0)}%`);
+  check('and still not a strobe light — some real time is lit', on > (on+off)*0.2,
+    `lit=${(100*on/(on+off)).toFixed(0)}%`);
+
+  // The OFF phase has a floor, so the eye gets a clean dark frame. Sampled by running phases to
+  // their ends rather than by frame, because a 16 ms slice cannot resolve a 120 ms phase.
+  d.fx = { id: 'cga', leftMs: 30_000, on: true, phaseLeftMs: 1 };
+  const lens: number[] = [];
+  for (let i = 0; i < 60; i++) {
+    const wasOn = d.fx.on!;
+    let left = d.fx.phaseLeftMs!;
+    while (left > 0 && d.fx) { e['rampDelirium'](4); left -= 4; }
+    if (!d.fx) break;
+    lens.push(d.fx.on === wasOn ? -1 : d.fx.phaseLeftMs!);
+  }
+  const offPhases = lens.filter(v => v > 0);
+  check('phases have a usable floor (nothing is a 0 ms flicker)',
+    offPhases.every(v => v > 50), `min=${Math.min(...offPhases)}`);
+
+  // A PAUSED world holds the picture it was on rather than strobing at something frozen.
+  d.fx = { id: 'cga', leftMs: 30_000, on: true, phaseLeftMs: 500 };
+  for (let i = 0; i < 50; i++) e['rampDelirium'](0);
+  check('a paused world does not strobe', d.fx.on === true && d.fx.phaseLeftMs === 500,
+    `on=${d.fx.on} left=${d.fx.phaseLeftMs}`);
+
+  // The strobe dies WITH the burst — an orphaned `on: false` would leave CGA permanently dark
+  // even though no effect is running.
+  d.fx = { id: 'cga', leftMs: 300, on: true, phaseLeftMs: 300 };
+  for (let i = 0; i < 40; i++) e['rampDelirium'](16);
+  check('the strobe ends with the burst', d.fx === undefined, JSON.stringify(d.fx));
+  d.hold = undefined;
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

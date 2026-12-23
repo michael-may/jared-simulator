@@ -378,7 +378,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     //
     // Not `renderer.setCgaMode` directly: that snaps the palette and nothing else, so the burst
     // would come out as the debug look at half strength — right colours, wrong lens.
-    this.flags.setDeliriumCga(this.engine.state.delirium?.fx?.id === 'cga');
+    //
+    // `&& fx.on !== false` is the strobe. `on` is undefined for an effect that holds rather than
+    // flickers, so the `!== false` reading is what lets a held effect stay on; today `cga` is the
+    // only flickering one and always sets it, but the alternative (`=== true`) would silently kill
+    // any future non-flickering effect added to the registry.
+    const fx = this.engine.state.delirium?.fx;
+    this.flags.setDeliriumCga(fx?.id === 'cga' && fx.on !== false);
 
     const corrupt = this.engine.state.delirium?.corrupt ?? 0;
     this.renderer.setMusicCorruption(Math.max(corrupt, this.flags.musicCorrupt()));

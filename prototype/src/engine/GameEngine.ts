@@ -442,13 +442,24 @@ export interface DeliriumEffectDef {
   /** Expected events per in-game hour at its own tier. `event` only. */
   rate?: number;
   /**
-   * How long a TIMED effect runs, in GAME milliseconds, at its first tier. The upper bound is
-   * scaled by the tier's prevalence, which is §3a's "mid-to-long duration" at tier 4 without a
-   * second entry for it: one effect, two readings, and the difference is one number.
+   * How long a TIMED effect runs, in milliseconds, at its first tier. The upper bound is scaled by
+   * the tier's prevalence, which is §3a's "mid-to-long duration" at tier 4 without a second entry
+   * for it: one effect, two readings, and the difference is one number.
+   *
+   * REAL milliseconds, not game ones — `leftMs` is decremented by the `dt` the clock hands `tick`,
+   * which is a `performance.now()` delta. That is what makes a burst pause when the world pauses,
+   * and it is why 10–30 here means 10–30 seconds of wall clock rather than a third of one.
    *
    * `event` effects without a duration fire and are gone — a notification sound has no length.
    */
   dur?: [minMs: number, maxMs: number];
+  /**
+   * The effect strobes rather than holding. Set on `cga`, and it is the whole reason this is a
+   * flag on the definition instead of something the presentation invents: the strobe has to run on
+   * the SAME clock as the burst, or it keeps flashing through a pause while the world it belongs to
+   * is frozen.
+   */
+  flicker?: boolean;
 }
 
 /**
@@ -466,10 +477,43 @@ export const DELIRIUM_EFFECTS: readonly DeliriumEffectDef[] = [
   { id: 'ding', tier: 1, kind: 'event', rate: 0.2 },
   // §3a tier 3's "short CGA palette mode", and tier 4's "mid-to-long duration". The renderer's
   // T51 mode is a boolean, so the effect is HOW LONG it stays on rather than how strongly.
-  // 10-30 game seconds is a few real seconds at INGAME_SPEED 60 — long enough to be noticed and
-  // not long enough to be the game.
-  { id: 'cga', tier: 3, kind: 'event', rate: 0.25, dur: [10_000, 30_000] },
+  //
+  // It FLICKERS rather than holding. Held solid it read as a render mode that had been switched
+  // on and forgotten, which is a bug report, not an effect; §3a's "short" and "mid-to-long"
+  // describe how long the whole episode lasts, and an episode that strobes for 20 seconds reads
+  // very differently from one that sits there for 20.
+  { id: 'cga', tier: 3, kind: 'event', rate: 0.25, dur: [10_000, 30_000], flicker: true },
 ];
+
+/**
+ * The strobe's two phase ranges, in real milliseconds. MOSTLY short flashes with SOME longer holds
+ * on — a card losing sync, not a strobe light. The long ones are what make it read as an episode
+ * with a shape; an even 50/50 flicker is a test pattern.
+ *
+ * ⚠ These were WRONG the first time and the duty-cycle probe caught it. The first set
+ * (off 120-420, short 160-420, long 900-2200 at 30%) measured **76% of frames LIT** — the effect
+ * came out solid again, which is the exact complaint this replaced. Three things push a strobe
+ * toward solid without any of them looking wrong in isolation: long holds that are more than three
+ * times the mean off phase, a long-hold chance high enough to dominate, and short hits that overlap
+ * the off range. The off phase has to be the LONGER one on average, not the shorter.
+ *
+ * As written it measures about 39% lit. Prototype numbers — the shape is the design, the
+ * milliseconds are tuning.
+ */
+const CGA_FLASH_OFF: readonly [number, number] = [260, 820];
+/** A short hit: the common case, and deliberately shorter than any off phase. */
+const CGA_FLASH_ON_SHORT: readonly [number, number] = [90, 220];
+/** A long hold: the occasional one, and the reason the episode has a shape. */
+const CGA_FLASH_ON_LONG: readonly [number, number] = [600, 1500];
+/** Chance a given on-phase is the long one. Kept low — at 0.5 the holds would dominate the mean. */
+const CGA_FLASH_LONG_CHANCE = 0.22;
+
+/** One strobe phase's length. `on` picks between the short and long holds. */
+function cgaPhaseMs(on: boolean): number {
+  const r = (r2: readonly [number, number]): number => r2[0] + (r2[1] - r2[0]) * Math.random();
+  if (!on) return r(CGA_FLASH_OFF);
+  return Math.random() < CGA_FLASH_LONG_CHANCE ? r(CGA_FLASH_ON_LONG) : r(CGA_FLASH_ON_SHORT);
+}
 
 /**
  * §3a's "slightly increases their prevalence": the multiplier on an effect's own rate, indexed by
@@ -3228,7 +3272,17 @@ export class GameEngine {
     // every burst would look like it lasted exactly as long as its own roll said.
     if (d.fx) {
       d.fx.leftMs -= dt;
-      if (d.fx.leftMs <= 0) d.fx = undefined;
+      if (d.fx.leftMs <= 0) {
+        d.fx = undefined;
+      } else if (d.fx.phaseLeftMs !== undefined) {
+        // The strobe runs on the burst's own clock, so a paused world holds the picture it was on
+        // rather than continuing to flash at something frozen.
+        d.fx.phaseLeftMs -= dt;
+        if (d.fx.phaseLeftMs <= 0) {
+          d.fx.on = !d.fx.on;
+          d.fx.phaseLeftMs = cgaPhaseMs(d.fx.on);
+        }
+      }
     }
 
     if (tier === 0) return;
@@ -3248,6 +3302,12 @@ export class GameEngine {
         // The upper bound carries the tier, which is where §3a's "mid-to-long" at tier 4 lives.
         const span = e.dur[1] - e.dur[0];
         d.fx = { id: e.id, leftMs: e.dur[0] + span * Math.random() * (tier - e.tier + 1) };
+        if (e.flicker) {
+          // Starts ON, and says so: the player has to be able to tell the effect began. A burst
+          // that opens on a dark phase reads as nothing having happened for the first second.
+          d.fx.on = true;
+          d.fx.phaseLeftMs = cgaPhaseMs(true);
+        }
       } else if (e.id === 'ding') {
         this.bus.emit({ type: 'sfx', name: 'ding' });
       }
