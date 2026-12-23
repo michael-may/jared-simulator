@@ -151,12 +151,55 @@ These are **invented numbers**, not design decisions. Each is a candidate for a 
    be uncleanable, they need to leave `trash`.
 7. **Droppings do not yet damage health.** The prop exists; §4.8's health model is still TBD.
 
+### 9a. FOUND WHILE WIRING THE EFFECTS — the consumables do not move the bar that sticks
+
+**The holster's relief is erased by the next tick, and it never worked.** `collectHolster` writes
+`d.level -= 0.5`, and `rampDelirium` recomputes `d.level` from `sinceSleepMs` and filth on every
+single tick with no accumulator between them. Measured, not read:
+
+```
+before holster: level= 0.776 tier= 4
+right after   : level= 0.276 tier= 2
+next tick     : level= 0.776 tier= 4      <- the relief is gone
+```
+
+`consumeRat` is the mirror image and the same bug: its `+0.15` is overwritten too. **The test never
+caught it** because `test-delirium` §5 reads the value immediately after the dispatch and no tick
+intervenes — the classic shape of "a mechanic reads as working because the probe measures it in the
+one instant it is true". Half a bar of relief is the holster's entire payoff (T67 made it deliberately
+payout-free), so the prop has been decorative.
+
+**Why this is not fixed here:** the fix is a design decision, not a repair. Three shapes are on the
+table and they are not interchangeable —
+
+1. **Relief pushes the wake clock back** (`sinceSleepMs -= …`). Elegant, needs no new field, and it
+   means the holster is *a short sleep*. But it also reverses filth's contribution implicitly and
+   it makes the holster stronger the filthier you are.
+2. **A persistent `relief` accumulator** subtracted from the derived level. Explicit, but it is a
+   second input to the same meter and needs its own decay or the relief is permanent.
+3. **Relief suppresses effects rather than lowering the bar** — the level stays and only the
+   prevalence drops. Matches the toast's wording ("the room holds still for a minute") better than
+   either, and is the only one where "a minute" is expressible, but it is a different mechanic.
+
+Flagged as TBD rather than guessed at. Until it is answered, **the holster and the rat are both
+inert in play** and should not be tuned or balanced against — their numbers are meaningless.
+
 ## 9. Not done in this pass
 
-- Effect *expiry* — a drawn effect that never lapses.
+- Effect *expiry* — a drawn effect that never lapses. **No longer applicable as stated:** effects are
+  now derived from the tier (see the model commit), so a continuous effect lapses with the bar and an
+  event effect was never "on". What remains unbuilt is the *duration* half — how long a CGA burst or
+  a phantom lasts once it fires.
 - The health/death half of §4.8.
 - CGA-as-a-delirium-effect — **now specced**, see §3a (tier 3 short, tier 4 mid-to-long).
 - Anything about how a tier *feels*. Judgment is the whole next step — **now answered**, see §3a.
 - **The DEL bar has landed** (2026-12-23): `activeEffects()` reads `state.delirium.level` and draws
   a `DEL` row in the desk STATUS box, blank until `warehouseUnlocked`. That was the last invisible
   part of the ramp; the effects above are still entirely unbuilt.
+- **Two effects are now wired** (2026-12-23): `music-corrupt` (tier 1, progressive, reaches the
+  warehouse renderer) and `ding` (tier 1, the 08:00 dock bell, on the delirium notification pool so a
+  phantom ding leaves the player unable to say whether a crate arrived). **Eight remain specced and
+  unbuilt**, and four of them need machinery that does not exist yet — see §3a: phantoms (an entity
+  that despawns on approach), the door shrink (a scale on a door leaf), room-pair relocation (a spawn
+  move mid-session), and sirens/helicopter (audio that has no source). `full-auto` and
+  `walls-breathe` are deleted: invented by the old pools, not in §3a.
