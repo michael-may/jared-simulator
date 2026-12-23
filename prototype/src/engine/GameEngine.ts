@@ -3090,17 +3090,16 @@ export class GameEngine {
    * player is standing at, so the unlock lands whichever view they reach it in — the DOS
    * terminal and the modern desk read this one getter and cannot drift apart:
    *
-   *  - **They can pay the landlord back.** `liquid >= STARTING_DEBT`: the back rent IS the
-   *    $2,000 savings debt, and liquid cash is the only thing that can clear it. Derived from
-   *    the debt constant rather than written as a second 2000, so retuning the debt moves the
-   *    goal with it.
-   *  - **They have collapsed.** The broke kick in `fireBill` reveals the warehouse and hands
-   *    them a job, and a game-over carries the same news. FINANCE has to be reachable on that
-   *    road or the reveal leads to a terminal with no accounts in it.
-   *  - **The trading day is done.** `firstRegularClose` — the same flag that unlocks the
-   *    warehouse. This is the way out of the onboarding stall (DESIGN.md, trading limbo): a
-   *    player who cannot afford a lot and is not yet broke has nothing to do but watch
-   *    candles, and the accounts are the next thing worth having.
+   * **One condition, by ruling: they can pay the landlord back.** `liquid >= STARTING_DEBT` —
+   * the back rent IS the $2,000 savings debt, and liquid cash is the only thing that can clear
+   * it. Derived from the debt constant rather than written as a second 2000, so retuning the
+   * debt moves the goal with it.
+   *
+   * It used to also open on `warehouseUnlocked`, on `phase === 'gameover'`, and on
+   * `firstRegularClose`. All three are gone; see `financeEarned` for what each one was doing and
+   * why it went. The warehouse route in particular made the screen appear on the way back from
+   * being kicked for losing money — a reason the player could not connect to it, arriving before
+   * there was anything to decide there.
    *
    * Savings is deliberately NOT the test. It starts at −STARTING_DEBT and `cashOut` is its
    * only writer, and cash-out lives inside FINANCE — gating on it would soft-lock the game:
@@ -3125,15 +3124,27 @@ export class GameEngine {
   /**
    * The conditions themselves — ONE definition, read by the getter and latched by
    * `syncFinanceGate`, so the two cannot drift into disagreeing about what earned access.
+   *
+   * ONE condition, ruled: FINANCE opens when liquid cash covers the back rent, and for no other
+   * reason. It had three others and they were all routes to the same screen that had nothing to
+   * do with money:
+   *
+   *  - `warehouseUnlocked` — the reported bug. Being kicked into the warehouse for losing money
+   *    opened the accounts screen on the way back, so the screen arrived for a reason the player
+   *    could not connect to it, and it arrived BEFORE there was anything to decide there.
+   *  - `phase === 'gameover'` — dead. `financeOpen` is read only by the trading desk, which is
+   *    not mounted at that phase (app.html renders `<app-gameover>` instead), so the term could
+   *    never be observed. Its stated justification was the broke kick, and the kick is gone.
+   *  - `firstRegularClose` — a genuine route, and removed because it contradicts the ruling: it
+   *    opened the screen after the first close with no cash at all. It was the escape hatch from
+   *    the onboarding stall; the stall is now handled by the debt card, which fires on this same
+   *    threshold and points at the key.
+   *
+   * `liquid` IS `accounts.cash` (T65's one spendable account), so this reads as the ruling
+   * says: at least STARTING_DEBT in cash.
    */
   private financeEarned(): boolean {
-    const s = this.state;
-    return (
-      this.liquid >= STARTING_DEBT ||
-      s.warehouseUnlocked ||
-      s.phase === 'gameover' ||
-      s.flags['firstRegularClose'] === true
-    );
+    return this.liquid >= STARTING_DEBT;
   }
 
   /**
