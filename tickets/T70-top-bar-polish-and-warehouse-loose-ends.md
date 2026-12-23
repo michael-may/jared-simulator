@@ -136,7 +136,7 @@ bottom-left with `FILTH / DEL / MUL x1`.
 - [~] 5a. DEL bar not updating — **NOT A BUG**; it moves, slowly (§17)
 - [x] 8. menu bar overflow — F4 FINANCE was painted over (§18)
 - [x] 5b. awake acceleration — now clock-driven from 8pm; `DELIRIUM_NIGHT_SPAN_H = 6`
-- [ ] 6. rats confined to the dock
+- [x] 6. rats roam — they skitter now, across two rooms (§19)
 - [x] 7. settlement jitter — ±3% per gun at settlement, disclosed as `~` *(ruling below)*
 ---
 
@@ -607,3 +607,46 @@ the full label with a gap before the date. `ng build` clean.
 (`seedClaimed`, `financeOpen`), and locked tabs are INVISIBLE by design. A bar probe that never
 earns either flag measures a bar with two chips missing and reports the missing chips as clipping.
 Both flags are set directly here — the same fields the real unlock writes.
+
+## 19. Item 6 — rats really did sit; they roam now
+
+The complaint was literally true. `RAT_SPAWN` plus ±2 m of jitter was written **once at spawn and
+never touched again**, and `syncRatProps` only ever ADDED a prop or pruned a dead one — so nothing
+downstream could have moved a rat either. Two halves to the fix, because the motion belongs in
+different places.
+
+**Engine (`wanderRats`) owns the motion.** A dart, a pause, a dart — the pause is what makes it read
+as a rat rather than a sliding sprite, so a rat that reaches its target stops instead of turning on
+the spot.
+
+- ⚠ **The engine, not the renderer.** `consumeRat` is aimed with `nearby()`, which ranks a rat by
+  its `state` position and line of sight; a renderer-side jitter would leave the player pressing F
+  at an empty patch of floor. Presentation follows the simulation, the same as the door leaf.
+- **Two roam rects, and a rat gets ONE home.** `DOCK_INNER` and `WORK_INNER` — the engine cannot
+  import `ROOMS`, which lives in the renderer and imports *from* the engine. Free roaming was
+  rejected on purpose: it needs doorway pathing or the rat walks through walls, and a rat clipping
+  a wall reads as a bug no matter how good the motion is. The upper rooms are a one-line addition
+  to the array once their rects are engine-side.
+- **The sale floor stays excluded**, which is the constraint `RAT_SPAWN` was originally chosen for.
+- Rats now **spawn spread over both rects** rather than bunched in one corner — six rats in one
+  corner read as one rat repeated, which was the other half of "not sit in the dock".
+- Four new OPTIONAL fields on `Rat` (`home`, `tx`, `tz`, `waitMs`), so **no save migration** — a
+  loaded rat without them picks a home and target on its first tick.
+
+**Renderer follows.** `syncRatProps` now has a job beyond adding and pruning: it writes each rat's
+position every sync and yaws it to face travel (the GLB's muzzle is local +X, and a rotation of θ
+about Y sends +X to `(cos θ, 0, −sin θ)`, so matching the step gives `atan2(−dz, dx)`). Below a hair
+of movement the heading is left alone, or a parked rat spins.
+
+**⚠ FLAGGED CONSEQUENCE:** a moving rat is a moving TARGET. Eating one now means leading it — a
+real change to a mechanic that was a standing shot. If it reads as fiddly the lever is
+`RAT_SPEED_M_PER_S`, not the interaction range.
+
+**⚠ Speed measured in the probe is NOT the speed a player gets.** The engine clock caps
+`dt` at `GameClock.MAX_DT = 250`, so under swiftshader a slow frame advances the sim slower than
+wall clock. The probe saw ~0.06 m/s where the constant says 1.1 m/s; that gap is the harness, and
+the machine is in swap on top of it. Do not "fix" the constant from a headless measurement.
+
+**Verified live:** 5 rats, homes spread across both rects, 3/5 moved within 4 s (the other two were
+mid-pause), none on the sale floor, and a screenshot with the `[F] CONSUME RAT` prompt on one at its
+simulated position. All seven suites green.

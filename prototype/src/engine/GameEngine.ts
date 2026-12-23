@@ -795,7 +795,22 @@ const RAT_MAX = 6;
  * ⚠ PROTOTYPE TUNING. 20 s is a guess at "manageable", not a playtested number.
  */
 const RAT_DROP_MS = 600_000;
-const RAT_SPAWN = { x: -11, z: 5 };
+/** how far a rat keeps from a wall, so it never stands inside one */
+const RAT_ROAM_INSET = 0.7;
+/**
+ * Metres per REAL second, not per game second. At `INGAME_SPEED` 60 one real frame is a whole
+ * game second, so a speed denominated in game time would teleport a rat across the room in nine
+ * frames. Rats move at the speed a rat moves in the room the player is standing in.
+ * ⚠ PROTOTYPE TUNING.
+ */
+const RAT_SPEED_M_PER_S = 1.1;
+/** the pause between darts, in real ms — rats do not glide, they stop and go */
+const RAT_PAUSE_MS: [number, number] = [400, 2200];
+
+/** A point in `range`, uniform. */
+function inRange(range: [number, number]): number {
+  return range[0] + Math.random() * (range[1] - range[0]);
+}
 /** How much delirium eating a rat costs, as a fraction of the 0..1 bar. ⚠ Prototype tuning. */
 const RAT_DELIRIUM_COST = 0.15;
 
@@ -1141,6 +1156,27 @@ const DOCK_INNER = { x0: -16.3, x1: -5.7, z0: -1.3, z1: 11.3 };
  * a room rect and it is a known debt, not a clean design.
  */
 const WORK_INNER = { x0: -4.3, x1: 16.3, z0: -1.3, z1: 11.3 };
+
+/**
+ * T70 item 6 — rats were filed as "should skitter around the whole map, not sit in the dock",
+ * and they really did SIT: `RAT_SPAWN` plus ±2 m of jitter, written once at spawn and never
+ * touched again. `syncRatProps` only ever ADDED a prop, so nothing downstream could have moved
+ * one either.
+ *
+ * Two roam rects, because the engine cannot import `ROOMS` — that table lives in the renderer,
+ * which imports FROM the engine, so reaching for it here would close the dependency the other
+ * way. `DOCK_INNER` and `WORK_INNER` are the two big floor rooms and are already engine-side.
+ *
+ * ⚠ A rat is given ONE home and wanders inside it, rather than roaming freely across the map.
+ * That is deliberate: a free-roaming rat needs doorway pathing or it walks through walls, and a
+ * rat clipping a wall reads as a bug no matter how good the motion is. The upper rooms (office,
+ * photo, storage) are not in the list because their rects are renderer-side; adding them is a
+ * one-line change to this array once they are engine-side, not a redesign.
+ *
+ * The sale floor stays excluded, which is the constraint `RAT_SPAWN` was originally chosen for:
+ * a rat is never standing on the one patch of floor that does not count as filth.
+ */
+const RAT_HOMES = [DOCK_INNER, WORK_INNER];
 
 function inRect(r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number): boolean {
   return x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
@@ -3545,6 +3581,57 @@ export class GameEngine {
    * ⚠ The cadence and the caps below are PROTOTYPE TUNING, unplaytested, like every other number
    * in this ticket.
    */
+  /**
+   * T70 item 6 — rats MOVE. A dart, a pause, a dart: the pause is the half that makes it read as
+   * a rat rather than a sliding sprite, so a rat that reached its target stops rather than
+   * turning on the spot.
+   *
+   * ⚠ THE ENGINE OWNS THIS, NOT THE RENDERER. `consumeRat` is aimed with `nearby()`, which ranks
+   * a rat by its `state` position and line of sight; a renderer-side jitter would leave the
+   * player pressing E at an empty patch of floor. Presentation follows the simulation here for
+   * the same reason the door leaf does.
+   *
+   * ⚠ CONSEQUENCE, FLAGGED: a moving rat is a moving TARGET. Eating one now means leading it,
+   * which is a real change to a mechanic that was a standing shot. If that reads as fiddly the
+   * lever is `RAT_SPEED_M_PER_S`, not the interaction range.
+   */
+  private wanderRats(s: GameState, dt: number): void {
+    const rats = s.rats ?? [];
+    if (rats.length === 0) return;
+    const step = (RAT_SPEED_M_PER_S * dt) / 1000;
+    for (const r of rats) {
+      const home = RAT_HOMES[r.home ?? 0] ?? RAT_HOMES[0];
+      const x0 = home.x0 + RAT_ROAM_INSET;
+      const x1 = home.x1 - RAT_ROAM_INSET;
+      const z0 = home.z0 + RAT_ROAM_INSET;
+      const z1 = home.z1 - RAT_ROAM_INSET;
+      if (r.tx === undefined || r.tz === undefined) {
+        r.tx = x0 + Math.random() * Math.max(0.01, x1 - x0);
+        r.tz = z0 + Math.random() * Math.max(0.01, z1 - z0);
+        r.waitMs = inRange(RAT_PAUSE_MS);
+      }
+      if ((r.waitMs ?? 0) > 0) {
+        r.waitMs = (r.waitMs ?? 0) - dt;
+        continue;
+      }
+      const dx = r.tx - r.x;
+      const dz = r.tz - r.z;
+      const d = Math.hypot(dx, dz);
+      if (d <= step) {
+        r.x = r.tx;
+        r.z = r.tz;
+        // Cleared so the next frame picks a fresh target: a rat that kept its old target would
+        // stand on it forever, and one that re-used it would oscillate between two points.
+        r.tx = undefined;
+        r.tz = undefined;
+        r.waitMs = inRange(RAT_PAUSE_MS);
+      } else {
+        r.x += (dx / d) * step;
+        r.z += (dz / d) * step;
+      }
+    }
+  }
+
   private syncRats(s: GameState): void {
     const doorsOpened =
       Object.keys(GameEngine.roomThresholds()).length - this.lockedRooms().length;
@@ -3555,11 +3642,16 @@ export class GameEngine {
     // more rats forever — the cap is what keeps the loop from ending the game.
     const want = Math.min(RAT_MAX, 2 + Math.floor(frac * (RAT_MAX - 2)));
     while (rats.length < want) {
+      // Spread over the roam rects rather than bunched at one spot in the dock, which was the
+      // other half of the complaint: six rats in one corner read as one rat repeated.
+      const home = Math.floor(Math.random() * RAT_HOMES.length);
+      const hr = RAT_HOMES[home];
       rats.push({
         id: `rat-${rats.length}-${Math.floor(Math.random() * 1e6)}`,
-        x: RAT_SPAWN.x + (Math.random() - 0.5) * 4,
-        z: RAT_SPAWN.z + (Math.random() - 0.5) * 4,
+        x: hr.x0 + RAT_ROAM_INSET + Math.random() * (hr.x1 - hr.x0 - 2 * RAT_ROAM_INSET),
+        z: hr.z0 + RAT_ROAM_INSET + Math.random() * (hr.z1 - hr.z0 - 2 * RAT_ROAM_INSET),
         bornMs: s.elapsedMs,
+        home,
       });
     }
     // Droppings. The interval SHORTENS as the room gets filthier (req. 5), down to a fifth of the
@@ -4114,6 +4206,7 @@ export class GameEngine {
     // it has been, not of anything the player does, so it needs one call site rather than one
     // per command that could change sleep or filth.
     this.syncRats(s);
+    this.wanderRats(s, dt);
     this.rampDelirium(dt);
 
     // calendar events (bills etc.) fire in every phase — the landlord doesn't care where you are

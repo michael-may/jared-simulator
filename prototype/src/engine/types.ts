@@ -155,6 +155,18 @@ export interface Rat {
   bornMs: number;
   /** game ms this rat's last dropping was laid; `undefined` = never laid one yet */
   lastDropMs?: number;
+  /**
+   * T70 item 6 — where this rat lives. An index into the engine's roam rects, chosen at spawn.
+   * ⚠ All four fields below are OPTIONAL and were added after saves started existing, which is
+   * why none of them needs a migration: a loaded rat without them simply picks a home and a
+   * target on its first tick.
+   */
+  home?: number;
+  /** the point it is making for; `undefined` = it has not picked one yet */
+  tx?: number;
+  tz?: number;
+  /** real ms it will sit still before the next dart */
+  waitMs?: number;
 }
 
 export interface Holster {

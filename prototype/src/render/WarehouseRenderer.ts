@@ -6062,6 +6062,8 @@ export class WarehouseRenderer {
    * yawed to face the player's general direction of travel is NOT modelled here (that is the
    * rush-out animation's job), so a standing rat simply faces +X.
    */
+  private ratLastPos = new Map<string, { x: number; z: number }>();
+
   private syncRatProps(state: GameState): void {
     const rats = state.rats ?? [];
     for (const rat of rats) {
@@ -6075,8 +6077,28 @@ export class WarehouseRenderer {
       this.scene.add(prop);
       this.ratMeshes.set(rat.id, prop);
     }
+    // T70 item 6 — EXISTING rats now MOVE, so this loop has a job beyond adding and pruning.
+    // The engine walks them (see `wanderRats`); this only follows, because a rat the player can
+    // aim at has to be drawn where the simulation says it is.
+    for (const rat of rats) {
+      const prop = this.ratMeshes.get(rat.id);
+      if (!prop) continue;
+      prop.position.set(rat.x, 0, rat.z);
+      // Face the way it is going. The GLB's muzzle is its local +X, and a rotation of θ about Y
+      // sends local +X to (cos θ, 0, −sin θ), so matching that to the step gives atan2(−dz, dx).
+      // Below a hair of movement the heading is noise and is left alone, or a parked rat spins.
+      const prev = this.ratLastPos.get(rat.id);
+      if (prev) {
+        const dx = rat.x - prev.x;
+        const dz = rat.z - prev.z;
+        if (dx * dx + dz * dz > 1e-6) prop.rotation.y = Math.atan2(-dz, dx);
+      }
+      this.ratLastPos.set(rat.id, { x: rat.x, z: rat.z });
+    }
+
     for (const [id, prop] of [...this.ratMeshes]) {
       if (!rats.some(r => r.id === id)) {
+        this.ratLastPos.delete(id);
         this.scene.remove(prop);
         prop.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
         this.ratMeshes.delete(id);
