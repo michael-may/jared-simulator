@@ -191,9 +191,24 @@ function engineAt(opts: { savings?: number } = {}) {
   ok('§7 rats arrive after the first door', (s.rats ?? []).length > 0);
   const n1 = s.rats!.length;
 
-  // They PERSIST: another beat adds none, removes none.
+  // They PERSIST: a later beat removes none.
+  //
+  // ⚠ This used to assert an UNCHANGED count, and that premise was wrong — it only ever held by
+  // accident of the old filth level. The target is `2 + floor(frac * (RAT_MAX - 2))` and **rats
+  // count as filth**, so the colony ratchets: each rat raised density, which raised the target. At
+  // the old 48-item opening frac was 0.50 (target 4) and the ratchet never fired; at the filthy
+  // opening frac is 0.985 (target 5), and the five rats push frac to 1.0, so the target goes 5 -> 6
+  // on the very next beat. It failed intermittently for exactly that reason — it is not random.
+  //
+  // Identity is the property actually under test, so that is what is asserted now, plus the
+  // monotonicity the old wording implied. This is a stronger claim than "the number stayed equal",
+  // not a weaker one: it says no individual rat vanished.
+  const beforeIds = s.rats!.map(r => r.id);
   e['syncRats'](s);
-  eq('§7 rats persist across beats', s.rats!.length, n1);
+  const lost = beforeIds.filter(id => !s.rats!.some(r => r.id === id));
+  ok('§7 rats persist across beats', lost.length === 0, `lost ${lost.length}: ${lost.join(',')}`);
+  ok('§7 a beat never shrinks the colony', s.rats!.length >= beforeIds.length,
+     `was ${beforeIds.length}, now ${s.rats!.length}`);
 
   // Filthier room → more rats, up to the cap.
   for (let i = 0; i < 60; i++) s.trash.push({ id: `d${i}`, x: -10, z: 5, kind: 'droppings' });

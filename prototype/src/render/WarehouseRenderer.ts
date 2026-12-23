@@ -1167,7 +1167,19 @@ export class WarehouseRenderer {
   // fallback, and the two are different types under the same map.
   private holsterMeshes = new Map<string, THREE.Object3D>();
   private packageMeshes = new Map<string, THREE.Group>();
-  private trashMeshes = new Map<string, THREE.Mesh>();
+  /**
+   * Litter, instanced: kind -> one InstancedMesh. Replaces a Map of one Mesh per item, which was
+   * 96 meshes and 96 draw calls for 60 pieces of paper. See `syncTrash` for why this is safe — none
+   * of it moves and none of it is a physics body.
+   */
+  private trashInst = new Map<string, THREE.InstancedMesh>();
+  /** The id list the matrices were last built from, so an unchanged frame rebuilds nothing. */
+  private trashLastIds: string[] = [];
+  /** Pee smell sprites, keyed by item id. Not instanced — see `syncPeeAuras`. */
+  private peeAuras = new Map<string, THREE.Sprite>();
+  private peeAuraMat: THREE.SpriteMaterial | null = null;
+  private peeGeoCache: THREE.BufferGeometry | null = null;
+  private peeMatCache: THREE.Material | null = null;
   private wallBoxes: WallBox[] = [];
   private doors: DoorLeaf[] = [];
   /** every wall as built, doorways included — see addWall() */
@@ -2050,28 +2062,247 @@ export class WarehouseRenderer {
     }
     this.syncStagingProps(state);
     this.syncRatProps(state);
-    for (const item of state.trash) {
-      let mesh = this.trashMeshes.get(item.id);
-      if (!mesh) {
-        mesh = this.makeTrashProp(item);
-        this.trashMeshes.set(item.id, mesh);
-        this.scene.add(mesh);
+    this.syncTrash(state);
+  }
+
+  /**
+   * Floor mess is INSTANCED: one `InstancedMesh` per kind, not one Mesh per item.
+   *
+   * Measured before this changed — the warehouse ran ~630 meshes against **497 unique geometries
+   * and 223 materials**, i.e. almost no sharing, and was DRAW-CALL BOUND at roughly 20 calls per
+   * 1k triangles. Litter is the worst offender per unit of visual value: 60 items were 96 separate
+   * meshes and 96 draw calls for shapes that are all identical to each other.
+   *
+   * It is also the easiest thing in the scene to instance, for the reason the user gave: **none of
+   * it moves and none of it is a physics body.** A gun has to be an object because it is carried,
+   * staged, fouled and picked up individually; a scrap of packing paper is a position and a
+   * rotation and nothing else.
+   *
+   * The matrices are rebuilt only when the SET changes (compare the id list element by element —
+   * no allocation, and order matters because `collectTrash` splices), not every frame. That is the
+   * part that would have made this a pessimization: writing 96 matrices per frame is cheaper than
+   * 96 draw calls but not free, and litter is static.
+   *
+   * Each prop's look is derived from a HASH OF ITS ID rather than `Math.random()`, because a rebuild
+   * re-seeds everything: with `Math.random()` a single scrap being swept up would silently
+   * re-roll the rotation and clump offsets of the entire floor. Deterministic means the floor only
+   * ever changes where something actually changed.
+   */
+  private syncTrash(state: GameState): void {
+    const items = state.trash;
+    const last = this.trashLastIds;
+    let changed = last.length !== items.length;
+    if (!changed) {
+      for (let i = 0; i < items.length; i++) {
+        if (last[i] !== items[i].id) { changed = true; break; }
       }
     }
-    // PRUNE (T67 — the bug). This loop only ever ADDED. `collectTrash` was always correct: it
-    // filtered the item out of `state.trash`. But nothing removed the mesh whose id had left the
-    // array, so the prop stayed in the scene forever and the map entry kept it alive across every
-    // later frame. The engine said the litter was gone and the screen said it was not, which is
-    // why the report read as "the trash can stays when you pick it up" rather than as a leak.
-    //
-    // Mesh and map entry go together, or the next spawn of that id finds a stale entry.
-    for (const [id, mesh] of [...this.trashMeshes]) {
-      if (!state.trash.some(t => t.id === id)) {
-        this.scene.remove(mesh);
-        mesh.geometry?.dispose?.();
-        this.trashMeshes.delete(id);
-      }
+    if (!changed) return;
+    this.trashLastIds = items.map(t => t.id);
+    this.rebuildTrash(state);
+  }
+
+  private static readonly TRASH_KINDS = ['waste', 'box', 'droppings', 'pee'] as const;
+
+  /** A clump of rodent droppings is FOUR small boxes, so it costs four instances. */
+  private static readonly DROPPINGS_PER_ITEM = 4;
+
+  private rebuildTrash(state: GameState): void {
+    const need: Record<string, number> = { waste: 0, box: 0, droppings: 0, pee: 0 };
+    for (const t of state.trash) {
+      const k = t.kind ?? 'waste';
+      need[k] += k === 'droppings' ? WarehouseRenderer.DROPPINGS_PER_ITEM : 1;
     }
+    // Capacity is grown, never shrunk: a rat dropping more filth should not reallocate the mesh, and
+    // the smallest sensible pool keeps an empty kind from costing a zero-count draw.
+    for (const k of WarehouseRenderer.TRASH_KINDS) {
+      const have = this.trashInst.get(k);
+      if (have && have.instanceMatrix.count >= need[k]) continue;
+      if (have) {
+        this.scene.remove(have);
+        // ⚠ Do NOT dispose the pee geometry: it comes from `peeGeo()`, which CACHES and shares one
+        // instance, so disposing it here would leave the cache handing out a dead GPU resource the
+        // next time the pool grew. Only the per-kind geometries are owned outright by this mesh.
+        if (k !== 'pee') have.geometry.dispose();
+        have.dispose();
+      }
+      const { geo, mat } = this.trashKindGeometry(k);
+      const im = new THREE.InstancedMesh(geo, mat, Math.max(need[k], 8));
+      // Instances span all three rooms, so the mesh's own bounding sphere is meaningless for culling
+      // and a wrong one would blank the litter when the camera turns. One draw call either way.
+      im.frustumCulled = false;
+      // A flat transparent film must not cast a shadow — a shadow under a puddle is the fastest way
+      // to give the plastic read back.
+      im.castShadow = k !== 'pee';
+      im.count = 0;
+      this.trashInst.set(k, im);
+      this.scene.add(im);
+    }
+
+    const cursor: Record<string, number> = { waste: 0, box: 0, droppings: 0, pee: 0 };
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const one = new THREE.Vector3(1, 1, 1);
+    const p = new THREE.Vector3();
+    for (const t of state.trash) {
+      const k = t.kind ?? 'waste';
+      const mesh = this.trashInst.get(k);
+      if (!mesh) continue;
+      const rnd = { v: WarehouseRenderer.hashId(t.id) };
+      if (k === 'droppings') {
+        for (let i = 0; i < WarehouseRenderer.DROPPINGS_PER_ITEM; i++) {
+          p.set(
+            t.x + (WarehouseRenderer.nextRnd(rnd) - 0.5) * 0.3,
+            0.015,
+            t.z + (WarehouseRenderer.nextRnd(rnd) - 0.5) * 0.3,
+          );
+          q.identity();
+          // Bracket access: `cursor` is a Record, so dot access is a TS4111 here.
+          mesh.setMatrixAt(cursor['droppings']++, m.compose(p, q, one));
+        }
+        continue;
+      }
+      // Height and tumble copied from the old per-item props so the floor looks the same as before.
+      p.set(t.x, k === 'waste' ? 0.14 : k === 'box' ? 0.11 : 0.003, t.z);
+      if (k === 'waste') {
+        e.set(WarehouseRenderer.nextRnd(rnd) * 3, WarehouseRenderer.nextRnd(rnd) * 3, WarehouseRenderer.nextRnd(rnd) * 3);
+      } else {
+        // Box and puddle sit flat; only the yaw varies. For the puddle that yaw IS the shape
+        // variation, now that every puddle shares one jittered outline.
+        e.set(0, WarehouseRenderer.nextRnd(rnd) * 3, 0);
+      }
+      q.setFromEuler(e);
+      mesh.setMatrixAt(cursor[k]++, m.compose(p, q, one));
+    }
+    for (const k of WarehouseRenderer.TRASH_KINDS) {
+      const mesh = this.trashInst.get(k);
+      if (!mesh) continue;
+      mesh.count = cursor[k];
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    this.syncPeeAuras(state);
+  }
+
+  /** The smell sprites are NOT instanced — a Sprite is a billboarded quad with its own transform and
+   *  three.js has no sprite instancing without a custom shader. Six of them is six draw calls, which
+   *  is the price of the stink cue; the meshes around them went from 96 to 4. */
+  private syncPeeAuras(state: GameState): void {
+    if (!this.peeAuraMat) {
+      this.peeAuraMat = new THREE.SpriteMaterial({
+        map: this.stinkAuraTex,
+        color: new THREE.Color(...STINK_COLOR),
+        transparent: true,
+        opacity: 0.13,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+    }
+    const want = new Set<string>();
+    for (const t of state.trash) {
+      if ((t.kind ?? 'waste') !== 'pee') continue;
+      want.add(t.id);
+      if (this.peeAuras.has(t.id)) continue;
+      const sp = new THREE.Sprite(this.peeAuraMat);
+      sp.scale.set(0.9, 0.45, 1);
+      sp.position.set(t.x, 0.22, t.z);
+      sp.layers.set(LAYER_OVERLAY);
+      this.peeAuras.set(t.id, sp);
+      this.scene.add(sp);
+    }
+    for (const [id, sp] of [...this.peeAuras]) {
+      if (want.has(id)) continue;
+      this.scene.remove(sp);
+      this.peeAuras.delete(id);
+    }
+  }
+
+  /** FNV-1a over the id. Only needs to be stable and well-spread, not cryptographic. */
+  private static hashId(id: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) {
+      h ^= id.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  /** Linear congruential, so a prop's look is a function of its id alone. */
+  private static nextRnd(s: { v: number }): number {
+    s.v = (Math.imul(s.v, 1664525) + 1013904223) >>> 0;
+    return s.v / 4294967296;
+  }
+
+  /**
+   * One geometry and one material per kind, SHARED by every instance of that kind — which is the
+   * whole point, and what took 497 unique geometries down to a handful.
+   */
+  private trashKindGeometry(kind: string): { geo: THREE.BufferGeometry; mat: THREE.Material } {
+    if (kind === 'box') {
+      return {
+        geo: new THREE.BoxGeometry(0.5, 0.22, 0.4),
+        mat: new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 1 }),
+      };
+    }
+    if (kind === 'droppings') {
+      return {
+        geo: new THREE.BoxGeometry(0.05, 0.03, 0.05),
+        mat: new THREE.MeshStandardMaterial({ color: 0x2a211a, roughness: 1 }),
+      };
+    }
+    if (kind === 'pee') {
+      return { geo: this.peeGeo(), mat: this.peeMat() };
+    }
+    return {
+      geo: new THREE.DodecahedronGeometry(0.16, 0),
+      mat: new THREE.MeshStandardMaterial({ color: 0xb8b4a8, roughness: 1 }),
+    };
+  }
+
+  /**
+   * A SPILL, not a coin. It read as plastic for three separate reasons and all three are fixed:
+   *   1. `roughness: 0.35` put a specular sheen on it — a sheen on a flat opaque disc is
+   *      precisely what a plastic token looks like. Now 0.62: damp, not lacquered.
+   *   2. A perfect 10-sided polygon is a shape nobody spilled. The rim is jittered per vertex at two
+   *      frequencies — one sine reads as a flower or a gear tooth.
+   *   3. Fully opaque, so it sat ON the floor. Now transparent with depthWrite off, so it reads as
+   *      soaked IN.
+   *
+   * Built ONCE and shared: every puddle gets this outline plus its own yaw, which is enough
+   * variation for six of them on a floor.
+   */
+  private peeGeo(): THREE.BufferGeometry {
+    if (this.peeGeoCache) return this.peeGeoCache;
+    const R = 0.42;
+    const geo = new THREE.CylinderGeometry(R, R, 0.006, 28, 1);
+    // Bracket access: `attributes` is an index signature, so dot access is a TS4111 here.
+    const pos = geo.attributes['position'] as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      if (Math.hypot(x, z) < 1e-4) continue; // the cap centres: moving these lifts the middle
+      const a = Math.atan2(z, x);
+      // Keyed on angle alone so the top and bottom rims move together and the film stays flat.
+      const k = 1 + 0.17 * Math.sin(a * 3 + 1.2) + 0.09 * Math.sin(a * 7);
+      pos.setX(i, x * k);
+      pos.setZ(i, z * k);
+    }
+    geo.computeVertexNormals();
+    this.peeGeoCache = geo;
+    return geo;
+  }
+
+  private peeMat(): THREE.Material {
+    if (!this.peeMatCache) {
+      this.peeMatCache = new THREE.MeshStandardMaterial({
+        color: 0x4a441f,
+        roughness: 0.62,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+      });
+    }
+    return this.peeMatCache;
   }
 
   /**
@@ -4725,111 +4956,6 @@ export class WarehouseRenderer {
     return group;
   }
 
-  /** crumpled packing waste — the dirtiness meter's visual side (T05) */
-  /**
-   * One piece of floor mess (T67). Four kinds, and the shape does the naming: a crumpled dodeca
-   * for packing waste, an OPEN BOX (cones are banned, so a box — and it is an empty one, so it
-   * reads as the thing a crate left behind), small dark clumps for rodent droppings, and a flat
-   * dark disc for a pee puddle.
-   *
-   * `kind` is optional because a save written before T67 has no kind, and `undefined` means the
-   * original waste shape. That is what keeps this a presentation change rather than a migration.
-   */
-  private makeTrashProp(item: TrashItem): THREE.Mesh {
-    const kind = item.kind ?? 'waste';
-    let mesh: THREE.Mesh;
-    if (kind === 'box') {
-      // Empty carton, squashed. Sits flat because a crate that has been emptied does not stand.
-      mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.5, 0.22, 0.4),
-        new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 1 }),
-      );
-      mesh.position.set(item.x, 0.11, item.z);
-      mesh.rotation.y = Math.random() * 3;
-    } else if (kind === 'droppings') {
-      // Small and dark, and deliberately clustered low: this is the prop that §4.8's health
-      // lever will hang off, so it should read as something to walk around rather than as
-      // another lump of paper.
-      const g = new THREE.Group();
-      const mat = new THREE.MeshStandardMaterial({ color: 0x2a211a, roughness: 1 });
-      for (let i = 0; i < 4; i++) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), mat);
-        m.position.set((Math.random() - 0.5) * 0.3, 0.015, (Math.random() - 0.5) * 0.3);
-        g.add(m);
-      }
-      g.position.set(item.x, 0, item.z);
-      this.scene.add(g);
-      return g as unknown as THREE.Mesh;
-    } else if (kind === 'pee') {
-      // A SPILL, not a coin. It read as plastic for three separate reasons and all three are fixed:
-      //   1. `roughness: 0.35` put a specular sheen on it — a sheen on a flat opaque disc is
-      //      precisely what a plastic token looks like. Now 0.62: damp, not lacquered.
-      //   2. A perfect 10-sided polygon is a shape nobody spilled. The rim is now jittered per
-      //      vertex, so the outline is mostly round with a few lobes missing.
-      //   3. Fully opaque, so it sat ON the floor. Now 0.62 transparent with depthWrite off, so it
-      //      reads as soaked IN.
-      // Thinner as well (0.012 -> 0.006): a puddle this size is a film, not a puck.
-      const R = 0.42;
-      const geo = new THREE.CylinderGeometry(R, R, 0.006, 28, 1);
-      // Bracket access: `attributes` is an index signature, so dot access is a TS4111 here.
-      const pos = geo.attributes['position'] as THREE.BufferAttribute;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const z = pos.getZ(i);
-        if (Math.hypot(x, z) < 1e-4) continue; // the cap centres: moving these lifts the middle
-        const a = Math.atan2(z, x);
-        // TWO frequencies, not one. A single sine wobble reads as a flower or a gear tooth; a spill
-        // is mostly round with irregularity in it. Keyed on angle alone so the top and bottom rims
-        // move together and the film stays flat.
-        const k = 1 + 0.17 * Math.sin(a * 3 + 1.2) + 0.09 * Math.sin(a * 7);
-        pos.setX(i, x * k);
-        pos.setZ(i, z * k);
-      }
-      geo.computeVertexNormals();
-      mesh = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({
-          color: 0x4a441f,
-          roughness: 0.62,
-          transparent: true,
-          opacity: 0.62,
-          depthWrite: false,
-        }),
-      );
-      mesh.position.set(item.x, 0.003, item.z);
-      mesh.rotation.y = Math.random() * 3; // so two puddles never share an outline
-      // ⚠ PARTIAL (T67): this reuses the stink AURA — same texture, same `STINK_COLOR`, same
-      // additive blend the gun haze uses — but NOT the animated motes. The mote pipeline lives
-      // inside the gun-dressing sync (`animateFouling`, driven off `this.dressings`), so hanging
-      // a puddle on it means extracting that builder out of a 100-line loop. Left as a named
-      // gap rather than a duplicated second particle system: a puddle that hazes green is
-      // recognisably the same smell, and the ticket says the motes are not wired.
-      const aura = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: this.stinkAuraTex, color: new THREE.Color(...STINK_COLOR),
-        transparent: true, opacity: 0.13, blending: THREE.AdditiveBlending, depthWrite: false,
-      }));
-      aura.scale.set(0.9, 0.45, 1);
-      aura.position.set(item.x, 0.22, item.z);
-      aura.name = 'aura';
-      aura.layers.set(LAYER_OVERLAY);
-      const grp = new THREE.Group();
-      grp.add(mesh);
-      grp.add(aura);
-      return grp as unknown as THREE.Mesh;
-    } else {
-      mesh = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.16, 0),
-        new THREE.MeshStandardMaterial({ color: 0xb8b4a8, roughness: 1 }),
-      );
-      mesh.position.set(item.x, 0.14, item.z);
-      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-    }
-    // The pee branch returns its own group above, so everything reaching here casts a shadow.
-    // (A flat transparent film must NOT cast one — a shadow under a puddle is the single fastest
-    // way to give the plastic read back.)
-    mesh.castShadow = true;
-    return mesh;
-  }
 
   /** Storage-room holster pickup (T37). The GLB is a tapered shell with a pistol grip
    *  poking out of the mouth — the grip is the part that reads at warehouse distance;
