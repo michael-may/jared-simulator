@@ -864,7 +864,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       s.meter(BAR_X, 2, BW, del.level, { fg: DELIRIUM_RAMP[tier] });
     }
 
-    // MUL — the productivity the staging and the winning closes are both feeding (T68).
+    // PROD — the productivity the staging and the winning closes are both feeding (T68). Renamed
+    // from MUL on the 2026-12-23 pass: "multiplier" names the arithmetic, "productivity" names what
+    // it is for. Four characters, and the label field is seven wide (x2..BAR_X-1), so it fits.
     //
     // ONE colour, not the desk's two. The desk's row draws the tier you are ON in solid and the
     // tier you are climbing toward in dots, which needs a bespoke painter; `Term.meter` takes one
@@ -877,7 +879,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // dim grey at x1, yellow from x2 up.
     const m = st.multiplier;
     const x = `x${multLevel(m.level)}`;
-    s.str(2, 3, 'MUL', label);
+    s.str(2, 3, 'PROD', label);
     s.meter(BAR_X, 3, BW, m.bar, {
       fg: TIER_RAMP[Math.min(Math.max(m.level - 1, 0), TIER_RAMP.length - 1)],
     });

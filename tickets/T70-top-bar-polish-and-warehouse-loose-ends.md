@@ -104,14 +104,30 @@ bottom-left with `FILTH / DEL / MUL x1`.
 
 ---
 
+## Findings from the first pass
+
+- **5b is NOT missing — it is scheduled past a play session.** `DELIRIUM_WAKE_GRACE_H = 14` and
+  `DELIRIUM_WAKE_FULL_H = 40` (game hours), and a game day is 24. So the awake term contributes
+  **nothing at all for the first 14 hours** and only reaches full at 40 — nearly two game days.
+  `d.level = 0.55 * wake + 0.45 * filth`, so in any session shorter than 14 game hours the bar is
+  driven by FILTH ALONE and time-awake is invisible. The mechanic is wired correctly (`rampDelirium`
+  runs on the same continuous beat as rust, one call site). **This is a tuning question, not a bug**
+  — and it is the same class as the other invented T69 numbers: it needs a playtest ruling.
+- **5a follows from 5b.** The bar is not frozen; it is not moving because the term that would move it
+  is switched off for the length of a session. Worth confirming against a time-jumped run before
+  changing the HUD at all — the coords readout's stale-value trap is the other candidate and the
+  cheap test distinguishes them.
+- **3a is done** (`MUL` → `PROD`). Four characters in a seven-wide label field (x2..BAR_X-1).
+- **1 and 2 are done** — see the commit.
+
 ## Status
 
-- [ ] 1. accounts row — dollar signs, two-account layout
-- [ ] 2. gun row — black box background
-- [ ] 3a. `MUL` → productivity rename
+- [x] 1. accounts row — dollar signs, two-account layout *(4c98d7f)*
+- [x] 2. gun row — black box background *(4c98d7f)*
+- [x] 3a. `MUL` → `PROD` rename
 - [ ] 3b. filth pickup grants productivity *(mechanic — magnitude TBD)*
 - [ ] 4. long guns clipping the gaylord front face
-- [ ] 5a. DEL bar not updating
-- [ ] 5b. awake-time acceleration missing
+- [ ] 5a. DEL bar not updating — probably a consequence of 5b, verify before touching the HUD
+- [ ] 5b. awake acceleration — **implemented, but gated behind 14 game hours**; needs a ruling
 - [ ] 6. rats confined to the dock
 - [ ] 7. settlement jitter *(magnitude awaiting a ruling)*
