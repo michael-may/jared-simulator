@@ -408,6 +408,40 @@ meter"*. So there are now **two** knobs, not three:
   - ⚠ **A probe that poses before `pos.y` finishes easing aims the camera at the ceiling** (pitch
     came out +1.29 rad) and every framing number then reads "out of frame" about a product that is
     fine. Same class as the stale-`ng serve` trap: the number the code cannot produce.
+- **THE CAMERA TIER NOW CAPS WHAT A GUN CAN BANK.** *"Each camera has a higher contribution to the
+  total price threshold... tier 3 camera (good shot) and tier 3 cleaning will bring a gun to its
+  full latent value for sale."* `PHOTO_TIER_CEIL = [0.7, 0.85, 1.0]`, applied by `photoFactorOf` at
+  the shutter, so the ladder is 0.5 (no photo) → 0.70 → 0.85 → 1.00 and the top rung needs BOTH
+  tier-3 services (cleaning is the other half of the ceiling — `CLEAN_FOUL_FLOOR[2]` is 0).
+  - **The cap is applied where the shot is BANKED, not at sale time**, because `gun.photo` is the
+    number the review card showed and the top bar reads. Capping in `gunValue` would leave the card
+    and the bar disagreeing about the same photograph.
+  - ⚠ **THE CAPS SIT ABOVE `NO_PHOTO_FACTOR`, deliberately.** A camera that could not beat no photo
+    would make the first room unlock a downgrade.
+- **THE CARRYING LINE IS A VALUE BAR.** *"Remove the 'Carrying' text, but just show the name and
+  then a compound bar that shows the total value... maybe color coded bar segments?"*
+  - `GLOCK 19  [brown fill / grey track][grey track]  $202` with `CONDITION` and `PHOTO` under the
+    halves they name. "Carrying" restated what the player could see in their hands and FOUL/PHOTO
+    are the two INPUTS; what they act on is what those inputs are worth.
+  - ⚠ **EACH SERVICE GETS ITS OWN HALF OF THE BAR.** They multiply into the price and each runs
+    0..1, so scaling both against one track overflows it — a spotless photographed gun came to 1.85
+    of the bar width and the tail painted over the price.
+  - ⚠ **`meter` TINTS ITS WHOLE RUN.** An empty PHOTO half drawn in cyan was a cyan dither across
+    the whole half — a contribution the player never made. The neutral grey track is painted first
+    and the fill overpainted at **width n, frac 1**; passing `width halfW, frac r` paints the empty
+    cells in the fill colour and reads as a longer full bar than it is.
+  - **NO PHOTOGRAPH MEANS NO CONTRIBUTION, not "half."** `gunValue` still charges
+    `NO_PHOTO_FACTOR`, but the bar reports work DONE. The caption goes dim with its track empty —
+    unavailable and zero-performed are different facts.
+- **⚠ ESC CANNOT BE A STATION KEY — the browser eats it.** *"The 'pause' action on esc is
+  conflicting with the modal dismiss after taking photos."* Chrome CONSUMES the Escape that
+  releases pointer lock and never delivers it to the page, so the station's ESC branch could not
+  run at all while it held the lock: the press dropped the lock, `gatePaused()` drew over the
+  review, and the retake silently did not happen. Both station cards were advertising a dead key.
+  - **SPACE is the shutter on the rig face and the RETAKE on the review** — one meaning, two faces.
+  - **ENTER CONFIRMS THE FACE at both depths**: keep the photograph when there is one, stand away
+    from the camera when there is not. The clean bench's `ESC LEAVE` became `ENTER LEAVE` for the
+    same reason, and `ESC STOP` on the rig card became `ENTER STOP`.
 - **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
   (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
   it tells you which way the shutter has to go. That matters because the light **moves**: the

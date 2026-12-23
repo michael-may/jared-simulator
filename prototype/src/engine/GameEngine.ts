@@ -140,6 +140,29 @@ export const CLEAN_FOUL_FLOOR = [0.45, 0.25, 0.0] as const;
  */
 export const CLEAN_SUPPLY_NAMES = ['PAPER TOWELS + WATER', 'BRAKE CLEANER + RAGS', 'SOLVENTS + PATCHES'] as const;
 export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half price
+
+/**
+ * THE BEST SHOT EACH CAMERA CAN BANK, as a photo factor (tickets/T69).
+ *
+ * "Each camera has a higher contribution to the total price threshold... tier 3 camera (good
+ * shot) and tier 3 cleaning will bring a gun to its full latent value for sale."
+ *
+ * The tier caps the quality that can be BANKED, rather than scaling the shot down. A tier-1 camera
+ * given a perfect shot banks 0.7; a tier-3 camera banks 1.0. So the ladder is 0.5 (no photo at
+ * all) -> 0.7 -> 0.85 -> 1.0, and the top rung needs BOTH tier-3 services: cleaning is the other
+ * half of the ceiling, since `CLEAN_FOUL_FLOOR[2]` is 0.
+ *
+ * ⚠ THE CAPS SIT ABOVE `NO_PHOTO_FACTOR`, deliberately. A camera that could not beat no photo at
+ * all would make the first room unlock a downgrade, and "the room is worse than doing nothing" is
+ * not a progression the player can read.
+ */
+export const PHOTO_TIER_CEIL = [0.7, 0.85, 1.0];
+
+/** The photo factor a shot of this quality banks on this camera. Pure, for the tests. */
+export function photoFactorOf(quality: number, photoTier: number): number {
+  const ceil = PHOTO_TIER_CEIL[Math.min(PHOTO_TIER_CEIL.length - 1, Math.max(0, photoTier - 1))];
+  return Math.min(ceil, Math.max(0, quality));
+}
 /**
  * Sheets of film a tier-1 instant camera carries (tickets/T69 Q7). Lives HERE rather than beside the
  * photo rig math because the engine owns the budget: it decrements `gun.shotsLeft` and refuses
@@ -2471,7 +2494,11 @@ export class GameEngine {
         // the last would mean shot 3 could leave the gun worse off than shot 1, so a player
         // who spent a scarce resource would come out behind for spending it. It also keeps the
         // estimate honest: with "best of N" the number on screen is the number that sticks.
-        const q = Math.min(1, Math.max(0.15, cmd.quality));
+        // ⚠ THE TIER CAPS WHAT THIS GUN CAN BANK, not what the player achieved (PHOTO_TIER_CEIL).
+        // The cap is applied HERE rather than in gunValue because `gun.photo` is the banked number
+        // the review card showed and the top bar reads; capping at sale time would leave the card
+        // and the bar disagreeing about the same photograph.
+        const q = photoFactorOf(Math.min(1, Math.max(0.15, cmd.quality)), this.photoTier);
         gun.photo = gun.photo === null ? q : Math.max(gun.photo, q);
         this.toast(
           `${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%` +
@@ -3240,6 +3267,25 @@ export class GameEngine {
     // (no photo = half price). See RUST_VALUE_LOSS for why this is not simply `1 - rust`.
     const clean = 1 - RUST_VALUE_LOSS * gun.rust;
     return gun.baseValue * clean * (gun.photo ?? NO_PHOTO_FACTOR);
+  }
+
+  /**
+   * The two SERVICES behind a gun's value, each 0..1, for the top bar's compound read.
+   *
+   * They MULTIPLY into `gunValue`, so they are NOT two slices of one pie — the bar draws them
+   * adjacently as "how much of each service is banked", and the price after it is the real total.
+   * Reading a compound bar as an additive decomposition would be wrong here, which is why the
+   * number is on the same row rather than left to the segments alone.
+   */
+  gunServiceRatios(gun: Gun): { condition: number; photo: number } {
+    return {
+      condition: Math.max(0, 1 - RUST_VALUE_LOSS * gun.rust),
+      // ⚠ NO PHOTOGRAPH MEANS NO CONTRIBUTION, not "half". `gunValue` still has to charge
+      // `NO_PHOTO_FACTOR` for the missing picture, but showing that as a half-full bar would be a
+      // readout claiming the player banked something they never took — the bar is a record of work
+      // done, and the dollars after it are the record of what that work is worth.
+      photo: gun.photo ?? 0,
+    };
   }
 
   /** current in-game date/time (derived from elapsed game time — pausable, save-safe) */

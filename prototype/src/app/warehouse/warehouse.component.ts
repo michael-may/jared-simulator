@@ -734,22 +734,68 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       }
     }
 
-    // ---- Carrying, under the status box. One line, truncated rather than wrapped. ----
-    // It gets its own buffer at the width it needs: confined to the status box it cut off
-    // the fouling and photo readouts, which are the numbers the player acts on.
+    // ---- WHAT THIS GUN IS WORTH, under the status box. ----
+    // It was `CARRYING <NAME>  FOUL 72%  PHOTO 81%` — three percentages and no answer. "Carrying"
+    // restated what the player could already see in their hands, and FOUL/PHOTO are the two INPUTS;
+    // the thing they act on is what those inputs are worth. So: the name, a compound bar of the two
+    // service ratios, and the PRICE (tickets/T69).
+    //
+    // ⚠ THE TWO SEGMENTS MULTIPLY rather than add, so this bar is NOT a pie of the price. It is
+    // "how much of each service is banked", drawn adjacently, which is why the dollars sit on the
+    // SAME row — a compound bar read as a decomposition without the total is a wrong answer.
     const cw = 52;
     const carry = { fg: C.lcyan, bg: C.black };
     const gun = this.carrying();
     const pkg = this.carryingPkg();
     if (gun) {
-      let line = `CARRYING ${gun.name.toUpperCase()}  FOUL ${Math.round(gun.rust * 100)}%`;
-      if (gun.photo !== null) line += `  PHOTO ${Math.round(gun.photo * 100)}%`;
-      const t = new Term(cw, 1);
-      t.strFit(0, 0, line, cw, carry);
+      const t = new Term(cw, 2);
+      const nameW = 14;
+      const price = `$${Math.round(this.engine.engine.gunValue(gun)).toLocaleString('en-US')}`;
+      const barW = Math.max(8, cw - nameW - price.length - 4);
+      const ratios = this.engine.engine.gunServiceRatios(gun);
+      // ⚠ EACH SERVICE GETS ITS OWN HALF OF THE BAR, they do not share one track. The two ratios
+      // MULTIPLY into the price and each runs 0..1, so scaling both against the full width overflows
+      // it — a spotless, photographed gun came to 1.85 of `barW` and the tail of the bar painted
+      // over the price. Two half-width meters cannot overflow, and "clean is full, photo is half"
+      // is a more useful picture than a merged block that could mean either.
+      // CONDITION LEFT, PHOTO RIGHT: the order you do them in.
+      const halfW = Math.floor(barW / 2);
+      const cx0 = nameW + 2;
+      t.str(0, 0, gun.name.toUpperCase().slice(0, nameW - 1), carry);
+      // `meter`, not a hand-rolled loop of `#` and `-`: `meter` is the DOS graph bar every other
+      // readout in this game is drawn with (`█` over `░`), and an ASCII stand-in beside it reads as
+      // a different kind of widget rather than as the same one in two colours.
+      // ⚠ THE EMPTY TRACK IS NEUTRAL, painted first and overpainted by the fill. `meter` tints its
+      // WHOLE run with one colour, so an empty PHOTO half drawn in cyan was a cyan dither across
+      // the full half — which reads as a contribution the player never made, the exact thing this
+      // was changed to stop. Grey track first, colour only where something was actually banked.
+      const track = { fg: C.dgrey, bg: C.black };
+      const fill = (x: number, frac: number, fg: number): void => {
+        t.meter(x, 0, halfW, 0, track);
+        const n = Math.round(frac * halfW);
+        // width n at frac 1, NOT width halfW at frac `frac`: `meter` tints its whole run, so the
+        // latter paints the empty cells in the fill colour and a half-banked service reads as a
+        // longer full one than it is.
+        if (n > 0) t.meter(x, 0, n, 1, { fg, bg: C.black });
+      };
+      fill(cx0, ratios.condition, C.brown);
+      fill(cx0 + halfW, ratios.photo, C.lcyan);
+      // `strRight`'s x is the field's LEFT edge and w its width — passing `cw - 1` put a
+      // 6-character price one column from the right edge, so five of its six characters were
+      // clipped away and the panel read as a bare "$". The field starts just past the bar.
+      const px = cx0 + halfW * 2 + 2;
+      t.strRight(px, 0, price, cw - px, { fg: C.lgreen, bg: C.black });
+      // The caption sits under the half it names, so it moves with the seam rather than being
+      // pinned to a column that only matches one particular split. PHOTO goes dim with its track
+      // empty: an unavailable contribution and a zero-performed one are different facts, and a
+      // bright label over an empty bar reads as "you got nothing out of a photo you took".
+      const shot = gun.photo !== null;
+      t.str(cx0, 1, 'CONDITION', { fg: C.brown, bg: C.black });
+      t.str(cx0 + halfW, 1, 'PHOTO', { fg: shot ? C.lcyan : C.dgrey, bg: C.black });
       this.paint(this.hudCarry, t);
     } else if (pkg) {
       const t = new Term(cw, 1);
-      t.strFit(0, 0, `CARRYING CRATE (${pkg.count} GUNS)`, cw, carry);
+      t.strFit(0, 0, `CRATE (${pkg.count} GUNS)`, cw, carry);
       this.paint(this.hudCarry, t);
     } else {
       this.paint(this.hudCarry, null);
@@ -962,7 +1008,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     t.strFit(2, 6, `these supplies stop at ${Math.round(st.floor * 100)}% fouling`, W - 4, dim);
     // A blank row above the keys, as on the photo card. The old markup had a rule there; the
     // desk's key row is separated by whitespace instead, so the whitespace is what it gets.
-    t.strFit(2, 8, 'WASD TURN GUN  MOUSE SCRUB  ESC STOP', W - 4, dim);
+    // ENTER, not ESC: the browser eats the Escape that drops the pointer lock, so a card that
+    // promised it was promising a key the page never receives. ENTER confirms the face — which
+    // off the rig means "done", and off the review means "keep it".
+    t.strFit(2, 8, 'WASD TURN GUN  MOUSE SCRUB  ENTER STOP', W - 4, dim);
     return t;
   }
 
@@ -982,7 +1031,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // would either clip the list or leave a blank band above the keys.
     const badN = sh ? sh.attrs.filter(x => x.loss >= NOTE_FLOOR).length : 0;
     const goodN = sh ? sh.attrs.length - badN : 0;
-    const h = sh ? 4 + Math.min(3, badN) + Math.min(3, goodN) : 9;
+    // Rows used: top border, title, bar, one per attribute, KEY ROW, bottom border. Counting the
+    // list but forgetting the key row puts the keys on the bottom border — which is exactly what
+    // happened, and it reads as the box having no lid rather than as a clipped card.
+    const h = sh ? 5 + Math.min(3, badN) + Math.min(3, goodN) : 9;
     const t = new Term(W, h);
     // `strRight`'s third argument is a WIDTH and its first is the LEFT edge, so a column that is
     // meant to end at the border has to be written as `W - 2 - w`. Passing `W - 2` as the edge
@@ -1060,7 +1112,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // ENTER ACCEPTS and ESC RETAKES. ESC is still "back out one level" — off the rig face that is
       // the station, off this one it is the sheet — so the key means the same thing on both faces
       // at a different depth. SPACE is the shutter and belongs to the rig face only.
-      t.strFit(2, row, 'ENTER ACCEPT   ESC RETAKE', W - 4, dim);
+      // ⚠ SPACE, NOT ESC. Chrome CONSUMES the Escape that releases pointer lock and never
+      // delivers it to the page, so while the station holds the lock the ESC branch below could
+      // not run at all: the press dropped the lock, the pause gate drew over the review, and the
+      // retake never happened. A key the browser claims is not a key this card may promise.
+      // SPACE is the shutter on the rig face and "take another" here — one meaning, two faces.
+      t.strFit(2, row, 'ENTER ACCEPT   SPACE RETAKE', W - 4, dim);
       return t;
     }
 
@@ -1112,7 +1169,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // WASD/C are live here (the renderer owns its own key set, which no station gate reaches).
     // Leaving them off the card hid two live keys, which is the failure the key row rule names.
     t.strFit(2, 6, 'WASD MOVE  C CROUCH  — FRAME THE SHOT', W - 4, dim);
-    t.strFit(2, 7, 'SPACE SHOOT  ESC LEAVE', W - 4, dim);
+    t.strFit(2, 7, 'SPACE SHOOT  ENTER LEAVE', W - 4, dim);
     return t;
   }
 
@@ -1777,14 +1834,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // the bench. One owner per key, the same rule the E/F split follows.
     const st = this.station();
     if (st) {
-      // ESC BACKS OUT ONE LEVEL. Off the rig face that is the station; off the photo review it is
-      // the RETAKE, which is one level back from the review and not out of the mode. One key, one
-      // MEANING, two depths — and the review's card says exactly this.
-      if (e.key === 'Escape') {
-        if (st.kind === 'photo' && this.shot()) { this.retakePhoto(); return; }
-        this.leaveStation();
-        return;
-      }
+      // ⚠ THERE IS NO ESC BRANCH HERE, and that is not an oversight. The station holds the pointer
+      // lock, and the Escape that releases a lock is consumed by the browser — the page never sees
+      // it. What the player got instead was the lock dropping, `gatePaused()` drawing over the
+      // review, and the retake silently not happening. ESC belongs to the browser and to the pause
+      // gate in here; the station's way out is walking away, and the review's retake is SPACE.
       if (st.kind === 'clean') {
         if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
           this.held.add(e.code);
@@ -1792,6 +1846,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // F while scrubbing is another scrub, not an exit: the bench ends itself when the
         // supplies run out, and "leave" is ESC like every other mode in here.
         if (e.code === 'KeyF' && !e.repeat) this.onScrubMove({ movementX: 40, movementY: 0 } as MouseEvent);
+        // ENTER leaves. The bench used to say ESC LEAVE, and ESC cannot be promised while the
+        // station holds the pointer lock — see the note on the review face.
+        if (enter) { this.leaveStation(); return; }
         return;
       }
       // photo: wheel for focus, brackets for shutter speed, SPACE to shoot, ESC to leave.
@@ -1801,8 +1858,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // SPACE IS THE SHUTTER and ENTER IS ACCEPT, one per face, and ESC is the RETAKE (above).
       // ENTER used to be dead here: the review guard returned before the key was ever read, so the
       // card advertised "ENTER ACCEPT" on a face where pressing it did nothing.
-      if (this.shot()) { if (enter) this.leaveStation(); return; }
-      if (e.code === 'Space') { this.capturePhoto(); return; }
+      // SPACE is the shutter on the rig face and the RETAKE on the review — the same key means
+      // "take another photograph" at both depths, which is also why it cannot be ESC (above).
+      if (e.code === 'Space' && !e.repeat) {
+        if (this.shot()) this.retakePhoto();
+        else this.capturePhoto();
+        return;
+      }
+      // ENTER CONFIRMS THE FACE at both depths: keep the photograph when there is one, stand away
+      // from the camera when there is not. One key, one meaning, two faces.
+      if (enter) { this.leaveStation(); return; }
       if (e.code === 'BracketLeft') { this.nudgeRig('shutter', -1); return; }
       if (e.code === 'BracketRight') { this.nudgeRig('shutter', 1); return; }
       return;
