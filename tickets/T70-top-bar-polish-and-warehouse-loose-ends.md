@@ -131,8 +131,9 @@ bottom-left with `FILTH / DEL / MUL x1`.
 - [x] 2. gun row — black box background *(4c98d7f)*
 - [x] 3a. `MUL` → `PROD` rename
 - [x] 3b. filth pickup grants productivity — 5% of the bar per item *(2 rulings below)*
-- [ ] 4. long guns clipping the gaylord front face
-- [ ] 5a. DEL bar not updating — probably a consequence of 5b, verify before touching the HUD
+- [~] 4. long guns clipping the gaylord front face — **NOT REPRODUCED**, and the opposite
+  problem is real (see §16)
+- [~] 5a. DEL bar not updating — **NOT A BUG**; it moves, slowly (§17)
 - [x] 5b. awake acceleration — now clock-driven from 8pm; `DELIRIUM_NIGHT_SPAN_H = 6`
 - [ ] 6. rats confined to the dock
 - [x] 7. settlement jitter — ±3% per gun at settlement, disclosed as `~` *(ruling below)*
@@ -521,3 +522,58 @@ changes nothing, the cap does not overflow; `SETTLE_JITTER` is ±3%, two-sided a
 `gunValue` never jitters. test-rules 267/267, test-delirium 60/60, test-bills 76/76, test-t68 40/40,
 test-positions 44/44, test-partial 27/27, `ng build` clean. `/tmp/filthbar.mjs` 6/6 with the new
 `~$139 / $520` reading.
+
+## 16. Item 4 — the clip does not reproduce; the loaded box reads EMPTY instead
+
+Reproduced with 10 guns staged through the real `stageGun` command (5 long, 5 pistol) and checked
+two ways, because the ticket's own rule is to eyeball geometry rather than read it.
+
+**Numeric:** every staged group is `visible=true`, at its slot, `scale 1.60`, `rot z = 1.57`
+(standing). Nothing is outside the box.
+
+**Visual:** from the doorway the gaylords read as **blank boxes** — no gun visible at all. Looking
+down over the rim from 1.4 m shows the interior and ONE gun, and the rest sit below the rim.
+
+So the reported clip is not happening in this build. What IS happening is the failure of the reason
+T68 stood them up at all — the code says *"the muzzle points at +Y so the barrel leans out over the
+rim and a loaded box reads as loaded from across the room"*, and **a loaded box does not read as
+loaded from across the room.** It reads as empty.
+
+- **The ask this generates is different from the one filed.** Not "stop guns poking out" but "make a
+  loaded gaylord read as loaded": raise the ring so the barrels clear the rim, or lean them.
+- ⚠ **Not built, and not guessed at** — it is a layout change to a settled T68 decision
+  (`STAGE_IN.ringInset`, the standing pose), so it wants a ruling on how full the box should look.
+- **My own measurement error, recorded so it is not repeated:** an ad-hoc world-bbox walk over
+  `geometry.boundingBox` × `matrixWorld` reported every gun — including pistols — as spanning
+  y −1.19..1.54 and 3–4 m across. That is wrong by an order of magnitude and I nearly debugged the
+  placement from it. **The renderer's own `visible`/`position`/`scale` plus a screenshot agreed with
+  each other and against the arithmetic**; trust the pair over a hand-rolled transform.
+
+## 17. Item 5a — the DEL bar is alive; the tempo is what reads as frozen
+
+Measured through the real boot with the clock actually running (`deskLive` true, calendar pushed out,
+the jump landed on 22:00):
+
+| | hour | `delirium.level` | tier | painted row |
+|---|---|---|---|---|
+| t0 | 22 | 0.452 | 2 | `DEL ████████░░░░░░░░░` |
+| t+4 s | 22 | 0.457 | 2 | *(repainted)* |
+
+The writer exists (`rampDelirium` is called from `tick`), the level advances, and the row repaints —
+the 1 s `clockTimer` in the warehouse component redraws the whole STATUS panel. **Nothing to fix.**
+
+**The tempo is the finding.** `INGAME_SPEED 60` makes **1 real second = 1 game MINUTE**, so a game
+hour is a real minute and the night ramp spans 6 of them — **6 real minutes to cross the night.** The
+bar moves ~0.0013 of level per second, which on 18 cells is **about one cell every 45 seconds.**
+That is indistinguishable from a dead meter to someone standing at it, and it is exactly what the
+report described.
+
+⚠ **Probe trap that nearly produced a false bug report:** headless Chrome reports the page
+blurred/hidden and `EngineService.onVisibility` **pauses the engine clock** on that. The first run
+showed the hour stuck at 22 and the bar frozen, which is what the original report looked like — from
+a paused clock, not a broken HUD. `state.debug.pauseOnBlur = false` plus `engine.clock.resume()` is
+required before measuring anything time-driven headlessly.
+
+**This is the same complaint as "the delirium effects still feel a bit light"** — the ramp is not
+just slow to arrive, it arrives gently. Both are one conversation about delirium tempo, and it is
+next on the list.
