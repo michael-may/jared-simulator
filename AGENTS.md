@@ -21,6 +21,7 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 - **Settle before speccing.** While iterating on UI/design experiments, reach a firm decision (with the user) _before_ writing it into DESIGN.md — don't spec the journey of trial-and-error, only the landed conclusion. Half-remembered intermediate states in the spec are worse than no entry.
 - Tuning numbers are prototype-only until the design pass says otherwise; note them as such.
 - Decisions Log table in DESIGN.md is the running record — add a row when we confirm something.
+- **A recorded ruling guards against ACCIDENT, not against a decision.** The rulings in DESIGN.md and in code comments exist so things are not changed by mistake; they are **flags, not locks**. Raise the ruling when a request touches it — "this reverses the T26 session-bar call" — and then **do what was asked**; overruling through playtesting is a reasonable request, not a violation. What is NOT acceptable is silently diverging: either correct the stale ruling in the same commit or leave the contradiction visible. **Never leave a comment arguing for behaviour the code no longer has** — that comment is the next person's obstacle. When a ruling is overruled, keep whatever part of it still holds and say which part that is (e.g. the session bar gained colour, but "permissions are not coloured" survived unchanged).
 
 ## Gotchas (cost us real debugging time)
 
