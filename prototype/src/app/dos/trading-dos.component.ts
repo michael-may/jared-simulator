@@ -73,6 +73,18 @@ type DosApp = DosScreen;
 const TIER_RAMP = [C.grey, C.lblue, C.yellow, C.lred];
 
 /**
+ * The DEL bar's four rungs, indexed by `state.delirium.tier` (0..4).
+ *
+ * Deliberately NOT `TIER_RAMP`. That ramp is the multiplier's 1x-4x ladder and starts at index 1;
+ * delirium has a tier 0 that means "nothing is happening", and handing TIER_RAMP a 0 would ask
+ * for `TIER_RAMP[-1]`. Two systems that both happen to have four rungs are not on one ladder.
+ *
+ * Calm grey while flat, then up through yellow and red — the same direction FILTH reads in, so the
+ * two meters that feed each other do not disagree about what bad looks like.
+ */
+const DELIRIUM_RAMP = [C.dgrey, C.yellow, C.yellow, C.lred, C.lred];
+
+/**
  * The temporary cell — earned progress that has not banked and is draining. '░' (LIGHT SHADE)
  * reads as an empty compartment of a gauge; '·' read as punctuation floating beside the bar
  * once the brackets went away. Screenshotted rather than assumed — the terminal font is not
@@ -2292,8 +2304,11 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // without debt or shorts — so both rows are blank rather than drawn full. The row's FIRST
     // APPEARANCE is the player meeting this mechanic, which is why it arrives as a pair with
     // the liquidation card rather than as a bar that quietly starts existing.
+    // DEL is live now (it reads `state.delirium.level`, which the ramp has been filling since
+    // T67). DEX is still a reserved row with nothing behind it, so it stays blank rather than
+    // drawing a zero gauge for a stat that does not exist.
     const effects = this.activeEffects(eng.state);
-    bars[1] = effects[0] ?? null; // DEL — reserved, no mechanic yet
+    bars[1] = effects[0] ?? null; // DEL
     bars[2] = effects[1] ?? null; // DEX — reserved, no mechanic yet
     bars[3] = null; // the group separator — always blank, on purpose
 
@@ -2336,8 +2351,42 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * from inside the renderer. This is the seam: when the system lands it reads the state field
    * and returns `{ label: 'DEL', level, frac }` and `{ label: 'DEX', level, frac }`.
    */
-  private activeEffects(_s: GameState): StatusRow[] {
-    return [];
+  private activeEffects(s: GameState): StatusRow[] {
+    // Delirium (T67). The ramp has been running the whole time and nothing was reading it, which
+    // is why a player could sit 40 hours awake in a filthy warehouse and see no evidence of it at
+    // all — the one visible meter, FILTH, is an INPUT to this system, not its output.
+    //
+    // This row is presentation only. `state.delirium.level` is already 0..1 and already means
+    // "how far gone", so there is no new mechanic here and no number to invent.
+    //
+    // BLANK until the warehouse is unlocked, which is the ramp's own gate (`rampDelirium` returns
+    // early on `state.warehouseUnlocked !== true`). Showing a bar at zero before the mechanic can
+    // exist would be advertising a gauge that cannot move — and the first appearance of a row is
+    // the player meeting the mechanic, same rule LIQ and REAL follow.
+    if (s.warehouseUnlocked !== true) return [];
+    const d = s.delirium;
+    const level = d?.level ?? 0;
+    const tier = d?.tier ?? 0;
+    return [
+      {
+        label: 'DEL',
+        // No number beside it, on purpose. FILTH draws no number either, and an exact figure here
+        // would turn a felt condition into a quota — the bar and the colour already say how far
+        // gone you are, and the tier is not a score the player is meant to be optimising.
+        level: '',
+        // `frac` is how much is GONE, so delirium has to be handed its complement: level 0 is a
+        // bar with nothing in it, level 1 is a bar full to the last cell.
+        frac: 1 - level,
+        // 'keep' anchors the solid block at the label so it GROWS right as you come unglued.
+        // Delirium accumulates, it is not a resource being spent — the opposite reading is what
+        // 'spend' is for.
+        bar: 'keep',
+        // Off the multiplier ladder (TIER_RAMP is the 1x-4x rungs and has no tier 0 — indexing it
+        // with `tone: 0` would ask for TIER_RAMP[-1]). Delirium has its own four rungs and its own
+        // colours, so it names them here rather than borrowing a ladder it is not on.
+        fg: DELIRIUM_RAMP[Math.min(tier, DELIRIUM_RAMP.length - 1)],
+      },
+    ];
   }
 
   /**

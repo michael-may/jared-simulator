@@ -39,6 +39,40 @@ Two inputs, both already-existing facts:
 The bar is **four tiers**. Each tier owns a **pool** of effects; entering a tier draws from that
 pool rather than applying all of it, so the same tier can read differently across runs.
 
+### 3a. SUPERSEDED — the real effect spec, the user's ruling 2026-12-23
+
+The pools in `DELIRIUM_POOLS` (`grain`/`jitter`, `whispers`/`color-drift`, `time-stutter`/
+`hud-bleed`, `full-auto`/`walls-breathe`) were an **invented placeholder** — §8.3 flagged them as an
+assumption. The user has now specced what the tiers actually do, and it replaces them:
+
+> Each successive step **includes the previous level's effects** and **slightly increases their
+> prevalence**.
+
+| tier | effects |
+| --- | --- |
+| **0** | none |
+| **1** | progressive **music corruption**; **low chance** a notification sound; **(unlocked) doors opening/closing when not looking** |
+| **2** | the above, more prevalent; **progressive shrinking of the outside-place door**, starting at level 2; **low chance** visual phantoms — rats, guns, trash that disappear before you can really get close |
+| **3** | the above, more prevalent; **low chance** a room pair swaps location; **low chance** a short CGA palette render mode; **low chance** helicopter noises and sirens |
+| **4** | the above, more prevalent; **moderate chance** constant room location changes as the player enters/leaves; **high chance** CGA for a mid-to-long duration |
+
+Three things in this spec are structurally different from what is built, and all three are decisions
+rather than polish:
+
+1. **Cumulative, not one-per-tier.** The engine draws ONE id from the tier just entered and drops
+   the rest (`rampDelirium`). The spec says every tier carries every lower tier's effects. That is a
+   change to how `effects` accumulates, not just a bigger pool.
+2. **Prevalence, not presence.** "Slightly increase their prevalence" means each effect has a rate
+   that rises with the tier — an effect is not simply on or off. Nothing in the engine models a rate
+   today.
+3. **Several are world events, not render filters.** Doors moving on their own, phantom rats/guns/
+   trash that vanish, rooms swapping places, the outside door shrinking. Those are simulation
+   changes with a renderer consequence, and they are aimed at things the player is meant to trust.
+
+**CGA is now specced** (§9 listed CGA-as-a-delirium-effect as an open idea; it is now tier 3 short
+and tier 4 long). `full-auto` and `walls-breathe` are **not** in the spec — they should not survive
+into the new pools without the user asking for them.
+
 ## 4. What is revealed, and what is not
 
 **Assumption, and it was revised mid-flight.** The brief first said filth should not be revealed at
@@ -121,5 +155,8 @@ These are **invented numbers**, not design decisions. Each is a candidate for a 
 
 - Effect *expiry* — a drawn effect that never lapses.
 - The health/death half of §4.8.
-- CGA-as-a-delirium-effect (an older open item this ticket could have absorbed).
-- Anything about how a tier *feels*. Judgment is the whole next step.
+- CGA-as-a-delirium-effect — **now specced**, see §3a (tier 3 short, tier 4 mid-to-long).
+- Anything about how a tier *feels*. Judgment is the whole next step — **now answered**, see §3a.
+- **The DEL bar has landed** (2026-12-23): `activeEffects()` reads `state.delirium.level` and draws
+  a `DEL` row in the desk STATUS box, blank until `warehouseUnlocked`. That was the last invisible
+  part of the ramp; the effects above are still entirely unbuilt.
