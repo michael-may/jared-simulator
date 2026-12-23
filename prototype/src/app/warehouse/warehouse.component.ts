@@ -10,6 +10,7 @@ import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
+import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
 
@@ -1120,9 +1121,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
  * warehouse overlay is not on an 80-column grid, so these are chosen for the copy and
  * the panel shrink-wraps whatever it draws.
  */
-const GATE_INK = { fg: C.black, bg: C.grey };
-const GATE_EDGE = { fg: C.black, bg: C.white };
-const GATE_PROMPT = { fg: C.black, bg: C.yellow };
 /** How long the arrival lock request gets before the game admits it failed and puts up the
  *  start card. `pointerlockchange` is asynchronous, so this is not a race — it is only long
  *  enough that a granted lock never flashes a card first. */
@@ -1201,13 +1199,13 @@ function gateStart(): string {
   return t.toHTML();
 }
 
-/** The lock dropped, so the machine stopped. Nothing to teach. */
+/** The lock dropped, so the machine stopped. Nothing to teach.
+ *
+ * The SAME card the shell draws on focus loss — `pauseCard` in dos/system-card.ts — so the two
+ * cannot drift into being different windows for the same fact. ENTER here because the lock is
+ * what dropped and ENTER re-grabs it. */
 function gatePaused(): string {
-  const W = 34;
-  const H = 6;
-  const { t, body: y } = card(W, H, ' SYSTEM ', 'ENTER  RESUME');
-  t.strCenter(2, y + 1, '[ PAUSED ]', W - 4, GATE_INK);
-  return t.toHTML();
+  return pauseCard('ENTER  RESUME');
 }
 
 /** A rules typo must not be able to soft-lock the player, so an unknown id still gets a

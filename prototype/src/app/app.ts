@@ -1,6 +1,7 @@
 import { Component, HostListener, computed, effect, signal } from '@angular/core';
 import { GameState } from '../engine/types';
 import { EngineService } from './engine.service';
+import { pauseCard } from './dos/system-card';
 import { WarehouseComponent } from './warehouse/warehouse.component';
 import { GameoverComponent } from './gameover/gameover.component';
 import { CreditsComponent } from './credits/credits.component';
@@ -75,6 +76,15 @@ export class App {
    * an object the engine mutates in place, so a `computed()` that only touched `state` would
    * never re-run (ARCHITECTURE.md §4.5).
    */
+  /**
+   * The pause card, drawn by `term.ts` rather than dressed in CSS — the same `pauseCard` the
+   * warehouse's pointer-lock gate calls, so a focus loss and a lock loss are the same window.
+   *
+   * CLICK, not a key: the window is not focused, so a keypress cannot reach it. Naming a key the
+   * machine will not take is the same defect as advertising a dead prompt.
+   */
+  protected readonly pauseCardHtml = pauseCard('CLICK THIS WINDOW TO RESUME');
+
   protected readonly pausedOverlay = computed(() => {
     this.engine.version();
     const phase = this.engine.state.phase;

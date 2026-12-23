@@ -44,11 +44,11 @@
          so gating on `paused` alone would flash this box over the title screen and the
          credits — pausing a menu is not a thing that happened to the player. -->
     <div class="sys-paused" role="status">
-      <div class="sys-paused-box">
-        <div class="sys-paused-title">SYSTEM PAUSED</div>
-        <div class="sys-paused-body">The clock is stopped. Nothing is<br />moving while this window<br />is in the background.</div>
-        <div class="sys-paused-hint">Click this window to resume.</div>
-      </div>
+      <!-- Drawn with `term.ts` through the SAME `pauseCard` the warehouse's pointer-lock gate
+           uses, so this is the same window rather than a lookalike of one. The prompt differs and
+           has to: ENTER re-grabs the lock there, and cannot resume a window that is not focused,
+           so this one names the click. -->
+      <pre class="gate-card" [innerHTML]="pauseCardHtml"></pre>
     </div>
   }
 

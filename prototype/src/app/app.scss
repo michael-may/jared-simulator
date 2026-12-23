@@ -171,63 +171,31 @@ app-debug.dos-debug {
    because the host element is the one written in app.html. */
 
 /*
-  SYSTEM PAUSED — the shell's answer to "the game just stopped".
-
-  Losing focus pauses the clock, and until this existed the trading desk gave no indication
-  at all: the numbers simply froze, which is indistinguishable from a hang. The warehouse has
-  always had its own card (gatePaused, painted when the pointer lock drops), so app.ts stands
-  this one down there rather than stacking two boxes.
-
-  The hint says CLICK, not press a key, because the window is not focused — a keypress cannot
-  reach it. "PRESS ANY KEY" would be the one instruction on screen that cannot work.
+  SYSTEM PAUSED keeps only the positioning and the dim. The CARD itself is drawn by
+  term.ts (dos/system-card.ts `pauseCard`) and shared with the warehouse's pointer-lock
+  gate, so there is nothing here to drift out of theme — a CSS lookalike is exactly what
+  this replaced.
 */
 .sys-paused {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
+  /* Above the CRT flash (z 5), below the debug panel: the player may want the panel while
+     paused, and the panel is a tool rather than a screen. */
   z-index: 6;
-  /* Above the CRT flash (z 5) but below the debug panel, which is a tool the player may want
-     to reach while paused. */
-  background: rgba(0, 0, 0, 0.55);
-  font-family: 'Courier New', Courier, monospace;
+  background: rgba(0, 0, 0, 0.62);
   pointer-events: none;
 }
 
-.sys-paused-box {
-  border: 2px solid #9adfc0;
-  background: #05100b;
-  color: #9adfc0;
-  padding: 18px 26px;
-  text-align: center;
-  /* The same phosphor glow the terminal text carries, so this reads as part of the machine
-     rather than a widget laid over it. */
-  box-shadow:
-    0 0 18px rgba(120, 255, 190, 0.25),
-    inset 0 0 24px rgba(120, 255, 190, 0.08);
-}
-
-.sys-paused-title {
-  font-size: 15px;
-  letter-spacing: 3px;
-  font-weight: bold;
-  margin-bottom: 12px;
-  color: #eafff2;
-}
-
-.sys-paused-body {
-  font-size: 13px;
-  line-height: 1.6;
-  opacity: 0.85;
-}
-
-.sys-paused-hint {
-  margin-top: 14px;
-  font-size: 13px;
-  font-weight: bold;
-  /* Inverted, the way a DOS selection highlights: this is the actionable line. */
-  background: #9adfc0;
-  color: #05100b;
-  display: inline-block;
-  padding: 2px 10px;
+/* The warehouse's card metrics, restated because Angular's view encapsulation keeps a
+   child's stylesheet out of this template — the host element is the only thing app.scss may
+   reach. Same font, same cell size, so the two cards are the same size on screen. */
+.sys-paused .gate-card {
+  margin: 0;
+  white-space: pre;
+  width: max-content;
+  font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: min(1.9vw, 3.3vh);
+  line-height: 1;
 }
