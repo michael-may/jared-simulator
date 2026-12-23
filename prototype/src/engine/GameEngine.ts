@@ -567,7 +567,22 @@ export const STAGE_MULT_FILL = 0.4;
  * on the one patch of floor that does not count as filth.
  */
 const RAT_MAX = 6;
-const RAT_DROP_MS = 20_000;
+/**
+ * How often a rat leaves droppings, in ELAPSED ms — real time, because `tick()` adds the raw
+ * `performance.now()` delta to `elapsedMs` and the 60× game speed is applied at READ time.
+ *
+ * Was 20_000, which at full filth (the interval is multiplied by `1 - 0.8 * frac`, so 4_000
+ * here) meant one dropping every 4 real seconds PER RAT — with `RAT_MAX` of 6, a fresh piece of
+ * litter every 0.67 s, faster than the player can walk to it and sweep. Measured, not estimated:
+ * advancing the clock in 1 s steps found the first drop at exactly 4_000.
+ *
+ * 600_000 puts max-filth accumulation at roughly one item every 20 real seconds, which is a rate
+ * a player can actually keep up with, and a clean building still gets one every 5 real minutes.
+ * The acceleration is untouched — 0.8 still means filth compounds — only the base is slower.
+ *
+ * ⚠ PROTOTYPE TUNING. 20 s is a guess at "manageable", not a playtested number.
+ */
+const RAT_DROP_MS = 600_000;
 const RAT_SPAWN = { x: -11, z: 5 };
 /** How much delirium eating a rat costs, as a fraction of the 0..1 bar. ⚠ Prototype tuning. */
 const RAT_DELIRIUM_COST = 0.15;
