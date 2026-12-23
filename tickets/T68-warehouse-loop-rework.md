@@ -263,4 +263,12 @@ keeping its own copy of the formula passes while the real meter says something e
    like it does anything.
 4. **Rats have no movement.** They stand where they spawn. The rush animation and any idle wandering
    are the same missing piece of work.
+5. **Pee reads as plastic, and neither wet nor dry filth has particles.** The user's note, 2026-12-23,
+   after playing the staging row: make the **pee less shiny, less thick, more transparent**, and
+   **add particles to both the pee and the droppings**. Two separate complaints about the same
+   props — the puddle's material is wrong (it looks like a resin decal rather than a wet patch) and
+   neither filth kind has any mote/particle work, so both read as flat painted shapes at a distance.
+   Note the precedent: the stink motes already exist for fouling (T48) and there is an open item to
+   extract that builder so the puddle can carry motes too. That extraction is most of item 5's second
+   half, and it should be done rather than written twice.
 Blender was confirmed open and ready before work started.
