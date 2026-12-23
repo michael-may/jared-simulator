@@ -108,18 +108,24 @@ def join_export(prefix, name, out_dir):
 def build_palette():
     """A wooden pallet: three bearer boards under, blocks between, deck boards over.
 
-    Sized to the EUR/EPAL pallet — 1.20 x 0.80 x 0.144 m, the most common pallet on earth — rather
-    than the near-square 1.10 x 0.90 x 0.177 this started as. Two reasons the old numbers were wrong:
-    a real pallet is rectangular and reads as a pallet BECAUSE it is 3:2, and 0.177 m is a quarter
-    too tall for any pallet in service. `PALLET_DIMS` in GameEngine.ts MUST match all three numbers;
-    the renderer takes the stacked height off it, so a mismatch is guns floating over a pallet.
+    Sized to the GMA #4 — 48 x 40 in = 1.219 x 1.016 m, the pallet every American warehouse is
+    built around. `PALLET_DIMS` in GameEngine.ts MUST match all three numbers; the renderer takes
+    the stacked height off it, so a mismatch is guns floating over a pallet.
 
-    Height budget: bearer + block + deck must sum to 0.124 so the two battens on top (0.020 each,
-    with a 0.010 air gap under the first) land the deck at exactly 0.144.
+    WHY NOT THE EUR/EPAL PALLET (1.20 x 0.80), which is what this was changed to first: it is barely
+    longer than a GMA but 22 cm NARROWER, so it is a long narrow slab where a GMA is chunky and
+    nearly 5:4. The eye reads that as wrong instantly, and this is an American warehouse. It also
+    broke the load — at 0.80 m deep the gaylord (0.955 m over its flange) hung off both edges by
+    7.75 cm, which no real load does. On a GMA the gaylord sits fully on the deck.
+
+    Height is a real block-pallet stack: 19 mm bottom deck + 102 mm block + 19 mm top deck =
+    0.140 m, 5.5 in, dead on spec. The two cross battens this used to carry on top are GONE — they
+    were an invention for guns to sit on, they are hidden under the gaylord anyway, and their 30 mm
+    is what had been inflating the height to 0.177.
     """
     purge(['PAL_'])
-    W, D = 1.20, 0.80
-    board_h, block_h, deck_h = 0.022, 0.080, 0.022
+    W, D = 1.219, 1.016
+    board_h, block_h, deck_h = 0.019, 0.102, 0.019
     # --- bottom bearer boards, running along X ---
     for i, y in enumerate((-D / 2 + 0.06, 0.0, D / 2 - 0.06)):
         add_cube(f'PAL_b{i}', (0, y, board_h / 2), (W, 0.10, board_h), plywood_dark, [])
@@ -134,10 +140,8 @@ def build_palette():
     for i in range(n):
         x = -W / 2 + 0.09 + i * ((W - 0.18) / (n - 1))
         add_cube(f'PAL_deck{i}', (x, 0, zd), (0.11, D, deck_h), plywood, [])
-    # --- two short cross battens on top, so stacked guns have something to sit on ---
-    zt = zd + deck_h / 2 + 0.010
-    for i, y in enumerate((-D / 4, D / 4)):
-        add_cube(f'PAL_bat{i}', (0, y, zt), (W, 0.07, 0.020), plywood_dark, [])
+    # No battens on top. A GMA pallet has none, and anything added here raises the deck the gaylord
+    # and the staged guns stand on -- which is exactly how this grew to 0.177 m.
     return join_export('PAL_', 'Palette', OUT_PROPS)
 
 

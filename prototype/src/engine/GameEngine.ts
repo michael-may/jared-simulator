@@ -199,13 +199,17 @@ export const STAGE_FOOTPRINT = {
 /**
  * Wooden palette, metres, pre-scale. Origin at its base.
  *
- * ⚠ All three numbers MUST match `build_palette()` in blender-t68-builders.py. This is the real
- * EUR/EPAL pallet (1.20 x 0.80 x 0.144); it started as a near-square 1.10 x 0.90 x 0.177, which was
- * both the wrong shape and a quarter too tall. `h` is the height the staged guns stand on — the
- * renderer offsets the gaylord by it and `stageSlot()` lifts every gun by it, so a mismatch there is
- * guns floating over, or sunk into, the pallet.
+ * ⚠ All three numbers MUST match `build_palette()` in blender-t68-builders.py. This is the GMA #4 —
+ * 48 x 40 in, the pallet every American warehouse is built around. `h` is the height the staged guns
+ * stand on: the renderer offsets the gaylord by it and `stageSlot()` lifts every gun by it, so a
+ * mismatch there is guns floating over, or sunk into, the pallet.
+ *
+ * It has been wrong twice and both wrongnesses are worth remembering. 1.10 x 0.90 x 0.177 was
+ * near-square and inflated by cross battens no real pallet carries. 1.20 x 0.80 was the EUR/EPAL
+ * pallet — barely longer than a GMA but 22 cm narrower, a long slab where a GMA is nearly 5:4, and
+ * too shallow for the gaylord to sit on without hanging off both edges.
  */
-export const PALLET_DIMS = { w: 1.20, d: 0.80, h: 0.144 };
+export const PALLET_DIMS = { w: 1.219, d: 1.016, h: 0.140 };
 /** Open gaylord sitting ON the palette, metres, pre-scale. Wall thickness is not interior. */
 // ⚠ `h` MUST match `build_gaylord()` in blender-t68-builders.py. It was briefly dropped to 0.46 so
 // the contents were visible; the user put it back at 0.90 and the readability problem was solved

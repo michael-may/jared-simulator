@@ -9,6 +9,7 @@ import {
   GameEngine, PALETTE_CAPACITY, PALETTE_RUNGS, STAGE_MULT_FILL, FILTH_BAD_DENSITY,
   GAYLORD_DIMS, STAGING_SCALE, STAGING_ROW_Z, stagingCenterX, stageSlot, palettesEarned,
 } from './src/engine/GameEngine';
+import { gunContentById } from './src/engine/gun-content';
 
 let pass = 0;
 const fails: string[] = [];
@@ -238,11 +239,13 @@ function engineAt(opts: { savings?: number } = {}) {
 {
   const e = engineAt();
   const s = e.state;
-  const staged: { x: number; y?: number; z: number }[] = [];
+  // `contentId` rides along because the agreement check below has to recompute the SAME two
+  // indices `stageGun` did, and those are per-family.
+  const staged: { id: string; contentId: string; x: number; y?: number; z: number }[] = [];
   for (const g of s.guns) {
     g.carried = true;
     if (e.dispatch({ type: 'stageGun', id: g.id }).ok) {
-      staged.push({ x: g.x, y: g.y, z: g.z });
+      staged.push({ id: g.id, contentId: g.contentId, x: g.x, y: g.y, z: g.z });
     }
   }
   ok('§9 something staged', staged.length > 0);
@@ -267,9 +270,32 @@ function engineAt(opts: { savings?: number } = {}) {
   eq('§9 no staged gun lands outside a box', outside.length, 0);
 
   // The two must not drift: stageSlot is the single source, so asking it again must agree.
-  const first = stageSlot(0);
-  ok('§9 stageSlot agrees with what was placed',
-    Math.abs(first.x - staged[0].x) < 1e-9 && Math.abs(first.y - (staged[0].y ?? -1)) < 1e-9);
+  //
+  // ⚠ This used to ask `stageSlot(0)` and compare against `staged[0]`, on the premise that the
+  //   first gun staged is the first LONG gun. It is not — the deal order decides, and the check
+  //   passed or failed on a coin flip (it went red the run after two green runs with no relevant
+  //   edit). The premise was wrong, not the assertion, so the premise is what changed: recompute
+  //   `stageGun`'s own indices for EVERY staged gun and require all of them to agree. That is a
+  //   stronger check than the one it replaces and it has no order-dependent premise.
+  const isPistol = (g: { contentId: string }) => gunContentById(g.contentId)?.family === 'pistol';
+  const drift = staged.filter((g, k) => {
+    const box = Math.floor(k / PALETTE_CAPACITY);
+    // `before` in stageGun is the s.guns-ordered list of already-staged guns; this loop stages in
+    // s.guns order, so that list is exactly the prefix below.
+    const before = staged.slice(0, k);
+    const inBox = before.filter((_, i) => Math.floor(i / PALETTE_CAPACITY) === box);
+    const slot = stageSlot(
+      inBox.filter(b => !isPistol(b)).length,
+      inBox.filter(isPistol).length,
+      isPistol(g),
+      box,
+    );
+    return Math.abs(slot.x - g.x) > 1e-9
+      || Math.abs((g.y ?? -1) - slot.y) > 1e-9
+      || Math.abs(slot.z - g.z) > 1e-9;
+  });
+  ok('§9 stageSlot agrees with what was placed', drift.length === 0,
+    `${drift.length} of ${staged.length} drifted`);
 
   // Physics is already off for a staged gun — `physical` excludes `gun.staged` in the renderer's
   // gun loop. Asserted here at the state level so the premise is written down: a staged gun is not
