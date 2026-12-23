@@ -1,0 +1,187 @@
+# T68 — Warehouse loop rework: productivity multiplier, palettes, unbounded filth, rats
+
+**Status: NOT STARTED.** Captured from the user while they reviewed T67. Their words:
+*"they may contradict previous design decisions, but they feel like good improvements for our
+warehouse loop."* So contradictions are expected and are flagged below rather than argued away.
+
+Six requirements. Three of them collide with things already settled in DESIGN.md, and one
+requires a number that **does not exist yet**.
+
+---
+
+## 1. MULTIPLIER becomes a measure of PRODUCTIVITY
+
+> "MULTIPLIER should be (internally) a measure of productivity. Staging guns for shipment should
+> award 1/5 productivity bar each time."
+
+**⚠ CONTRADICTS §4.1a, settled 2026-12-21**, which reads: *"Every **winning close** fills one of
+five bar segments."* Under the new rule the bar is filled by **staging**, not by trading — which
+moves the multiplier from *trading well* to *shipping volume*.
+
+Consequences that have to be decided, not assumed:
+
+- **Does the trading-side fill go away entirely, or do both feed it?** If both feed one bar, a
+  player can level the multiplier without trading, and the "reward for trading well" rationale
+  in the Decisions Log is no longer true and must be rewritten.
+- **What does a losing close do?** §4.1a says a loss wipes level *and* bar. A productivity bar
+  that a bad trade can erase is incoherent — shipping is not a loss. **Proposed: the loss wipe
+  comes off the staging-fed bar**, which leaves the wipe needing a new home or going away.
+- **The real-time drain** (§4.1a: one segment per 3 s of real time) now drains a bar the player
+  fills by walking around a warehouse. Worth asking whether that drain survives.
+- The bar is **1/5 per gun**, so five guns level it. Opening a crate yields ~5–8 guns, so one
+  crate is roughly a full segment. **Prototype number, unplaytested.**
+
+Helpfully, the box it lives in is **already titled STATUS** with reserved rows (MUL, DEL, DEX,
+LIQ, REAL) — that title was chosen precisely because more than one mechanic was coming.
+
+---
+
+## 2. The staging area becomes a palette + gaylord, and staging becomes IRREVERSIBLE
+
+> "At LV. 0, we should have one wooden palette with an open gaylord shipping box on top. This
+> should accept up to 10 guns. The guns can no longer be removed when staged."
+
+This replaces the 2D stage-slot grid. Today the grid is `STAGE_COLS = 5` with the row count
+unbounded, laid out as `gun.x = STAGE_X0 + (n % 5) * STAGE_DX`,
+`gun.z = STAGE_Z0 + Math.floor(n / 5) * STAGE_DZ`.
+
+**✅ This fixes the one remaining `test-rules.ts` failure.** That failure is the stage-grid
+overflow: `OUTGOING_ZONE` holds only four rows of `STAGE_DZ = 1.3`, so guns 21–33 continue at
+z 19.5, 20.8, 22.1, 23.4 — **off the sale floor** — with opening stock ~33 guns. Palettes of 10
+give the layout a real ceiling and a physical reason for one. The known-bad coordinates
+`(7.8,14.3)` … `(13.6,23.4)` should disappear.
+
+**⚠ CONTRADICTS a shipped interaction.** `nearby()` has an `unstage` target kind whose prompt is
+`RETRIEVE`, and T58-ish work (`a5fd653`, "a card up survives the resume") was about the staged
+state persisting. Removing retrieval means:
+
+- The `unstage` target kind, its prompt branch, and the `RETRIEVE` verb all go.
+- **A staged gun is committed.** A mis-stage is permanent for the day. That is a real design
+  change and it needs saying out loud to the player somewhere, or it reads as a bug — the same
+  argument that killed the silent holster pickup. **Where does that warning live?** Open.
+- Anything that assumed you can un-stage (order sizing, mis-click recovery) needs re-reading.
+
+**Open: does the palette fill front-to-back, and does a gun slide in, or does it appear?** The
+brief says the box is *open* on top; an animation is implied but not specified.
+
+---
+
+## 3. Palettes unlock with level — and LEVEL 6 DOES NOT EXIST
+
+> "Level 3 should deliver a second palette and gaylord allowing the player to ship up to 20 guns
+> per day. If there's room based on standard geometry of these things, we can stage a third one at
+> level 6."
+
+**⚠ HARD CONTRADICTION: the ladder has five rungs, so the highest level is 4.**
+`progression.json` `slotThresholds: [-2000, 0, 500, 1500, 3000]` → LV 0…LV 4. There is no level 6.
+
+| Requirement | Ladder | Verdict |
+|---|---|---|
+| LV 0 — one palette | `slotThresholds[0] = -2000` | ✅ exists |
+| LV 3 — second palette | `slotThresholds[3] = 1500` | ✅ exists |
+| LV 6 — third palette | — | ❌ **does not exist** |
+
+Three ways out, **none chosen**:
+
+1. **Third palette at LV 4** (`3000`) — no content change, just a different number.
+2. **Extend the ladder** with a sixth rung (e.g. `6000`). This is a *structural* change to
+   `progression.json` and every rung is also a room-lock and slot threshold, so it moves the
+   whole ladder, not just staging.
+3. **Drop the third palette.**
+
+Capacity therefore reads **10 / 20 / 30** against the current ~33 opening stock, which means the
+first day cannot ship the opening inventory even at three palettes. That may be intended (it
+makes the warehouse a multi-day job) but it should be a decision, not a side effect.
+
+*"If there's room based on standard geometry"* — the geometry check is mine to do: three
+palettes plus their gaylords must fit the sale floor with the front door, the desk and the walk
+lanes clear. **Not yet measured.**
+
+---
+
+## 4. FILTH becomes unbounded, and WEAPONS count
+
+> "The Filth number should be an unbounded function of magnitude and clutter. How many things and
+> how nasty they are + the distribution. More items per square meter on average across the map
+> should raise the clutter level. Sale floor should be excluded. Weapons SHOULD count. Holsters
+> are excluded. Do NOT explain this to the player, this is internal."
+
+**⚠ CONTRADICTS what landed in T67 an hour ago.** I committed `FILTH_MAX = 12` as a bounded
+ceiling read by both the meter and the ramp. This requirement makes the underlying number
+**unbounded** and multi-factor:
+
+- **magnitude** — how nasty each item is (a pee puddle is worse than a box),
+- **count**, and
+- **distribution / density** — items per square metre *averaged across the map*, so litter spread
+  thin over the whole floor reads worse than the same litter in one pile.
+
+Questions this raises, none answered yet:
+
+- **The meter.** The user previously said *"you can show the filth METER just not a numeric
+  indicator."* A bar cannot honestly show an unbounded quantity. Options: normalise the bar
+  against a soft cap for display while the internal value keeps climbing, or let the bar peg.
+  **Needs a decision.**
+- **Weapons counting is the surprising half.** A warehouse full of unsold inventory is *filthy*.
+  That means accumulating stock degrades the room you work in, which is a real pressure — and it
+  inverts the usual reading of "filth" as neglect rather than business.
+- **✅ A tension that resolves itself:** the sale floor is excluded, and the staging area *is* the
+  sale floor (`OUTGOING_ZONE` derives from `SALE_FLOOR`). So **staged guns stop counting**, which
+  means shipping is also how you clean the room. That is elegant and probably intended — but it
+  should be confirmed, because it makes requirements 1 and 4 reinforce each other.
+- **Holsters excluded** — already the case; they are a separate array.
+- **Internal only.** Nothing in this may reach the HUD. The FILTH bar stays a bar and says nothing.
+
+---
+
+## 5. Filth feeds forward: faster rot and faster delirium
+
+> "The higher the filth level the higher the propagation of new filth should be and the faster the
+> delirium should build. This will mean rats show up faster once they are introduced."
+
+So filth becomes a **positive feedback loop** rather than a static reading: more filth → more
+filth appears, and delirium climbs faster.
+
+- The T67 ramp currently weights filth at `DELIRIUM_FILTH_WEIGHT = 0.45` of a **0..1** level.
+  An unbounded filth needs a re-based mapping — the weight can no longer assume a capped input.
+- **Propagation rate is a new number and it is invented.** Also: does propagation *respect* the
+  sale floor exclusion, i.e. does filth spawn there? Presumably not, since it is excluded from the
+  measure. **Unconfirmed.**
+- This is the first mechanic in the game that gets *worse* the more you ignore it, on a timer
+  rather than on a bill. Worth checking it does not bury the debt funnel, which is the actual
+  game.
+
+---
+
+## 6. Rats, after the first door unlock, rushing out of the room
+
+> "Introduce rats after the user unlocks their first new door (storage/photo/cleaning). This
+> should feature an animation of rats rushing out of the room."
+
+- **Gate: the first newly-unlocked door.** The candidate rooms are Storage, Photo Room and
+  Cleaning/Mod. **The lock thresholds are not yet read** — `RoomLock { threshold, have, missing }`
+  exists and the doors are keyed off the ladder, so which of the three opens first has to be
+  checked before the gate can be written. **Not done.**
+- **An animation of rats rushing out.** This is the first *moving* creature in the warehouse;
+  everything else is static. It needs a path out of the room, and per the standing constraint
+  **boxes only — no cones**. Also unasked: do rats persist afterwards, or is the rush a one-time
+  reveal?
+- Requirement 5 says rats arrive **faster** as filth rises, so the rat is the visible end of the
+  feedback loop and this gate interacts with it.
+- DESIGN §4.8 already ties droppings to a **health** lever and rodents to pest control, and lists
+  rodent fouling of guns as an open question. T67 put the droppings prop in; **the health half is
+  still unbuilt** and rats are the natural carrier for it.
+
+---
+
+## Summary of what needs a decision before coding
+
+1. Does the trading-side multiplier fill survive alongside staging? What happens to the loss wipe?
+2. Where does the player learn that staging is irreversible?
+3. **LV 6 does not exist** — third palette at LV 4, extend the ladder, or drop it?
+4. What does the FILTH bar show when the number is unbounded?
+5. Do rats persist after the rush, or is it a one-time reveal?
+
+## Not done
+
+Everything. This is a capture, not an implementation. Requirements 2 and 6 need geometry work in
+Blender (`references/blender-asset-builders.py`) and 4–5 need the ramp re-based on top of T67.
