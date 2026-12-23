@@ -369,12 +369,17 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
   They exist so the ladder is testable end to end; the real values are a design pass away.
   The keys must match the room names the renderer builds, because a typo silently unlocks a
   room rather than failing loudly.
-- **The leaf stays renderer-local.** Locking a room does _not_ move door state into the engine
-  after all: the **gate** is derived from engine state, the **leaf** is still cosmetic. This
-  refines the caveat recorded at the top of `WarehouseRenderer.ts` ("if a door ever gates
-  progress it becomes engine state") — a door gating progress does _not_ automatically become
-  engine state, provided the gate is a pure function of state the engine already owns. The
-  leaf only needs to move if something has to **path around** a closed door.
+- **The leaf does not GATE anything — but its open/closed state is now persisted.** Two claims
+  that were once one. Locking a room does _not_ move the gate into the engine: the gate stays a
+  pure function of engine state (savings vs `roomThresholds`), derived on read, so no save can
+  carry a stale lock. **What changed (2026-12-22) is the leaf itself:** the swing is recorded in
+  `state.doors` so the building does not forget itself on every trip back to the desk. The earlier
+  ruling that "the leaf only needs to move if something has to **path around** a closed door" was
+  correct about the gate and wrong about the leaf — nothing needs to path around a door, and the
+  leaf still needs to be remembered. **Ownership is the part that matters:** the renderer remains
+  the only writer (it owns the hinge, the collider and the ladder) and PUSHES the whole map through
+  one sink; the engine holds a mirror. A relock by the ladder is a write too, so a record can never
+  outlive the permission that produced it. See the Decisions Log.
 
 (Note: staging and photography were previously listed in the opposite order; with the map settled, photo-then-stage is the natural reading — the player photographs, then commits to "out". Revisit if playtests disagree.)
 
