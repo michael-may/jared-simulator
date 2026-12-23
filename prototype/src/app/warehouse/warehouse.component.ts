@@ -602,9 +602,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const st = this.engine.state;
     this.mouse.beginFrame();
 
-    // Sign outside the dollar so a savings deficit reads as owed money, not a typo.
+    // Sign outside the dollar so a savings deficit reads as owed money, not a typo. The `$` is on
+    // the figure: a bare `51.72` beside a `1,500.00` asks the player to remember which currency a
+    // warehouse HUD counts in, and there is no other money on screen to remember it from (T70).
     const money = (v: number): string =>
-      `${v < 0 ? '-' : ''}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      `${v < 0 ? '-' : ''}$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const label = { fg: C.dgrey };
     const val = { fg: C.lgreen };
 
@@ -692,33 +694,23 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // 3 is the guaranteed gap, so a 21-column room name can never touch the date.
     top.strFit(1, 0, this.room().toUpperCase(), Math.max(4, cols - clockTxt.length - 3), ink);
     top.strRight(1, 0, clockTxt, cols - 1, ink);
-    // Row 2: the three accounts, each in a fixed THIRD of the bar, so a figure changing
-    // length does not shove the accounts after it sideways. Packed left, BUSINESS growing
-    // from 0.00 to 1,234.00 moved BROKERAGE and SAVINGS across the screen on every tick.
+    // Row 2: TWO accounts, CASH at the left edge and SAVINGS hard against the right. T65 collapsed
+    // brokerage into CASH but the layout kept THREE equal cells and two separators, so the row was
+    // still laying out for an account that no longer exists: the figures sat a third of the bar
+    // apart with a dead middle between them and a separator nobody read.
     //
-    // Label at the left edge of its third, value straight after it — NOT right-aligned to
-    // the third's right edge. Right-aligning is the textbook choice for a column of figures
-    // and fixes the trailing edge, but it makes the GAP between label and value change
-    // width, and that gap moving is the very shift this exists to remove. Left-aligned, the
-    // only thing that moves is the tail of the number itself, which is the number growing.
+    // ⚠ THE ANTI-SHIFT RULE SURVIVES, and right-aligning SAVINGS does not break it. What the old
+    // comment forbids is the LABEL pinned to a cell edge while the VALUE is right-aligned to the
+    // other edge — that makes the gap between them change width, and a moving gap is the shift the
+    // layout exists to remove. Here the whole `SAVINGS $1,500.00` string is one unit: the gap is
+    // fixed by the single space, and the only thing that moves is the tail of the figure growing.
     const sepInk = { fg: C.dgrey, bg: C.grey };
-    const third = Math.floor(cols / 3);
-    // Start/end pairs rather than `1 + i * third`, so the separators land on the true third
-    // marks and all three cells come out the same width instead of the last one absorbing
-    // the remainder.
-    const cells: [number, number][] = [
-      [1, third],
-      [third + 1, 2 * third],
-      [2 * third + 1, cols],
-    ];
-    accts.forEach(([k, v], i) => {
-      const [x0, x1] = cells[i];
-      // strFit, not str: a cell must never run its figure into the separator. Unreachable at
-      // any balance this game can produce (28 columns holds well past $10^15), which is the
-      // point of having the guard rather than assuming it.
-      acct.strFit(x0, 0, `${k} ${v}`, x1 - x0, ink);
-      if (i < 2) acct.str(x1, 0, SEP, sepInk);
-    });
+    void sepInk; // the separator went with the third account; kept out of the way, not deleted
+    acct.str(1, 0, `${accts[0][0]} ${accts[0][1]}`, ink);
+    const sv = `${accts[1][0]} ${accts[1][1]}`;
+    // strRight, not strFit: the right edge is the point of this one, and the field starts after
+    // CASH so a very long figure can never run into it.
+    acct.strRight(Math.max(24, accts[0][0].length + 14), 0, sv, cols - Math.max(24, 14), ink);
     this.paint(this.hudStatus, top);
     this.paint(this.hudAccts, acct);
     // The carrying line sits under the bar. Its offset is MEASURED, not a hardcoded
@@ -748,17 +740,24 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const gun = this.carrying();
     const pkg = this.carryingPkg();
     if (gun) {
-      const t = new Term(cw, 2);
-      const nameW = 13;
+      // ⚠ A BLACK BOX, not text laid straight on the room. Over the Main Work Room's bright ceiling
+      // the `░` track and the captions were the same value as the wall behind them, so the row read
+      // as scanlines floating in the air. The STATUS box already solved this by painting its own
+      // frame over a black field; this was the one HUD element that did not. The name moves into
+      // the frame's title, which is what the frame is for.
+      const t = new Term(cw, 4);
+      const boxSt = { fg: C.lgreen, bg: C.black };
+      t.box(0, 0, cw, 4, boxSt, ` ${gun.name.toUpperCase()} `);
+      const nameW = 0;
       const parts = this.engine.engine.gunValueParts(gun);
       const money = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
       // CURRENT / LATENT, not current alone. `latent` is `baseValue`, which the content file
       // documents as "the in-game clean+photographed 100% price" — so the pair is exactly the
       // question this bar exists for: what is it worth, and what could it have been worth.
       const price = `${money(parts.total)} / ${money(parts.latent)}`;
-      const barW = Math.max(8, cw - nameW - price.length - 4);
-      const cx0 = nameW + 2;
-      t.str(0, 0, gun.name.toUpperCase().slice(0, nameW - 1), carry);
+      // Inside the frame, so the bar loses two columns to each wall.
+      const barW = Math.max(8, cw - price.length - 8);
+      const cx0 = 3;
       // ⚠ ONE TRACK, TWO SEGMENTS THAT STACK. The brown is what condition is responsible for and the
       // cyan is what the photograph ADDED on top of it — `gunValueParts` splits the product so the
       // two sum to `gunValue` exactly — so this reads as one total being filled in two colours
@@ -768,29 +767,29 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // Grey track first, then each segment over its own run at FRAC 1 — `meter` tints its whole
       // run, so an empty segment drawn in its own colour is a contribution the player never made.
       const track = { fg: C.dgrey, bg: C.black };
-      t.meter(cx0, 0, barW, 0, track);
+      t.meter(cx0, 1, barW, 0, track);
       const cN = Math.round((parts.condition / parts.latent) * barW);
       const pN = Math.round((parts.photo / parts.latent) * barW);
-      if (cN > 0) t.meter(cx0, 0, cN, 1, { fg: C.brown, bg: C.black });
-      if (pN > 0) t.meter(cx0 + cN, 0, pN, 1, { fg: C.lcyan, bg: C.black });
+      if (cN > 0) t.meter(cx0, 1, cN, 1, { fg: C.brown, bg: C.black });
+      if (pN > 0) t.meter(cx0 + cN, 1, pN, 1, { fg: C.lcyan, bg: C.black });
       // `strRight`'s x is the field's LEFT edge and w its width — passing `cw - 1` put a
       // 6-character price one column from the right edge, so five of its six characters were
       // clipped away and the panel read as a bare "$".
       const px = cx0 + barW + 2;
-      t.strRight(px, 0, price, cw - px, { fg: C.lgreen, bg: C.black });
+      t.strRight(px, 1, price, cw - px - 2, { fg: C.lgreen, bg: C.black });
       // Captions sit under the SEAM they name, and the photo caption is clipped to what is left of
       // the row. With no photograph there is no cyan segment, so the caption says NO PHOTO in grey
       // rather than labelling empty track — an unavailable contribution and a zero-performed one are
       // different facts, and a bright label over an empty bar reads as "you wasted a photo".
       const shot = gun.photo !== null;
-      t.str(cx0, 1, 'CONDITION', { fg: C.brown, bg: C.black });
+      t.str(cx0, 2, 'CONDITION', { fg: C.brown, bg: C.black });
       // ⚠ The caption tracks the seam but never crosses the label to its left. A short brown
       // segment put PHOTO's P on top of CONDITION's N — "CONDITINO" — because both captions are
       // drawn at a column derived from the same split. Two captions on one row need a floor
       // between them, and the floor is CONDITION's own width.
       const photoX = cx0 + Math.max(cN, 'CONDITION'.length + 1);
-      if (shot) t.strFit(photoX, 1, 'PHOTO', cw - photoX, { fg: C.lcyan, bg: C.black });
-      else t.str(photoX, 1, 'NO PHOTO', { fg: C.dgrey, bg: C.black });
+      if (shot) t.strFit(photoX, 2, 'PHOTO', cw - photoX - 2, { fg: C.lcyan, bg: C.black });
+      else t.str(photoX, 2, 'NO PHOTO', { fg: C.dgrey, bg: C.black });
       this.paint(this.hudCarry, t);
     } else if (pkg) {
       const t = new Term(cw, 1);
