@@ -185,6 +185,11 @@ app-debug.dos-debug {
      paused, and the panel is a tool rather than a screen. */
   z-index: 6;
   background: rgba(0, 0, 0, 0.62);
+  /* The soft focus, applied to the GLASS behind the card rather than to the card. `.dos-crt`
+     blurs the whole screen by 1px and that is the shipped look; doing the same to a 34x6 card
+     would merge its scanlines into a grey wash, which is the artifact dos-crt.scss goes out of
+     its way to avoid on the boot screen. */
+  backdrop-filter: blur(1px);
   pointer-events: none;
 }
 
@@ -195,7 +200,45 @@ app-debug.dos-debug {
   margin: 0;
   white-space: pre;
   width: max-content;
+  position: relative;
   font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
   font-size: min(1.9vw, 3.3vh);
-  line-height: 1;
+  line-height: 1.12;
+
+  /* The phosphor glow, copied from `.dos-crt` rather than reinvented: 2px of the text's own
+     colour plus a wide green haze. Without it the card is the only sharp thing on a screen
+     that is otherwise glowing, and it reads as a sticker rather than as light on the glass. */
+  text-shadow:
+    0 0 2px currentColor,
+    0 0 7px rgba(120, 255, 160, 0.14);
+
+  /* Sits ON the tube: the same halo the monitor's bezel casts, so the card and the screen
+     behind it share one light source. */
+  box-shadow:
+    0 0 44px rgba(0, 255, 120, 0.05) inset,
+    0 0 26px rgba(0, 0, 0, 0.75);
+}
+
+/*
+  Scanlines, and the same gradient the terminal and the warehouse HUD both use (dos-crt.scss,
+  and warehouse.component.scss's `.gate-card::after`). Listed here rather than inherited
+  because neither is reachable: the warehouse rule is scoped inside its own component and view
+  encapsulation stops app.scss crossing into a child's template.
+
+  This is the rule that was MISSING. The card drew its border and its palette correctly and
+  still looked pasted-on, because every other surface on the screen was striped and this one
+  was flat.
+*/
+.sys-paused .gate-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.2) 3px,
+    rgba(0, 0, 0, 0.2) 4px
+  );
 }
