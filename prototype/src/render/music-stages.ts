@@ -16,6 +16,17 @@ export const DRUM_AT: readonly [number, number] = [0.55, 0.95];
  * go and full energy read as halfway rather than as the top.
  */
 export const IND_AT: readonly [number, number] = [0.72, 1.0];
+/**
+ * REDLINE — the tier above industrial. Industrial made the bed harder; this makes it a different
+ * instrument: faster again, drums driven in sixteenths rather than filled in, and a sawing
+ * distorted line playing an actual riff instead of plucked notes over the top.
+ *
+ * It opens at 0.86 rather than 1.0 because a stage that is only ever fully in at the very top of
+ * the slider is a stage the player never hears arrive. Starting it inside the industrial window
+ * means the last stretch of the ramp is a handover between two beds rather than industrial simply
+ * getting louder until it stops.
+ */
+export const RED_AT: readonly [number, number] = [0.86, 1.0];
 
 /**
  * The stage marks a music slider shows, DERIVED from the windows above so a pip cannot drift
@@ -27,4 +38,5 @@ export const MUSIC_STAGES = [
   { name: 'lead', at: LEAD_AT[0], to: LEAD_AT[1] },
   { name: 'drums', at: DRUM_AT[0], to: DRUM_AT[1] },
   { name: 'industrial', at: IND_AT[0], to: IND_AT[1] },
+  { name: 'redline', at: RED_AT[0], to: RED_AT[1] },
 ] as const;

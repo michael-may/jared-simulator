@@ -1,4 +1,4 @@
-import { LEAD_AT, DRUM_AT, IND_AT } from './music-stages';
+import { LEAD_AT, DRUM_AT, IND_AT, RED_AT } from './music-stages';
 
 /**
  * The warehouse bed — and, since T60, the desk bed. T58 built it inside `WarehouseRenderer`;
@@ -53,6 +53,22 @@ export class Ambience {
    */
   private static readonly IND_KICK_AT = [0.15, 0.35, 0.55, 0.75];
 
+  // ---- redline (see RED_AT) ----
+  /** Tempo at redline. Industrial tops out at 104, which is a fast ambient pulse; this is meant
+   *  to read as a drum machine being pushed, so the gap is deliberately wider than the one below
+   *  it rather than a further nudge. */
+  private static readonly RED_BPM = 142;
+  /** Level of the saw line. It is the loudest new ingredient in the bed, and the bed is already
+   *  at its loudest stage — this is a tuning number to come back to, not a derived one. */
+  private static readonly RED_LEVEL = 0.5;
+  /**
+   * The riff: four eighth notes per bar, walking the LOW end of the pentatonic. Pentatonic for
+   * the same reason the whole bed is — under distortion every interval is a clash waiting to
+   * happen, and a major third through a soft clipper is a different instrument from the one the
+   * bed is playing. Octaves and fifths only, played fast.
+   */
+  private static readonly RED_RIFF = [0, 0, 3, 0, 4, 3, 0, -2];
+
   // ---- state ----
   private ambGain: GainNode | null = null;
   private leadGain: GainNode | null = null;
@@ -60,6 +76,8 @@ export class Ambience {
   private ambDelay: DelayNode | null = null;
   private drumShaper: WaveShaperNode | null = null;
   private drumDrive: GainNode | null = null;
+  /** The redline saw bus, 0 everywhere below RED_AT. Wet-and-dry, like the drum drive. */
+  private sawGain: GainNode | null = null;
   private ambOscs: OscillatorNode[] = [];
   private noiseBuf: AudioBuffer | null = null;
   private nextBeat = 0;
@@ -168,6 +186,23 @@ export class Ambience {
     this.drumShaper = shaper;
     this.drumDrive = drive;
 
+    // The redline saw: a dedicated bus, so its level travels on its own window rather than riding
+    // the drum drive (which is the industrial stage's, and would put the saw in at 0.72).
+    // A soft clip on the way out is what makes it read as a guitar rather than as a beep —
+    // the same curve shape as the drum drive, for the same aliasing reason.
+    const sawShape = ctx.createWaveShaper();
+    const sc = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) sc[i] = Math.tanh(((i / 1023) * 2 - 1) * 4) / Math.tanh(4);
+    sawShape.curve = sc;
+    sawShape.oversample = '2x';
+    const saw = ctx.createGain();
+    saw.gain.value = 0;
+    sawShape.connect(saw);
+    saw.connect(out);
+    this.sawGain = saw;
+    // The shaper is kept per-note rather than on the bus: each riff note builds its own
+    // oscillator into it, so there is nothing persistent to hold a reference to.
+
     // The pad bed: root, fifth, octave. Quiet enough to sit under the notes rather than with them.
     for (const f of [55, 82.5, 110]) {
       const o = ctx.createOscillator();
@@ -237,6 +272,9 @@ export class Ambience {
     // bed with the industrial stage up but no drums yet would have nothing to distort.
     const drums = L(e, ...DRUM_AT);
     if (this.drumDrive) set(this.drumDrive, Ambience.IND_DRIVE * ind * drums * f);
+    // The saw is scaled by redline alone. It is NOT scaled by `drums`: a riff over no drums is
+    // still a riff, and gating it on the drum layer would make it arrive twice.
+    if (this.sawGain) set(this.sawGain, Ambience.RED_LEVEL * this.redline() * f);
   }
 
   /**
@@ -247,6 +285,14 @@ export class Ambience {
    */
   private industrial(): number {
     return Ambience.layerMix(this.energy, ...IND_AT);
+  }
+
+  /**
+   * How far into REDLINE the bed is, 0..1. Same one-definition rule as `industrial()`: the mix
+   * and the beat grid both read this, so the tempo cannot climb while the saw stays silent.
+   */
+  private redline(): number {
+    return Ambience.layerMix(this.energy, ...RED_AT);
   }
 
   /** Tempo drift on the title tune's two overlapping sines — a lurch, a settle, a lurch.
@@ -276,7 +322,11 @@ export class Ambience {
     // grid advances by it, so the change lands on a beat boundary rather than mid-beat — the
     // grid cannot be retuned between two scheduled notes without one of them landing early.
     const ind = this.industrial();
-    const bpm = Ambience.AMB_BPM + (Ambience.AMB_BPM_MAX - Ambience.AMB_BPM) * ind;
+    const red = this.redline();
+    const bpm =
+      Ambience.AMB_BPM +
+      (Ambience.AMB_BPM_MAX - Ambience.AMB_BPM) * ind +
+      (Ambience.RED_BPM - Ambience.AMB_BPM_MAX) * red;
     const spb = 60 / bpm;
     const horizon = ac.currentTime + Ambience.AMB_HORIZON;
     const drift = this.beatDrift(performance.now());
@@ -284,6 +334,7 @@ export class Ambience {
     const S = Ambience.AMB_SCALE;
     const leadOn = L(this.energy, ...LEAD_AT) > 0.02;
     const drumOn = L(this.energy, ...DRUM_AT) > 0.02;
+    const sawOn = red > 0.05;
 
     while (this.nextBeat < horizon) {
       const t = this.nextBeat;
@@ -318,6 +369,29 @@ export class Ambience {
         // The industrial voice: a struck-metal clang on the back beats. Not a drum — an
         // inharmonic ring, which is what separates this from a busier version of the same kit.
         if (ind > 0.5 && (bar === 1 || bar === 5)) this.playClang(t, ind);
+        // REDLINE DRUMS: the beat doubles rather than gaining another layer. Four-on-the-floor
+        // at 104 is a pulse; sixteenths at 142 are a drive, and it is the subdivision that
+        // reads as faster — the industrial stage got there by ADDING kicks, which fills a bar
+        // out, and a busier bar is not the same feeling as a faster one.
+        //
+        // Gated past 0.4 so the double does not land on top of the first offbeat hat: two
+        // sources on one subdivision is a flam, and a flam at this tempo reads as a mistake.
+        if (red > 0.4) {
+          this.playKick(t + spb * 0.25 * human, 0.6);
+          this.playKick(t + spb * 0.75 * human, 0.6);
+          this.playHat(t + spb * 0.5 * human, 0.42);
+        }
+      }
+      // The riff. Outside the drum gate on purpose — it is a line, not a kit, and a bed that
+      // reaches redline with the drums already up should still get it.
+      if (sawOn) {
+        const step = this.beatIdx % Ambience.RED_RIFF.length;
+        // Index 0 of the scale is the root at ~73 Hz; the riff sits an octave under the lead and
+        // two octaves under nothing, which is where a distorted line has room to be felt rather
+        // than heard as a second melody fighting the lead.
+        const semi = Ambience.RED_RIFF[step];
+        const f = S[0] * Math.pow(2, semi / 12) * 0.5;
+        this.playSaw(f, t + spb * 0.5 * human, spb * 0.46, red);
       }
       this.nextBeat += spb * human;
       this.beatIdx++;
@@ -376,7 +450,12 @@ export class Ambience {
     o.stop(when + dur + 0.3);
   }
 
-  private playKick(when: number): void {
+  /**
+   * `scale` defaults to 1 so every existing caller is unchanged. It exists because the redline
+   * doubles the beat in sixteenths, and sixteen sixteenths at full level is a wall rather than a
+   * drive — the subdivisions sit under the on-beats at 0.6 so the pulse still has a front.
+   */
+  private playKick(when: number, scale = 1): void {
     const ctx = this.src.context();
     const bus = this.drumGain;
     if (!ctx || !bus) return;
@@ -385,7 +464,7 @@ export class Ambience {
     o.type = 'sine';
     o.frequency.setValueAtTime(130, when);
     o.frequency.exponentialRampToValueAtTime(45, when + 0.12);
-    g.gain.setValueAtTime(0.3, when);
+    g.gain.setValueAtTime(0.3 * scale, when);
     g.gain.exponentialRampToValueAtTime(0.0001, when + 0.22);
     o.connect(g);
     g.connect(bus);
@@ -431,6 +510,53 @@ export class Ambience {
 
   private playSnare(when: number): void {
     this.playNoise(when, 0.13, 0.14, 'bandpass', 1800, 1.2);
+  }
+
+  /**
+   * The redline line: a sawing, distorted riff note. Sawtooth because that is the waveform a
+   * guitar pedal is modelled on and the only one of the four with enough partials to crunch
+   * into; two detuned voices a fifth apart so it is not a single thin line; a lowpass that
+   * CLOSES over the note so it has an envelope of its own rather than being a gated buzz; and
+   * the soft clip on the way to the bus, which is what makes the difference between "saw" and
+   * "guitar".
+   *
+   * Built per note like every other voice here rather than held open, so the riff stops when
+   * the stage drops without a tail hanging over a bed that has moved on.
+   */
+  private playSaw(freq: number, when: number, dur: number, amount: number): void {
+    const ctx = this.src.context();
+    const bus = this.sawGain;
+    if (!ctx || !bus) return;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(0.22, when + 0.012); // fast attack: a pick, not a swell
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 6;
+    // Opens on the attack and shuts again — the filter sweep is half of why a riff note reads
+    // as played rather than as switched on. Scaled by how far into redline we are, so the note
+    // brightens as the stage arrives instead of always arriving pre-bright.
+    lp.frequency.setValueAtTime(400 + 2600 * amount, when);
+    lp.frequency.exponentialRampToValueAtTime(300 + 500 * amount, when + dur);
+
+    for (const [mult, det] of [
+      [1, -6],
+      [1.5, 7],
+    ] as const) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      // Corruption still reaches it: a delirious bed has the riff going out of true with the
+      // pad under it, which is the point of routing every voice through corruptFreq.
+      o.frequency.value = this.corruptFreq(freq * mult);
+      o.detune.value = det;
+      o.connect(lp);
+      o.start(when);
+      o.stop(when + dur + 0.02);
+    }
+    lp.connect(g);
+    g.connect(bus);
   }
 
   private playHat(when: number, scale: number): void {

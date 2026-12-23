@@ -236,7 +236,7 @@
           @for (st of musicStages; track st.name) {
             <i
               class="pip"
-              [class.pip-major]="st.name === 'industrial'"
+              [class.pip-major]="st.name === 'industrial' || st.name === 'redline'"
               [style.left.%]="st.at * 100"
               title="{{ st.name }}: in from {{ st.at }}, full at {{ st.to }}"
             ></i>
