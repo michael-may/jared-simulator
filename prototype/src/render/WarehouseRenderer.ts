@@ -1390,7 +1390,16 @@ export class WarehouseRenderer {
   constructor(private canvas: HTMLCanvasElement) {}
 
   init(): void {
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
+    // `preserveDrawingBuffer` exists for ONE caller: `grabFrame()`, the photo station's shutter.
+    // Without it the drawing buffer is cleared after the compositor takes it, and a readPixels or
+    // drawImage from a key handler — which runs BETWEEN frames, not inside the render callback —
+    // returns a blank canvas. That failure is silent and looks exactly like "the photo did not
+    // capture", which is the bug this whole method is here to fix, so it gets the flag rather than
+    // a same-frame callback dance. The cost is a real one (the driver cannot discard the buffer)
+    // and RES_SCALE 0.5 keeps the buffer small enough that it does not matter here.
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas, antialias: false, preserveDrawingBuffer: true,
+    });
     // The CANVAS is native; the SCENE inside it is not (see RES_SCALE). Grain and CA are
     // per-pixel effects, and a 2x bilinear upscale is exactly what turns film grain into
     // mush, so the two ratios are set separately here and never again together.
@@ -4287,6 +4296,82 @@ export class WarehouseRenderer {
    */
   get photoTravelPx(): number {
     return this.camPxPerSec * this.photoExposureSec;
+  }
+
+  /**
+   * THE FRAME THE PLAYER WAS LOOKING AT, as a data URL. This is the photo.
+   *
+   * It reads the canvas the scene is already drawn into, so there is no second render, no offscreen
+   * target and nothing to keep in sync with what the viewfinder showed a moment ago — the review
+   * print and the frame the shutter closed on are the same pixels by construction. That is the
+   * whole point: a print that stood in for the shot with a gradient could agree with the grade and
+   * still not be a photograph.
+   *
+   * CROPPED TO THE VIEWFINDER WINDOW, not the whole canvas. The black surround is not in the
+   * photograph — it is the mask over the eyepiece, and a print that included it would be a picture
+   * of the screen rather than of the room. The window's size is read back out of the stylesheet
+   * (`--vf-inset-v/h`, the same two variables `::before` is inset by) rather than typed here, so
+   * the print cannot drift out of register with the frame it came through.
+   *
+   * DOWNSCALED because the print is a 256px box on a screen and a full-resolution PNG of a 0.5x
+   * buffer is megabytes of data URL held in a signal for as long as the review is up. Nearest
+   * rather than smooth: the low-res buffer is the look, and bilinear downscaling turns the grain
+   * into mush (the same reason RES_SCALE and the pixel ratio are set separately).
+   */
+  grabFrame(maxW = 384): string | null {
+    const src = this.renderer?.domElement;
+    if (!src || src.width === 0 || src.height === 0) return null;
+    const crop = this.viewfinderCrop(src);
+    const w = Math.min(maxW, crop.w);
+    const h = Math.max(1, Math.round(w * crop.h / crop.w));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d');
+    if (!g) return null;
+    g.imageSmoothingEnabled = false;
+    try {
+      g.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, w, h);
+      return c.toDataURL('image/png');
+    } catch {
+      // A tainted or lost context must not take the shot with it: the grade is still real, and a
+      // review screen with no picture is a smaller failure than an exception in a key handler.
+      return null;
+    }
+  }
+
+  /**
+   * The viewfinder window, in DRAWING-BUFFER pixels. Falls back to the whole canvas: a photograph
+   * framed slightly wrong is a smaller failure than no photograph, and the fallback is what a
+   * headless or pre-init read would get anyway.
+   */
+  private viewfinderCrop(src: HTMLCanvasElement): { x: number; y: number; w: number; h: number } {
+    const all = { x: 0, y: 0, w: src.width, h: src.height };
+    const vf = document.querySelector('.viewfinder') as HTMLElement | null;
+    if (!vf) return all;
+    const cs = getComputedStyle(vf);
+    const box = vf.getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return all;
+    const toPx = (v: string, along: number): number => {
+      const n = parseFloat(v);
+      if (!Number.isFinite(n)) return 0;
+      if (v.trim().endsWith('vh')) return (n / 100) * window.innerHeight;
+      if (v.trim().endsWith('vw')) return (n / 100) * window.innerWidth;
+      if (v.trim().endsWith('%')) return (n / 100) * along;
+      return n;
+    };
+    const iv = toPx(cs.getPropertyValue('--vf-inset-v'), box.height);
+    const ih = toPx(cs.getPropertyValue('--vf-inset-h'), box.width);
+    // The canvas is the same box as `.viewfinder` (both fill `.warehouse`), so the CSS pixels are
+    // scaled straight into buffer pixels rather than measured against the window.
+    const kx = src.width / box.width;
+    const ky = src.height / box.height;
+    const x = Math.round(ih * kx);
+    const y = Math.round(iv * ky);
+    const w = Math.round(src.width - 2 * ih * kx);
+    const h = Math.round(src.height - 2 * iv * ky);
+    if (w < 2 || h < 2 || x < 0 || y < 0) return all;
+    return { x, y, w, h };
   }
 
   setPhotoCamHeld(on: boolean): void {

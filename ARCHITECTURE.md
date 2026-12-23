@@ -922,12 +922,46 @@ which is why the old percentage would have cleared the wrong axis anyway. **A bl
 overlay: anything under it is not dimmed, it is gone.** The screenshot showed it; the assertion that
 keeps it fixed compares the card's bottom to the window's bottom edge.
 
-**A debug override of a resource cap is a FIELD on the state, not a change to the cap's
-arithmetic.** `debugUnlimitedSheets` sets `GameState.unlimitedSheets?: boolean` and the tier-1 guard
-becomes `if (tier < 2 && !s.unlimitedSheets)`; an optional field means no save migration. It exists
-because the sheet cap made "SPACE takes pictures" untestable — three presses worked and the fourth
-was silently refused by design, which reads exactly like a dead key. The debug panel grew a 🎞
-Unlimited sheets row alongside the other overrides.
+**A stand-in that imitates a readout is a second opinion about it, and it is worse than no
+stand-in.** The review print used to be a CSS gradient with `blur((1 - quality) * 6)` and a
+`brightness()` on top — a fake picture standing in for a real one, plus a filter standing in for
+the grade. Both are now gone and the print is `grabFrame()`, the render canvas read at the moment of
+the shot. The filter was the instructive half: **the frame it was copying is already defocus-blurred
+by the lens shader and already exposed by the very shutter the grade is computed from**, so the
+filter blurred an already-blurred frame by a fixed amount that had nothing to do with *why* the shot
+lost points. A 58% and a 90% shot got the same 6px. The general rule: **before imitating a value,
+check whether the thing you are imitating is already in the picture.**
+
+**A capture has to be cropped to the frame the player was looking through, and that frame's size
+belongs to the stylesheet that draws it.** The viewfinder mask is a CSS `::before` inset, and the
+photograph is a copy of pixels — two owners of one rectangle. `grabFrame()` reads `--vf-inset-v/h`
+back off `.viewfinder` (the same two variables `::before` is inset by) rather than typing 13%/18% in
+TypeScript, so the print cannot drift out of register with its own frame. Note the black surround is
+**not** part of the room: it is over the eyepiece, and a print that included it is a picture of the
+screen. Two supporting rules that cost a probe each: a key handler runs *between* frames, so reading
+a WebGL canvas from one needs `preserveDrawingBuffer` or it returns blank — which is indistinguishable
+from "the photo did not capture", the exact bug being fixed; and **a capture that cannot be read must
+still be visibly a capture** (`.print.blank`), because an empty `<img>` collapses and the review looks
+like it lost its picture with no explanation.
+
+**A cap that reads exactly like a dead key is a defect, whichever way you resolve it.** The tier-1
+film budget refused the fourth shot with a toast, which is correct behaviour and completely
+indistinguishable from SPACE not working — it cost a playtest report ("space is NOT working in my
+test") and two probe rounds before anyone looked at the budget. It is now suspended behind
+`PHOTO_SHEETS_ENABLED = false`: a FLAG, not a deletion, because the budget is a design decision under
+review (T69 Q7) and the arithmetic, the constant and the card's sheet row are all still correct.
+
+⚠ **This supersedes the first resolution, which was a debug override** (`debugUnlimitedSheets` →
+`GameState.unlimitedSheets` → a 🎞 row in the debug panel). That was the right shape for an override —
+a field on the state that the simulation honours, rather than a number written behind its back — and
+it was **deleted again** the same day, for the reason recorded elsewhere in this file: an override of
+a branch the simulation never takes is a dead control, and a dead control in a debug panel is the one
+place a tester trusts most. **A toggle whose flag has no reader is worse than no toggle**, so the
+switch is the constant and the panel row comes back with it.
+
+What is genuinely lost while the budget is off, and is written down so it can be argued with later:
+the review screen's value estimate stops being a decision. `gunValue` is deterministic in `photo`, so
+unlimited retakes is "re-shoot until it stops moving" with nothing to weigh against the sheets spent.
 
 ### 4.4 Test tiering — targeted before end-to-end
 

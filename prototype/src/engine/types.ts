@@ -478,16 +478,6 @@ export interface GameState {
   marketRegime: { kind: 'bull' | 'crash'; untilMs: number } | null;
   /** business account/UI revealed after the first warehouse kick */
   warehouseUnlocked: boolean;
-  /**
-   * Debug: the tier-1 film budget is off. OPTIONAL, so an existing save loads with no migration —
-   * absent means "the budget is on", which is what every save ever written has.
-   *
-   * An OVERRIDE THE SIMULATION HONOURS rather than a number a debug panel writes behind its back:
-   * the cap still lives in `photographGun`, and this is the one flag that tells it not to spend.
-   * The budget is a design decision under review (T69 Q7), so being able to shoot through it
-   * without changing the number is the difference between auditing the mechanic and guessing.
-   */
-  unlimitedSheets?: boolean;
   /** in-game date string of the last auction settlement (one per business day, SETTLEMENT_HOUR) */
   lastSettledDay: string;
   /** unified notification inbox (newest appended last) */
@@ -674,8 +664,6 @@ export type Command =
    *  ever creates guns by rolling or by opening a crate. */
   | { type: 'debugDropGun'; contentId: string; fouling?: number }
   | { type: 'debugUnlockWarehouse' }
-  /** Debug: take the tier-1 film budget off, and back on. */
-  | { type: 'debugUnlimitedSheets'; on: boolean }
   /**
    * Advance the performance bar by ONE segment without banking a level (T62). The bar and the
    * level are separate on purpose — a level is banked and only a loss or the calendar takes it

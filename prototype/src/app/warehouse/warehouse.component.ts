@@ -5,7 +5,9 @@ import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
-import { BROKER_GOAL, CLEAN_SUPPLY_NAMES, MULT_LEVELS, multLevel } from '../../engine/GameEngine';
+import {
+  BROKER_GOAL, CLEAN_SUPPLY_NAMES, MULT_LEVELS, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, multLevel,
+} from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -41,6 +43,15 @@ interface Shot {
   ceiling: number;
   /** sheets left after this one, or null when unlimited */
   shotsLeft: number | null;
+  /**
+   * THE FRAME THE SHUTTER CLOSED ON, as a data URL — or null if the canvas could not be read.
+   *
+   * A real picture of what the player was looking at, read straight off the render canvas, not a
+   * stand-in. It can be null and the review still has to work: the grade, the value and the keys
+   * are the things the player acts on, and a missing print is a smaller failure than a shot that
+   * cannot be taken.
+   */
+  frame: string | null;
 }
 
 /**
@@ -893,7 +904,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const gun = this.s().guns.find(g => g.id === st.id);
     const t = st.kind === 'clean'
       ? this.cleanCard(st, gun?.name ?? '')
-      : this.photoCard(st, gun?.name ?? '');
+      : this.photoCard(st);
     this.paint(this.stationCard, t);
   }
 
@@ -928,13 +939,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    * player does not switch screens between them — the print appears in the viewfinder above and
    * the card answers for it.
    */
-  private photoCard(st: Extract<Station, { kind: 'photo' }>, name: string): Term {
+  private photoCard(st: Extract<Station, { kind: 'photo' }>): Term {
     const W = 52;
     const sh = this.shot();
     const dim = { fg: C.dgrey };
     const auto = { fg: C.brown };
     const rig = photoRig(st.tier);
-    const h = sh ? 9 : 10;
+    const h = sh ? 8 : 9;
     const t = new Term(W, h);
     // `strRight`'s third argument is a WIDTH and its first is the LEFT edge, so a column that is
     // meant to end at the border has to be written as `W - 2 - w`. Passing `W - 2` as the edge
@@ -950,33 +961,41 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // NO FIELDSET TITLE. The box said ' PHOTO STATION ' and the room the player is standing in
     // is labelled PHOTO ROOM two lines above it on the HUD bar — the card was naming the room it
     // was already in, and a title costs the top row of a card that has six rows of live numbers.
+    //
+    // NO GUN NAME EITHER, for the same reason and one row cheaper: the HUD bar two lines up reads
+    // `CARRYING <NAME>  FOUL …  PHOTO …`, so the card's second row repeated a fact the player was
+    // already looking at. It also made the card a row taller than its contents needed.
+    //
+    // "3 SHEETS" is printed ONLY while the budget is actually being spent — a title that advertises
+    // a constraint the code does not impose is a label that lies.
     panelField(t, W, h, '');
-    t.strFit(2, 1, sh ? cam : `${cam}${st.tier === 1 ? ' — 3 SHEETS' : ''}`, W - 4, { fg: C.yellow });
-    t.strFit(2, 2, sh ? name : name, W - 4, dim);
+    t.strFit(2, 1, sh || !PHOTO_SHEETS_ENABLED ? cam
+      : `${cam} — ${PHOTO_SHOTS_TIER1} SHEETS`, W - 4, { fg: C.yellow });
 
     if (sh) {
       // The grade is the one number that decides what to do next, so it gets the title row rather
       // than a percentage buried in a line. `note` is the production diagnosis (gradeNote) — not
       // re-derived here, or this card could name a different failure than the shot was graded on.
-      t.strFit(2, 3, `${Math.round(sh.quality * 100)}% — ${sh.note || 'A CLEAN SHOT'}`, W - 4,
+      t.strFit(2, 2, `${Math.round(sh.quality * 100)}% — ${sh.note || 'A CLEAN SHOT'}`, W - 4,
         sh.note ? { fg: C.yellow } : { fg: C.lgreen });
       const money = (v: number): string => `$${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
       // Two labelled rows rather than one row holding both numbers. "of $75   $11" put the
       // ceiling to the LEFT of the price it ceilings and read as a fragment; a column pair
       // under one label column reads as what it is — what this shot is worth, and what a
       // perfect shot would have been.
-      t.str(2, 4, 'BEST CASE', dim);
-      t.strRight(VAL_X, 4, money(sh.ceiling), VAL_W, dim);
-      t.str(2, 5, 'VALUE', dim);
-      t.strRight(VAL_X, 5, money(sh.value), VAL_W, { fg: C.lgreen });
+      t.str(2, 3, 'BEST CASE', dim);
+      t.strRight(VAL_X, 3, money(sh.ceiling), VAL_W, dim);
+      t.str(2, 4, 'VALUE', dim);
+      t.strRight(VAL_X, 4, money(sh.value), VAL_W, { fg: C.lgreen });
       if (sh.shotsLeft !== null) {
-        t.strFit(2, 6, `${sh.shotsLeft} sheet${sh.shotsLeft === 1 ? '' : 's'} left`, W - 4, dim);
+        t.strFit(2, 5, `${sh.shotsLeft} sheet${sh.shotsLeft === 1 ? '' : 's'} left`, W - 4, dim);
       }
       // SPACE stays on the row only while there is film to spend it. Once the last sheet is used
       // it can only refuse, and a row that advertises a dead key is worse than a row that drops
-      // it. `shotsLeft === null` is the digital camera, which never runs out, so it keeps SPACE.
+      // it. `shotsLeft === null` — the digital camera, and every shot while the budget is
+      // suspended — keeps SPACE.
       const dead = sh.shotsLeft !== null && sh.shotsLeft === 0;
-      t.strFit(2, 7, dead ? 'ESC KEEP AND LEAVE' : 'SPACE RETAKE  ESC KEEP AND LEAVE', W - 4, dim);
+      t.strFit(2, 6, dead ? 'ESC KEEP AND LEAVE' : 'SPACE RETAKE  ESC KEEP AND LEAVE', W - 4, dim);
       return t;
     }
 
@@ -986,24 +1005,24 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (isAuto) t.str(33, row, 'AUTO', auto);
       t.strRight(KEY_X, row, key, KEY_W, dim);
     };
-    knob(4, 'FOCUS', st.focus, !rig.manualFocus, 'SCROLL');
+    knob(3, 'FOCUS', st.focus, !rig.manualFocus, 'SCROLL');
     // WHAT THE RING IS POINTED AT, in metres. The bar alone says where the ring is; the number
     // says what it is set TO, and that is the thing the player compares against the room. Focus is
     // a function of distance now, so the readout is a distance — and the live feedback is the
     // PICTURE, which goes soft as the ring falls off (see `focusError` → the lens shader).
     if (rig.manualFocus) {
-      t.str(33, 4, `${focalDistance(st.focus).toFixed(1)}m`, { fg: C.brown });
+      t.str(33, 3, `${focalDistance(st.focus).toFixed(1)}m`, { fg: C.brown });
     }
     // The shutter prints its SPEED where a bar would go. A bar for a five-position dial would be
     // a bar with five states in it, and the number is the thing the player is actually choosing.
-    t.str(2, 5, 'SHUTTER', dim);
-    t.str(12, 5, SHUTTER_LABELS[st.shutter], { fg: C.lgreen });
+    t.str(2, 4, 'SHUTTER', dim);
+    t.str(12, 4, SHUTTER_LABELS[st.shutter], { fg: C.lgreen });
     // Which way the brackets go. `[ ]` says WHICH keys, not which is faster, and a five-speed
     // dial with no direction on it is a dial the player has to press twice to learn.
     // 13 wide, not 12: `strRight`'s width is a WIDTH and it clips, and a 12-cell box for a
     // 13-character hint printed "LOW ─── FAST" — a hint that names nothing.
-    t.strRight(25, 5, 'SLOW ─── FAST', 13, dim);
-    t.strRight(KEY_X, 5, '[ ]', KEY_W, dim);
+    t.strRight(25, 4, 'SLOW ─── FAST', 13, dim);
+    t.strRight(KEY_X, 4, '[ ]', KEY_W, dim);
     // THE EXPOSURE METER. A real camera's indicator is a scale with a needle in it, and that is
     // what this is: '+' is correct, the needle says how far off and which way, and the number is
     // the same fact in stops for anyone who would rather read a number. It moves with the ROOM as
@@ -1013,22 +1032,22 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const TRACK_X = 11, TRACK_W = 21, MID = (TRACK_W - 1) >> 1;
     let track = '';
     for (let i = 0; i < TRACK_W; i++) track += i === MID ? '+' : '-';
-    t.str(TRACK_X, 6, track, dim);
+    t.str(TRACK_X, 5, track, dim);
     const clamped = Math.max(-METER_STOPS, Math.min(METER_STOPS, stops));
     const cell = TRACK_X + MID + Math.round((clamped / METER_STOPS) * MID);
     const inZone = Math.abs(stops) < 0.4;
-    t.px(cell, 6, stops < -0.15 ? '<' : stops > 0.15 ? '>' : 'O',
+    t.px(cell, 5, stops < -0.15 ? '<' : stops > 0.15 ? '>' : 'O',
       { fg: inZone ? C.lgreen : Math.abs(stops) > 1.6 ? C.lred : C.yellow });
     // The NUMBER clamps with the needle. Past the end of the scale it stops carrying anything the
     // player can act on — -3.1 and -5.4 both mean "one or two clicks slower" — and a readout that
     // walks off the end of a pinned scale reads as a broken meter rather than as a dim room.
-    t.strRight(VAL_X, 6, `${clamped >= 0 ? '+' : ''}${clamped.toFixed(1)}`, VAL_W, dim);
+    t.strRight(VAL_X, 5, `${clamped >= 0 ? '+' : ''}${clamped.toFixed(1)}`, VAL_W, dim);
     // FRAMING, on the card and not only in the bottom hint: `.warehouse.station-on` hides
     // `.hud-bottom`, so while a station is up the card is the only channel that exists — and
     // WASD/C are live here (the renderer owns its own key set, which no station gate reaches).
     // Leaving them off the card hid two live keys, which is the failure the key row rule names.
-    t.strFit(2, 7, 'WASD MOVE  C CROUCH  — FRAME THE SHOT', W - 4, dim);
-    t.strFit(2, 8, 'SPACE SHOOT  ESC LEAVE', W - 4, dim);
+    t.strFit(2, 6, 'WASD MOVE  C CROUCH  — FRAME THE SHOT', W - 4, dim);
+    t.strFit(2, 7, 'SPACE SHOOT  ESC LEAVE', W - 4, dim);
     return t;
   }
 
@@ -1577,6 +1596,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // a ceiling the gun cannot reach, and nothing would have failed to tell us.
       ceiling: e.gunValue({ ...gun, photo: 1 }),
       shotsLeft: gun.shotsLeft ?? null,
+      // READ NOW, from the frame the player was looking at when the key went down. The renderer
+      // keeps its drawing buffer for exactly this (`preserveDrawingBuffer`) — a key handler runs
+      // between frames, so without it the read comes back blank and looks like a photo that never
+      // captured, which is the failure this replaced.
+      frame: this.renderer.grabFrame(),
     });
   }
 

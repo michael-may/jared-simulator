@@ -173,20 +173,10 @@ export class DebugComponent {
     this.open.set(false); // closing the menu after unlocking is the common flow
   }
 
-  /**
-   * Take the tier-1 film budget off, and back on.
-   *
-   * A TOGGLE, and it reads its own state back rather than tracking what was clicked: the button is
-   * the only route to this flag, but a save can carry it, and a toggle that guesses would be wrong
-   * for exactly the session that needed it.
-   */
-  unlimitedSheets(): void {
-    this.engine.dispatch({ type: 'debugUnlimitedSheets', on: !this.engine.state.unlimitedSheets });
-  }
-
-  get sheetsUnlimited(): boolean {
-    return !!this.engine.state.unlimitedSheets;
-  }
+  // `unlimitedSheets()` and its panel row are GONE with the suspension of the film budget: an
+  // override that dispatches into a branch the simulation never takes is a dead control, and a dead
+  // control in a debug panel is the one place a tester trusts most. The switch is
+  // `PHOTO_SHEETS_ENABLED` in GameEngine — one constant, and the row comes back with it.
 
   addFunds(amount: number): void {
     this.engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount });

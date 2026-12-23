@@ -148,6 +148,22 @@ export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half pric
  * up with three sheets on the label and four in the tank.
  */
 export const PHOTO_SHOTS_TIER1 = 3;
+/**
+ * ⚠ THE TIER-1 FILM BUDGET IS SUSPENDED, on a playtest request (2026-12-24): *"space is NOT
+ * working in my test. likely because i hit the 3 photo cap before. remove it for now."*
+ *
+ * It is a FLAG, not a deletion — the arithmetic, the constant and the card's sheet row are all
+ * still here, because the budget is a design decision under review (T69 Q7) and the reason to
+ * suspend it is that it reads exactly like a dead key while you are trying to test anything else.
+ * Three sheets, one refused fourth shot: correct behaviour, indistinguishable from SPACE not
+ * working. That is a real cost and it is written down on the ticket rather than hidden here.
+ *
+ * **What is lost while it is off:** the review screen's value estimate stops being a DECISION.
+ * `gunValue` is deterministic in `photo`, so with unlimited retakes the loop is "re-shoot until
+ * it stops moving" with nothing to weigh against the sheets you spent. If that reading is wrong
+ * when it is put back, the number to move is `PHOTO_SHOTS_TIER1`, not this.
+ */
+export const PHOTO_SHEETS_ENABLED = false;
 
 /**
  * How much light the PHOTO ROOM gives, by station tier — the ONE number for how dark the room
@@ -2444,7 +2460,7 @@ export class GameEngine {
         // what makes the value estimate on the review screen a DECISION rather than a loop:
         // `gunValue` is deterministic in `photo`, so unlimited retakes plus an exact number
         // was "re-shoot until it stops moving" with nothing to weigh.
-        if (tier < 2 && !s.unlimitedSheets) {
+        if (PHOTO_SHEETS_ENABLED && tier < 2) {
           const left = gun.shotsLeft ?? PHOTO_SHOTS_TIER1;
           if (left <= 0) {
             return fail('No film left — a digital camera unlocks at LEVEL ' + this.gearLevelOf('photo2'));
@@ -2459,7 +2475,7 @@ export class GameEngine {
         gun.photo = gun.photo === null ? q : Math.max(gun.photo, q);
         this.toast(
           `${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%` +
-            (gun.shotsLeft !== undefined && !s.unlimitedSheets
+            (gun.shotsLeft !== undefined
               ? ` · ${gun.shotsLeft} sheet${gun.shotsLeft === 1 ? '' : 's'} left` : ''),
         );
         return { ok: true };
@@ -2893,10 +2909,8 @@ export class GameEngine {
         if (s.phase === 'trading') s.phase = 'warehouse';
         return { ok: true };
       }
-      case 'debugUnlimitedSheets': {
-        s.unlimitedSheets = cmd.on;
-        return { ok: true };
-      }
+      // `debugUnlimitedSheets` is GONE with the suspension of the film budget — an override that
+      // writes a flag the simulation never reads is a dead control. See PHOTO_SHEETS_ENABLED.
       case 'doorOpened': {
         // Nothing to mutate: the fact *is* the event. Rules hang modals and unlocks off it,
         // and `once: true` on the rule is what makes "first" work — the fire state is

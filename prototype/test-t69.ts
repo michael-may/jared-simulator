@@ -11,7 +11,7 @@
   removeItem(k: string) { this._m.delete(k); },
 };
 
-import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, RUST_VALUE_LOSS, photoRoomLight,
+import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, RUST_VALUE_LOSS, photoRoomLight,
   photoTubeFlicker } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
@@ -240,26 +240,33 @@ ck('the opening speed is never worse than the dial\'s ends', (() => {
 })());
 
 // ---------------------------------------------------------------- the film budget
+// ⚠ SUSPENDED (`PHOTO_SHEETS_ENABLED === false`, 2026-12-24). The assertions below are the BUDGET
+// ON ones, and they are written to run against the constant rather than to assert whichever way it
+// happens to be — so flipping it back is one edit and this section starts meaning what it says
+// again. What is asserted unconditionally is the suspension itself: while it is off, nothing is
+// ever refused for film, which is the whole reason it was turned off.
 at(3000); gun(1.0);
 e.dispatch({ type: 'photographGun', id: 'g1', quality: 0.4 } as any);
 e.dispatch({ type: 'photographGun', id: 'g1', quality: 0.7 } as any);
-ck('two sheets used', s.guns[0].shotsLeft === 1, `${s.guns[0].shotsLeft}`);
 ck('BEST shot kept, not the last', s.guns[0].photo === 0.7, `${s.guns[0].photo}`);
 e.dispatch({ type: 'photographGun', id: 'g1', quality: 0.9 } as any);
-ck('third sheet taken', s.guns[0].shotsLeft === 0 && s.guns[0].photo === 0.9);
-const fourth = e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any);
-ck('fourth shot refused', fourth.ok === false, JSON.stringify(fourth));
-ck('refusal NAMES the rung that fixes it', /LEVEL \d/.test(String((fourth as any).message)), String((fourth as any).message));
-ck('a worse 4th would not have replaced it', s.guns[0].photo === 0.9);
-// The DEBUG override is a debug one, so it lives on the state rather than in the cap's arithmetic,
-// and it is an optional field — which per the save rules means no migration.
-e.dispatch({ type: 'debugUnlimitedSheets', on: true } as any);
-ck('unlimited sheets makes the cap go away',
-   e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any).ok === true &&
-   s.guns[0].shotsLeft === 0);
-e.dispatch({ type: 'debugUnlimitedSheets', on: false } as any);
-ck('and turning it back off restores the cap',
-   e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any).ok === false);
+e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any);
+e.dispatch({ type: 'photographGun', id: 'g1', quality: 0.5 } as any);
+if (PHOTO_SHEETS_ENABLED) {
+  // the budget: three sheets, and the fourth is refused with the rung that would fix it
+  ck('two sheets used', s.guns[0].shotsLeft === 1, `${s.guns[0].shotsLeft}`);
+  e.dispatch({ type: 'photographGun', id: 'g1', quality: 0.2 } as any);
+  const fourth = e.dispatch({ type: 'photographGun', id: 'g1', quality: 1 } as any);
+  ck('fourth shot refused', fourth.ok === false, JSON.stringify(fourth));
+  ck('refusal NAMES the rung that fixes it',
+     /LEVEL \d/.test(String((fourth as any).message)), String((fourth as any).message));
+  ck('a worse 4th would not have replaced it', s.guns[0].photo === 0.9);
+} else {
+  // the suspension: five shots, no refusal, best still wins
+  ck('no sheet is spent while the budget is suspended', s.guns[0].shotsLeft === undefined,
+     `${s.guns[0].shotsLeft}`);
+  ck('a 4th and 5th shot are not refused', s.guns[0].photo === 1, `${s.guns[0].photo}`);
+}
 
 // a digital camera never runs out
 at(20000); gun(1.0);

@@ -281,6 +281,26 @@ meter"*. So there are now **two** knobs, not three:
   measurably dark for a second or three, the meter drops and STAYS down, and the player has to
   choose: slow the shutter and take the smear, or wait. Measured over 60 s the darkest whole second
   averages 0.16 against a brightest of 0.94 — that contrast is the mechanic.
+- **The film budget is SUSPENDED** (2026-12-24, *"space is NOT working in my test. likely because i
+  hit the 3 photo cap before. remove it for now."*). `PHOTO_SHEETS_ENABLED = false` — a FLAG, not a
+  deletion: the arithmetic, `PHOTO_SHOTS_TIER1` and the card's sheet row are all still there, and the
+  debug toggle that used to shoot through the budget is **gone**, because an override of a branch the
+  simulation never takes is a dead control. **What is lost while it is off:** the review's value
+  estimate stops being a decision — `gunValue` is deterministic in `photo`, so unlimited retakes is
+  "re-shoot until it stops moving" with nothing to weigh. That reading is recorded here so it can be
+  argued with when the budget comes back.
+- **The review print is a REAL photograph now.** `WarehouseRenderer.grabFrame()` reads the render
+  canvas at the moment of the shot: `preserveDrawingBuffer: true` (a key handler runs between frames,
+  so without it the read is blank and looks exactly like a photo that never captured), **cropped to
+  the viewfinder window** by reading `--vf-inset-v/h` back out of the stylesheet that draws the mask
+  — the black surround is over the eyepiece, not part of the room, and a print that included it would
+  be a picture of the screen. The stand-in's `blur()`/`brightness()` filter is **gone with it**: the
+  frame it copies is already defocus-blurred by the lens shader and exposed by the very shutter the
+  grade comes from, so the filter blurred an already-blurred frame by a fixed 6px that had nothing to
+  do with *why* the shot lost points.
+- **The card no longer names the gun**, and no longer prints "— 3 SHEETS" unless the budget is being
+  spent. The HUD bar two lines up reads `CARRYING <NAME> FOUL … PHOTO …`; a title that advertises a
+  constraint the code does not impose is a label that lies.
 - **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
   (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
   it tells you which way the shutter has to go. That matters because the light **moves**: the
@@ -431,7 +451,11 @@ bugs, and both are worth recording because they will look like bugs again:
   break between them would fix it, but it would silently move which stage stinks — art pass.
 - **The tier-1 floor `0.45` is invented.** Its only real constraint is "strictly below 0.5 or the
   gun still stinks". Unplaytested.
-- **The photo review "print" is a stand-in** — a blurred/brightened frame, not a render of the gun.
+- **The print is a still of the FRAME, not of the gun.** `grabFrame()` copies the render canvas, so
+  the photograph is whatever the viewfinder was showing — including the table legs and the guns
+  behind the subject. A cut-out of the subject on a clean backdrop would be a studio product shot,
+  and this is a guy in a room with a camera. Whether that is the right photograph is a design
+  question, not a defect; flagged rather than assumed.
 - **The gear thresholds are shape, not a curve.** 5000/8000/13000/20000 is a provisional
   interleaving to be replaced after playtest.
 

@@ -75,13 +75,21 @@
       @if (st.kind === 'photo') {
         <div class="viewfinder" [class.shot]="shot()">
           @if (shot(); as sh) {
-            <!-- The photo itself is a STAND-IN (see the ticket): a blurred, brightened frame
-                 rather than a real render of the gun, because the grade is what the player has
-                 to act on and a real offscreen pass is a later piece of work. It stays a
-                 graphical overlay for the same reason the crosshair does — it is a picture of
-                 the room, not a readout. Everything that READS is drawn by term.ts below. -->
-            <div class="print" [style.filter]="'blur(' + ((1 - sh.quality) * 6) + 'px) brightness(' + (0.55 + sh.quality * 0.7) + ')'"
-                 [class.instant]="st.tier === 1"></div>
+            <!-- THE PHOTOGRAPH: `sh.frame`, the frame the shutter closed on, read off the render
+                 canvas by `WarehouseRenderer.grabFrame()`. Not a stand-in.
+
+                 TWO things went with it. The gradient placeholder, and the `blur()`/`brightness()`
+                 filter that stood in for the grade — that filter was a SECOND OPINION about a
+                 number the picture already carried. The live viewfinder is defocus-blurred by the
+                 lens shader and exposed by the very shutter the grade is computed from, so a print
+                 that blurred and dimmed itself on top was blurring an already-blurred frame by an
+                 amount unrelated to how out of focus the shot actually was: a 58% shot and a 90%
+                 shot both got a fixed 6px of blur regardless of WHY they lost the points.
+
+                 It stays a graphical overlay for the same reason the crosshair does — it is a
+                 picture of the room, not a readout. Everything that READS is in term.ts below. -->
+            <img class="print" [class.instant]="st.tier === 1" [src]="sh.frame ?? ''"
+                 [class.blank]="sh.frame === null" alt="" />
           }
         </div>
       }

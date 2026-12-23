@@ -616,6 +616,14 @@ $vf-card-clear: calc(#{$vf-inset-v} + 1vh);
   position: absolute;
   inset: 0;
 
+  /* THE WINDOW'S SIZE, PUBLISHED. `WarehouseRenderer.grabFrame()` reads these two so the
+     photograph is cropped to the frame the player was actually looking through — one set of
+     numbers, owned by the stylesheet that draws the mask, read by the code that copies the
+     pixels. A second typed pair here would let the print drift out of register with its own
+     frame, which is the failure this pairing exists to prevent. */
+  --vf-inset-v: #{$vf-inset-v};
+  --vf-inset-h: #{$vf-inset-h};
+
   /* THE WINDOW. The 3D scene is full-viewport and always was; what says "you are looking
      through a viewfinder" is this mask — everything outside the frame is knocked back, so the
      room reads as seen through a piece of glass rather than as the warehouse with a dot on it.
@@ -633,7 +641,7 @@ $vf-card-clear: calc(#{$vf-inset-v} + 1vh);
   &::before {
     content: '';
     position: absolute;
-    inset: $vf-inset-v $vf-inset-h;
+    inset: var(--vf-inset-v) var(--vf-inset-h);
     box-shadow:
       /* PURE BLACK, not a knock-back: the point of the frame is that everything outside the
          window is not the photograph, and a translucent surround leaves the room faintly
@@ -643,17 +651,41 @@ $vf-card-clear: calc(#{$vf-inset-v} + 1vh);
       0 0 0 1px rgba(122, 196, 152, 0.30) inset;
   }
 
-  /* a real capture would land here; until then the print is a blurred stand-in */
+  /* THE PRINT IS THE FRAME. `grabFrame()` reads the render canvas at the moment of the shot, so
+     this box has no picture of its own to invent: no gradient, no filter, nothing that could
+     disagree with the grade printed under it. `object-fit: cover` because an instant print is
+     squarer than a 16:9 viewfinder and cropping the sides is what a real one does — squashing
+     the frame to fit would put the gun out of proportion in the one picture the player keeps.
+
+     NO FILTER. It used to carry `blur((1 - quality) * 6) brightness(...)` as a stand-in for the
+     grade. That was a second opinion about a number the picture already carries: the viewfinder it
+     was copied from is defocus-blurred by the lens shader and exposed by the very shutter the
+     grade comes from, so the filter blurred an already-blurred frame by a fixed amount that had
+     nothing to do with WHY the shot lost points. */
   .print {
     position: absolute;
     left: 50%;
     top: 34%;
     transform: translate(-50%, -50%);
-    width: 300px;
+    /* A BIT LESS WIDE than the 300px it was. The print is the cropped viewfinder window, which
+       at a 16:9 screen is a 0.64 x 0.74 crop — nearly square — so a wide box was letterboxing a
+       squarish photograph inside it and `object-fit: cover` was cutting the sides off to fill the
+       gap. Narrower, the box and the crop nearly agree and almost nothing is lost. */
+    width: 256px;
     height: 210px;
-    background:
-      radial-gradient(ellipse at 50% 46%, #4a5a52 0%, #232e29 58%, #121a16 100%);
+    object-fit: cover;
+    /* crunchy, like the viewfinder it came from */
+    image-rendering: pixelated;
     border: 1px solid #556;
+
+    /* THE CANVAS COULD NOT BE READ. A print with no pixels in it must still be visibly a print —
+       an empty `<img>` collapses to nothing and the review looks like it lost its picture with no
+       explanation, which is the "a refusal has to land on a channel the player is looking at"
+       rule in a different costume. */
+    &.blank {
+      background: #14181c;
+      object-fit: none;
+    }
 
     /* The tier-1 instant camera's print: a white frame with a fat bottom lip, as opposed to
        the digital print's bare border. */
