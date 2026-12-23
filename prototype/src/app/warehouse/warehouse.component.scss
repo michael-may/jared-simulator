@@ -701,3 +701,42 @@ $vf-card-clear: calc(#{$vf-inset-v} + 1vh);
 .warehouse.station-on {
   .hud-bottom { display: none; }
 }
+
+/* TWO MARKS AT DEAD CENTRE IS ONE MARK TOO MANY. The `+` crosshair is "where am I pointing" and
+   the focus bracket is "is it sharp" — at the photo station those are the same question, and
+   drawing both put a white cross inside a red bracket in the middle of the busiest frame in the
+   game. The bracket replaces it, and comes back with the crosshair when the station closes. */
+.warehouse.photo-on .crosshair { display: none; }
+
+/* THE FOCUS MARK. Same anchor as the crosshair it replaces — the viewfinder is `inset: 0`, so 50%
+   of it is dead centre of the room, which is also where the lens is.
+
+   THE OUTLINE IS NOT DECORATION. The photo room's backdrop is WHITE and the room's worst-case frame
+   is a blown highlight: a red or green glyph on it with no dark edge behind it disappears at
+   precisely the moment the player is most likely to be squinting. `text-shadow` in four directions
+   is a cheap 1px halo and it survives the low-res upscale, which a `text-stroke` does not.
+
+   `pointer-events: none` and `user-select: none` because it sits over the canvas the mouse is
+   locked to, and a mark you can drag-select is a mark that eats the click that takes the photo. */
+.focus-mark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: 'Px437 IBM VGA 9x16', 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 22px;
+  line-height: 1;
+  letter-spacing: 0;
+  pointer-events: none;
+  user-select: none;
+  text-shadow:
+    -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000,
+    0 0 6px rgba(0, 0, 0, 0.9);
+
+  /* ONE KEYED TABLE, three rows. Green is not "good" here, it is "this is the frame you would
+     keep" — the shot is still scored linearly in `focusError`, so the mark is a coarse read of a
+     smooth quantity and the middle band exists precisely because the smooth one has no edge. */
+  &.sharp { color: #7ac498; }
+  &.near  { color: #e0c060; }
+  &.off   { color: #e06060; }
+}

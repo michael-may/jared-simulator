@@ -1,4 +1,4 @@
-<div class="warehouse dos-hud" [class.station-on]="!!station()">
+<div class="warehouse dos-hud" [class.station-on]="!!station()" [class.photo-on]="photoUp()">
   <canvas id="warehouse-canvas"></canvas>
 
   <!-- Debug coords (G). Always in the DOM so the ViewChild never has to be re-found across
@@ -74,6 +74,9 @@
     <div class="station">
       @if (st.kind === 'photo') {
         <div class="viewfinder" [class.shot]="shot()">
+          <!-- THE VIEWFINDER HAS EXACTLY ONE THING IN IT, and `@if / @else` rather than two
+               independent tests makes that structural: a focus bracket over a finished photograph is
+               a bracket on a memory, and the review face has its own bar. -->
           @if (shot(); as sh) {
             <!-- THE PHOTOGRAPH: `sh.frame`, the frame the shutter closed on, read off the render
                  canvas by `WarehouseRenderer.grabFrame()`. Not a stand-in.
@@ -90,6 +93,29 @@
                  picture of the room, not a readout. Everything that READS is in term.ts below. -->
             <img class="print" [class.instant]="st.tier === 1" [src]="sh.frame ?? ''"
                  [class.blank]="sh.frame === null" alt="" />
+          } @else {
+            <!-- THE FOCUS MARK. `[ ]` at dead centre — green `[·]` when the lens is sharp, amber
+                 `[ ]` when it is drifting, RED `[×]` when it is off. The glyph changes shape as well
+                 as the colour, so the mark still reads for a player who cannot see the red.
+
+                 "A little too hard to tell when it's in focus when everything is going on. I like
+                 the chaos, but a small indicator like that will help" — the chaos stays; this is the
+                 one thing on screen with a right answer.
+
+                 It is cut from the SAME `focusError` the lens shader blurs by (see `focusBand`), so
+                 it cannot report SHARP over a frame that is visibly soft.
+
+                 The `+` crosshair stands down while this is up (`.photo-on` in the stylesheet) so
+                 there is only ever ONE mark at dead centre. Stays a graphical overlay for the same
+                 reason the crosshair does — it is a marker on the room, not a readout. Everything
+                 that READS is in term.ts below. -->
+            @if (focusBand() === 0) {
+              <div class="focus-mark sharp">[&#183;]</div>
+            } @else if (focusBand() === 1) {
+              <div class="focus-mark near">[&nbsp;]</div>
+            } @else {
+              <div class="focus-mark off">[&#215;]</div>
+            }
           }
         </div>
       }

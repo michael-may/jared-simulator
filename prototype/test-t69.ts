@@ -18,7 +18,7 @@ import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
   offFaceFromYaw, TILT_YAW_MAX,
   photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, exposureTravelPx,
-  focusError, defaultShutter, SMEAR_PX_FULL, SHUTTERS,
+  focusBand, focusError, defaultShutter, SMEAR_PX_FULL, SHUTTERS, FOCUS_MARK_BANDS,
   FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, METER_STOPS,
   SHUTTERS, SHUTTER_LABELS, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
@@ -218,6 +218,48 @@ ck('a good shot gets no complaint',
 // the preview draws the SAME misfocus the grade charges — one opinion about one knob
 ck('focusError is what the grade charges',
    focusError(0, SUBJECT_M) === gradeShot({ focus: 0, shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2).misfocus);
+// ---- the focus mark ---------------------------------------------------------------
+// The mark is cut from `focusError`'s own 0..1, so the bands have to be inside it or a band is
+// unreachable and the mark has a state the player can never see.
+ck('the focus mark bands sit inside focusError range',
+   FOCUS_MARK_BANDS[0] > 0 && FOCUS_MARK_BANDS[1] > FOCUS_MARK_BANDS[0] && FOCUS_MARK_BANDS[1] < 1,
+   FOCUS_MARK_BANDS.join('/'));
+ck('the mark has all three states, and only three', (() => {
+  const seen = new Set<number>();
+  for (let f = 0; f <= 1.0001; f += 0.01) seen.add(focusBand(f));
+  return seen.size === 3 && seen.has(0) && seen.has(1) && seen.has(2);
+})());
+ck('the mark is monotonic in error',
+   focusBand(0) === 0 && focusBand(FOCUS_MARK_BANDS[0]) === 1 &&
+   focusBand(FOCUS_MARK_BANDS[1]) === 2 && focusBand(1) === 2);
+// THE ONE THAT MATTERS: the mark must not call a frame SHARP that the grade is already
+// discounting. Sharp means the shot is losing less than its first band's worth to focus.
+ck('the mark never says SHARP while the grade has passed the sharp cut', (() => {
+  for (let d = 0.6; d <= 7; d += 0.05) {
+    for (let f = 0; f <= 1.0001; f += 0.02) {
+      const mf = focusError(f, d);
+      if (focusBand(mf) === 0 && mf > FOCUS_MARK_BANDS[0] + 1e-9) return false;
+    }
+  }
+  return true;
+})());
+// and a ring POINTED at the subject is sharp, at every distance in the room
+ck('a ring pointed at the subject reads SHARP wherever the player stands', (() => {
+  for (const d of [0.6, 1.2, 1.7, 3.0, 7.0]) {
+    const ring = Math.log(d / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
+    if (focusBand(focusError(ring, d)) !== 0) return false;
+  }
+  return true;
+})());
+ck('stepping out of focus walks the mark DOWN, not off a cliff', (() => {
+  const d = 1.7;
+  const ring = Math.log(d / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
+  const near = Math.log((d * 1.35) / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
+  const far = Math.log((d * 2.4) / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
+  return focusBand(focusError(ring, d)) === 0 &&
+    focusBand(focusError(near, d)) > 0 && focusBand(focusError(far, d)) === 2;
+})());
+
 // the tube failing mid-shutter is a failure the shutter CANNOT answer, and the note says so
 ck('a tube dropout is named, not the shutter', (() => {
   const g = gradeShot({ focus: RING, shutter: 2, travelPx: 0, subjectM: SUBJECT_M, liveLight: 0.02 }, r2);

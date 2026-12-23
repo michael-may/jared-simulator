@@ -346,6 +346,27 @@ export function focusError(focus: number, subjectM: number): number {
   return Math.min(1, Math.abs(Math.log2(d / focalDistance(focus))) / FOCUS_OCTAVES);
 }
 
+/**
+ * The focus mark's three bands, cut from `focusError`'s OWN 0..1 range — the same number the lens
+ * shader blurs by and the grade scores out of. A mark with its own threshold would be a second
+ * opinion about one knob: it would say SHARP on the frame that was already going soft, and the
+ * player would learn to distrust it exactly when they needed it.
+ *
+ * The cuts are at a third and two thirds because `quality` is LINEAR in misfocus
+ * (`(1 - misfocus) * ...`), so those are the points where the shot itself is a third and two
+ * thirds gone — the mark describes the photograph, not an opinion about it.
+ *
+ * ⚠ Unplaytested. A bracket that flips colour is a much smaller thing to get wrong than a smear
+ * radius, but the middle band in particular is a guess: if it flickers between near and sharp while
+ * the tremor moves the ring, widen the gap before moving the cuts.
+ */
+export const FOCUS_MARK_BANDS = [0.34, 0.67] as const;
+
+/** 0 = sharp, 1 = drifting, 2 = off. Feeds the viewfinder's `[ ]` mark. */
+export function focusBand(misfocus: number): 0 | 1 | 2 {
+  return misfocus < FOCUS_MARK_BANDS[0] ? 0 : misfocus < FOCUS_MARK_BANDS[1] ? 1 : 2;
+}
+
 export interface PhotoInputs {
   focus: number;
   /** index into SHUTTERS, slowest first */

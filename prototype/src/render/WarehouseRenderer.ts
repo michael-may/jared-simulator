@@ -1373,6 +1373,10 @@ export class WarehouseRenderer {
   private lookShakeTotal = { yaw: 0, pitch: 0 };
   /** The gun the photo station has set on the table, so the viewfinder has something to frame. */
   private photoSubjectId: string | null = null;
+  /** Debug flat-lens switch. See `applyGrain()` for why grain has one writer. */
+  private lensFlat = false;
+  /** True while the top-tier photo station is up: no grain, so the print has none either. */
+  private photoGrainFree = false;
   /** Previous frame's aim, for the motion-blur measurement. */
   private camPrevYaw = 0;
   private camPrevPitch = 0;
@@ -4187,6 +4191,13 @@ export class WarehouseRenderer {
 
   setPhotoSubject(id: string | null): void {
     this.photoSubjectId = id;
+    // THE TOP-TIER CAMERA HAS NO GRAIN, and it has to be applied HERE rather than by the caller
+    // because the print is a copy of this frame: a grain-free photograph is only possible if the
+    // frame the shutter closed on was grain-free. Scoped to the station, NOT to the whole warehouse
+    // at tier 3 — the grain is the look of the building, and buying a better camera should not
+    // repaint every room the player has ever walked through.
+    this.photoGrainFree = id !== null && (this.photoTierProvider?.() ?? 1) >= 3;
+    this.applyGrain();
     const st = this.lastState;
     if (!st) return;
     for (const gun of st.guns) {
@@ -4318,6 +4329,11 @@ export class WarehouseRenderer {
    * rather than smooth: the low-res buffer is the look, and bilinear downscaling turns the grain
    * into mush (the same reason RES_SCALE and the pixel ratio are set separately).
    */
+  /** Is the frame being drawn grain-free right now? Published so a probe can prove the top tier. */
+  get photoGrainFreeNow(): boolean {
+    return this.photoGrainFree && this.lensPass.uniforms['grain'].value === 0;
+  }
+
   grabFrame(maxW = 384): string | null {
     const src = this.renderer?.domElement;
     if (!src || src.width === 0 || src.height === 0) return null;
@@ -4571,8 +4587,27 @@ export class WarehouseRenderer {
     const u = this.lensPass.uniforms;
     u['caStrength'].value = on ? 0 : LENS_CA;
     u['fisheye'].value = on ? 0 : LENS_FISHEYE;
-    u['grain'].value = on ? 0 : LENS_GRAIN;
-    u['grainChroma'].value = on ? 0 : LENS_GRAIN_CHROMA;
+    this.lensFlat = on;
+    this.applyGrain();
+  }
+
+  /**
+   * GRAIN, from every reason it might be off, in one place.
+   *
+   * Two owners now — the debug flat-lens switch and the top-tier photo station — and the moment
+   * each wrote `uniforms['grain']` directly, the later one to run won. `setFlatLens(false)` would
+   * have put the grain back on a digital-camera print, and opening the station would have undone a
+   * debug switch. **One fact, one writer** applies to a uniform exactly as it does to a field.
+   *
+   * `grainChroma` goes with `grain`: zeroing the luminance term alone leaves the coloured residual,
+   * which is a different artefact, not less of the same one (see the shader's own note).
+   */
+  private applyGrain(): void {
+    if (!this.lensPass) return;
+    const u = this.lensPass.uniforms;
+    const off = this.lensFlat || this.photoGrainFree;
+    u['grain'].value = off ? 0 : LENS_GRAIN;
+    u['grainChroma'].value = off ? 0 : LENS_GRAIN_CHROMA;
   }
   /**
    * Rotate the carried gun on top of its carry pose (tickets/T69, the clean bench).

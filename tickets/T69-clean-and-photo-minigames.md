@@ -301,6 +301,28 @@ meter"*. So there are now **two** knobs, not three:
 - **The card no longer names the gun**, and no longer prints "— 3 SHEETS" unless the budget is being
   spent. The HUD bar two lines up reads `CARRYING <NAME> FOUL … PHOTO …`; a title that advertises a
   constraint the code does not impose is a label that lies.
+- **The flow is TWO STEPS, and the cap is gone.** Shoot → review → decide. `PHOTO_SHEETS_ENABLED`
+  is false, so there is no maximum number of photos: the gate is the review itself. **A retake goes
+  back into the camera with every control on its default** — a retake that carried the last ring
+  position and the last shutter forward is a retake with the work already done, so the second sheet
+  would buy a confirmation rather than a decision. `PHOTO_FOCUS_DEFAULT` is one constant because
+  the open and the retake both write the rig AND the station signal.
+- **The review is a bar toward the best case.** `[██████░░░░]  $18` with the achieved `$10` stacked
+  directly under it. Two labelled rows made the player do the division; the bar answers "is that
+  good?" without arithmetic, and the numbers stay because a bar with no scale is a shape.
+- **THE TOP-TIER CAMERA HAS NO GRAIN** — and it has to be switched off in the VIEWFINDER, not in the
+  print, because the print is a copy of the frame. Scoped to the station, **not** to the whole
+  warehouse at tier 3: the grain is the look of the building, and buying a better camera should not
+  repaint every room. Grain now has ONE writer (`applyGrain()`), because the debug flat-lens switch
+  and the photo station were both writing `uniforms['grain']` and the later one to run won.
+- **A focus mark on the viewfinder.** `[ ]` at dead centre: green `[·]` sharp, amber `[ ]` drifting,
+  **red `[×]` off** — *"a little too hard to tell when it's in focus when everything is going on. I
+  like the chaos, but a small indicator will help."* The glyph changes shape as well as the colour,
+  so it still reads without the red. It is cut from the SAME `focusError` the lens shader blurs by
+  (`focusBand`, cuts at a third and two thirds because `quality` is linear in misfocus), so it cannot
+  report SHARP over a soft frame. The `+` crosshair **stands down while it is up** — two marks at
+  dead centre is one mark too many in the busiest frame in the game. ⚠ The two band cuts are
+  unplaytested; if the middle one flickers while the tremor moves the ring, widen the gap first.
 - **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
   (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
   it tells you which way the shutter has to go. That matters because the light **moves**: the

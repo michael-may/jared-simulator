@@ -18,7 +18,7 @@ import { clockText } from '../clock-text';
 import {
   FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS,
   TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX, defaultShutter, exposureStops, focalDistance,
-  focusError, gradeNote, gradeShot, handTremor, offFaceFromYaw, photoRig, scrubFactor,
+  focusBand, focusError, gradeNote, gradeShot, handTremor, offFaceFromYaw, photoRig, scrubFactor,
 } from './station-rigs';
 
 /**
@@ -32,6 +32,18 @@ import {
 type Station =
   | { kind: 'clean'; id: string; supply: string; floor: number; rust: number }
   | { kind: 'photo'; id: string; tier: number; focus: number; shutter: number; sway: number };
+
+/**
+ * Where the focus ring starts, on the log dial. Mid-scale rather than on the subject: a station
+ * that opened already-correct would have nothing to adjust. `0.5` reads ~2.0 m, which is roughly
+ * the photo table's distance from the interact point, so the first frame is close but not right —
+ * close enough to show the player what the ring does, off enough to be worth turning.
+ *
+ * ONE constant, because `openPhoto()` writes it twice (the rig and the station signal) and
+ * `retakePhoto()` writes it twice as well. Two typed 0.5s and a change to the opening pose is a
+ * retake that resets somewhere the station never opened.
+ */
+const PHOTO_FOCUS_DEFAULT = 0.5;
 
 /** A taken shot, on the review screen. `note` names the failure; empty when the shot is good. */
 interface Shot {
@@ -166,6 +178,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    * of "a photo minigame owns E and G" — three call sites read it for exactly that.
    */
   protected readonly photoUp = signal(false);
+
+  /**
+   * The viewfinder's focus mark: 0 sharp, 1 drifting, 2 off. Cut from the SAME `focusError` the
+   * lens shader blurs by (see `focusBand`), so the mark cannot disagree with the picture.
+   *
+   * WRITTEN ONLY WHEN THE BAND CHANGES, not every frame. The station's rAF tick runs at display
+   * rate and the tremor moves the effective error continuously; a signal write per frame is a
+   * change-detection pass per frame for a value that reads the same 60 times a second. Same rule
+   * as the panel funnel's `lastHtml`: skip a write whose bytes did not change.
+   */
+  protected readonly focusBand = signal<0 | 1 | 2>(2);
   private photoRaf = 0;
   private photoStart = 0;
   private lastScrub = 0;
@@ -955,6 +978,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const KEY_X = W - 2 - KEY_W;
     const VAL_W = 12;
     const VAL_X = W - 2 - VAL_W;
+    // The review bar's run, on the SAME grid as the rig card's FOCUS meter (label 2..11, bar from
+    // 12): one bar look per card, and two bars at different widths in one box read as two systems.
+    const BAR_X = 12;
+    const BAR_W = 20;
     // "Instant camera", not "Polaroid": a brand name is one the player could recognise and one
     // the game has no licence for — the same rule that keeps the real gun names out of the data.
     const cam = st.tier === 1 ? 'INSTANT CAMERA' : st.tier === 2 ? 'DIGITAL' : 'DIGITAL + TRIPOD';
@@ -979,13 +1006,21 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       t.strFit(2, 2, `${Math.round(sh.quality * 100)}% — ${sh.note || 'A CLEAN SHOT'}`, W - 4,
         sh.note ? { fg: C.yellow } : { fg: C.lgreen });
       const money = (v: number): string => `$${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
-      // Two labelled rows rather than one row holding both numbers. "of $75   $11" put the
-      // ceiling to the LEFT of the price it ceilings and read as a fragment; a column pair
-      // under one label column reads as what it is — what this shot is worth, and what a
-      // perfect shot would have been.
-      t.str(2, 3, 'BEST CASE', dim);
+      // A BAR TOWARD THE BEST CASE, with both numbers still on it. Two labelled rows ("BEST CASE
+      // $18 / VALUE $11") made the player do the division: $11 of $18 is two thirds, and "is that
+      // good?" is a question you should not have to answer arithmetic-wise while deciding whether
+      // to spend another sheet. The bar answers it; the numbers stay because a bar with no scale
+      // is a shape.
+      //
+      // The ceiling sits on the BAR's row and the achieved amount directly UNDER it, so the pair
+      // reads as a stack — what is possible on top, what you have on the bottom — rather than as
+      // two unrelated columns. `frac` is the same ratio the bar draws, and both numbers come from
+      // the engine's own `gunValue`, never recomputed here (see capturePhoto).
+      t.str(2, 3, 'BEST', dim);
+      t.meter(BAR_X, 3, BAR_W, sh.ceiling > 0 ? sh.value / sh.ceiling : 1,
+        { fg: C.brown });
       t.strRight(VAL_X, 3, money(sh.ceiling), VAL_W, dim);
-      t.str(2, 4, 'VALUE', dim);
+      t.str(2, 4, 'THIS SHOT', dim);
       t.strRight(VAL_X, 4, money(sh.value), VAL_W, { fg: C.lgreen });
       if (sh.shotsLeft !== null) {
         t.strFit(2, 5, `${sh.shotsLeft} sheet${sh.shotsLeft === 1 ? '' : 's'} left`, W - 4, dim);
@@ -1464,11 +1499,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // to open at 1/250, which in a dim room guaranteed a dark first shot and a "TOO DARK" scold
     // before the player had touched a control — the common case is the default.
     const shutter = defaultShutter(photoRig(tier).light);
-    this.rig = { focus: 0.5, shutter };
+    this.rig = { focus: PHOTO_FOCUS_DEFAULT, shutter };
     this.shot.set(null);
+    // Seeded from the opening pose rather than left at the reset value: the mark is read the
+    // instant the station opens, and one frame of OFF over a frame that is actually in focus
+    // teaches the player to ignore the mark.
+    this.focusBand.set(focusBand(focusError(PHOTO_FOCUS_DEFAULT, this.renderer.photoSubjectDistance)));
     this.photoStart = performance.now();
     this.nearby.set(null);
-    this.station.set({ kind: 'photo', id, tier, focus: 0.5, shutter, sway: 0 });
+    this.station.set({ kind: 'photo', id, tier, focus: PHOTO_FOCUS_DEFAULT, shutter, sway: 0 });
     this.renderer.setPhotoExposure(SHUTTERS[shutter]);
     // ⚠ Set here, not incidentally. The signal used to be the sway dot's POSITION, and the only
     // writer of a non-null value was the dot's own per-frame write — so "the photo minigame is
@@ -1507,8 +1546,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // follows you. It is read here rather than stored on open because the player can walk WHILE
       // the station is up — that is the ask framing was added for.
       const subjectM = this.renderer.photoSubjectDistance;
+      // ONE measurement, two consumers: the lens blur and the focus mark. Computed once and handed
+      // to both, because a mark that re-derived it — or a shader that guessed — is how a HUD ends
+      // up reporting SHARP over a frame that is visibly soft.
+      const mf = focusError(st.focus, subjectM);
       // The smear runs along the hand's own motion, so the direction is the tremor's velocity.
-      this.renderer.setPhotoSim(true, gain, focusError(st.focus, subjectM));
+      this.renderer.setPhotoSim(true, gain, mf);
+      const band = focusBand(mf);
+      if (band !== this.focusBand()) this.focusBand.set(band);
       // FALSE MOUSE-LOOK: the tremor is written into the camera's own aim, so the view the player
       // is correcting is the view that is moving. It is never added to the renderer's yaw/pitch —
       // that would compound into their aim and outlive the station — and the mouse delta still
@@ -1604,6 +1649,33 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     });
   }
 
+  /**
+   * RETAKE: back into the camera, with every control back where it started.
+   *
+   * This REPLACES the film budget as the thing that makes a shot cost something. There is no cap
+   * any more (`PHOTO_SHEETS_ENABLED` is false) — the gate is the review: you see the print, the
+   * number, and the bar toward the best case, and then you decide. Two steps, shoot and review.
+   *
+   * THE SETTINGS RESET, and that is the point of it. A retake that carried the last ring position
+   * and the last shutter forward is a retake with the work already done, so the second shot is not
+   * a decision — it is a confirmation. Resetting means the second sheet buys the player a real
+   * choice they have to make again: where the ring is, how long the shutter stays open, in a room
+   * whose tube has moved since. It is also the honest reading of "go back in the camera".
+   *
+   * `capturePhoto()` has ALREADY written `gun.photo` for the shot being abandoned, and the engine
+   * keeps the BEST of them, so a retake can never leave the gun worse off than it found it.
+   */
+  private retakePhoto(): void {
+    const st = this.station();
+    if (st?.kind !== 'photo') return;
+    const shutter = defaultShutter(photoRig(st.tier).light);
+    this.rig = { focus: PHOTO_FOCUS_DEFAULT, shutter };
+    this.station.update(v => (v && v.kind === 'photo'
+      ? { ...v, focus: PHOTO_FOCUS_DEFAULT, shutter } : v));
+    this.renderer.setPhotoExposure(SHUTTERS[shutter]);
+    this.shot.set(null);
+  }
+
   /** Leave the station. Committed or not, the shots already taken are taken — the engine has
    *  written `gun.photo` on every capture, so walking away cannot lose work that was paid for. */
   private leaveStation(): void {
@@ -1695,6 +1767,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // the way out; when the film runs out the row drops SPACE rather than advertising a key
       // that can only refuse.
       if (e.code === 'Space' || enter) {
+        // SHOOT on the rig face, RETAKE on the review face. One key, one meaning per face, and
+        // the card prints exactly this pair ("SPACE RETAKE" only appears while the review is up).
+        if (this.shot()) { this.retakePhoto(); return; }
         this.capturePhoto();
         return;
       }
