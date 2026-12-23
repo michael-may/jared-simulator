@@ -1760,6 +1760,12 @@ export class WarehouseRenderer {
    * smoke-t01 did exactly that against a doorway the layout rework leaves open, and read
    * the result as three broken walks.
    */
+  /** Where a doorway actually is, in world XZ — its centre, which is what the player looks
+   *  THROUGH. Derived from the leaf's own axis so this cannot drift from `doorTarget`. */
+  private doorCentre(d: DoorLeaf): [number, number] {
+    return d.axis === 'z' ? [d.at, d.plane] : [d.plane, d.at];
+  }
+
   doorTarget(): { door: DoorLeaf; label: string } | null {
     let best: { door: DoorLeaf; d2: number } | null = null;
     for (const d of this.doors) {
@@ -1768,8 +1774,7 @@ export class WarehouseRenderer {
       // a target — and since `nearby()` falls back to this for the door prompt, leaving it
       // distance-only is what let litter you had already passed keep naming the prompt.
       // The door's own centre, which is what the player is looking THROUGH.
-      const cx = d.axis === 'z' ? d.at : d.plane;
-      const cz = d.axis === 'z' ? d.plane : d.at;
+      const [cx, cz] = this.doorCentre(d);
       if (!this.inFrontOf(cx, cz)) continue;
       const d2 = (px - d.at) ** 2 + this.distToWall(d) ** 2;
       if (d2 < INTERACT_RANGE ** 2 && (!best || d2 < best.d2)) best = { door: d, d2 };
@@ -2410,9 +2415,21 @@ export class WarehouseRenderer {
   nearby(state: GameState): NearbyTarget | null {
     let best: NearbyTarget | null = null;
     let bestDist = INTERACT_RANGE;
+    // Visibility OUTRANKS proximity, and distance breaks ties within a band. `nearby()` used to
+    // be distance-only, which is why walking past litter kept the prompt on the litter instead of
+    // the doorway you were looking at.
+    //
+    // The exemptions below are the "not universally" half of the rule, and they are not
+    // arbitrary: the front door (T06), the cot, and everything keyed to a gun or crate you are
+    // CARRYING are not things you look at — they are things you are holding or standing in.
+    let bestRank = 0;
+    const wins = (d: number, rank: number) =>
+      rank > bestRank || (rank === bestRank && d < bestDist);
     const dd = this.distXZ(DESK_INTERACT[0], DESK_INTERACT[1]);
-    if (dd < bestDist) {
+    const deskRank = this.viewRank(DESK_INTERACT[0], DESK_INTERACT[1]);
+    if (wins(dd, deskRank)) {
       bestDist = dd;
+      bestRank = deskRank;
       // "COMPUTER", not "trading computer": it stands ON the trading desk, and the word
       // TRADING only made the prompt longer.
         best = { kind: 'computer', id: 'desk', label: 'computer' };
@@ -2462,8 +2479,10 @@ export class WarehouseRenderer {
       const d = this.distXZ(gx, gz);
       // Sight is tested only once the candidate has won the distance comparison, so the frame
       // loop is not segment-testing every prop in the building to find the nearest one.
-      if (d < bestDist && this.inFrontOf(gx, gz) && this.lineOfSight(gx, gz)) {
+      const rank = this.viewRank(gx, gz);
+      if (rank > 0 && wins(d, rank) && this.lineOfSight(gx, gz)) {
         bestDist = d;
+        bestRank = rank;
         // T68 req. 2: a staged gun is NO LONGER A TARGET AT ALL. It used to offer RETRIEVE,
         // which was a promise the mechanic no longer keeps. Skipping it here rather than offering
         // a dead key is how "we removed the references to unstaging" lands in the prompt: the
@@ -2476,16 +2495,20 @@ export class WarehouseRenderer {
     // "[F] CONSUME RAT" without a second key mapping to keep in step.
     for (const rat of state.rats ?? []) {
       const d = this.distXZ(rat.x, rat.z);
-      if (d < bestDist && this.inFrontOf(rat.x, rat.z) && this.lineOfSight(rat.x, rat.z)) {
+      const rank = this.viewRank(rat.x, rat.z);
+      if (rank > 0 && wins(d, rank) && this.lineOfSight(rat.x, rat.z)) {
         bestDist = d;
+        bestRank = rank;
         best = { kind: 'rat', id: rat.id, label: 'rat' };
       }
     }
     for (const holster of state.holsters) {
       if (holster.collected) continue;
       const d = this.distXZ(holster.x, holster.z);
-      if (d < bestDist && this.inFrontOf(holster.x, holster.z) && this.lineOfSight(holster.x, holster.z)) {
+      const rank = this.viewRank(holster.x, holster.z);
+      if (rank > 0 && wins(d, rank) && this.lineOfSight(holster.x, holster.z)) {
         bestDist = d;
+        bestRank = rank;
         best = { kind: 'holster', id: holster.id, label: 'Holster' };
       }
     }
@@ -2493,15 +2516,19 @@ export class WarehouseRenderer {
       if (pkg.opened) continue;
       const [px, pz] = this.physPos(pkg.id, pkg.x, pkg.z);
       const d = this.distXZ(px, pz);
-      if (d < bestDist && this.inFrontOf(px, pz) && this.lineOfSight(px, pz)) {
+      const rank = this.viewRank(px, pz);
+      if (rank > 0 && wins(d, rank) && this.lineOfSight(px, pz)) {
         bestDist = d;
+        bestRank = rank;
         best = { kind: 'package', id: pkg.id, label: `crate (${pkg.count} guns inside)` };
       }
     }
     for (const item of state.trash) {
       const d = this.distXZ(item.x, item.z);
-      if (d < bestDist && this.inFrontOf(item.x, item.z) && this.lineOfSight(item.x, item.z)) {
+      const rank = this.viewRank(item.x, item.z);
+      if (rank > 0 && wins(d, rank) && this.lineOfSight(item.x, item.z)) {
         bestDist = d;
+        bestRank = rank;
         // Named per kind (T67). One label for four shapes meant the prompt said "CLEAN UP
         // PACKING TRASH" while you were looking at a puddle. `undefined` is pre-T67 waste.
         best = {
@@ -2520,10 +2547,22 @@ export class WarehouseRenderer {
     // Doors are checked only once nothing closer was found: standing in a doorway should
     // never out-prompt the gun you came in here to pick up.
     const door = this.doorTarget();
-    if (!best && door) {
-      // Destination only: the prompt's verb carries open/close (see promptKey/verb ladder in
-      // the warehouse component), so the action isn't stated twice.
-      best = { kind: 'door', id: door.door.id, label: door.label };
+    if (door) {
+      // Doors compete on the SAME ranking now rather than only filling a gap. As a fallback
+      // they could never win: `if (!best)` means a rank-1 target standing at the edge of view
+      // still beat a doorway the player was looking straight at, which is the bug this ranking
+      // exists to fix. Standing in a doorway still loses to the gun you came in to pick up,
+      // because that gun is nearer AND normally in view.
+      const [cx, cz] = this.doorCentre(door.door);
+      const d = this.distXZ(cx, cz);
+      const rank = this.viewRank(cx, cz);
+      if (rank > 0 && wins(d, rank)) {
+        bestRank = rank;
+        bestDist = d;
+        // Destination only: the prompt's verb carries open/close (see promptKey/verb ladder in
+        // the warehouse component), so the action isn't stated twice.
+        best = { kind: 'door', id: door.door.id, label: door.label };
+      }
     }
     return best;
   }
@@ -5314,6 +5353,42 @@ export class WarehouseRenderer {
    * Standing exactly on a point counts as in view. There is no direction to it, and dropping it
    * would make the cot or the desk unreachable at the moment you arrive.
    */
+  /**
+   * Half-angle of the "plainly visible" wedge, derived from the REAL camera rather than
+   * guessed, so the ranking matches what is actually on screen instead of a constant that
+   * drifts when the lens changes.
+   */
+  private viewHalfAngle(): number {
+    const cam = this.camera;
+    if (!cam) return 0.9; // ~52 deg, a stand-in for a wide first-person view
+    const v = (cam.fov * Math.PI) / 180;
+    return Math.atan(Math.tan(v / 2) * (cam.aspect || 1.6));
+  }
+
+  /**
+   * How plainly is this point visible? 2 = inside the view wedge, 1 = in front of the camera
+   * plane but out to the side, 0 = behind, so not a target at all.
+   *
+   * Distance alone picked the litter you had just walked past over the doorway you were
+   * looking at. Visibility is the better first key: you interact with the thing you are
+   * looking at, and proximity is the tie-break WITHIN a visibility band.
+   *
+   * Horizontal only, deliberately. Pitch would make the answer change when you look at the
+   * ceiling while standing over something, which reads as the target vanishing rather than as
+   * being out of view.
+   */
+  private viewRank(x: number, z: number): number {
+    const dx = x - this.pos.x;
+    const dz = z - this.pos.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-3) return 2;
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    const cos = (dx * fx + dz * fz) / len;
+    if (cos <= 0) return 0;
+    return cos >= Math.cos(this.viewHalfAngle()) ? 2 : 1;
+  }
+
   private inFrontOf(x: number, z: number): boolean {
     const dx = x - this.pos.x;
     const dz = z - this.pos.z;
