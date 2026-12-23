@@ -12,7 +12,7 @@
 };
 
 import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, PHOTO_TIER_CEIL, RUST_VALUE_LOSS, photoRoomLight,
-  photoTubeFlicker } from './src/engine/GameEngine';
+  photoTubeFlicker, NO_PHOTO_FACTOR, photoValueFactor } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
@@ -566,6 +566,48 @@ ck('the rig and the room are the SAME light',
     if (sum / Math.round(0.2 * HZ) > 0.8 && v.some((x, j) => j > i && j < i + Math.round(0.2 * HZ) && x < 0.3)) stutter++;
   }
   ck('the stutter still bites inside a bright stretch', stutter > 0, `${stutter} windows`);
+}
+
+console.log('\n\u00a7PHOTO FLOOR \u2014 a weak shot must never be worth less than no shot');
+{
+  // The tier CAPS were documented as sitting above NO_PHOTO_FACTOR "deliberately" so no camera
+  // could be a downgrade. Nothing applied that to the SHOT'S QUALITY, so a careless shot banked
+  // below the floor and the gun sold for LESS than if it had never been photographed at all.
+  // Observed as "taking photos doesn't seem to be updating the bar" \u2014 it was not updating it,
+  // because for any shot under 0.5 the price moved DOWN.
+  ck('the floor is the no-photo price', photoValueFactor(0.481) === NO_PHOTO_FACTOR,
+     `${photoValueFactor(0.481)}`);
+  ck('a null photo is the no-photo price', photoValueFactor(null) === NO_PHOTO_FACTOR, '');
+  ck('undefined is the no-photo price', photoValueFactor(undefined) === NO_PHOTO_FACTOR, '');
+  ck('a good shot passes through untouched', photoValueFactor(0.7) === 0.7, '');
+  ck('a perfect shot passes through untouched', photoValueFactor(1) === 1, '');
+  // monotonic: improving a shot never lowers its factor
+  let mono = true;
+  for (let q = 0; q < 1; q += 0.01) {
+    if (photoValueFactor(q + 0.01) < photoValueFactor(q) - 1e-12) mono = false;
+  }
+  ck('the factor never DECREASES as the shot improves', mono, '');
+
+  // and through the engine, which is the number the bar and the sale both read
+  const e = new GameEngine();
+  e.dispatch({ type: 'newGame', slot: 1 });
+  const st = e.state!;
+  const g = st.guns[0];
+  g.rust = 1.0; g.photo = null;
+  const bare = e.gunValue(g);
+  const weak = (() => { g.photo = 0.481; return e.gunValue(g); })();
+  const good = (() => { g.photo = 0.7; return e.gunValue(g); })();
+  ck('a weak photograph never loses value against no photograph', weak >= bare - 1e-9,
+     `$${bare.toFixed(2)} -> $${weak.toFixed(2)}`);
+  ck('a good photograph still beats no photograph', good > bare, `$${bare.toFixed(2)} -> $${good.toFixed(2)}`);
+  // the bar's two segments must still add up to the price the sale uses
+  for (const q of [null, 0.481, 0.55, 0.7, 1.0]) {
+    g.photo = q;
+    const parts = e.gunValueParts(g);
+    ck(`condition$ + photo$ === gunValue at photo ${q}`,
+       Math.abs(parts.condition + parts.photo - parts.total) < 1e-9,
+       `${parts.condition.toFixed(2)} + ${parts.photo.toFixed(2)} vs ${parts.total.toFixed(2)}`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

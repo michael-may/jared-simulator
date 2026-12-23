@@ -319,3 +319,56 @@ Three readings, and they are not the same change:
 
 **(a)** and **(c)** leave the economy alone. **(b)** contradicts the earlier cap (*"a full fouling
 level shouldn't drop the photo's value by more than 25%"*) unless that ruling is reopened.
+
+### 11 THE REAL CAUSE of "taking photos doesn't update the bar" — a weak shot was worth LESS than no shot
+
+Traced through the real keypress route (`/tmp/barpath.mjs`: F → SPACE → ENTER, reading the bar and
+the engine at every step). The shot **banked**, and the price **did not move**:
+
+```
+BEFORE      photo=null   $13 / $520
+AT SHUTTER  photo=0.481  $13 / $520     <-- banked, and worth the same
+```
+
+`gunValue = base × (1 − 0.95 × rust) × (gun.photo ?? NO_PHOTO_FACTOR)`. With `NO_PHOTO_FACTOR = 0.5`,
+**any shot scoring below 0.5 made the gun worth less than never photographing it at all**:
+`520 × 0.05 × 0.481 = $12.51` against `$13.00` for no photo.
+
+**This is not an edge case — it is the common case.** A player who presses SPACE at the station
+without touching a control scores ~0.48. The game was taxing the *attempt* at the service.
+
+⚠ **The intent was already written down and only half-implemented.** `PHOTO_TIER_CEIL` carries:
+*"THE CAPS SIT ABOVE `NO_PHOTO_FACTOR`, deliberately. A camera that could not beat no photo at all
+would make the first room unlock a downgrade."* That floors the **best** a tier can bank. Nothing
+applied it to the **shot's quality**, which is the half that actually varies.
+
+**Fixed** with `photoValueFactor(photo) = max(NO_PHOTO_FACTOR, photo ?? NO_PHOTO_FACTOR)`, in ONE
+export used by both `gunValue` and `gunValueParts` — they must never disagree about the same
+photograph. 13 new assertions in `test-t69` (133/133), including monotonicity and
+`condition$ + photo$ === gunValue` at five photo levels.
+
+| shot | factor | total | brown | cyan |
+|---|---|---|---|---|
+| none | 0.500 | $13.00 | $13.00 | $0.00 |
+| 0.481 (was $12.51) | 0.500 | **$13.00** | $13.00 | $0.00 |
+| 0.70 | 0.700 | $18.20 | $13.00 | $5.20 |
+| 1.00 | 1.000 | $26.00 | $13.00 | $13.00 |
+
+### 12 Retake no longer resets the camera — overruling a recorded decision
+
+*"let's not reset the camera settings on 'retake' i think that's more frustrating than fun."*
+
+This overrules *"a retake that carries the last settings forward is a confirmation, not a
+decision."* **The part of that ruling that still holds is the worry underneath it, and the worry was
+already satisfied elsewhere:** a retake cannot re-roll the SCORE, because `gun.photo` is
+best-shot-wins. What the old code reset was the RIG — and resetting the rig is the frustrating
+half, since focus and shutter are the two knobs the player just spent a shot learning about.
+Carrying them forward also makes iteration legible: adjust one knob, retake, watch the number move.
+
+**Reopening the station still resets**, which is a new decision rather than a retake.
+`/tmp/retake.mjs` 7/7 — both knobs carry across a retake and both reset on reopen.
+
+⚠ **Probe trap found here:** the test funded itself to LEVEL 8, and `photoRig(3).manualFocus` is
+false — auto-focus holds the ring and refuses the wheel with a toast. The probe was moving a knob
+that is locked by design and reading the lock as a broken carry-forward. **Focus is only manual at
+tier 1–2.**

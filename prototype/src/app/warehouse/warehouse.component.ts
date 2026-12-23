@@ -40,9 +40,12 @@ type Station =
  * the photo table's distance from the interact point, so the first frame is close but not right —
  * close enough to show the player what the ring does, off enough to be worth turning.
  *
- * ONE constant, because `openPhoto()` writes it twice (the rig and the station signal) and
- * `retakePhoto()` writes it twice as well. Two typed 0.5s and a change to the opening pose is a
- * retake that resets somewhere the station never opened.
+ * ONE constant, because `openPhoto()` writes it twice (the rig and the station signal). Two typed
+ * 0.5s and a change to the opening pose is a station that opens somewhere its own reset never
+ * reaches.
+ *
+ * ⚠ `retakePhoto()` NO LONGER writes it — a retake carries the player's settings forward now, so
+ * this is the OPENING pose and nothing else.
  */
 const PHOTO_FOCUS_DEFAULT = 0.5;
 
@@ -1779,11 +1782,20 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private retakePhoto(): void {
     const st = this.station();
     if (st?.kind !== 'photo') return;
-    const shutter = defaultShutter(photoRig(st.tier).light);
-    this.rig = { focus: PHOTO_FOCUS_DEFAULT, shutter };
-    this.station.update(v => (v && v.kind === 'photo'
-      ? { ...v, focus: PHOTO_FOCUS_DEFAULT, shutter } : v));
-    this.renderer.setPhotoExposure(SHUTTERS[shutter]);
+    // ⚠ THE SETTINGS CARRY FORWARD. This OVERRULES a recorded decision — "a retake that carries
+    // the last settings forward is a confirmation, not a decision" — on a playtest ruling
+    // (2026-12-24): *"let's not reset the camera settings on 'retake' i think that's more
+    // frustrating than fun."*
+    //
+    // The part of the old ruling that still holds is the worry underneath it: a retake should not
+    // be a free re-roll of nothing. That worry is about the SCORE, and the score was never reset
+    // anyway — `gun.photo` is best-shot-wins, so a retake cannot lower what is banked. What the old
+    // code reset was the RIG, and resetting the rig is the frustrating half: focus and shutter are
+    // the two knobs the player just spent the shot learning about, and putting them back to their
+    // defaults made every retake start from a worse setting than the one that was on screen.
+    //
+    // Carrying them forward is also what makes iteration legible: adjust one knob, retake, watch
+    // the number move. Resetting tested whether the player could rediscover the setting.
     this.shot.set(null);
   }
 

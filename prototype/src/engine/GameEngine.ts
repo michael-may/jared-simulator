@@ -166,6 +166,27 @@ export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half pric
  */
 export const PHOTO_TIER_CEIL = [0.7, 0.85, 1.0];
 
+/**
+ * What a banked photograph is worth, in value-factor terms.
+ *
+ * ⚠ THE FLOOR IS ON THE SHOT, not just on the caps. `PHOTO_TIER_CEIL` was documented as sitting
+ * above `NO_PHOTO_FACTOR` "deliberately" so that no camera could be a downgrade — but that only
+ * capped the BEST a tier could bank. Nothing stopped a WEAK shot from banking below the floor, and
+ * a weak shot is the common case, not the edge: a first-time player who presses SPACE at the
+ * station without touching a control scores ~0.48, which made the gun worth **less** than leaving
+ * it unstaged (`520 × 0.05 × 0.481 = $12.51` against `$13.00` for no photo at all). The game was
+ * taxing the attempt at the service.
+ *
+ * Observed as "taking photos doesn't seem to be updating the bar" — and it genuinely was not:
+ * the shot banked, the price did not move, and for any shot under 0.5 it moved DOWN.
+ *
+ * ONE EXPORT because two call sites compute this (`gunValue` and `gunValueParts`) and they must
+ * never disagree about the same photograph — the bar and the sale price read it independently.
+ */
+export function photoValueFactor(photo: number | null | undefined): number {
+  return Math.max(NO_PHOTO_FACTOR, photo ?? NO_PHOTO_FACTOR);
+}
+
 /** The photo factor a shot of this quality banks on this camera. Pure, for the tests. */
 export function photoFactorOf(quality: number, photoTier: number): number {
   const ceil = PHOTO_TIER_CEIL[Math.min(PHOTO_TIER_CEIL.length - 1, Math.max(0, photoTier - 1))];
@@ -3282,7 +3303,7 @@ export class GameEngine {
     // clean quality = 1 - RUST_VALUE_LOSS*fouling; photo quality gates the rest
     // (no photo = half price). See RUST_VALUE_LOSS for why this is not simply `1 - rust`.
     const clean = 1 - RUST_VALUE_LOSS * gun.rust;
-    return gun.baseValue * clean * (gun.photo ?? NO_PHOTO_FACTOR);
+    return gun.baseValue * clean * photoValueFactor(gun.photo);
   }
 
   /**
@@ -3304,7 +3325,9 @@ export class GameEngine {
     // everything above it is the photograph's. A gun with no photo has an EMPTY cyan segment, which
     // is the other half of the same rule — the bar reports work done, not work owed.
     const clean = Math.max(0, 1 - RUST_VALUE_LOSS * gun.rust);
-    const pf = gun.photo ?? NO_PHOTO_FACTOR;
+    // FLOORED, so a weak shot cannot push the condition segment below the no-photo price and make
+    // taking the photograph read as a loss on the bar as well as in the bank.
+    const pf = photoValueFactor(gun.photo);
     const total = gun.baseValue * clean * pf;
     return {
       condition: gun.baseValue * clean * Math.min(pf, NO_PHOTO_FACTOR),
