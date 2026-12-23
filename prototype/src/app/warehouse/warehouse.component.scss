@@ -574,7 +574,10 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: 9vh;
+  /* INSIDE the viewfinder's window (its inset is 13% top and bottom), not hanging off the
+     bottom of the screen over the black. The card is the camera's own readout, so it belongs
+     in the frame the camera is looking through. */
+  padding-bottom: 15vh;
 
   /* Same cells as .hud-panel. Scoped rather than inherited because the card sits OUTSIDE
      `.dos-hud`, which is where that font-family is declared. */
@@ -588,31 +591,30 @@
   }
 }
 
-/* The viewfinder: the sway dot and the print, and nothing that reads. It is a PICTURE
-   of the room, like the crosshair, so it stays CSS; the card beside it is the DOS
-   terminal and answers for it. The old steadiness frame is gone — the dot now moves
-   with the rig's own amplitude, so a tripod stops it in one place instead of the
-   overlay having a second idea. */
+/* The viewfinder: its window, and the print. It is a PICTURE of the room, like the
+   crosshair, so it stays CSS; the card is the DOS terminal and answers for it. The old
+   steadiness frame AND the sway dot are both gone — the tremor is written into the
+   camera's own aim now, so a dot tracking a second expression of it would be a
+   readout that could disagree with the view it claims to show. */
 .viewfinder {
   position: absolute;
   inset: 0;
 
-  .vf-sway {
+  /* THE WINDOW. The 3D scene is full-viewport and always was; what says "you are looking
+     through a viewfinder" is this mask — everything outside the frame is knocked back, so the
+     room reads as seen through a piece of glass rather than as the warehouse with a dot on it.
+     CSS rather than a Term because it is a picture of the room, not a readout. */
+  &::before {
+    content: '';
     position: absolute;
-    width: 9px;
-    height: 9px;
-    margin: -4.5px;
-    border-radius: 50%;
-    background: #ff6b6b;
-    box-shadow: 0 0 10px rgba(255, 80, 80, 0.9);
-    transform: translate(-50%, -50%);
-  }
-
-  .station-card {
-    position: absolute;
-    left: 50%;
-    bottom: 9vh;
-    transform: translateX(-50%);
+    inset: 13% 18%;
+    box-shadow:
+      /* PURE BLACK, not a knock-back: the point of the frame is that everything outside the
+         window is not the photograph, and a translucent surround leaves the room faintly
+         visible in it, which reads as a dim overlay rather than as a viewfinder. One huge
+         spread instead of four bars, so the window's edges cannot drift out of register. */
+      0 0 0 9999px #000,
+      0 0 0 1px rgba(122, 196, 152, 0.30) inset;
   }
 
   /* a real capture would land here; until then the print is a blurred stand-in */
@@ -627,7 +629,9 @@
       radial-gradient(ellipse at 50% 46%, #4a5a52 0%, #232e29 58%, #121a16 100%);
     border: 1px solid #556;
 
-    &.polaroid {
+    /* The tier-1 instant camera's print: a white frame with a fat bottom lip, as opposed to
+       the digital print's bare border. */
+    &.instant {
       border: 10px solid #e8e4d8;
       border-bottom-width: 34px;
       box-shadow: 0 8px 26px rgba(0, 0, 0, 0.7);

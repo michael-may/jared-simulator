@@ -66,7 +66,7 @@ export interface Gun {
   /** photo quality 0..1 once photographed at the photo station; null = not yet */
   photo: number | null;
   /**
-   * Sheets of film left on the polaroid (tickets/T69). **Absent or undefined = unlimited**,
+   * Sheets of film left on the instant camera (tickets/T69). **Absent or undefined = unlimited**,
    * which is what a digital camera has and what every gun is before the station is used —
    * so an existing save needs no migration and no read site has to distinguish "never shot"
    * from "no film left".

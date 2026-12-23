@@ -16,7 +16,8 @@ import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
   offFaceFromYaw, TILT_YAW_MAX,
-  photoRig, idealExposure, idealFocus, gradeShot, gradeNote, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
+  photoRig, idealFocus, gradeShot, gradeNote, exposureStops, motionSmear, focusError, METER_STOPS,
+  SHUTTERS, SHUTTER_LABELS, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
 
 let pass = 0, fail = 0;
@@ -93,38 +94,93 @@ ck('progress clamps past the floor', scrubProgress(1, 0.45, 0.2) === 1);
 
 // ---------------------------------------------------------------- photo rig
 const r1 = photoRig(1), r2 = photoRig(2), r3 = photoRig(3);
-ck('tier1: everything manual, poor light, 3 sheets',
-   r1.manualFocus && r1.manualAperture && r1.manualExposure && r1.shots === 3 && r1.light < 0.5);
-ck('tier2: light fixed + auto exposure, still 3->unlimited',
-   !r2.manualExposure && r2.light === 1 && r2.shots === Infinity && r2.manualFocus);
-ck('tier3: tripod removes sway entirely', r3.sway === 0 && !r3.manualFocus && !r3.manualAperture);
+// The rig used to carry `manualAperture` and `manualExposure`; both are gone with the aperture
+// and the exposure knob. The shutter is manual at EVERY tier on purpose — an auto-exposing body
+// would compensate for the failing tube and delete the room's one hazard.
+ck('tier1: manual focus, poor light, 3 sheets',
+   r1.manualFocus && r1.shots === 3 && r1.light < 0.5);
+ck('tier2: light fixed, still 3->unlimited',
+   r2.light === 1 && r2.shots === Infinity && r2.manualFocus);
+ck('tier3: tripod removes sway and focus, but NOT the shutter',
+   r3.sway === 0 && !r3.manualFocus);
 ck('rig shots match the engine constant', RIG_SHOTS === PHOTO_SHOTS_TIER1);
-ck('poor light wants MORE exposure', idealExposure(r1) > idealExposure(r2),
-   `${idealExposure(r1).toFixed(2)} vs ${idealExposure(r2).toFixed(2)}`);
+// The premise this replaces: "poor light wants more exposure" was about a 0..1 knob. In stops the
+// same fact is that a dark room needs a slower speed, and the meter says so out loud.
+ck('poor light reads a stop or more under, at the same speed',
+   exposureStops(2, r1.light) < exposureStops(2, r2.light) - 1,
+   `${exposureStops(2, r1.light).toFixed(2)} vs ${exposureStops(2, r2.light).toFixed(2)}`);
+// `[` steps DOWN the list, which is a SLOWER speed and therefore a BRIGHTER frame — one stop.
+ck('one shutter step is exactly one stop',
+   Math.abs(exposureStops(2, 1) - exposureStops(1, 1) + 1) < 1e-9);
+ck('a normally lit room is exposed at 1/60', Math.abs(exposureStops(2, 1)) < 1e-9);
+ck('every speed has a label', SHUTTER_LABELS.length === SHUTTERS.length);
+ck('speeds run slow to fast', SHUTTERS.every((v, i) => i === 0 || v < SHUTTERS[i - 1]));
 ck('ideal focus is stable per gun', idealFocus('mosin') === idealFocus('mosin'));
 ck('ideal focus varies between guns', idealFocus('mosin') !== idealFocus('fg42'));
 ck('ideal focus stays in a reachable band', idealFocus('mosin') >= 0.2 && idealFocus('mosin') <= 0.8);
 
-// the whole point of three controls: aperture is a trade-off, not a betterness knob
+// THE SHUTTER TRADE: light against motion. The old pair was aperture (light vs depth of field)
+// plus an exposure knob; both consequences were invisible, so this is the version where one knob's
+// two costs are things the player can see — a dark or blown frame, and a smeared one.
 const want = idealFocus('mosin');
-const sharpWide = gradeShot({ focus: want, aperture: 0, exposure: idealExposure(r2), swayOffset: 0, gunId: 'mosin' }, r2);
-const sharpStop = gradeShot({ focus: want, aperture: 1, exposure: idealExposure(r2), swayOffset: 0, gunId: 'mosin' }, r2);
-ck('wide open costs depth of field', sharpWide.quality < sharpStop.quality,
-   `${sharpWide.quality.toFixed(2)} vs ${sharpStop.quality.toFixed(2)}`);
-// but in a DARK room, wide open wins — that is the trade-off, not a bug
-const darkWide = gradeShot({ focus: want, aperture: 0, exposure: idealExposure(r1), swayOffset: 0, gunId: 'mosin' }, r1);
-ck('a good shot is actually good', sharpStop.quality > 0.85, `${sharpStop.quality.toFixed(2)}`);
+const slow = gradeShot({ focus: want, shutter: 0, swayOffset: 0.8, gunId: 'mosin' }, r2);
+const fast = gradeShot({ focus: want, shutter: 4, swayOffset: 0.8, gunId: 'mosin' }, r2);
+ck('a slow shutter smears the hand', slow.blur > fast.blur,
+   `${slow.blur.toFixed(2)} vs ${fast.blur.toFixed(2)}`);
+ck('a fast shutter freezes it', fast.blur < 0.05, `${fast.blur.toFixed(2)}`);
+// and the same knob costs light, so neither end is free
+ck('a fast shutter in a dark room is underexposed',
+   fast.stops < -1 && gradeNote(fast).startsWith('TOO DARK'),
+   `${fast.stops.toFixed(2)} stops`);
+ck('a slow shutter in a bright room blows out',
+   slow.stops > 1 && gradeNote(slow).startsWith('BLOWN'), `${slow.stops.toFixed(2)} stops`);
+// the meter's centre is reachable at every tier: this is a skill, not a coin flip
+ck('a lit room has a correct speed', (() => {
+  const g = gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2);
+  return Math.abs(g.stops) < 0.01 && g.exposureErr === 0;
+})());
+ck('a dark room is correct one step slower', (() => {
+  const g = gradeShot({ focus: want, shutter: 1, swayOffset: 0, gunId: 'mosin' }, r1);
+  return g.exposureErr === 0 && gradeNote(g) === '';
+})());
+ck('the meter pins at full scale', (() => {
+  const g = gradeShot({ focus: want, shutter: 0, swayOffset: 0, gunId: 'mosin' },
+    { ...photoRig(2), light: 0.01 });
+  return Math.abs(exposureStops(0, 0.01)) > METER_STOPS;
+})());
+ck('a good shot is actually good', (() => {
+  const g = gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2);
+  return g.quality > 0.85;
+})(), '');
 
-// sway matters, and the tripod is a real upgrade rather than a cosmetic one
-const sway1 = gradeShot({ focus: want, aperture: 1, exposure: idealExposure(r1), swayOffset: 0.9, gunId: 'mosin' }, r1);
-const sway3 = gradeShot({ focus: want, aperture: 1, exposure: idealExposure(r3), swayOffset: 0.9, gunId: 'mosin' }, r3);
-ck('sway blurs at tier 1', sway1.quality < 0.85, `${sway1.quality.toFixed(2)}`);
-ck('tripod makes sway irrelevant', sway3.quality > 0.85, `${sway3.quality.toFixed(2)}`);
+// the tripod takes the tremor to zero, which is what makes a slow shutter safe on it
+ck('sway blurs at tier 1 on a slow shutter', (() => {
+  const g = gradeShot({ focus: want, shutter: 0, swayOffset: 0.9, gunId: 'mosin' }, r1);
+  return g.blur > 0.2 && g.quality < 0.85;
+})());
+// The claim is about MOTION, not about the frame being good: at 1/15 in a lit room a tripod's
+// shot is still over-exposed, and no tripod in the world fixes that. Asserting quality here
+// would be asserting something about the meter, which is a different check two rows up.
+ck('tripod makes sway irrelevant even at 1/15', (() => {
+  const hand = gradeShot({ focus: want, shutter: 0, swayOffset: 0.9, gunId: 'mosin' }, r1);
+  const trip = gradeShot({ focus: want, shutter: 0, swayOffset: 0.9, gunId: 'mosin' }, r3);
+  return trip.blur === 0 && hand.blur > 0.2;
+})());
 ck('misfocus is its own failure', (() => {
-  const g = gradeShot({ focus: 0, aperture: 1, exposure: idealExposure(r2), swayOffset: 0, gunId: 'mosin' }, r2);
+  const g = gradeShot({ focus: 0, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2);
   return g.misfocus > g.blur && gradeNote(g) === 'OUT OF FOCUS';
 })());
-ck('a good shot gets no complaint', gradeNote(sharpStop) === '');
+ck('a good shot gets no complaint',
+   gradeNote(gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2)) === '');
+// the preview draws the SAME misfocus the grade charges — one opinion about one knob
+ck('focusError is what the grade charges',
+   focusError(0, 'mosin') === gradeShot({ focus: 0, shutter: 2, swayOffset: 0, gunId: 'mosin' }, r2).misfocus);
+// the tube failing mid-shutter is a failure the shutter CANNOT answer, and the note says so
+ck('a tube dropout is named, not the shutter', (() => {
+  const g = gradeShot({ focus: want, shutter: 2, swayOffset: 0, gunId: 'mosin', liveLight: 0.02 }, r2);
+  return g.lightFailed && g.exposureErr > 0.2 && gradeNote(g) === 'THE LIGHT FAILED — WAIT FOR IT';
+})());
+ck('motionSmear is zero when the hand is still', motionSmear(0, 0) === 0);
 
 // ---------------------------------------------------------------- the film budget
 at(3000); gun(1.0);
@@ -162,8 +218,10 @@ ck('the rig and the room are the SAME light',
 // The grade is the consumer that makes the number matter: dim light must actually cost quality,
 // or the room's dimness is set dressing rather than a reason to buy the lighting upgrade.
 {
-  const dim = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), aperture: 0.5, exposure: 0.5, swayOffset: 0.5 }, photoRig(1));
-  const lit = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), aperture: 0.5, exposure: 0.5, swayOffset: 0.5 }, photoRig(2));
+  // At ONE fixed speed, so the difference measured is the ROOM's and not the player's choice of
+  // dial. A shutter chosen per room would expose the same frame twice and prove nothing.
+  const dim = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), shutter: 2, swayOffset: 0.5 }, photoRig(1));
+  const lit = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), shutter: 2, swayOffset: 0.5 }, photoRig(2));
   ck('a dim room costs a hand-held shot quality', dim.quality < lit.quality,
      `${dim.quality.toFixed(2)} vs ${lit.quality.toFixed(2)}`);
 }

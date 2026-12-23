@@ -65,13 +65,15 @@
        the view being replaced. `station()` is the single owner of "a minigame is up", which is
        why the walk handler and these overlays cannot both be live at once.
 
-       What is left here is GRAPHICAL only — the sway dot and the print, both pictures of the
-       room. Every word is in the card, which is a `Term` (see `drawStationCard`). -->
+       What is left here is GRAPHICAL only — the viewfinder's window and the print, both
+       pictures of the room. Every word is in the card, which is a `Term` (see
+       `drawStationCard`). The sway dot that used to live in here is gone: the tremor is written
+       into the camera's own aim now, so a second marker for it would be a readout of a number
+       the player can already see the view do. -->
   @if (station(); as st) {
     <div class="station">
       @if (st.kind === 'photo') {
         <div class="viewfinder" [class.shot]="shot()">
-          <div class="vf-sway" [style.left.%]="photo()?.x ?? 50" [style.top.%]="photo()?.y ?? 50"></div>
           @if (shot(); as sh) {
             <!-- The photo itself is a STAND-IN (see the ticket): a blurred, brightened frame
                  rather than a real render of the gun, because the grade is what the player has
@@ -79,7 +81,7 @@
                  graphical overlay for the same reason the crosshair does — it is a picture of
                  the room, not a readout. Everything that READS is drawn by term.ts below. -->
             <div class="print" [style.filter]="'blur(' + ((1 - sh.quality) * 6) + 'px) brightness(' + (0.55 + sh.quality * 0.7) + ')'"
-                 [class.polaroid]="st.tier === 1"></div>
+                 [class.instant]="st.tier === 1"></div>
           }
         </div>
       }

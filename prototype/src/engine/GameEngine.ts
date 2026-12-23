@@ -141,10 +141,10 @@ export const CLEAN_FOUL_FLOOR = [0.45, 0.25, 0.0] as const;
 export const CLEAN_SUPPLY_NAMES = ['PAPER TOWELS + WATER', 'BRAKE CLEANER + RAGS', 'SOLVENTS + PATCHES'] as const;
 export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half price
 /**
- * Sheets of film a tier-1 polaroid carries (tickets/T69 Q7). Lives HERE rather than beside the
+ * Sheets of film a tier-1 instant camera carries (tickets/T69 Q7). Lives HERE rather than beside the
  * photo rig math because the engine owns the budget: it decrements `gun.shotsLeft` and refuses
  * the fourth shot, so the number has to be readable from the lower layer. The rig imports it
- * back down rather than keeping its own copy — two numbers for one fact is how a polaroid ends
+ * back down rather than keeping its own copy — two numbers for one fact is how an instant camera ends
  * up with three sheets on the label and four in the tank.
  */
 export const PHOTO_SHOTS_TIER1 = 3;
@@ -167,6 +167,38 @@ export const PHOTO_ROOM_LIGHT = [0.42, 1.0] as const;
 /** `PHOTO_ROOM_LIGHT[tier - 1]`, clamped. Index 0 is tier 1. */
 export function photoRoomLight(tier: number): number {
   return PHOTO_ROOM_LIGHT[Math.min(PHOTO_ROOM_LIGHT.length - 1, Math.max(0, Math.round(tier) - 1))];
+}
+
+/**
+ * A failing fluorescent tube, 0..1 — the flicker stacked on top of `photoRoomLight`.
+ *
+ * It lives HERE rather than in the renderer because the grade consumes it: the renderer draws the
+ * room and the shot is graded by the engine, and a flicker only one of them knows about is a room
+ * that goes black while the photograph comes out fine. Same reason `photoRoomLight` is here.
+ *
+ * Steps rather than sine-wobbles — a smooth dip reads as a slow pulse, and what reads as a FAILING
+ * tube is the light being off and then on. Deterministic in `t` (a hash of the cell, no
+ * `Math.random`), so a screenshot of a flicker is reproducible.
+ *
+ * ⚠ Tuning numbers, unplaytested, and the two that matter are the DEPTH and the RATE. An earlier
+ * mix (72% full / 20% at 0.34 / 8% at 0.10, stepping 11×/s) barely registered: at 90 ms a cell the
+ * deep dropouts were shorter than a blink and the shallow ones cost almost nothing, so the room
+ * read as dim rather than as failing. Now 45% of cells are meaningfully dark, the floor is near
+ * zero, and a cell lasts ~143 ms — long enough to SEE and long enough that pressing the shutter
+ * during one ruins the frame, which is the point: the light is a hazard the player can watch and
+ * wait out, not a tax on every shot.
+ */
+export function photoTubeFlicker(t: number): number {
+  const cell = Math.floor(t * 7);
+  // hashUnitInt lives in the renderer (it hashes geometry ids); this is a plain integer mix so
+  // the engine layer does not depend on a render file.
+  let h = Math.imul(cell ^ 0x9e37, 0x85eb_ca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2_ae35);
+  h ^= h >>> 16;
+  const r = (h >>> 0) / 4294967296;
+  const f = r < 0.55 ? 1 : r < 0.80 ? 0.26 : 0.04;
+  return f * (0.94 + 0.06 * Math.sin(t * 31));
 }
 // The staging patch inside the Outgoing (sale floor) room. Single source for the
 // engine's stage-slot grid AND the renderer's green floor marking — they were two
@@ -1632,7 +1664,7 @@ export class GameEngine {
     return r === null ? -1 : r;
   }
 
-  /** Which photo station the player has: 1 (polaroid, 3 sheets), 2 (digital), 3 (+ tripod).
+  /** Which photo station the player has: 1 (instant camera, 3 sheets), 2 (digital), 3 (+ tripod).
    *  Same derivation as `cleanTier`; see there for why it is not stored. */
   get photoTier(): number {
     const l = levelOf(this.state.accounts.savings);
@@ -2390,7 +2422,7 @@ export class GameEngine {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || !gun.carried) return fail('Carry the gun to the photo station');
         const tier = this.photoTier;
-        // A polaroid has three sheets and a digital camera does not (T69 Q7). The budget is
+        // The instant camera has three sheets and a digital camera does not (T69 Q7). The budget is
         // what makes the value estimate on the review screen a DECISION rather than a loop:
         // `gunValue` is deterministic in `photo`, so unlimited retakes plus an exact number
         // was "re-shoot until it stops moving" with nothing to weigh.

@@ -14,8 +14,9 @@ import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card'
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
 import {
-  SCRUB_PX_PER_TICK, TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX,
-  gradeNote, gradeShot, idealExposure, idealFocus, offFaceFromYaw, photoRig, scrubFactor,
+  METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS, TILT_PITCH_MAX, TILT_RATE,
+  TILT_YAW_MAX, exposureStops, focusError, gradeNote, gradeShot, handTremor, idealFocus,
+  motionSmear, offFaceFromYaw, photoRig, scrubFactor,
 } from './station-rigs';
 
 /**
@@ -28,7 +29,7 @@ import {
  */
 type Station =
   | { kind: 'clean'; id: string; supply: string; floor: number; rust: number }
-  | { kind: 'photo'; id: string; tier: number; focus: number; aperture: number; exposure: number; sway: number };
+  | { kind: 'photo'; id: string; tier: number; focus: number; shutter: number; sway: number };
 
 /** A taken shot, on the review screen. `note` names the failure; empty when the shot is good. */
 interface Shot {
@@ -148,11 +149,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   readonly carrying = signal<Gun | null>(null);
   readonly carryingPkg = signal<Package | null>(null);
 
-  /** photo steadiness minigame (T03) — dot position in % of frame */
-  protected readonly photo = signal<{ x: number; y: number } | null>(null);
+  /**
+   * The photo station is up. A BOOLEAN, not the sway dot's position: the dot is gone (the
+   * tremor is in the camera's aim now), and this signal's remaining job is to be the one owner
+   * of "a photo minigame owns E and G" — three call sites read it for exactly that.
+   */
+  protected readonly photoUp = signal(false);
   private photoRaf = 0;
   private photoStart = 0;
   private lastScrub = 0;
+  /** The previous frame's tremor, so the smear has a DIRECTION and not just a strength. */
+  private lastTremor = { yaw: 0, pitch: 0 };
 
   // ---- stations (tickets/T69) ----
   /**
@@ -169,7 +176,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private cleanPitch = 0;
   private scrubPx = 0;
   /** the rig's live knob values; the template reads them through `station()` */
-  private rig = { focus: 0.5, aperture: 0.5, exposure: 0.5 };
+  private rig = { focus: 0.5, shutter: SHUTTERS.length - 1 };
   private swayOffset = 0;
   /** the graded shot on the review screen, or null while still shooting. A signal because the
    *  review screen is drawn from it and nothing else reads it per frame. */
@@ -512,7 +519,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       Math.min(1, (multLevel(m.level) - 1 + Math.min(1, Math.max(0, m.bar))) / (MULT_LEVELS.length - 1));
     this.renderer.setMusicEnergy(Math.max(energy, this.flags.musicEnergy()));
     this.heading.set(this.renderer.heading);
-    const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
+    const t = this.photoUp() ? null : this.renderer.nearby(this.engine.state);
     this.nearby.set(t);
     this.carrying.set(this.engine.state.guns.find((g) => g.carried) ?? null);
     this.carryingPkg.set(this.engine.state.packages.find((p) => p.carried) ?? null);
@@ -937,7 +944,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const KEY_X = W - 2 - KEY_W;
     const VAL_W = 12;
     const VAL_X = W - 2 - VAL_W;
-    const cam = st.tier === 1 ? 'POLAROID' : st.tier === 2 ? 'DIGITAL' : 'DIGITAL + TRIPOD';
+    // "Instant camera", not "Polaroid": a brand name is one the player could recognise and one
+    // the game has no licence for — the same rule that keeps the real gun names out of the data.
+    const cam = st.tier === 1 ? 'INSTANT CAMERA' : st.tier === 2 ? 'DIGITAL' : 'DIGITAL + TRIPOD';
     panelField(t, W, h, ' PHOTO STATION ');
     t.strFit(2, 1, sh ? cam : `${cam}${st.tier === 1 ? ' — 3 SHEETS' : ''}`, W - 4, { fg: C.yellow });
     t.strFit(2, 2, sh ? name : name, W - 4, dim);
@@ -975,8 +984,40 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       t.strRight(KEY_X, row, key, KEY_W, dim);
     };
     knob(4, 'FOCUS', st.focus, !rig.manualFocus, 'SCROLL');
-    knob(5, 'APERTURE', st.aperture, !rig.manualAperture, '[ ]');
-    knob(6, 'EXPOSURE', st.exposure, !rig.manualExposure, '- =');
+    // The shutter prints its SPEED where a bar would go. A bar for a five-position dial would be
+    // a bar with five states in it, and the number is the thing the player is actually choosing.
+    t.str(2, 5, 'SHUTTER', dim);
+    t.str(12, 5, SHUTTER_LABELS[st.shutter], { fg: C.lgreen });
+    // Which way the brackets go. `[ ]` says WHICH keys, not which is faster, and a five-speed
+    // dial with no direction on it is a dial the player has to press twice to learn.
+    // 13 wide, not 12: `strRight`'s width is a WIDTH and it clips, and a 12-cell box for a
+    // 13-character hint printed "LOW ─── FAST" — a hint that names nothing.
+    t.strRight(25, 5, 'SLOW ─── FAST', 13, dim);
+    t.strRight(KEY_X, 5, '[ ]', KEY_W, dim);
+    // THE EXPOSURE METER. A real camera's indicator is a scale with a needle in it, and that is
+    // what this is: '+' is correct, the needle says how far off and which way, and the number is
+    // the same fact in stops for anyone who would rather read a number. It moves with the ROOM as
+    // well as the dial — that is the tube failing, live, and it is the reason a slow shutter in
+    // this room is a hazard the player can watch instead of a tax on every frame.
+    const stops = exposureStops(st.shutter, this.renderer.photoLightNow);
+    const TRACK_X = 11, TRACK_W = 21, MID = (TRACK_W - 1) >> 1;
+    let track = '';
+    for (let i = 0; i < TRACK_W; i++) track += i === MID ? '+' : '-';
+    t.str(TRACK_X, 6, track, dim);
+    const clamped = Math.max(-METER_STOPS, Math.min(METER_STOPS, stops));
+    const cell = TRACK_X + MID + Math.round((clamped / METER_STOPS) * MID);
+    const inZone = Math.abs(stops) < 0.4;
+    t.px(cell, 6, stops < -0.15 ? '<' : stops > 0.15 ? '>' : 'O',
+      { fg: inZone ? C.lgreen : Math.abs(stops) > 1.6 ? C.lred : C.yellow });
+    // The NUMBER clamps with the needle. Past the end of the scale it stops carrying anything the
+    // player can act on — -3.1 and -5.4 both mean "one or two clicks slower" — and a readout that
+    // walks off the end of a pinned scale reads as a broken meter rather than as a dim room.
+    t.strRight(VAL_X, 6, `${clamped >= 0 ? '+' : ''}${clamped.toFixed(1)}`, VAL_W, dim);
+    // FRAMING, on the card and not only in the bottom hint: `.warehouse.station-on` hides
+    // `.hud-bottom`, so while a station is up the card is the only channel that exists — and
+    // WASD/C are live here (the renderer owns its own key set, which no station gate reaches).
+    // Leaving them off the card hid two live keys, which is the failure the key row rule names.
+    t.strFit(2, 7, 'WASD MOVE  C CROUCH  — FRAME THE SHOT', W - 4, dim);
     t.strFit(2, 8, 'SPACE SHOOT  ESC LEAVE', W - 4, dim);
     return t;
   }
@@ -1080,7 +1121,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   private interact(): void {
-    if (this.photo()) return; // minigame owns E while open
+    if (this.photoUp()) return; // minigame owns E while open
     const target = this.renderer.nearby(this.engine.state);
     if (!target) return;
     switch (target.kind) {
@@ -1342,16 +1383,26 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.held.clear();
     this.shot.set(null);
     this.station.set(null);
-    this.photo.set(null);
+    this.photoUp.set(false);
     this.renderer.setPhotoCamHeld(false);
+    this.renderer.setPhotoSubject(null);
+    this.renderer.setPhotoSim(false, 1, 0, 0, 1, 0);
+    // the tremor has been moving the player's REAL aim all session, so it is subtracted here —
+    // a zero push would leave the last frame's offset standing in their heading
+    this.renderer.releaseLookShake();
   }
 
   // ---- photo steadiness minigame ----
 
   /**
-   * Open the photo station. The gun goes ON THE SHELF — unlike the bench, it leaves the hands —
-   * and the player is at a FIXED POINT: WASD is dead here (the brief says so, and a camera on a
-   * tripod you can walk away from is not a camera).
+   * Open the photo station. The gun goes ON THE TABLE, and the player FRAMES it: WASD and C
+   * still walk and crouch, because a shot you cannot compose is a shot you cannot take.
+   *
+   * ⚠ THIS SUPERSEDES A RECORDED DECISION. T69 had the player pinned at a fixed point — "a
+   * camera on a tripod you can walk away from is not a camera" — and the code never actually
+   * pinned them: the renderer reads WASD off its own key set, which no station gate reaches, so
+   * walking already worked and only the comment said otherwise. What the brief was reaching for
+   * is that the TIER-3 rig is immovable, and `photoRig(3).sway === 0` is where that lives.
    *
    * The knobs start mid-scale rather than at the ideal, because the ideal is per-gun
    * (`idealFocus`) and a station that opened already-correct would have nothing to adjust.
@@ -1360,51 +1411,87 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const gun = this.s().guns.find(g => g.id === id);
     if (!gun) return;
     const tier = this.engine.engine.photoTier;
-    this.rig = { focus: 0.5, aperture: 0.5, exposure: 0.5 };
+    this.rig = { focus: 0.5, shutter: SHUTTERS.length - 1 };
     this.shot.set(null);
     this.photoStart = performance.now();
     this.nearby.set(null);
-    this.station.set({ kind: 'photo', id, tier, focus: 0.5, aperture: 0.5, exposure: 0.5, sway: 0 });
-    // The camera comes off the shelf with the station. The viewfinder is the room through it,
-    // so a camera still standing on the table is a camera nobody is looking through.
+    this.station.set({ kind: 'photo', id, tier, focus: 0.5, shutter: SHUTTERS.length - 1, sway: 0 });
+    // ⚠ Set here, not incidentally. The signal used to be the sway dot's POSITION, and the only
+    // writer of a non-null value was the dot's own per-frame write — so "the photo minigame is
+    // up" was true only because a marker happened to be drawn. The dot is gone; the flag needs
+    // an owner, and a gate that reads a signal nobody sets reads false forever, in silence.
+    this.photoUp.set(true);
+    // The camera comes off the shelf with the station, and the gun goes ON THE TABLE. The
+    // viewfinder is a window onto that table: a window onto an empty table frames nothing, and
+    // the gun staying in the hand would draw it at arm's length over the very frame being aimed.
     this.renderer.setPhotoCamHeld(true);
+    this.renderer.setPhotoSubject(id);
+    // …and look through it: the station opens ON the gun, not on whatever was in frame. The
+    // shake is zeroed first so the anchor is the aim and not the aim plus a stale offset.
+    this.renderer.setLookShake(0, 0);
+    this.renderer.aimAtPhotoSubject();
     const tick = (): void => {
       const st = this.station();
       if (st?.kind !== 'photo') return;
       const t = (performance.now() - this.photoStart) / 1000;
-      const rig = photoRig(st.tier);
-      // layered sines = hand tremor; a tripod takes the amplitude to zero rather than the
-      // sway being switched off somewhere else, so there is ONE place sway lives.
-      const amp = rig.sway;
-      this.swayOffset = amp * Math.min(1, Math.abs(0.5 * Math.sin(t * 3.1) + 0.22 * Math.sin(t * 7.3)) * 2);
-      const x = 50 + amp * (26 * Math.sin(t * 3.1) + 8 * Math.sin(t * 7.3 + 1.2));
-      const y = 50 + amp * (20 * Math.sin(t * 2.3 + 0.7) + 7 * Math.sin(t * 8.1));
-      this.photo.set({ x, y });
+      // a tripod takes the amplitude to zero rather than the sway being switched off somewhere
+      // else, so there is ONE place tremor lives
+      const tr = handTremor(t, photoRig(st.tier).sway);
+      this.swayOffset = tr.mag;
+      // THE VIEWFINDER SHOWS THE SETTINGS. A slow shutter is a brighter, smeared frame; an
+      // unfocused lens is a soft one; both are drawn now instead of only being counted in the
+      // grade, because a knob whose only output is a number after the fact teaches nothing.
+      //
+      // The exposure gain is DAMPED (half a stop of image per stop of error) on purpose: the
+      // meter is exact and the frame still has to be lined up in. Full strength would make a
+      // two-stop error a black screen or a white one — a real camera meters the exposure, it
+      // does not blind the photographer.
+      const stops = exposureStops(st.shutter, this.renderer.photoLightNow);
+      const gain = Math.min(1.9, Math.max(0.45, Math.pow(2, stops * 0.5)));
+      const smear = motionSmear(st.shutter, tr.mag);
+      // The smear runs along the hand's own motion, so the direction is the tremor's velocity.
+      const dY = tr.yaw - this.lastTremor.yaw;
+      const dP = tr.pitch - this.lastTremor.pitch;
+      const mag = Math.hypot(dY, dP);
+      this.renderer.setPhotoSim(true, gain, focusError(st.focus, st.id), smear,
+        mag > 1e-6 ? dY / mag : 1, mag > 1e-6 ? -dP / mag : 0);
+      this.lastTremor = { yaw: tr.yaw, pitch: tr.pitch };
+      // FALSE MOUSE-LOOK: the tremor is written into the camera's own aim, so the view the player
+      // is correcting is the view that is moving. It is never added to the renderer's yaw/pitch —
+      // that would compound into their aim and outlive the station — and the mouse delta still
+      // arrives untouched, so it fights the shake instead of being scaled against it.
+      this.renderer.setLookShake(tr.yaw, tr.pitch);
       this.station.update(v => (v && v.kind === 'photo' ? { ...v, sway: this.swayOffset } : v));
       this.photoRaf = requestAnimationFrame(tick);
     };
     this.photoRaf = requestAnimationFrame(tick);
   }
 
-  /** A knob the station's tier has automated is not a knob the player can turn. */
-  private nudgeRig(which: 'focus' | 'aperture' | 'exposure', dir: number): void {
+  /** A control the station's tier has automated is not a control the player can turn. */
+  private nudgeRig(which: 'focus' | 'shutter', dir: number): void {
     const st = this.station();
     if (st?.kind !== 'photo' || this.shot()) return;
-    const rig = photoRig(st.tier);
-    const manual = which === 'focus' ? rig.manualFocus : which === 'aperture' ? rig.manualAperture : rig.manualExposure;
-    if (!manual) {
+    if (which === 'focus' && !photoRig(st.tier).manualFocus) {
       // An automated control answers the key with a word rather than silence. "Nothing happened"
       // at a knob the HUD is still drawing is indistinguishable from a dead input.
       this.engine.engine.bus.emit({
         type: 'toast',
-        message: which === 'exposure'
-          ? 'Automatic light balancing is setting the exposure for you'
-          : 'The tripod and auto-focus are holding this — just line it up',
+        message: 'The tripod and auto-focus are holding this — just line it up',
       });
       return;
     }
-    this.rig[which] = Math.min(1, Math.max(0, this.rig[which] + dir * 0.05));
-    this.station.update(v => (v && v.kind === 'photo' ? { ...v, [which]: this.rig[which] } : v));
+    if (which === 'shutter') {
+      // A SHUTTER is a list of speeds, not a continuous knob: one step is exactly one stop, so
+      // the meter moves by a whole stop per press and the number on the card means something.
+      const n = Math.min(SHUTTERS.length - 1,
+        Math.max(0, Math.round(this.rig.shutter) + dir));
+      if (n === this.rig.shutter) return; // at the end of the dial
+      this.rig.shutter = n;
+    } else {
+      this.rig.focus = Math.min(1, Math.max(0, this.rig.focus + dir * 0.05));
+    }
+    this.station.update(v => (v && v.kind === 'photo'
+      ? { ...v, focus: this.rig.focus, shutter: this.rig.shutter } : v));
   }
 
   /**
@@ -1420,8 +1507,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     if (st?.kind !== 'photo') return;
     const rig = photoRig(st.tier);
     const grade = gradeShot(
-      { focus: this.rig.focus, aperture: this.rig.aperture, exposure: this.rig.exposure,
-        swayOffset: this.swayOffset, gunId: st.id },
+      { focus: this.rig.focus, shutter: this.rig.shutter,
+        swayOffset: this.swayOffset, gunId: st.id,
+        // the tube's state at THIS shutter, published by the renderer that is drawing it
+        liveLight: this.renderer.photoLightNow },
       rig,
     );
     const res = this.engine.dispatch({ type: 'photographGun', id: st.id, quality: grade.quality });
@@ -1485,7 +1574,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const enter = (e.code === 'Enter' || e.code === 'NumpadEnter') && !e.repeat;
     // G — debug coords overlay. Registered before the lock gate on purpose: a screenshot
     // taken to report a rendering bug has to be toggleable from the paused/gated state too.
-    if (e.code === 'KeyG' && !e.repeat && !this.photo()) {
+    if (e.code === 'KeyG' && !e.repeat && !this.photoUp()) {
       this.coords.update((v) => !v);
       this.syncCoords();
       return;
@@ -1524,8 +1613,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         if (e.code === 'KeyF' && !e.repeat) this.onScrubMove({ movementX: 40, movementY: 0 } as MouseEvent);
         return;
       }
-      // photo: wheel for focus, brackets for aperture, minus/equals for exposure, SPACE to
-      // shoot, ESC to leave. The key row is drawn from the same set — see stationKeyRow().
+      // photo: wheel for focus, brackets for shutter speed, SPACE to shoot, ESC to leave.
+      // The key row is drawn from the same set — see photoCard(). MINUS/EQUAL are gone with the
+      // exposure knob they drove, and a key row that still offered them would be advertising a
+      // control that no longer exists.
       // SPACE is SHOOT, then RETAKE, then SHOOT again. The review does not end the mode —
       // T69 §2.2 is "Show it to the player. They may **retake**. ... Commit, or retake."
       //
@@ -1538,10 +1629,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         this.capturePhoto();
         return;
       }
-      if (e.code === 'BracketLeft') { this.nudgeRig('aperture', -1); return; }
-      if (e.code === 'BracketRight') { this.nudgeRig('aperture', 1); return; }
-      if (e.code === 'Minus') { this.nudgeRig('exposure', -1); return; }
-      if (e.code === 'Equal') { this.nudgeRig('exposure', 1); return; }
+      if (e.code === 'BracketLeft') { this.nudgeRig('shutter', -1); return; }
+      if (e.code === 'BracketRight') { this.nudgeRig('shutter', 1); return; }
       return;
     }
     // A posture change owns the keyboard while it plays. `sleepAtCot` moves the clock a whole

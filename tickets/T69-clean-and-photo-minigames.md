@@ -127,8 +127,8 @@ steps. **Q4**: whether an un-turned face is *immovable* (real gating) or merely 
 
 - The gun goes **on the shelf** — it leaves the hands, unlike cleaning. The camera is what is held.
 - **Fixed point, WASD disabled.** The player cannot walk during the shot.
-- **Three controls to fight: focus, aperture, exposure.** Keys are **not specified in the brief** —
-  see **Q5**.
+- **Two controls to fight: focus and SHUTTER.** Keys are **not specified in the brief** — see
+  **Q5**.
 - **Sway the player has to fight** (DESIGN already carries *"steadiness/sway tuning"* as TBD).
 - **Tier 1 lighting is poor**, so a naive shot comes out blurry.
 
@@ -143,8 +143,8 @@ steps. **Q4**: whether an un-turned face is *immovable* (real gating) or merely 
 
 | tier | rung | gear | shots | what it fixes | what is left to the player |
 |---|---|---|---|---|---|
-| 1 | 3 — the room's own unlock | **polaroid**, poor light, hand-held, manual everything | **3** | nothing | focus, aperture, exposure, sway, and *spending the shots* |
-| 2 | 5 | **digital** — fixed lighting + auto light balance | **unlimited** | the light | focus, aperture, sway |
+| 1 | 3 — the room's own unlock | **instant camera**, poor light, hand-held, manual everything | **3** | nothing | focus, shutter, sway, and *spending the shots* |
+| 2 | 5 | **digital** — fixed lighting | **unlimited** | the light | focus, shutter, sway |
 | 3 | 7 | **tripod** | unlimited | sway | line up the shot and shoot |
 
 **Ruled 2026-12-23: the shot budget is the answer to the retake loop.** *"Maybe tier 1 gives you 3
@@ -159,9 +159,15 @@ the estimate worth showing at all. See **Q10** for the one thing still undecided
 
 The brief's (f) says *"a camera with automatic controls and a tripod"*; (g) then splits that across
 two rungs and names only **light balancing** for tier 2 and **the tripod** for tier 3. **(g) is the
-refinement and supersedes (f)**, but it leaves focus and aperture unassigned — at tier 3 the player
-"is basically just lining up the shot", which cannot be true while they are still hand-focusing.
-**Q6**: tier 3 auto-focuses and auto-stops too, so tier 3 really is *line up and shoot*.
+refinement and supersedes (f)**, but it leaves focus and the shutter unassigned — at tier 3 the
+player "is basically just lining up the shot", which cannot be true while they are still
+hand-focusing. **Q6**: tier 3 auto-focuses, so tier 3 really is *line up and shoot*.
+
+**⚠ Q6 is now HALF-ruled and the other half is a deliberate divergence.** Tier 3 keeps autofocus
+and loses sway. It does **NOT** get an automatic shutter. An auto-exposing body would delete the
+room's own hazard — the tube that fails mid-shot — because the camera would simply compensate for
+it, and the flicker is the reason the tier-1 room is interesting. So the shutter is manual at every
+tier, and what tier 3 buys is a steady frame, not a smarter one.
 
 ---
 
@@ -235,13 +241,30 @@ could never fill, which reads as broken rather than limited.
 multiplier and not a gate. Hard gating risks a player scrubbing vigorously at a face that silently
 does nothing, which is indistinguishable from a stuck input.
 
-**Q5 — What keys are focus / aperture / exposure?** Not in the brief, and WASD is taken by design
-(disabled) and the mouse is taken by sway. Proposal: **scroll wheel steps focus, `[` / `]` step
-aperture, `-` / `=` step exposure** — or, if a wheel is unreliable under pointer lock, three
-numeric keys. Needs a ruling because the key row is a promise and this screen will have to print it.
+**Q5 — What keys are focus / shutter?** Not in the brief. Proposal: **scroll wheel steps focus,
+`[` / `]` step the shutter.** Needs a ruling because the key row is a promise and this screen will
+have to print it.
 
-**Q6 — Does tier 3 automate focus and aperture?** Proposal: **yes.** *"basically just has to line up
-the shot and shoot"* cannot survive hand-focusing, and (g) already supersedes (f)'s grouping.
+**⚠ Q5 WAS ANSWERED DIFFERENTLY BY A LATER REQUEST (2026-12-23), and the answer is the shipped
+one.** The aperture and the exposure knob are **gone**: *"drop aperture entirely — exposure should
+just be shutter speed"*, plus *"exposure should be a pip-based feedback bar like a real camera's
+meter"*. So there are now **two** knobs, not three:
+
+- **`[` / `]` step the SHUTTER** through `1/15 → 1/30 → 1/60 → 1/125 → 1/250` — whole stops. The
+  shutter is the exposure control; there is no separate exposure value to learn.
+- **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
+  (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
+  it tells you which way the shutter has to go. That matters because the light **moves**: the
+  failing tube makes the meter wander, so the player times the shutter to the room instead of
+  setting it once and walking away.
+- **A slow shutter smears.** Below ~1/30 the frame's own motion — the hand tremor dragging the aim,
+  and the player walking mid-shot — smears the picture directionally. This is the cost side of the
+  trade: fast enough to freeze the sway, slow enough to gather the dim room's light, and **both at
+  once is impossible**. `SMEAR_PER_SEC` is the dial; it is unplaytested.
+
+**Q6 — Does tier 3 automate focus and the shutter?** Proposal: **yes** for focus. **The shutter is
+ruled NO** — see the ⚠ note under §2.3 above; automating it would auto-compensate the failing tube
+away and the room's hazard would stop being a hazard.
 
 **Q7 — ✅ RULED 2026-12-23: a shot budget, not a clock cost.** *"Maybe tier 1 gives you 3 tries,
 polaroid style; tier 2 gives you unlimited tries, digital camera."* Of the three ways out, this is
@@ -368,8 +391,8 @@ bugs, and both are worth recording because they will look like bugs again:
 | Q2 fouling floors | **Half-ruled.** `[0.45, 0.25, 0.0]` shipped. Tier 2/3 are the ruling; **tier 1's 0.45 is invented** and unplaytested. |
 | Q3 which maximum | Built as proposed — the tier's own floor; the remainder is dead track. |
 | Q4 un-turned face | Built as proposed — slower, not locked out. `scrubFactor` 1.0 → 0.35. |
-| Q5 keys | Built as proposed — wheel focus, `[` `]` aperture, `-` `=` exposure. **Awaiting confirmation**: the key row is a promise. |
-| Q6 tier 3 automation | Built as proposed — autofocus, no aperture, no sway. |
+| Q5 keys | **Overruled by a later request.** Wheel focus, `[` `]` **shutter**. Aperture and the `-` `=` exposure knob are deleted; exposure is a read-only meter. **Awaiting confirmation**: the key row is a promise. |
+| Q6 tier 3 automation | **Half-ruled.** Autofocus and no sway, as proposed. **No auto-shutter** — it would compensate the failing tube away. |
 | Q7 shot budget | Ruled. Three polaroid sheets at tier 1, unlimited digital after. |
 | Q8 stink ∝ fouling | Ruled, and verified **already true** — zero lines. It produced the constraint that tier 1 must land under 0.5. |
 | Q9 prompts through `wins()` | Done — bench and photo both rank on visibility now, not distance alone. |

@@ -17,7 +17,7 @@ import {
   STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
 } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
-import { photoRoomLight } from '../engine/GameEngine';
+import { photoRoomLight, photoTubeFlicker } from '../engine/GameEngine';
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
   noduleColor, noduleSpots, noduleSpacing, NODULE_COUNT, NoduleCandidate, NoduleSpot,
@@ -162,6 +162,22 @@ const DOOR_T = 0.08; // leaf thickness
 const HANDLE_Y = 1.05; // knob height above the floor, measured in world not local space
 const DOOR_SPEED = 3.4; // eased progress per second — ~0.3s to swing
 const PHOTO_POS: [number, number] = [-1, -10.8];
+/** The photo table's SURFACE. The top is 0.08 thick centred at y 0.8, so 0.84 is where things rest. */
+const PHOTO_TABLE_TOP = 0.84;
+
+/**
+ * Where the gun being photographed is AIMED AT: the middle of the table, at the surface it lies on.
+ *
+ * ONE constant for two callers — the mesh that puts the gun there and `aimAtPhotoSubject`, which
+ * points the viewfinder at it. A typed second copy of either number is a viewfinder aimed at
+ * empty table, which looks like a bug in the framing rather than in the constant.
+ *
+ * Dead centre, not off to one side: it was `[+0.3, -0.1]` to keep clear of the instant camera's
+ * own spot on the table, but that prop is hidden the moment the station opens (`setPhotoCamHeld`),
+ * so the two never shared the table at once and the offset only ever pushed the subject out of
+ * the middle of the frame.
+ */
+const PHOTO_SUBJECT: [number, number, number] = [PHOTO_POS[0], PHOTO_TABLE_TOP, PHOTO_POS[1]];
 const PHOTO_INTERACT: [number, number] = [-1, -10];
 
 // ---- Map (T01, gray-box). Core footprint x -17..17, z -12..12, plus an annex
@@ -284,18 +300,6 @@ const HOLSTER_Y = 0.9;
 /** Drop-ceiling height — 3.0m (10ft) commercial standard; 2.75m read cramped at eye height. */
 const CEIL_H = 3.0;
 
-/**
- * A stable 0..1 from an integer, for anything that has to vary without varying between runs.
- * `Math.random()` is banned for scene dressing: a bug screenshot has to be reproducible, and a
- * flicker that re-rolls per frame cannot be screenshotted at all (the pegboard hang and the
- * fouling nodules follow the same rule).
- */
-function hashUnitInt(a: number, salt: number): number {
-  let h = Math.imul(a + 1, 374761393) ^ Math.imul(salt + 1, 2246822519);
-  h ^= h >>> 13;
-  h = Math.imul(h, 1274126177);
-  return ((h >>> 0) % 10000) / 10000;
-}
 
 const WALL_H = 5;
 const WALL_T = 0.2;
@@ -520,6 +524,24 @@ const LensGrainShader = {
     /** CGA render mode (T51). 1 snaps the finished frame to the nearest of `pal`. Off by
      *  default: the lens pass above is the shipped look and this is the experiment. */
     cga: { value: 0 },
+    /**
+     * The photo station's live simulation (tickets/T69). All three are ZERO outside it, so the
+     * shipped look is bit-identical to what it was before this existed.
+     *
+     *  - `simDefocus` a soft blur for a lens that is not focused. Before this, focus was a knob
+     *    whose only consequence was a number in the grade: the player could not see what the
+     *    wheel did, so the wheel taught nothing.
+     *  - `simSmear` + `simSmearDir` a DIRECTIONAL smear along the hand's actual motion. This is
+     *    what a slow shutter is: the frame records the whole wander instead of one instant of it.
+     *  - `simPx` the drawing buffer's pixel size in UV, so the radii above are in pixels and not
+     *    in grain cells. `res` is deliberately in CSS pixels (see the resize handler), which is
+     *    the wrong unit for a blur radius — dividing by it would make the smear finer on a retina
+     *    display than on a 1x one, the same trap the grain cell size already documents.
+     */
+    simDefocus: { value: 0 },
+    simSmear: { value: 0 },
+    simSmearDir: { value: new THREE.Vector2(1, 0) },
+    simPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
     /** The 16 CGA/EGA colours, filled once from `PALETTE` at construction. A uniform rather
      *  than GLSL literals because GLSL ES 1.0 has no array-initialiser syntax, and because a
      *  second hardcoded copy of the palette would drift from the one the DOS HUD is painted
@@ -544,6 +566,10 @@ const LensGrainShader = {
     uniform float vignette;
     uniform float cga;
     uniform float cgaChroma;
+    uniform float simDefocus;
+    uniform float simSmear;
+    uniform vec2 simSmearDir;
+    uniform vec2 simPx;
     uniform vec3 pal[16];
     varying vec2 vUv;
 
@@ -591,6 +617,44 @@ vec2 d = c * (1.0 - fisheye * w) + 0.5;
       // CA on the same weight — the fringe grows exactly where the lens bends.
       vec2 off = c * caStrength * (0.25 + w * 2.0);
       vec4 mid = texture2D(tDiffuse, d);
+
+      // The photo station's simulation. Guarded on the two strengths so the warehouse frame
+      // never pays for the taps, and BEFORE the CA fetches below are mixed in — the CA reads
+      // mid for its green channel, so a blurred mid is a blurred green too, which is what an
+      // out-of-focus frame does to fringing rather than a special case.
+      //
+      // ⚠ NO GRAVE ACCENTS IN THIS FILE. It is a GLSL template literal and one stray backtick
+      // closes the string three lines early; the compiler then reports a TypeScript error about
+      // an untyped variable three screens away. The barrel block above has carried this warning
+      // since T51, and it was worth re-learning the hard way.
+      if (simDefocus > 0.004 || simSmear > 0.004) {
+        vec4 acc = mid;
+        float n = 1.0;
+        if (simDefocus > 0.004) {
+          // Four taps on the axes: a plus-pattern bokeh. Cheap, and at this lo-fi resolution a
+          // radial 8-tap disc is indistinguishable from it in motion.
+          float r = simDefocus * 7.0;
+          acc += texture2D(tDiffuse, d + simPx * r * vec2( 1.0, 0.0));
+          acc += texture2D(tDiffuse, d + simPx * r * vec2(-1.0, 0.0));
+          acc += texture2D(tDiffuse, d + simPx * r * vec2(0.0, 1.0));
+          acc += texture2D(tDiffuse, d + simPx * r * vec2(0.0,-1.0));
+          n += 4.0;
+        }
+        if (simSmear > 0.004) {
+          // A LINE smear along the hand's motion, three taps each side. The direction comes from
+          // the tremor's own velocity, so a slow shutter smears the way the hand actually moved
+          // rather than in whatever direction the shader felt like.
+          vec2 dir = normalize(simSmearDir + vec2(0.0001));
+          float r = simSmear * 14.0;
+          for (int k = 1; k <= 3; k++) {
+            float t = float(k) / 3.0 * r;
+            acc += texture2D(tDiffuse, d + simPx * dir * t);
+            acc += texture2D(tDiffuse, d - simPx * dir * t);
+            n += 2.0;
+          }
+        }
+        mid = acc / n;
+      }
       vec3 col = vec3(
         texture2D(tDiffuse, d + off).r,
         mid.g,
@@ -1276,6 +1340,32 @@ export class WarehouseRenderer {
   private tripodGlb: THREE.Group | null = null;
   /** True while the photo station is open: the camera is in the player's hands, not on display. */
   private photoCamHeld = false;
+  /**
+   * The photo room's light RIGHT NOW, 0..1 — design light × tube flicker, or 1 outside the room.
+   * The renderer owns the number (it is drawing the room); the station reads it at the shutter.
+   */
+  photoLightNow = 1;
+  /**
+   * False mouse-look, radians, pushed in by the photo station each frame from ONE tremor
+   * (`handTremor`).
+   *
+   * **It IS written into the player's aim** — `setLookShake` applies the change as a delta to
+   * `this.yaw`/`this.pitch`, so the mouse and the hand move the same number and the shot has to be
+   * chased. An earlier cut added it to the RENDERED camera only, which is why it read as a
+   * vibration on top of a steady aim instead of as a fight: the mouse cancelled it instantly and
+   * the view came back the instant the hand stopped.
+   *
+   * The two fields are the accounting that keeps it from outliving the station — `last` is what
+   * was applied on the previous frame (so the delta is the CHANGE, not the whole offset re-applied
+   * every frame) and `total` is everything applied since the station opened, which
+   * `releaseLookShake` subtracts. ⚠ The pitch total is the raw sum, so if the clamp bites the
+   * two can disagree by the clamped amount; the aim comes back within one frame's tremor either
+   * way, and the alternative is a second clamp-aware accumulator for a photo minigame.
+   */
+  private lookShake = { yaw: 0, pitch: 0 };
+  private lookShakeTotal = { yaw: 0, pitch: 0 };
+  /** The gun the photo station has set on the table, so the viewfinder has something to frame. */
+  private photoSubjectId: string | null = null;
   /** Receives the whole open/shut map whenever a leaf moves. See `noteDoors`. */
   doorStateSink: ((open: Record<string, boolean>) => void) | null = null;
   private nearbyKey = '';
@@ -1486,6 +1576,9 @@ export class WarehouseRenderer {
         this.camera.rotation.set(-Math.PI / 2, 0, 0);
       } else {
         this.camera.position.copy(this.pos);
+        // The shake is ADDED here and stored nowhere: the player's aim is `yaw`/`pitch`, and a
+        // hand tremor that wrote into them would compound until the camera was pointed at the
+        // floor no matter how carefully it was held.
         this.camera.rotation.set(this.pitch, this.yaw, this.roll);
       }
       this.animateDoors(dt);
@@ -2119,21 +2212,7 @@ export class WarehouseRenderer {
         // (missed this once: dropped props stayed invisible)
         group.visible = true;
       } else {
-        this.removeBody(gun.id);
-        group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
-        group.position.set(gun.x, gun.y ?? 0, gun.z); // staged guns snap to auction slots
-        // A staged gun STANDS UP in the gaylord (T68, settled): the muzzle points at +Y so the
-        // barrel leans out over the rim and a loaded box reads as loaded from across the room.
-        // Laid flat they could not fit a 0.9 m box anyway, and the walls hid every one of them.
-        //
-        // Euler order XYZ applies Z to the vector FIRST, so rotation.z = PI/2 tips the gun from
-        // its +X muzzle to +Y, and the leftover rotation.y becomes a roll about the gun's own long
-        // axis — which is why the pile looks casually dumped rather than rack-organised.
-        //
-        // Reset on the way OUT, or a gun that was staged and is back on the floor would still be
-        // standing on its grip. This loop owns the transform whenever a body does not.
-        if (gun.staged) group.rotation.set(0, gun.rot ?? 0, Math.PI / 2);
-        else group.rotation.set(0, gun.rot ?? 0, 0);
+        this.syncGunPose(gun, group);
       }
       this.applyFouling(gun);
     }
@@ -2168,6 +2247,54 @@ export class WarehouseRenderer {
     this.syncStagingProps(state);
     this.syncRatProps(state);
     this.syncTrash(state);
+  }
+
+  /**
+   * Where a gun's mesh goes when physics is not holding it: the photo table, or the floor.
+   *
+   * EXTRACTED rather than left inline in `sync()` because `sync()` is not called every frame — it
+   * runs on ENGINE STATE EVENTS, and in the warehouse the clock is frozen (`tick()` is gated on
+   * `deskLive`), so opening the photo station produced NO event and the gun sat on the floor with
+   * the viewfinder pointed at an empty table. `setPhotoSubject()` re-poses through here instead.
+   * One opinion about a transform, two callers.
+   */
+  private syncGunPose(gun: Gun, group: THREE.Group): void {
+    if (gun.id === this.photoSubjectId) {
+      // On the photo table, not on the floor and not in the hand — see PHOTO_SUBJECT.
+      this.removeBody(gun.id);
+      group.visible = true;
+      // Y IS THE TABLE TOP, NOT A MEASUREMENT — and the distinction cost a floating rifle to
+      // get right. `makeGunProp` already snaps every model so its bounding box's underside sits at
+      // the GROUP's origin (`clone.position.y = -bb.min.y`, then a uniform scale), so the origin IS
+      // the underside and the table height is the whole answer. Measuring the box HERE instead put
+      // whatever else rides in the group — fouling debris, and anything else added after the prop
+      // was built — into the measurement, and a Mossberg's box reached 0.5 m below its own underside
+      // so the gun was lifted clean off the table and hung against the backdrop.
+      //
+      // LYING FLAT, ALONG X — the profile a catalog shoots, and the one the viewfinder frames.
+      // A gun's muzzle is its local +X (the floor branch below tips it upright with a z rotation
+      // of PI/2), so NO z rotation is the flat pose; the PI/2 that used to be typed here was a
+      // YAW, which pointed the muzzle at the backdrop and showed the player the length of the gun
+      // end-on instead of its side.
+      group.position.set(...PHOTO_SUBJECT);
+      group.rotation.set(0, 0, 0);
+      return;
+    }
+    this.removeBody(gun.id);
+    group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
+    group.position.set(gun.x, gun.y ?? 0, gun.z); // staged guns snap to auction slots
+    // A staged gun STANDS UP in the gaylord (T68, settled): the muzzle points at +Y so the
+    // barrel leans out over the rim and a loaded box reads as loaded from across the room.
+    // Laid flat they could not fit a 0.9 m box anyway, and the walls hid every one of them.
+    //
+    // Euler order XYZ applies Z to the vector FIRST, so a z rotation of PI/2 tips the gun from
+    // its +X muzzle to +Y, and the leftover rotation.y becomes a roll about the gun's own long
+    // axis — which is why the pile looks casually dumped rather than rack-organised.
+    //
+    // Reset on the way OUT, or a gun that was staged and is back on the floor would still be
+    // standing on its grip. This owns the transform whenever a body does not.
+    if (gun.staged) group.rotation.set(0, gun.rot ?? 0, Math.PI / 2);
+    else group.rotation.set(0, gun.rot ?? 0, 0);
   }
 
   /**
@@ -2573,14 +2700,17 @@ export class WarehouseRenderer {
         // initial press (`!e.repeat`), so holding it down does nothing a second tap does not.
         // The prompt prefix already carries [F] and the verb already reads SCRUB, so the
         // parenthetical was a third statement of the same key — and a wrong one.
-        best = { kind: 'bench', id: carried.id, label: `clean ${carried.name}` };
+        best = { kind: 'bench', id: carried.id, label: carried.name };
       }
       const pd = this.distXZ(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
       const pRank = this.viewRank(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
       if (wins(pd, pRank)) {
         bestDist = pd;
         bestRank = pRank;
-        best = { kind: 'photo', id: carried.id, label: `photograph ${carried.name}` };
+        // A noun phrase, like every other target: the prompt reads `[F] PHOTOGRAPH  Makarov PM`.
+        // It used to read `[F] PHOTOGRAPH  photograph Makarov PM` — the verb twice on one line,
+        // which is the rule a few lines below (`stage`) already states out loud.
+        best = { kind: 'photo', id: carried.id, label: carried.name };
       }
       if (this.roomAt(this.pos.x, this.pos.z) === 'Outgoing (sale floor)') {
         // label is a noun phrase: the prompt verb carries the action, so
@@ -2885,7 +3015,7 @@ export class WarehouseRenderer {
     // its OWN tube material, because `applyRoomLighting` drives that material's emissive every
     // frame and a shared material would make every other room in the building flicker with it.
     //
-    // The tier gate is the room's own ladder: dim and stuttering on a tier-1 polaroid, steady
+    // The tier gate is the room's own ladder: dim and stuttering on a tier-1 instant camera, steady
     // and full from tier 2. That is the same `photoRoomLight` the grade charges for.
     for (const x of [-2.5, 0.5]) {
       const tube = new THREE.MeshStandardMaterial({ color: 0xf4fff6, emissive: 0xeafff2, emissiveIntensity: 2.2 });
@@ -3923,7 +4053,7 @@ export class WarehouseRenderer {
    * One place owns three facts that used to be able to contradict each other: what the card
    * calls the station, what the room is actually lit at, and which camera is physically present.
    * Before this the room shipped a large-format FIELD CAMERA ON A 1.5 M TRIPOD at every tier,
-   * while the card said POLAROID with three sheets of film and no autofocus — the room was
+   * while the card said INSTANT CAMERA with three sheets of film and no autofocus — the room was
    * advertising the tier-3 rig to a player on tier 1.
    *
    * Tier 1: a cheap instant camera on the shelf, and a tube that stutters. Tier 2: the same
@@ -3939,8 +4069,12 @@ export class WarehouseRenderer {
     // A dying tube: mostly full, with dropouts, plus mains hum so the lit part is not dead flat.
     // Deterministic in `t` — no Math.random, so two frames at the same instant agree and a
     // screenshot of a flicker is reproducible (the same rule the pegboard hang follows).
-    const flick = !here || tier >= 2 ? 1 : this.tubeFlicker(t);
+    const flick = !here || tier >= 2 ? 1 : photoTubeFlicker(t);
     const k = here ? photoRoomLight(tier) * flick : 1;
+    // Published for the grade. `photoRoomLight` is the room's DESIGN light — the number the
+    // player can learn and aim the exposure at — while this is what the tube was doing at THIS
+    // instant. The shot is graded on both: see `gradeShot`'s `liveLight`.
+    this.photoLightNow = k;
     this.hemi.intensity = this.hemiBase * k;
     if (this.photoLights.length) {
       for (const l of this.photoLights) l.intensity = this.photoLightBase * k;
@@ -3953,24 +4087,92 @@ export class WarehouseRenderer {
   }
 
   /**
-   * A stuttering fluorescent, 0..1. Steps rather than sine-wobbles: a smooth dip reads as a
-   * slow pulse, and the thing that reads as a failing tube is the light being OFF and then on.
-   * 11 changes a second is faster than a blink and slower than a strobe.
-   */
-  private tubeFlicker(t: number): number {
-    const cell = Math.floor(t * 11);
-    const r = hashUnitInt(cell, 7);
-    // 72% full, 20% a dim ember, 8% almost out. The rare deep drop is what sells it — a tube
-    // that only ever dips to half is a dim tube, not a failing one.
-    const f = r < 0.72 ? 1 : r < 0.92 ? 0.34 : 0.10;
-    return f * (0.94 + 0.06 * Math.sin(t * 31));
-  }
-
-  /**
    * The photo station opened or closed. The camera leaves the shelf with it — the player is
    * holding it, and the viewfinder is what it sees. Only the shelf cameras: the tripod rig stays
    * put (see `applyRoomLighting`).
    */
+  /**
+   * False mouse-look for this frame, radians. The photo station owns the number; this owns where
+   * it lands, which is the player's own aim — see `lookShake` for why it is not an overlay.
+   */
+  setLookShake(yaw: number, pitch: number): void {
+    const dy = yaw - this.lookShake.yaw;
+    const dp = pitch - this.lookShake.pitch;
+    this.yaw += dy;
+    this.pitch = THREE.MathUtils.clamp(this.pitch + dp, -1.4, 1.4);
+    this.lookShakeTotal.yaw += dy;
+    this.lookShakeTotal.pitch += dp;
+    this.lookShake.yaw = yaw;
+    this.lookShake.pitch = pitch;
+  }
+
+  /**
+   * Hand the aim back. Called when the photo station closes, and it must be the ONLY way out:
+   * the tremor has been moving the player's real yaw this whole time, so leaving without this
+   * would hand them a heading the mouse never touched — and the next station would open looking
+   * somewhere else.
+   */
+  releaseLookShake(): void {
+    this.yaw -= this.lookShakeTotal.yaw;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - this.lookShakeTotal.pitch, -1.4, 1.4);
+    this.lookShakeTotal.yaw = 0;
+    this.lookShakeTotal.pitch = 0;
+    this.lookShake.yaw = 0;
+    this.lookShake.pitch = 0;
+  }
+
+  /**
+   * Put the gun the station is photographing ON THE TABLE, or take it off again.
+   *
+   * It has to be an object in the room, because the whole minigame is framing it: the viewfinder
+   * is a window onto the table, and a window onto an empty table is a window onto nothing. The
+   * gun stays `carried` in the engine the whole time — the station is a presentation of that fact,
+   * not a change to it, so nothing about the economy or the prompts moves while it is open.
+   */
+  /**
+   * Put a gun on the photo table (or take it off again, with null).
+   *
+   * It has to POSE THE MESH ITSELF, not just record the id: `sync()` runs on engine state events
+   * and the warehouse clock is frozen, so recording alone left the viewfinder framing an empty
+   * table (see syncGunPose). Both the subject and the carried gun go through the same pose
+   * routine the sync loop uses — closing the station re-poses the gun back out of the table, which
+   * is the only reason it does not stay floating there.
+   */
+  setPhotoSubject(id: string | null): void {
+    this.photoSubjectId = id;
+    const st = this.lastState;
+    if (!st) return;
+    for (const gun of st.guns) {
+      if (gun.id !== id && !gun.carried) continue;
+      const group = this.gunMeshes.get(gun.id);
+      if (!group) continue;
+      this.syncGunPose(gun, group);
+    }
+  }
+
+  /**
+   * Point the player's aim at the gun on the table. Called ONCE, when the photo station opens.
+   *
+   * The viewfinder is a window onto the table, and a window left pointing at whatever the player
+   * was last looking at is a window onto the ceiling. This is the view the request was about:
+   * through the viewfinder, at the gun.
+   *
+   * A SNAP, not an ease. The posture settle owns yaw/pitch while `settling` is true, and a second
+   * driver writing the same two axes is exactly how the desk once magnetised the player to the
+   * chair. Snapping once, at open, leaves the axes to the mouse afterwards — and WASD/C still
+   * re-frame from there, because the renderer reads its own key set and no station gate reaches it.
+   */
+  aimAtPhotoSubject(): void {
+    const dx = PHOTO_SUBJECT[0] - this.pos.x;
+    const dz = PHOTO_SUBJECT[2] - this.pos.z;
+    const flat = Math.hypot(dx, dz);
+    if (flat > 1e-4) this.yaw = Math.atan2(-dx, -dz); // forward is (-sin yaw, -cos yaw)
+    // Positive pitch looks UP, so a gun below eye height wants a negative pitch.
+    this.pitch = THREE.MathUtils.clamp(
+      Math.atan2(PHOTO_SUBJECT[1] - this.pos.y, flat), -1.4, 1.4,
+    );
+  }
+
   setPhotoCamHeld(on: boolean): void {
     this.photoCamHeld = on;
     if (this.camBodyGlb) this.camBodyGlb.visible = !on && (this.photoTierProvider?.() ?? 1) < 3;
@@ -4091,6 +4293,23 @@ export class WarehouseRenderer {
    * apart as well as together.
    */
   private lightBase: { exp: number; pts: Array<[THREE.PointLight, number]> } | null = null;
+  /**
+   * Tone-map exposure, and the ONE place it is written.
+   *
+   * Two things want this number: the light-test eval control above and the photo station's shutter
+   * (a slow shutter is a brighter frame, which is the whole reason a slow shutter is tempting).
+   * Two writers on one field is how the second one gets silently overwritten every frame — this
+   * very method's comment already records that `hemi.intensity` cannot be driven from outside for
+   * exactly that reason. So both are GAINS, composed here against a base captured once.
+   */
+  private expBase: number | null = null;
+  private expTestGain = 1;
+  private expPhotoGain = 1;
+
+  private applyExposure(): void {
+    if (this.expBase === null) this.expBase = this.renderer.toneMappingExposure;
+    this.renderer.toneMappingExposure = this.expBase * this.expTestGain * this.expPhotoGain;
+  }
 
   /**
    * Evaluation control (T51). Scales the fluorescents and the tone-map exposure to test
@@ -4116,8 +4335,26 @@ export class WarehouseRenderer {
       });
       this.lightBase = { exp: this.renderer.toneMappingExposure, pts };
     }
-    this.renderer.toneMappingExposure = this.lightBase.exp * exposure;
+    this.expTestGain = exposure;
+    this.applyExposure();
     for (const [l, base] of this.lightBase.pts) l.intensity = base * points;
+  }
+
+  /**
+   * The photo station's live look, applied while it is up and cleared when it closes.
+   *
+   * `gain` brightens or darkens the frame the way the shutter does (from the same stops the card's
+   * meter reads, so the image and the needle cannot disagree); `defocus` and `smear` are the two
+   * things the old aperture-and-exposure pair modelled and never showed on screen. Everything
+   * zeroes on `false`, so the warehouse frame outside a station is untouched.
+   */
+  setPhotoSim(on: boolean, gain: number, defocus: number, smear: number, dirX: number, dirY: number): void {
+    const u = this.lensPass.uniforms;
+    u['simDefocus'].value = on ? defocus : 0;
+    u['simSmear'].value = on ? smear : 0;
+    (u['simSmearDir'].value as THREE.Vector2).set(dirX || 1, dirY);
+    this.expPhotoGain = on ? gain : 1;
+    this.applyExposure();
   }
 
   setFlatLens(on: boolean): void {
@@ -4220,6 +4457,12 @@ export class WarehouseRenderer {
     }
     const carried = state.guns.find(g => g.carried);
     if (!carried) {
+      if (this.carriedMesh) this.carriedMesh.visible = false;
+      return;
+    }
+    // The photo station's gun is ON THE TABLE, so it is not in the hand either. Both would be
+    // the same gun drawn twice, once at arm's length over the very frame the player is aiming.
+    if (carried.id === this.photoSubjectId) {
       if (this.carriedMesh) this.carriedMesh.visible = false;
       return;
     }
@@ -5514,7 +5757,7 @@ export class WarehouseRenderer {
     const CAM_Z = -10.4;
     const camYaw = Math.atan2(-(backdropZ - CAM_Z), PHOTO_POS[0] - CAM_X);
     // TIER 3 ONLY. This prop is a field camera joined to its tripod, so shipping it at every
-    // tier put a large-format rig in front of a tier-1 player whose card said POLAROID, three
+    // tier put a large-format rig in front of a tier-1 player whose card said INSTANT CAMERA, three
     // sheets, no autofocus. `applyRoomLighting` shows it when the ladder says so.
     dress('/models/props/cameratripod.glb', [CAM_X, 0, CAM_Z], camYaw, g => { this.tripodGlb = g; });
 
@@ -5904,6 +6147,9 @@ export class WarehouseRenderer {
     // it to the drawing buffer would make grain finer on a retina display than on a 1x one —
     // an aesthetic effect should not change size when you move screens.
     this.lensPass.uniforms['res'].value.set(w / GRAIN_CELL_CSS, h / GRAIN_CELL_CSS);
+    // The photo sim's blur radii are in PIXELS, so they need the buffer's own pixel size — see
+    // `simPx` on the shader's uniform list for why `res` is the wrong unit here.
+    this.lensPass.uniforms['simPx'].value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
   };
 
   /** Live internal-resolution tuning (console aid: `__warehouse.setResScale(x)`).

@@ -855,6 +855,28 @@ did — turning away from the sale-floor patch still read "Press E or F — stag
 E had reverted to drop. Prompt inputs stay identity- or room-based; the sale floor's
 `stage` nearby kind is room-based for exactly this reason.
 
+**A MODE that changes what is drawn must pose it itself; `sync()` is not a per-frame thing.**
+The photo station moves the gun out of the player's hands and onto the photo table, and the pose
+was written inside `WarehouseRenderer.sync()`'s gun loop. `sync()` runs on **engine state events**,
+not on the render frame — and in the warehouse the clock is frozen (`tick()` is gated on
+`deskLive`), so opening the station produced **no event at all**. The station opened, the viewfinder
+snapped onto the table, and the table was empty: the gun stayed on the floor with its mesh
+`visible = false` because it was `carried`. Fixed by extracting the per-gun transform decision into
+`syncGunPose(gun, group)` and having `setPhotoSubject()` call it for the subject and the carried
+gun. Same shape as the nearness rule above — **the thing that causes a visual change owns applying
+it**, and an event-driven sync is a thing you must not lean on for a change you just made.
+
+**Deriving a prop's resting height from its bounding box is done ONCE, upstream, and re-deriving it
+downstream measures the wrong thing.** `makeGunProp` already snaps every gun model so its bbox
+underside sits at the group's origin (`clone.position.y = -bb.min.y`, then a uniform `GUN_SCALE`),
+which is the right place for it — the origin convention varies per GLB and the floor needs it too.
+The photo table then measured the box *again* to "rest on the surface", but by then the group also
+carried whatever else had been added to it (fouling debris), and a Mossberg's box reached **0.5 m
+below its own underside** — so the gun was lifted clean off the table and hung in front of the
+backdrop. The table height is just `PHOTO_TABLE_TOP`; the model's origin already IS its underside.
+The rule generalises: **a normalisation applied at construction is an invariant, not a suggestion —
+re-measuring it later measures everything else that moved in.**
+
 ### 4.4 Test tiering — targeted before end-to-end
 
 The warehouse smoke suites are slow because movement is `dt`-scaled under swiftshader: a

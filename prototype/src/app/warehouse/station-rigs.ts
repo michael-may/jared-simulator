@@ -90,18 +90,19 @@ export function scrubFouling(px: number, offFace: number): number {
  * What each station tier lets the player set by hand.
  *
  * The brief spread "a camera with automatic controls and a tripod" across two rungs and named
- * only light balancing for tier 2 and the tripod for tier 3, which left focus and aperture
- * unassigned — but tier 3 is described as "basically just has to line up the shot and shoot",
- * which cannot be true while the player is still hand-focusing. So tier 3 automates the rest,
- * and that reading is recorded as T69 Q6.
+ * only light balancing for tier 2 and the tripod for tier 3, which left focus unassigned — but
+ * tier 3 is described as "basically just has to line up the shot and shoot", which cannot be
+ * true while the player is still hand-focusing. So tier 3 automates focus, and that reading is
+ * recorded as T69 Q6.
+ *
+ * ⚠ The shutter is manual at EVERY tier, including the tripod. An auto-exposing body would
+ * compensate for the failing tube, which would delete the room's one hazard rather than reward
+ * the player for buying a better camera. The trade the shutter makes — light against motion —
+ * is the same at every tier; only the FOCUS is handed over.
  */
 export interface PhotoRig {
   /** the player sets focus by hand */
   manualFocus: boolean;
-  /** the player sets the aperture by hand */
-  manualAperture: boolean;
-  /** the player sets exposure by hand (tier 2's "automatic light balancing" removes this) */
-  manualExposure: boolean;
   /** 0..1, how far the hand-held camera wanders. A tripod takes it to zero. */
   sway: number;
   /** 0..1, how much light the room gives. Poor at tier 1, fixed from tier 2. */
@@ -118,12 +119,61 @@ export interface PhotoRig {
 export { PHOTO_SHOTS_TIER1 } from '../../engine/GameEngine';
 import { PHOTO_SHOTS_TIER1, photoRoomLight } from '../../engine/GameEngine';
 
+/**
+ * How far a hand-held camera wanders, in RADIANS of look, at full amplitude.
+ *
+ * ⚠ THIS IS LOOK, NOT A MARKER. The tremor used to move a red dot across the overlay and leave
+ * the world still, which is a picture of shaking rather than shaking: the player could line the
+ * dot up and never fight for the frame. Driving false mouse-look means the view itself wanders
+ * and the reticle stays put, which is what "you are holding a camera" feels like.
+ *
+ * 0.045 rad is ~2.6°, about 4% of the frame at the station's field of view — felt, not sickening.
+ * These two numbers and VF_DOT are ONE tremor seen three ways; moving one without the others
+ * breaks the agreement between what the view does and what the marker claims.
+ */
+export const SHAKE_YAW = 0.045;
+export const SHAKE_PITCH = 0.030;
+
+export interface HandTremor {
+  /** false mouse-look, radians */
+  yaw: number;
+  pitch: number;
+  /** 0..1, the magnitude `gradeShot` charges for. Same sines as the two above. */
+  mag: number;
+}
+
+/**
+ * One tremor, two consumers. Layered sines rather than noise so it is deterministic: the same `t`
+ * always gives the same shake, which is what makes a frame reproducible and what lets the view
+ * and the grade be derived from a single call instead of two private ones.
+ *
+ * **The lobe mix is the mechanic, not the amplitude.** The renderer writes this into the player's
+ * OWN yaw/pitch as a per-frame delta, so the aim the mouse sets and the aim the hand pulls are
+ * the same number — that is what makes it a fight rather than an overlay. Two consequences of
+ * that, both of which the mix has to serve:
+ *
+ *  - A pure high-frequency shake integrates to almost nothing (amplitude ÷ ω), so a fast-only
+ *    tremor would judder the view and leave the aim exactly where the player put it. The slow
+ *    lobe at 0.8 rad/s is what actually DRAGS the aim off target — about 1.8° of wander, enough
+ *    that stopping the mouse lets the shot drift out of frame.
+ *  - The fast lobes are why it still *feels* like a hand and not a slow pan.
+ *
+ * ⚠ Tuning numbers, unplaytested: 0.55 / 0.30 / 0.15 is the first mix that read as fighting
+ * rather than as vibration. If the shot becomes unwinnable, lengthen the slow lobe's period
+ * before touching SHAKE_YAW — a longer period drifts further per second of correction.
+ */
+export function handTremor(t: number, amp: number): HandTremor {
+  const a = Math.max(0, Math.min(1, amp));
+  const yaw = a * SHAKE_YAW * (0.55 * Math.sin(t * 0.8) + 0.30 * Math.sin(t * 3.1) + 0.15 * Math.sin(t * 7.3 + 1.2));
+  const pitch = a * SHAKE_PITCH * (0.50 * Math.sin(t * 0.63 + 2.1) + 0.30 * Math.sin(t * 2.3 + 0.7) + 0.20 * Math.sin(t * 8.1));
+  const mag = a * Math.min(1, Math.abs(0.5 * Math.sin(t * 3.1) + 0.22 * Math.sin(t * 7.3)) * 2);
+  return { yaw, pitch, mag };
+}
+
 export function photoRig(tier: number): PhotoRig {
   const t = Math.min(3, Math.max(1, tier));
   return {
     manualFocus: t < 3,
-    manualAperture: t < 3,
-    manualExposure: t < 2,
     sway: t >= 3 ? 0 : 1,
     light: photoRoomLight(t),
     shots: t >= 2 ? Number.POSITIVE_INFINITY : PHOTO_SHOTS_TIER1,
@@ -131,14 +181,60 @@ export function photoRig(tier: number): PhotoRig {
 }
 
 /**
- * The exposure that is actually right for the room, 0..1.
- *
- * Poor light wants MORE exposure, which is the whole reason tier 1 is hard: the setting that
- * looks correct on a bright screen underexposes this room, and the player has no way to know
- * that except by taking a shot and looking at it.
+// ---------------------------------------------------------------- the shutter
+//
+// APERTURE IS GONE, and with it the old exposure knob. The old pair was two 0..1 sliders whose
+// effects were invisible: `aperture` traded light against depth of field in a model nothing drew,
+// and `exposure` traded light against a number the card computed and the player could not see.
+// Neither could be checked against the screen, so neither taught anything.
+//
+// Shutter speed replaces both with ONE control whose two consequences are things the player can
+// actually observe — the room is measurably brighter or darker on the meter, and the hand tremor
+// either smears the frame or is frozen by it. It is also the control that ties the station to the
+// flicker: a slow shutter in a dark room is exactly when a tube dropout destroys the frame.
+
+/** Shutter speeds in seconds, SLOWEST first. Index 0 is the long exposure. */
+export const SHUTTERS = [1 / 15, 1 / 30, 1 / 60, 1 / 125, 1 / 250] as const;
+/** What the card prints. Same order, same length — a label list of a different length is a
+ *  speed with no name printed beside it. */
+export const SHUTTER_LABELS = ['1/15', '1/30', '1/60', '1/125', '1/250'];
+/**
+ * The speed a NORMALLY LIT room is exposed for. `exposureStops` is measured against this, so
+ * 0.0 means "this body, this room, this speed" and the meter has a zero at all.
  */
-export function idealExposure(rig: PhotoRig): number {
-  return 0.35 + 0.45 * (1 - rig.light);
+const SHUTTER_REF = 1 / 60;
+/**
+ * How much hand movement smears per second of open shutter, 0..1 units.
+ *
+ * ⚠ Tuning number, unplaytested. It is the whole reason a slow shutter is a mistake rather than
+ * a free upgrade, so it is the number to move first if the trade never bites.
+ */
+const SMEAR_PER_SEC = 6;
+/** The meter's full-scale deflection, in stops. Past this the needle pins. */
+export const METER_STOPS = 3;
+
+/**
+ * How far off the frame is, in STOPS, signed: negative is under, positive is over.
+ *
+ * Stops rather than a 0..1 knob because that is the unit a camera meter reads in, and because it
+ * is the unit in which the two halves of the trade are comparable: one shutter step is exactly
+ * one stop, and the tube's dropouts are several stops, which is why they can wreck a frame.
+ */
+export function exposureStops(shutterIdx: number, light: number): number {
+  const i = Math.min(SHUTTERS.length - 1, Math.max(0, Math.round(shutterIdx)));
+  return Math.log2(SHUTTERS[i] / SHUTTER_REF) + Math.log2(Math.max(1e-3, light));
+}
+
+/**
+ * How much the hand smeared the frame at this speed, 0..1.
+ *
+ * The product of the exposure time and the tremor's magnitude: a fast shutter is over before the
+ * hand has moved, a slow one records the whole wander. This is `blur` in the grade, and it
+ * replaced the old depth-of-field term along with the aperture that produced it.
+ */
+export function motionSmear(shutterIdx: number, tremor: number): number {
+  const i = Math.min(SHUTTERS.length - 1, Math.max(0, Math.round(shutterIdx)));
+  return clamp01(SHUTTERS[i] * SMEAR_PER_SEC * clamp01(tremor));
 }
 
 /** Where focus lands for a given gun, 0..1 — stable per gun, so it is learnable. */
@@ -156,11 +252,22 @@ export function idealFocus(gunId: string): number {
 
 export interface PhotoInputs {
   focus: number;
-  aperture: number;
-  exposure: number;
+  /** index into SHUTTERS, slowest first */
+  shutter: number;
   /** 0..1, how far the frame has wandered at the moment of capture (from the sway) */
   swayOffset: number;
   gunId: string;
+  /**
+   * The room's light at the INSTANT of the shutter — design light × tube flicker. Absent means
+   * "the room was as bright as the rig says" (every other room, and every non-flickering tier).
+   *
+   * Kept separate from `rig.light` on purpose: the rig's number is the room's DESIGN light, the
+   * one the card's meter is calibrated against and the one a player can learn a speed for. The
+   * flicker is not learnable, so it moves the READING rather than the target — the needle swings,
+   * the correct speed does not change, and the way out is to watch the tube and shoot when it is
+   * lit. Feeding the flicker into `rig.light` instead would make the meter lie about the room.
+   */
+  liveLight?: number;
 }
 
 export interface PhotoGrade {
@@ -169,7 +276,14 @@ export interface PhotoGrade {
   /** the three separate failures, so the review screen can NAME what went wrong */
   blur: number;
   misfocus: number;
-  underexposed: number;
+  /** 0..1, the worse of the two sides of the meter — dark or blown */
+  exposureErr: number;
+  /** signed stops at the moment of the shutter. Negative is under, positive is over. */
+  stops: number;
+  /** the frame was BRIGHT-side wrong, so the note can say "faster" rather than "slower" */
+  blown: boolean;
+  /** the tube was down at the shutter — the one exposure error no knob can answer */
+  lightFailed: boolean;
 }
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -179,29 +293,50 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
  *
  * Three independent failures rather than one number, because the review screen has to tell the
  * player WHICH one they got wrong — "73%" with no reason is a slot machine, and a player who
- * cannot tell blur from exposure cannot fix either.
+ * cannot tell a smeared frame from a dark one cannot fix either.
+ *
+ * The three are: focus (a knob), motion smear (the shutter against the hand), and exposure (the
+ * shutter against the room). Note that the SAME control drives two of them in opposite directions,
+ * which is the whole trade — and the reason a tripod, which takes the tremor to zero, is an
+ * upgrade that costs nothing else.
  */
+/**
+ * How far off focus the frame is, 0..1.
+ *
+ * Extracted rather than inlined in `gradeShot` because the viewfinder now DRAWS it (a defocused
+ * lens is a blurred preview), and a preview that blurred by a different amount than the grade
+ * charged for would be two opinions about one knob — the player would tune to the picture and be
+ * marked out of the picture.
+ */
+export function focusError(focus: number, gunId: string): number {
+  return clamp01(Math.abs(focus - idealFocus(gunId)) / 0.28);
+}
+
 export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
-  const want = idealFocus(inp.gunId);
-  const misfocus = clamp01(Math.abs(inp.focus - want) / 0.28);
+  const misfocus = focusError(inp.focus, inp.gunId);
 
-  // Aperture is a genuine trade-off, not a betterness knob: wide open lets light in (helps a
-  // dark room) but costs depth of field, so it costs sharpness. Stopped down is sharp and
-  // starves the room. That is the only reason to have three controls instead of two.
-  const wide = clamp01((0.5 - inp.aperture) / 0.5); // 1 at wide open, 0 at stopped down
-  const dofBlur = wide * wide * 0.75;
+  // `rig.sway` gates it HERE rather than being left to the caller: the component's tremor is
+  // already amp-scaled, but a grade that only worked when the caller pre-multiplied would be a
+  // tripod the grade itself did not know about — and `swayOffset` is a field, not a promise.
+  const blur = motionSmear(inp.shutter, inp.swayOffset * rig.sway);
 
-  // Sway blurs, and it blurs MORE in poor light, because a slow shutter in a dim room is
-  // exactly when hand movement shows. This is what makes the tripod a real upgrade rather than
-  // a cosmetic one.
-  const swayBlur = clamp01(inp.swayOffset) * rig.sway * (0.55 + 0.45 * (1 - rig.light));
+  // The room's light at the shutter, not its design light: a tube that drops out mid-exposure
+  // starves the frame however the speed is set, and that is a hazard the player can WATCH and
+  // wait out rather than a tax on every shot.
+  const live = inp.liveLight ?? rig.light;
+  const stops = exposureStops(inp.shutter, live);
+  // Both sides of the meter are errors, and asymmetric on purpose: a real negative has a little
+  // more latitude than a positive one before the frame is destroyed, so underexposure starts
+  // biting later than overexposure does.
+  const under = clamp01((-stops - 0.4) / 1.6);
+  const over = clamp01((stops - 0.6) / 1.6);
+  const exposureErr = Math.max(under, over);
 
-  const want2 = idealExposure(rig);
-  const underexposed = clamp01((want2 - inp.exposure) / 0.4);
-
-  const blur = clamp01(dofBlur + swayBlur);
-  const quality = clamp01((1 - misfocus) * (1 - blur) * (1 - 0.85 * underexposed));
-  return { quality, blur, misfocus, underexposed };
+  const quality = clamp01((1 - misfocus) * (1 - blur) * (1 - 0.85 * exposureErr));
+  // "Failed" is the deep part of the stutter specifically (below half the room's design light),
+  // not any dip: a 26% ember costs some exposure but the player who sees it coming can wait.
+  return { quality, blur, misfocus, exposureErr, stops, blown: over > under,
+    lightFailed: live < rig.light * 0.5 };
 }
 
 /**
@@ -212,8 +347,12 @@ export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
  */
 export function gradeNote(g: PhotoGrade): string {
   if (g.quality > 0.85) return '';
-  const worst = Math.max(g.misfocus, g.blur, g.underexposed);
+  const worst = Math.max(g.misfocus, g.blur, g.exposureErr);
   if (worst === g.misfocus) return 'OUT OF FOCUS';
-  if (worst === g.blur) return 'BLURRY — BRACE OR STOP THE APERTURE DOWN';
-  return 'UNDEREXPOSED — OPEN UP OR ADD LIGHT';
+  // The light failing is not something the shutter can fix, so naming the shutter would send the
+  // player to turn a control that cannot help. It outranks the exposure term and nothing else.
+  if (g.lightFailed && g.exposureErr > 0.2) return 'THE LIGHT FAILED — WAIT FOR IT';
+  if (worst === g.blur) return 'SMEARED — FASTER SHUTTER';
+  if (g.blown) return 'BLOWN OUT — FASTER SHUTTER';
+  return 'TOO DARK — SLOWER SHUTTER';
 }
