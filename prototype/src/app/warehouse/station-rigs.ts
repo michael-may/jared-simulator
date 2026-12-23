@@ -46,14 +46,42 @@ export function scrubProgress(from: number, floor: number, rust: number): number
 }
 
 /**
+ * What a scrub is worth at this angle: 1 square-on, `SCRUB_OFFFACE_FACTOR` edge-on.
+ *
+ * A MULTIPLIER on the travel, applied before the travel is counted into ticks, so turning the
+ * gun away buys fewer ticks per pixel. Exported separately from the tick maths because the
+ * component needs the factor alone — it scales the mouse travel it is handed, then divides by
+ * `SCRUB_PX_PER_TICK` to decide how many engine ticks to spend.
+ */
+/**
+ * How far the carried gun is turned away from square, 0..1, from its yaw in radians.
+ *
+ * Extracted so the WIRING is testable. The multiplier itself (`scrubFactor`) was already
+ * covered by a unit test, but the step that feeds it — yaw over TILT_YAW_MAX — lived inside a
+ * private mousemove handler, so a bug there (an inverted sign, a missing clamp) could only be
+ * found by dispatching synthetic `MouseEvent`s and reading fouling back. That measurement is
+ * not reliable headlessly: event delivery under swiftshader does not reproduce, and two passes
+ * that should have differed by ~2x both came back identical. A rule that can only be checked by
+ * a flaky probe is a rule that will not be checked.
+ *
+ * YAW ONLY, deliberately. Pitch (W/S) also turns the gun away in the render, but it is not
+ * counted here — see the ticket's open question on whether nose-up should scrub slower too.
+ */
+export function offFaceFromYaw(yaw: number): number {
+  return Math.min(1, Math.abs(yaw) / TILT_YAW_MAX);
+}
+
+export function scrubFactor(offFace: number): number {
+  return 1 - (1 - SCRUB_OFFFACE_FACTOR) * Math.min(1, Math.max(0, offFace));
+}
+
+/**
  * Fouling removed by `px` pixels of travel, given how squarely the gun is facing.
  *
  * `offFace` is 0 when the gun is turned straight at the player and 1 when it is edge-on.
  */
 export function scrubFouling(px: number, offFace: number): number {
-  const ticks = px / SCRUB_PX_PER_TICK;
-  const factor = 1 - (1 - SCRUB_OFFFACE_FACTOR) * Math.min(1, Math.max(0, offFace));
-  return ticks * factor;
+  return (px / SCRUB_PX_PER_TICK) * scrubFactor(offFace);
 }
 
 // ---------------------------------------------------------------- photography

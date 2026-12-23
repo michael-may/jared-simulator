@@ -14,7 +14,8 @@
 import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, RUST_VALUE_LOSS } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
-  SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling,
+  SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
+  offFaceFromYaw, TILT_YAW_MAX,
   photoRig, idealExposure, idealFocus, gradeShot, gradeNote, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
 
@@ -68,6 +69,22 @@ ck('edge-on scrubs SLOWER but not zero', (() => {
 })(), `${scrubFouling(SCRUB_PX_PER_TICK, 1).toFixed(2)}`);
 ck('offFace factor is the documented constant',
    Math.abs(scrubFouling(SCRUB_PX_PER_TICK, 1) - SCRUB_OFFFACE_FACTOR) < 1e-9);
+ck('scrubFactor is 1 square-on', scrubFactor(0) === 1);
+ck('scrubFactor is the floor edge-on', Math.abs(scrubFactor(1) - SCRUB_OFFFACE_FACTOR) < 1e-9);
+ck('scrubFactor clamps outside 0..1', scrubFactor(4) === SCRUB_OFFFACE_FACTOR && scrubFactor(-2) === 1);
+
+// The wiring, not just the constant. The component feeds yaw through offFaceFromYaw into
+// scrubFactor; an inverted sign or a missing clamp here would make turning the gun AWAY clean
+// FASTER, which no amount of reading the multiplier's own tests would catch.
+ck('square-on is offFace 0', offFaceFromYaw(0) === 0);
+ck('full turn is offFace 1', offFaceFromYaw(TILT_YAW_MAX) === 1);
+ck('half turn is offFace 0.5', Math.abs(offFaceFromYaw(TILT_YAW_MAX / 2) - 0.5) < 1e-9);
+ck('negative yaw counts the same (sign is not the angle)',
+   offFaceFromYaw(-TILT_YAW_MAX) === offFaceFromYaw(TILT_YAW_MAX));
+ck('beyond the limit clamps, never exceeds 1', offFaceFromYaw(TILT_YAW_MAX * 3) === 1);
+ck('turned away scrubs slower than square',
+   scrubFouling(SCRUB_PX_PER_TICK, offFaceFromYaw(TILT_YAW_MAX))
+   < scrubFouling(SCRUB_PX_PER_TICK, offFaceFromYaw(0)));
 ck('progress 0 at start, 1 at floor', scrubProgress(1, 0.45, 1) === 0 && scrubProgress(1, 0.45, 0.45) === 1);
 ck('progress clamps past the floor', scrubProgress(1, 0.45, 0.2) === 1);
 

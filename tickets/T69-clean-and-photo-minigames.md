@@ -297,3 +297,58 @@ three guesses you have to commit to is a minigame; a live number is a settings m
   advertised**; `levelFor()` names every new threshold rather than falling back to money copy.
 - Headless probes for the fouling math and the ladder; a browser probe for the two key-mode switches
   (WASD-rotates vs WASD-walks) since those are the parts a headless test cannot see.
+---
+
+## 6. Build pass 1 — what shipped, and what the probe could not prove
+
+Both stations are built and playable. Nine rungs, three clean floors, the film budget and the
+photo rig are all in. `prototype/test-t69.ts` is 51 assertions; the browser probe
+(`/tmp/t69ui.mjs`, 16 checks) covers the two key-mode switches and the overlay.
+
+### 6.1 Both stations are MODES, not screens
+
+Neither opens a canvas. The gun stays in the hands, the warehouse keeps rendering behind the
+overlay, and WASD is re-bound for the duration. One `station()` signal owns "a minigame is up",
+so the two can never both be open and the HUD can ask one question instead of two.
+
+### 6.2 A defect the browser pass found that no unit test could
+
+`cleanTiltFromKeys()` advanced the gun by a **fixed 1/60 s per rAF**, so the turn rate was
+frame-locked: holding A took ~0.55 s at 60 fps and **~4 s** under swiftshader. Everything else
+in the warehouse is dt-scaled, so a minigame that is not is a minigame that feels different on
+every machine. It now takes the real rAF delta, clamped to 0.1 s so a stall or a tab switch
+cannot snap the gun to its limit.
+
+Also found and fixed on the way: the bench's old hold-F-scrub branch ran *before* the station
+block and silently won, so the bench could never open; and the HUD kept advertising
+`WASD MOVE` while a station owned WASD.
+
+### 6.3 What is NOT proven, and why
+
+**The square-on vs edge-on scrub rate is not measurable headlessly.** Synthetic `MouseEvent`s
+do not deliver reproducibly under swiftshader: two passes that should have differed by ~2× both
+came back with fouling moved by exactly one tick, identical to the byte. That is not evidence
+the multiplier is broken — the pure math is covered (`scrubFactor`, and now `offFaceFromYaw` →
+`scrubFouling`) — but it does mean the *wiring* was only ever checkable by a flaky probe, which
+is why `offFaceFromYaw` was extracted into `station-rigs.ts` and unit-tested. **The feel is left
+to a human playtest.**
+
+Two earlier attempts read "edge-on does not clean at all". Both were probe bugs, not product
+bugs, and both are worth recording because they will look like bugs again:
+
+- A full square-on pass at tier 1 clears the whole band and **closes the station** (correct
+  behaviour). The second pass then found no station.
+- Holding **W** tilts in *pitch*, which the multiplier ignores — only yaw counts.
+
+### 6.4 Open, carried forward
+
+- **Pitch does not scrub slower.** W/S turns the nose away in the render but buys full rate.
+  Probably should count; not designed.
+- **Tier 1 and tier 2 render identically.** Both land in fouling stage 1
+  (`FOUL_STAGE_BREAKS = [0.12, 0.5]`), so a 0.45 clean and a 0.25 clean look the same. A fourth
+  break between them would fix it, but it would silently move which stage stinks — art pass.
+- **The tier-1 floor `0.45` is invented.** Its only real constraint is "strictly below 0.5 or the
+  gun still stinks". Unplaytested.
+- **The photo review "print" is a stand-in** — a blurred/brightened frame, not a render of the gun.
+- **The gear thresholds are shape, not a curve.** 5000/8000/13000/20000 is a provisional
+  interleaving to be replaced after playtest.

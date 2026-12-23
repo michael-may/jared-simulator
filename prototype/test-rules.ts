@@ -1070,14 +1070,23 @@ console.log('\n== 14. ladder levels + save net worth ==');
 // does), so leveraged shares are not counted as wealth twice on the slot screen.
 {
   // Pure ladder math against the shipped progression.json.
-  check('rungs are slot thresholds + room thresholds, sorted',
-    JSON.stringify(ladderRungs()) === JSON.stringify([-2000, 0, 500, 1500, 3000]),
+  // PREMISE CHANGED by T69: the ladder grew from five rungs to nine when the clean bench and
+  // the photo station each became a tier ladder. The gear thresholds are interleaved with the
+  // room ones on purpose (photo room, clean room, photo2, clean2, photo3, clean3) so the two
+  // minigames do not both unlock in one jump. Asserted exactly rather than "length >= 5" —
+  // the old assertion was not wrong, it was describing a ladder that no longer ships.
+  check('rungs are slot + room + gear thresholds, sorted and deduped',
+    JSON.stringify(ladderRungs()) ===
+    JSON.stringify([-2000, 0, 500, 1500, 3000, 5000, 8000, 13000, 20000]),
     ladderRungs().join(','));
   check('a fresh run (savings -$2,000) is level 0 — there is no level -1',
     levelOf(-STARTING_DEBT) === 0 && levelOf(-99999) === 0);
-  check('clearing rent is level 1, storage 2, photo 3, mod 4; the top rung holds',
+  check('rent 1, storage 2, photo 3, mod 4, then gear rungs 5..8; the top holds',
     levelOf(0) === 1 && levelOf(499) === 1 && levelOf(500) === 2 &&
-    levelOf(1500) === 3 && levelOf(3000) === 4 && levelOf(999999) === 4);
+    levelOf(1500) === 3 && levelOf(3000) === 4 &&
+    levelOf(4999) === 4 && levelOf(5000) === 5 && levelOf(8000) === 6 &&
+    levelOf(13000) === 7 && levelOf(19999) === 7 && levelOf(20000) === 8 &&
+    levelOf(999999) === 8);
   check('levelFor names a rung and returns null for a number that is not one',
     levelFor(0) === 1 && levelFor(3000) === 4 && levelFor(250) === null);
 

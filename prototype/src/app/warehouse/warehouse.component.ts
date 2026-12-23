@@ -16,7 +16,7 @@ import { DecimalPipe } from '@angular/common';
 import { clockText } from '../clock-text';
 import {
   SCRUB_PX_PER_TICK, TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX,
-  gradeNote, gradeShot, idealExposure, idealFocus, photoRig,
+  gradeNote, gradeShot, idealExposure, idealFocus, offFaceFromYaw, photoRig, scrubFactor,
 } from './station-rigs';
 
 /**
@@ -163,6 +163,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   protected readonly shot = signal<Shot | null>(null);
 
   private held = new Set<string>();
+  /** Last rAF timestamp, for the bench's real-delta tilt (see `openClean`). */
+  private cleanTickMs = 0;
 
   private renderer!: WarehouseRenderer;
   private unsub: () => void;
@@ -1099,12 +1101,21 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       rust: gun.rust,
     });
     this.renderer.setCarriedTilt(0, 0);
-    const tick = (): void => {
-      if (this.station()?.kind !== 'clean') return;
+    const tick = (nowMs: number): void => {
+      if (this.station()?.kind !== 'clean') { this.cleanTickMs = 0; return; }
       const st = this.station() as { kind: 'clean'; id: string };
       const g = this.s().guns.find(x => x.id === st.id);
       if (!g) { this.closeStation(); return; }
-      this.cleanTiltFromKeys();
+      // REAL frame delta, not a fixed 1/60. A fixed step made the tilt rate frame-locked, so
+      // the gun turned in slow motion on a slow machine: measured here, holding A took ~4 s to
+      // reach 82% of full turn under swiftshader and 0.55 s at 60 fps. Everything else in the
+      // warehouse is dt-scaled; a minigame that is not is a minigame that feels different on
+      // every machine. Clamped so a stall or a tab switch cannot snap the gun to its limit.
+      const dt = this.cleanTickMs > 0
+        ? Math.min(0.1, Math.max(0, (nowMs - this.cleanTickMs) / 1000))
+        : 1 / 60;
+      this.cleanTickMs = nowMs;
+      this.cleanTiltFromKeys(dt);
       this.renderer.setCarriedTilt(this.cleanYaw, this.cleanPitch);
       // A gun that became uncleanable while the bench was open (it cannot, today — but the
       // loop must not assume) ends the mode instead of spinning on a full bar.
@@ -1121,8 +1132,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   /** WASD turns the gun while the bench is open. Movement is NOT running — see onKey. */
-  private cleanTiltFromKeys(): void {
-    const dt = 1 / 60;
+  private cleanTiltFromKeys(dt: number): void {
     const y = (this.held.has('KeyD') ? 1 : 0) - (this.held.has('KeyA') ? 1 : 0);
     const p = (this.held.has('KeyS') ? 1 : 0) - (this.held.has('KeyW') ? 1 : 0);
     this.cleanYaw = WarehouseComponent.clamp(this.cleanYaw + y * TILT_RATE * dt, -TILT_YAW_MAX, TILT_YAW_MAX);
@@ -1159,8 +1169,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private onScrubMove = (ev: MouseEvent): void => {
     const st = this.station();
     if (st?.kind !== 'clean') return;
-    this.scrubPx += Math.abs(ev.movementX) + Math.abs(ev.movementY);
-    const off = Math.min(1, Math.abs(this.cleanYaw) / TILT_YAW_MAX);
+    const travel = Math.abs(ev.movementX) + Math.abs(ev.movementY);
+    // The off-face multiplier is applied to the TRAVEL, before it is counted — so turning the
+    // gun away buys fewer ticks per pixel, which is the whole point of turning it back. An
+    // earlier version computed this and then discarded it with a comment claiming the rig
+    // applied it; the rig does not, and a comment asserting a contract the code does not have
+    // is worse than no comment at all.
+    const off = offFaceFromYaw(this.cleanYaw);
+    this.scrubPx += travel * scrubFactor(off);
     const want = Math.floor(this.scrubPx / SCRUB_PX_PER_TICK);
     if (want <= 0) return;
     this.scrubPx -= want * SCRUB_PX_PER_TICK;
@@ -1168,10 +1184,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // The engine's own tick, not a local subtraction: fouling has ONE owner and the bar,
       // the value readout and the refusal all read the engine's number.
       const before = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
-      const res = this.engine.dispatch({ type: 'cleanGun', id: st.id });
+      this.engine.dispatch({ type: 'cleanGun', id: st.id });
       const after = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
       if (before === after) break; // refused — at the floor
-      void off; // the factor is applied by the rig; the engine tick is the unit of cleaning
     }
   };
 
