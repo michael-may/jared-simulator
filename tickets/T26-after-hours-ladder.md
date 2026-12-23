@@ -51,6 +51,10 @@ numbers can diverge after playtest even though they ride the same ladder today. 
 never stored — the same promise `shortSell` and the room locks make, so no save can carry a stale
 lock and moving the number in content cannot lock a player out of their own save.
 
+> **⚠ The two diverged on 2026-12-23:** `shortSellThreshold` moved to `500` (LEVEL 2) and this one
+> was left at `0` (LEVEL 1). That is the separate key earning its keep, not an oversight. Whether
+> after-hours should follow short selling up a rung is **not decided**.
+
 ## ⚠ The cost of a hard block, recorded before it is regretted
 
 Blocking after-hours cuts the tradeable window from **16 h to 6.5 h of the game day** — 41% of what

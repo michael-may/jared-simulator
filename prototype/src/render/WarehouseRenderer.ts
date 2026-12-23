@@ -121,6 +121,54 @@ const LIE_ROLL = 0.16;
 // open straight onto it and there is floor to work on in front of the bench.
 const BENCH_POS: [number, number] = [0, 18];
 const BENCH_INTERACT: [number, number] = [0, 17.2];
+/**
+ * The cleaning bench's SURFACE, and where the gun being cleaned rests on it.
+ *
+ * The top is a 0.1 slab centred at y 0.9, so 0.95 is where things sit — the same kind of number as
+ * `PHOTO_TABLE_TOP`, and for the same reason it is derived from the slab rather than eyeballed.
+ *
+ * ⚠ THE GUN IS ON THE BENCH, not floating in the player's hands. That is the photo station's
+ * arrangement and it is what makes the two stations read as the same machine: the gun leaves the
+ * hands, the camera is aimed at it once on open, and the mouse is the hand that works it.
+ */
+const BENCH_SUBJECT: [number, number, number] = [BENCH_POS[0], 0.95, BENCH_POS[1]];
+/**
+ * Where the SUPPLY SHELF stands: beside the bench, against the south wall of the cleaning room.
+ *
+ * ⚠ THE BENCH TOP BELONGS TO THE GUN. The kit tray used to be dressed at `BENCH_POS + 0.2 m`, and
+ * the gun lies across the middle of that same 1.8 m top while it is being cleaned — two props on
+ * one surface, read from the interact point as one blob under the clean card. So the kit moved to a
+ * shelf next door and the top is clear.
+ *
+ * Derived from the room rather than typed: the wall is centred ON z1 = 19 with `WALL_T` 0.2, so the
+ * inner face is 18.9 and a 0.34-deep unit hangs off it at 18.73. x 1.9 clears the bench's own
+ * 0.9 m half-width with room to walk between them.
+ */
+const SHELF_X = 1.9;
+const SHELF_Z = 18.73;
+const SHELF_D = 0.34;
+const SHELF_W = 1.2;
+/** The two board heights. The lower one takes the kit tray, the upper one the tier's supplies. */
+const SHELF_BOARD_LOW = 0.9;
+const SHELF_BOARD_HIGH = 1.45;
+
+/**
+ * One keyed table, three rungs — the same rule the tier colours follow everywhere else. Owned HERE
+ * rather than inside `setCleanSupply` because two things draw the supplies now: the prop in the
+ * player's hand and the kit on the shelf beside the bench. A second copy of these hexes is a
+ * shelf stocked with a different product to the one in your hand.
+ */
+const CLEAN_SUPPLY_LOOK = [
+  { body: 0xd8d4c8, spray: 0xbfd4e0, size: 0.012 }, // paper towels + water
+  { body: 0xc08a3e, spray: 0xe0c07a, size: 0.016 }, // brake cleaner + rags
+  { body: 0x4a5a6a, spray: 0x9fe0d0, size: 0.022 }, // solvents + patches
+] as const;
+
+const supplyLook = (tier: number): typeof CLEAN_SUPPLY_LOOK[number] =>
+  CLEAN_SUPPLY_LOOK[Math.min(Math.max(tier, 1), 3) - 1];
+
+/** The mist leaves the bottle here, in the hand's own frame (see `sprayStep`). */
+const NOZZLE_TIP = new THREE.Vector3(0, 0.03, -0.09);
 
 /** A door leaf in a wall gap. Doors are read off the walls as built rather than listed
  *  separately, so a doorway can't gain a sign and lose a door (or vice versa).
@@ -1342,6 +1390,12 @@ export class WarehouseRenderer {
    * a fact about savings and savings moves while the player stands in the room.
    */
   photoTierProvider: (() => number) | null = null;
+  /**
+   * Which cleaning supplies the bench has, so the shelf beside it stocks the right kit. Polled per
+   * frame for the same reason `photoTierProvider` is: the tier is a fact about savings, and
+   * savings move while the player is standing in the room.
+   */
+  cleanTierProvider: (() => number) | null = null;
   /** The photo room's own tubes and lights. Its own material instance — see buildLights. */
   private photoTubes: THREE.MeshStandardMaterial[] = [];
   private photoLights: THREE.PointLight[] = [];
@@ -1660,6 +1714,9 @@ export class WarehouseRenderer {
       // the photo room's dimming rather than breaking anything loudly, so the order is the
       // contract and `applyRoomLighting` says so.
       this.applyRoomLighting(now / 1000);
+      // The shelf stocks whatever the ladder says the bench has. Idempotent and early-outed on the
+      // tier, so per frame costs one comparison until savings cross a rung.
+      this.syncSupplyShelf();
       this.renderer.info.reset();
       this.composer.render();
       if (this.perfEl) this.perfTick(t);
@@ -2313,8 +2370,13 @@ export class WarehouseRenderer {
    * One opinion about a transform, two callers.
    */
   private syncGunPose(gun: Gun, group: THREE.Group): void {
-    if (gun.id === this.photoSubjectId) {
-      // On the photo table, not on the floor and not in the hand — see PHOTO_SUBJECT.
+    // BOTH stations put their subject on a surface, and they share the branch because they share
+    // the pose: lying flat, along X, origin on the surface. Two copies of that transform is how a
+    // gun ends up standing on its grip on one of the two tables.
+    const onPhotoTable = gun.id === this.photoSubjectId;
+    const onCleanBench = gun.id === this.cleanSubjectId;
+    if (onPhotoTable || onCleanBench) {
+      // On its station's surface, not on the floor and not in the hand — see PHOTO_SUBJECT.
       this.removeBody(gun.id);
       group.visible = true;
       // Y IS THE TABLE TOP, NOT A MEASUREMENT — and the distinction cost a floating rifle to
@@ -2330,7 +2392,7 @@ export class WarehouseRenderer {
       // of PI/2), so NO z rotation is the flat pose; the PI/2 that used to be typed here was a
       // YAW, which pointed the muzzle at the backdrop and showed the player the length of the gun
       // end-on instead of its side.
-      group.position.set(...PHOTO_SUBJECT);
+      group.position.set(...(onPhotoTable ? PHOTO_SUBJECT : BENCH_SUBJECT));
       group.rotation.set(0, 0, 0);
       return;
     }
@@ -3687,6 +3749,9 @@ export class WarehouseRenderer {
       }
     }
 
+    // Beside the bench, holding this tier's supplies. See `buildSupplyShelf` and `SHELF_X`.
+    this.buildSupplyShelf();
+
     const backdrop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, BACKDROP_T),
       new THREE.MeshStandardMaterial({ color: 0xd8d4cc, roughness: 0.95 }));
     // Back face on the cap rail's room face. It was at pz - 0.45 = -11.25, i.e. 0.62 m off
@@ -4315,6 +4380,27 @@ export class WarehouseRenderer {
   /** Set by `aimAtPhotoSubject()`; measured on the next frame once the camera matrix is real. */
   private photoRefPending = false;
 
+  /**
+   * The gun the CLEAN BENCH is working on, which lies on the bench top (`BENCH_SUBJECT`) for as
+   * long as the mode is open — the photo station's arrangement, applied to the other surface.
+   * The gun stays `carried` in the engine the whole time, exactly as it does at the photo station:
+   * this is a presentation of that fact, and closing the bench hands it back to the player's hands.
+   */
+  private cleanSubjectId: string | null = null;
+
+  /** Pose the bench's subject (and put it back when `id` is null). Same job as `setPhotoSubject`. */
+  setCleanSubject(id: string | null): void {
+    this.cleanSubjectId = id;
+    const st = this.lastState;
+    if (!st) return;
+    for (const gun of st.guns) {
+      if (gun.id !== id && !gun.carried) continue;
+      const group = this.gunMeshes.get(gun.id);
+      if (!group) continue;
+      this.syncGunPose(gun, group);
+    }
+  }
+
   setPhotoSubject(id: string | null): void {
     this.photoSubjectId = id;
     // THE TOP-TIER CAMERA HAS NO GRAIN, and it has to be applied HERE rather than by the caller
@@ -4353,14 +4439,7 @@ export class WarehouseRenderer {
    * re-frame from there, because the renderer reads its own key set and no station gate reaches it.
    */
   aimAtPhotoSubject(): void {
-    const dx = PHOTO_SUBJECT[0] - this.pos.x;
-    const dz = PHOTO_SUBJECT[2] - this.pos.z;
-    const flat = Math.hypot(dx, dz);
-    if (flat > 1e-4) this.yaw = Math.atan2(-dx, -dz); // forward is (-sin yaw, -cos yaw)
-    // Positive pitch looks UP, so a gun below eye height wants a negative pitch.
-    this.pitch = THREE.MathUtils.clamp(
-      Math.atan2(PHOTO_SUBJECT[1] - this.pos.y, flat), -1.4, 1.4,
-    );
+    this.aimAtWorldPoint(PHOTO_SUBJECT);
     // A SNAP is not motion the shutter integrated. `trackCameraMotion` measures the aim the frame
     // ended up with, so the frame after this one sees a jump of however far the player was looking
     // and the low-pass holds that speed for a couple of hundred ms — a smear over the first frames
@@ -4378,6 +4457,33 @@ export class WarehouseRenderer {
     // Per-gun because the raw spread between a SIG P365 and a Mosin-Nagant at one pose is 20x
     // (0.019 vs 0.38), which no absolute threshold can grade.
     this.photoRefPending = true;
+  }
+
+  /**
+   * Snap the player's aim at a world point. The same trigonometry as `aimAtPhotoSubject`, shared
+   * with `aimAtCleanSubject`: a second copy is a station aimed at the wrong table the first time
+   * somebody flips a sign in one of them.
+   */
+  private aimAtWorldPoint(p: [number, number, number]): void {
+    const dx = p[0] - this.pos.x;
+    const dz = p[2] - this.pos.z;
+    const flat = Math.hypot(dx, dz);
+    if (flat > 1e-4) this.yaw = Math.atan2(-dx, -dz); // forward is (-sin yaw, -cos yaw)
+    // Positive pitch looks UP, so a surface below eye height wants a negative pitch.
+    this.pitch = THREE.MathUtils.clamp(Math.atan2(p[1] - this.pos.y, flat), -1.4, 1.4);
+  }
+
+  /**
+   * Point the player at the gun on the bench. Called ONCE, when the clean bench opens.
+   *
+   * LOOK STAYS LOCKED while the bench is up (`controlsLocked`), so this snap is the whole aim for
+   * the mode: the mouse is the polishing hand and cannot also be the head. That is why the gun has
+   * to be in the world at a known spot rather than in the hands — a camera-locked gun would leave
+   * nothing to aim at, and a world gun with look unlocked would spin the room around it.
+   */
+  aimAtCleanSubject(): void {
+    this.aimAtWorldPoint(BENCH_SUBJECT);
+    this.resetCameraMotion();
   }
 
   /** Forget the previous frame's aim, so the next measurement starts from a standstill. */
@@ -4804,6 +4910,11 @@ export class WarehouseRenderer {
   setCleanSupply(on: boolean, tier: number): void {
     if (!on) {
       if (this.cleanSupply) this.cleanSupply.visible = false;
+      // ⚠ THE LIVE MOTES TOO, not just the pool. A mote is POPPED out of the pool while it flies,
+      // so hiding the pool left every airborne mote exactly where it was — frozen, and (while they
+      // were camera children) welded to the view for the rest of the session. Walking out of the
+      // bench mid-spray used to leave a constellation hanging in the room.
+      for (const p of this.sprayLive) p.mesh.visible = false;
       for (const m of this.sprayPool) m.visible = false;
       this.sprayLive.length = 0;
       return;
@@ -4829,13 +4940,7 @@ export class WarehouseRenderer {
       this.camera.add(g);
       this.cleanSupply = g;
     }
-    // One keyed table, three rungs — the same rule the tier colours follow everywhere else.
-    const LOOK = [
-      { body: 0xd8d4c8, spray: 0xbfd4e0, size: 0.012 }, // paper towels + water
-      { body: 0xc08a3e, spray: 0xe0c07a, size: 0.016 }, // brake cleaner + rags
-      { body: 0x4a5a6a, spray: 0x9fe0d0, size: 0.022 }, // solvents + patches
-    ];
-    const look = LOOK[Math.min(Math.max(tier, 1), 3) - 1];
+    const look = supplyLook(tier);
     const [bodyMat] = this.cleanSupply.children as THREE.Mesh[];
     (bodyMat.material as THREE.MeshStandardMaterial).color.setHex(look.body);
     this.cleanSprayColor = look.spray;
@@ -4845,6 +4950,81 @@ export class WarehouseRenderer {
 
   private cleanSprayColor = 0xbfd4e0;
   private cleanSpraySize = 0.012;
+
+  /**
+   * The supply shelf beside the bench, one kit per tier, built once and shown by the ladder.
+   *
+   * ⚠ THE SHELF SHOWS **THE CURRENT TIER'S** SUPPLIES, not all three. A shelf stocked with the two
+   * kits the player cannot afford yet is an advertisement for a purchase the ladder already
+   * advertises on the desk; the shelf's job is to say what THIS bench has, which is the same fact
+   * the prompt names out loud. If a playtest wants the ladder visible in the room, showing all
+   * three is a one-line change here and nowhere else.
+   */
+  private supplyKits: THREE.Group[] = [];
+  private supplyKitTier = -1;
+
+  /** Show the kit for `tier` and hide the others. Called per frame; cheap, and idempotent. */
+  private syncSupplyShelf(): void {
+    const tier = Math.min(3, Math.max(1, Math.round(this.cleanTierProvider?.() ?? 1)));
+    // ⚠ AND NOT YET BUILT. `buildStations` runs after the first frames, and an early-out on the
+    // tier alone would latch "tier 1 is showing" against an EMPTY kit list — the shelf would then
+    // stay bare for the whole session with no error anywhere.
+    if (tier === this.supplyKitTier && this.supplyKits.length) return;
+    this.supplyKitTier = tier;
+    this.supplyKits.forEach((g, i) => { g.visible = i === tier - 1; });
+  }
+
+  /**
+   * Build the shelf and its three kits. Boxes and cylinders only, like everything else here.
+   *
+   * Stands beside the bench rather than on it (see `SHELF_X`): the kit tray that used to sit on the
+   * bench top is moved to the LOWER board, and the gun gets the whole top to lie on.
+   */
+  private buildSupplyShelf(): void {
+    const frame = new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 0.85 });
+    const board = new THREE.MeshStandardMaterial({ color: 0x6b5335, roughness: 0.8 });
+    const H = SHELF_BOARD_HIGH + 0.25;
+    for (const dx of [-SHELF_W / 2 + 0.03, SHELF_W / 2 - 0.03]) {
+      const up = new THREE.Mesh(new THREE.BoxGeometry(0.06, H, SHELF_D), frame);
+      up.position.set(SHELF_X + dx, H / 2, SHELF_Z);
+      up.castShadow = true;
+      this.scene.add(up);
+    }
+    for (const y of [SHELF_BOARD_LOW, SHELF_BOARD_HIGH]) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(SHELF_W - 0.12, 0.05, SHELF_D), board);
+      b.position.set(SHELF_X, y, SHELF_Z);
+      b.castShadow = true;
+      b.receiveShadow = true;
+      this.scene.add(b);
+    }
+    // The kits, one per rung, on the upper board. Each is the hand prop's silhouette stood up:
+    // a bottle (box body + CYLINDER nozzle, because cones are banned) and a pad beside it.
+    for (let t = 1; t <= 3; t++) {
+      const look = supplyLook(t);
+      const kit = new THREE.Group();
+      const bottle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.17, 0.07),
+        new THREE.MeshStandardMaterial({ color: look.body, roughness: 0.6 }),
+      );
+      bottle.position.set(-0.16, 0.11, 0);
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.014, 0.018, 0.06, 8),
+        new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.5, metalness: 0.3 }),
+      );
+      cap.position.set(-0.16, 0.22, 0);
+      const pad = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.04, 0.12),
+        new THREE.MeshStandardMaterial({ color: look.spray, roughness: 0.9 }),
+      );
+      pad.position.set(0.12, 0.045, 0);
+      kit.add(bottle, cap, pad);
+      kit.position.set(SHELF_X, SHELF_BOARD_HIGH + 0.025, SHELF_Z);
+      kit.visible = false;
+      this.scene.add(kit);
+      this.supplyKits.push(kit);
+    }
+    this.syncSupplyShelf();
+  }
 
   /**
    * Where the supply is, in NDC-ish halves: −1..1 across the view, +1 at the top. The component
@@ -4857,14 +5037,26 @@ export class WarehouseRenderer {
   }
 
   /**
-   * Put down a spray. Called once per scrub tick while the button is held; the pool keeps it
-   * allocation-free. Motes fly forward from the nozzle and fade, so a held button reads as a
-   * continuous mist rather than a puff that appears and vanishes.
+   * Advance the mist, and put down more of it while `emitting`.
+   *
+   * ⚠ THE TWO HALVES ARE SEPARATE BECAUSE ONE CALLER COULD NOT BE TRUSTED WITH BOTH. Emitting and
+   * advancing used to be the same call, gated on the button being held — so releasing the key
+   * froze every mote in mid-air, and they hung there over the bench until the next spray pushed
+   * them along or the bench closed. "Left hovering in the air" is what a particle system whose
+   * ONLY clock is the emitter looks like when the emitter stops.
+   *
+   * So the component calls this EVERY frame the bench is open, with `emitting` false once F is up:
+   * the air clears in under a second (`SPRAY_LIFE`) and the mist finishes falling where it was
+   * aimed. The pool keeps it allocation-free either way.
    */
-  sprayStep(dt: number): void {
+  sprayStep(dt: number, emitting: boolean): void {
     const g = this.cleanSupply;
     if (!g || !g.visible) return;
-    // Advance and retire what is already flying.
+    // The nozzle's world position is read out of this matrix, and the hand is parked by the same
+    // call that sprays — so without this the FIRST spray of a session fires from wherever the
+    // group's matrix happened to be last written, which is the world origin.
+    g.updateWorldMatrix(true, false);
+    // Advance and retire what is already flying — ALWAYS, held or not.
     for (let i = this.sprayLive.length - 1; i >= 0; i--) {
       const p = this.sprayLive[i];
       p.life -= dt;
@@ -4873,27 +5065,41 @@ export class WarehouseRenderer {
         this.sprayLive.splice(i, 1);
         continue;
       }
+      p.vy -= 0.55 * dt; // a mist falls; a mist that hangs is a decal
       p.mesh.position.x += p.vx * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
       const mat = p.mesh.material as THREE.MeshBasicMaterial;
       mat.opacity = Math.max(0, p.life / SPRAY_LIFE);
     }
+    if (!emitting) { this.placeCleanSupply(); return; }
+    // ⚠ WHERE THE MIST COMES FROM IS A WORLD POINT, and that changed with the gun. The motes used
+    // to be children of the CAMERA at a fixed camera-space offset, which was right while the whole
+    // mode was head-locked — now the player AIMS with the view, and camera-space motes would swim
+    // with the head instead of hanging over the bench where they were sprayed.
+    //
+    // So: read the nozzle's world position out of the hand's matrix, throw along the camera's
+    // FORWARD (which is where the player is pointing), and drop the mote into the SCENE. It stays
+    // on LAYER_OVERLAY so SSAO still cannot grey it, and the overlay pass keeps the scene depth,
+    // so the bench still occludes it.
+    const from = this.sprayScratch.copy(NOZZLE_TIP).applyMatrix4(g.matrixWorld);
+    const dir = this.camera.getWorldDirection(this.sprayDirScratch);
     // Two motes per call, so the mist thickens with the scrub rate rather than with frame rate.
     for (let k = 0; k < 2; k++) {
       const mesh = this.sprayPool.pop() ?? this.makeSprayMote();
       if (!mesh) break;
       mesh.visible = true;
-      mesh.position.set(0, 0.03, -0.09);
+      mesh.position.copy(from);
       const s = this.cleanSpraySize * (0.6 + Math.random() * 0.8);
       mesh.scale.setScalar(s / 0.02);
       (mesh.material as THREE.MeshBasicMaterial).color.setHex(this.cleanSprayColor);
       (mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+      const speed = 1.5 + Math.random() * 0.8;
       this.sprayLive.push({
         mesh,
-        vx: (Math.random() - 0.5) * 0.12,
-        vy: (Math.random() - 0.5) * 0.12 - 0.05,
-        vz: -(0.5 + Math.random() * 0.4),
+        vx: dir.x * speed + (Math.random() - 0.5) * 0.25,
+        vy: dir.y * speed + (Math.random() - 0.5) * 0.25,
+        vz: dir.z * speed + (Math.random() - 0.5) * 0.25,
         life: SPRAY_LIFE * (0.7 + Math.random() * 0.6),
       });
     }
@@ -4902,6 +5108,13 @@ export class WarehouseRenderer {
     this.placeCleanSupply();
   }
 
+  /**
+   * Scratch vectors for the spray, because this runs twice a frame and `localToWorld` allocates.
+   * Both are private to the mist; nothing else reads them.
+   */
+  private sprayScratch = new THREE.Vector3();
+  private sprayDirScratch = new THREE.Vector3();
+
   private makeSprayMote(): THREE.Mesh | null {
     if (this.sprayPool.length + this.sprayLive.length > 90) return null;
     const m = new THREE.Mesh(
@@ -4909,19 +5122,34 @@ export class WarehouseRenderer {
       new THREE.MeshBasicMaterial({ color: 0xbfd4e0, transparent: true, opacity: 1 }),
     );
     m.layers.set(LAYER_OVERLAY);
-    this.camera.add(m);
+    // THE SCENE, not the camera — see the note in `sprayStep`. A pooled mote is recycled, so the
+    // one it was parented to is never re-parented; it is created here, once, in world space.
+    this.scene.add(m);
     this.sprayPool.push(m);
     return m;
   }
 
-  /** Park the supply in front of the camera at the aim point. */
+  /**
+   * Park the supply in front of the camera at the aim point.
+   *
+   * ⚠ THE REST POSITION IS THE CROSSHAIR, not below it, and the reason is a MEASUREMENT. The clean
+   * card is a bottom-centre panel spanning y 433..705 of an 820 px frame; a hand parked at the old
+   * `y - 0.1` projected to **y 507 — inside the card** — so the bottle the player is supposed to be
+   * holding was drawn behind an opaque panel and the whole "the mouse is the hand" idea was
+   * invisible. Only the mist showed, and only because it drifts.
+   *
+   * At the crosshair the hand is over the gun on the bench, which is where a hand cleaning a gun
+   * belongs, and `aim` still carries the mouse's travel around that rest.
+   */
   private placeCleanSupply(): void {
     const g = this.cleanSupply;
     if (!g) return;
     // A hand's distance out, and the aim mapped across roughly a third of the view — far enough
     // that the prop travels visibly without leaving the frame or covering the gun it is cleaning.
     const d = 0.55;
-    g.position.set(this.cleanAim.x * 0.22, this.cleanAim.y * 0.16 - 0.1, -d);
+    // A little right of centre rather than dead on it: the crosshair belongs to the gun, and a
+    // bottle parked exactly on it hides the thing it is pointing at.
+    g.position.set(this.cleanAim.x * 0.22 + 0.11, this.cleanAim.y * 0.16, -d);
   }
 
   clearCarriedTilt(): void {
@@ -5006,9 +5234,9 @@ export class WarehouseRenderer {
       if (this.carriedMesh) this.carriedMesh.visible = false;
       return;
     }
-    // The photo station's gun is ON THE TABLE, so it is not in the hand either. Both would be
-    // the same gun drawn twice, once at arm's length over the very frame the player is aiming.
-    if (carried.id === this.photoSubjectId) {
+    // A station's gun is ON ITS SURFACE, so it is not in the hand either. Both would be the same
+    // gun drawn twice, once at arm's length over the very frame the player is aiming at.
+    if (carried.id === this.photoSubjectId || carried.id === this.cleanSubjectId) {
       if (this.carriedMesh) this.carriedMesh.visible = false;
       return;
     }
@@ -6339,9 +6567,11 @@ export class WarehouseRenderer {
     // and two props dead centre on a 1.4 m top read as one blob from the interact point.
     dress('/models/props/camerabody.glb',
       [PHOTO_POS[0] - 0.42, 0.84, PHOTO_POS[1] + 0.12], camYaw, g => { this.camBodyGlb = g; });
-    // Bench top is 0.1 thick centred at y 0.9, so its surface is 0.95. The kit's origin is at
-    // its base, so that is the y it goes at — anything less and the tray sinks into the wood.
-    dress('/models/props/benchkit.glb', [BENCH_POS[0] + 0.2, 0.95, BENCH_POS[1]], Math.PI);
+    // ⚠ THE KIT IS ON THE SHELF, NOT ON THE BENCH. Its origin is at its base, so it rests on the
+    // lower board (SHELF_BOARD_LOW + half the board's 0.05 thickness). It used to sit at
+    // BENCH_POS + 0.2 m on the bench top, which is where the gun now lies while it is being
+    // cleaned — two props on one 1.8 m surface, reading as one blob under the clean card.
+    dress('/models/props/benchkit.glb', [SHELF_X, SHELF_BOARD_LOW + 0.025, SHELF_Z], Math.PI);
   }
 
   /** Drop the staged furniture so the next frame redraws it with the GLBs that just landed. */
@@ -6632,21 +6862,28 @@ export class WarehouseRenderer {
   }
 
   /**
-   * T70 — set by the clean bench. The bench is a MODE the player stands in, not a place they walk
-   * to and keep walking: the gun floats in front of them and the mouse is the hand, so WASD would
-   * only ever carry them away from the thing they are cleaning.
+   * T70 — set by the clean bench. It locks LOCOMOTION only: the bench is a MODE the player stands
+   * in, not a place they walk to and keep walking, and WASD would carry them away from the thing
+   * they are cleaning.
+   *
+   * ⚠ LOOK IS **NOT** IN HERE, and the reason it once was no longer true. Look was locked because
+   * the gun being cleaned was a CHILD of the camera — welded to the screen — so mouse look swung
+   * the room around a gun that never moved, which read as the gun moving. The gun is ON THE BENCH
+   * now (`BENCH_SUBJECT`), a world object like everything else in the room, so turning the head
+   * leaves it exactly where it lies. That is the whole premise the old lock rested on, and with the
+   * premise gone the lock went with it: **the mouse is how the player aims the fluid and the rag.**
    *
    * ⚠ A QUERY THE LOOP READS, not a flag pushed from an effect. The renderer owns the key set and
    * adds to it on its own listener, so the component eating the keydown is not enough — that is
    * exactly the two-drivers trap `busy` already documents.
    */
-  movementLocked = false;
+  moveLocked = false;
 
   private movePlayer(dt: number): void {
     // While the rig is being flown to a posture, WASD is a NOOP. The component already eats
     // the keydown, but it does not own this listener — the renderer adds to `keys` on its own
     // — and steering a camera that is simultaneously being eased to the chair is two drivers.
-    if (this.busy || this.movementLocked) return;
+    if (this.busy || this.moveLocked) return;
     const forward = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) -
       (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
     const strafe = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -

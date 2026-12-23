@@ -19,7 +19,7 @@ import {
   FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS,
   TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX, defaultShutter, exposureStops, focalDistance,
   focusBand, focusError, gradeShot, handTremor, offFaceFromYaw, photoAttrs, photoRig,
-  scrubFactor, NOTE_FLOOR, type PhotoAttr, type FramingInput,
+  scrubFactor, wetFactor, stepWet, NOTE_FLOOR, type PhotoAttr, type FramingInput,
 } from './station-rigs';
 
 /**
@@ -31,7 +31,9 @@ import {
  * that each have to remember to stop the walk handler.
  */
 type Station =
-  | { kind: 'clean'; id: string; supply: string; floor: number; rust: number }
+  // `wet` is how soaked the surface is, 0..1 — the fluid the bench's F key puts down. It is on the
+  // station rather than a bare field because the CARD draws it, and the card reads the signal.
+  | { kind: 'clean'; id: string; supply: string; floor: number; rust: number; wet: number }
   | { kind: 'photo'; id: string; tier: number; focus: number; shutter: number; sway: number };
 
 /**
@@ -353,6 +355,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // renderer each frame rather than pushed here: savings can cross a rung while the player is
     // standing in the room, and a pushed value would be whichever tier the last dispatch saw.
     this.renderer.photoTierProvider = () => this.engine.engine.photoTier;
+    // …and which supplies the clean bench has, for the same reason: the shelf beside the bench
+    // stocks the kit the ladder has unlocked, and the ladder moves with savings.
+    this.renderer.cleanTierProvider = () => this.engine.engine.cleanTier;
     // Doors were renderer-local for a long time and that was written down as deliberate:
     // `doorOpened` answers "when did it open", which is what a rule wants, and nothing else
     // needed the fact. A save needs it — every route back to the desk rebuilds this renderer
@@ -1031,17 +1036,25 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // number made the player map two different percentages onto one scale by hand.
     t.px(bx + Math.round((1 - st.floor) * (bw - 1)), 4, '↑', { fg: C.white });
     t.strRight(W - 2 - 8, 4, `${Math.round(st.rust * 100)}%`, 8, { fg: C.lgreen });
+    // THE FLUID, on the row that used to be blank. The dry penalty is a MULTIPLIER on the
+    // player's own effort, which is the one kind of rule they cannot see without a readout — a rag
+    // that cleans at a third rate for no stated reason reads as a stuck input. The bar is the same
+    // `wet` the polish is scaled by, so the card cannot promise a rate the scrub does not have.
+    t.str(2, 5, 'FLUID', dim);
+    t.meter(bx, 5, bw, st.wet, { fg: st.wet > 0 ? C.lcyan : C.dgrey });
+    t.strRight(W - 2 - 8, 5, st.wet > 0.66 ? 'SOAKED' : st.wet > 0.05 ? 'DAMP' : 'DRY', 8,
+      { fg: st.wet > 0.66 ? C.lcyan : st.wet > 0.05 ? C.cyan : C.dgrey });
     t.strFit(2, 6, `these supplies stop at ${Math.round(st.floor * 100)}% fouling`, W - 4, dim);
     // A blank row above the keys, as on the photo card. The old markup had a rule there; the
     // desk's key row is separated by whitespace instead, so the whitespace is what it gets.
     // ENTER, not ESC: the browser eats the Escape that drops the pointer lock, so a card that
     // promised it was promising a key the page never receives. ENTER confirms the face — which
     // off the rig means "done", and off the review means "keep it".
-    // ⚠ THE KEY ROW NAMES ONLY KEYS THAT STILL DO SOMETHING (T70). It read "WASD TURN GUN", and
-    // WASD no longer turns anything — the gun floats and the player does not walk — so the row was
-    // advertising a dead key on the one screen whose whole job is to say what the hands do. The
-    // mouse is the hand now: hold the button to spray, move to polish.
-    t.strFit(2, 8, 'HOLD LMB SPRAY  MOUSE POLISH  ENTER STOP', W - 4, dim);
+    // ⚠ THE KEY ROW NAMES ONLY KEYS THAT STILL DO SOMETHING (T70), and it names WHAT EACH HAND IS
+    // FOR (T71). It read "WASD TURN GUN" once, and WASD turns nothing; then "HOLD LMB SPRAY MOUSE
+    // POLISH", when one button did both jobs; now F is the bottle and LMB is the rag, and a row
+    // that said otherwise would be advertising the spray on the key that only polishes.
+    t.strFit(2, 8, 'HOLD F SPRAY  HOLD LMB POLISH  ENTER STOP', W - 4, dim);
     return t;
   }
 
@@ -1444,8 +1457,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     }
     this.cleanFrom = gun.rust;
     this.scrubPx = 0;
-    // T70: the gun FLOATS in its carry pose and the player does not walk while they clean it.
-    this.renderer.movementLocked = true;
+    // Bone dry. The fluid is the player's to put on, so the bench opens with a resisted scrub and
+    // a card that says so rather than with work already half done.
+    this.cleanWet = 0;
+    // T70: the player does not walk while they clean it, and T71: the gun does not float either —
+    // it lies on the bench top where the photo station puts its subject, and the aim is snapped to
+    // it ONCE here because look stays locked for the whole mode (the mouse is the polishing hand).
+    this.renderer.moveLocked = true;
+    this.renderer.setCleanSubject(id);
+    this.renderer.aimAtCleanSubject();
     this.renderer.setCleanAim(0, 0);
     this.renderer.setCleanSupply(true, this.engine.engine.cleanTier);
     this.nearby.set(null);
@@ -1455,6 +1475,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       floor,
       supply: CLEAN_SUPPLY_NAMES[this.engine.engine.cleanTier - 1],
       rust: gun.rust,
+      wet: 0,
     });
     const tick = (nowMs: number): void => {
       if (this.station()?.kind !== 'clean') { this.cleanTickMs = 0; return; }
@@ -1470,13 +1491,25 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         ? Math.min(0.1, Math.max(0, (nowMs - this.cleanTickMs) / 1000))
         : 1 / 60;
       this.cleanTickMs = nowMs;
-      // The spray runs off the same real-delta clock as everything else here, and only while the
-      // button is down — a held button is a continuous mist, a released one clears the air.
-      if (this.cleanHeld) this.renderer.sprayStep(dt);
-      // A gun that became uncleanable while the bench was open (it cannot, today — but the
-      // loop must not assume) ends the mode instead of spinning on a full bar.
-      if (g.rust <= this.stationFloor()) { this.finishClean(); return; }
-      this.station.update(v => (v && v.kind === 'clean' ? { ...v, rust: g.rust } : v));
+      // TWO HANDS, TWO KEYS. F puts the fluid down and LMB polishes, so the mist runs off the same
+      // real-delta clock as everything else here and only while F is held — a held key is a
+      // continuous spray, a released one clears the air — while the wetness it buys drives how much
+      // a pixel of polishing is worth. Both halves are dt-scaled for the same reason the tilt used
+      // to be: a minigame that is not is a minigame that feels different on every machine.
+      // …and it is called EVERY frame, held or not. Gating the call on the key froze the airborne
+      // motes where they were: the mist has to finish falling after F comes up, not hang over the
+      // bench until the next spray pushes it along.
+      this.renderer.sprayStep(dt, this.sprayHeld);
+      this.cleanWet = stepWet(this.cleanWet, this.sprayHeld, dt);
+      // ⚠ REACHING THE FLOOR DOES NOT CLOSE THE BENCH. This used to call `finishClean()` the
+      // instant the last bit of grime came off, so the card vanished mid-gesture and the player
+      // was dropped back into the warehouse without ever reading what they had — and with the
+      // scrub running fast, that was within a second of opening it. "Make the user confirm to
+      // close the cleaning popover": the bar fills, the engine refuses further scrubbing in words,
+      // and ENTER is the way out. The mode ends when the player says it ends.
+      void g.rust;
+      const wet = this.cleanWet;
+      this.station.update(v => (v && v.kind === 'clean' ? { ...v, rust: g.rust, wet } : v));
       this.cleanRaf = requestAnimationFrame(tick);
     };
     this.cleanRaf = requestAnimationFrame(tick);
@@ -1503,23 +1536,34 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** WASD is held, not tapped: the gun keeps turning while the key is down. */
   private onKeyUp = (ev: KeyboardEvent): void => {
     this.held.delete(ev.code);
+    // F is held too, at the bench: released, the spray stops. Nothing else in the warehouse holds
+    // F, so this is the only keyup that clears anything but the walk set — and it has to run even
+    // while `onKey` is returning early (a modal, the lock gate), or the bottle keeps misting.
+    if (ev.code === 'KeyF') this.sprayHeld = false;
   };
 
   /**
-   * The button is what puts the spray down. Held, it mists continuously (the bench's rAF calls
-   * `sprayStep`); released, the air clears before the next press.
+   * The two hands of the bench, held independently.
+   *
+   * **LMB polishes, F dispenses.** They were one gesture — the button both sprayed and scrubbed —
+   * which left the minigame with no order of operations and no reason to reach for the bottle.
+   * Split, the fluid becomes a resource the player spends: soak it, work it in while the surface
+   * is wet, and the rag goes back to smearing when it dries (`wetFactor`).
    */
-  private cleanHeld = false;
+  private polishHeld = false;
+  private sprayHeld = false;
+  /** 0..1, how wet the surface is. Owned by the rAF loop via `stepWet`; the card reads it back. */
+  private cleanWet = 0;
   private cleanAimX = 0;
   private cleanAimY = 0;
 
   private onScrubDown = (): void => {
     if (this.station()?.kind !== 'clean') return;
-    this.cleanHeld = true;
+    this.polishHeld = true;
   };
 
   private onScrubUp = (): void => {
-    this.cleanHeld = false;
+    this.polishHeld = false;
   };
 
   /**
@@ -1556,15 +1600,26 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private onScrubMove = (ev: MouseEvent): void => {
     const st = this.station();
     if (st?.kind !== 'clean') return;
-    const travel = Math.abs(ev.movementX) + Math.abs(ev.movementY);
     // ⚠ POINTER LOCK, so there is no cursor position to read — `clientX/Y` sits wherever the
     // lock took it and never moves. The hand therefore follows the mouse by INTEGRATING the
     // deltas, clamped to a small travel around its rest so it cannot be driven off-screen. That
     // is also what "the mouse follows their movement to polish" means here: the supply is in the
     // player's hand and the hand is the deltas.
+    //
+    // This runs whether or not the button is down. The HAND tracks the mouse; the POLISH is what
+    // the button gates (below), and a hand that froze whenever the rag was lifted would read as a
+    // dropped input rather than as a paused scrub.
     this.cleanAimX = WarehouseComponent.clamp(this.cleanAimX + ev.movementX / 420, -1, 1);
     this.cleanAimY = WarehouseComponent.clamp(this.cleanAimY - ev.movementY / 420, -1, 1);
     this.renderer.setCleanAim(this.cleanAimX, this.cleanAimY);
+    // ⚠ THE BUTTON HAS TO BE DOWN. Polishing is a rubbing motion UNDER a held rag, not something
+    // the mouse does to the gun by existing: with the trigger on travel alone, sweeping the mouse
+    // across the room cleaned the bench from across it, and a minigame with no input has no player
+    // in it. `sprayHeld` is F, deliberately not this button — see `polishHeld`.
+    if (!this.polishHeld) return;
+    // ⚠ DRY RESISTS. Scaled here, before the tick conversion, so the engine's `cleanGun` keeps its
+    // single owner and the penalty is simply fewer ticks bought per pixel of travel.
+    const travel = (Math.abs(ev.movementX) + Math.abs(ev.movementY)) * wetFactor(this.cleanWet);
     // Travel buys fouling ticks. The off-face multiplier that used to scale it went with the key
     // tilt: with the gun fixed there is no facing to be wrong about, and a multiplier with no
     // subject is just a slower minigame.
@@ -1585,9 +1640,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private finishClean(): void {
     const st = this.station();
     if (st?.kind === 'clean') {
+      const gun = this.s().guns.find(g => g.id === st.id);
+      // ⚠ THE ACTUAL FOULING, NOT THE FLOOR. This printed `st.floor` — what the supplies COULD
+      // reach — so a player who stopped at 72% was told they had reached 0%. With the auto-close
+      // gone the bench is now left by choice, which makes stopping short the NORMAL case, and a
+      // confirmation that overstates the work is worse than no confirmation.
+      const pct = gun ? (gun.rust * 100).toFixed(0) : (st.floor * 100).toFixed(0);
       this.engine.engine.bus.emit({
         type: 'toast',
-        message: `Cleaned with ${st.supply} — fouling down to ${(st.floor * 100).toFixed(0)}%`,
+        message: `Cleaned with ${st.supply} — fouling down to ${pct}%`,
       });
     }
     this.closeStation();
@@ -1604,8 +1665,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // cannot walk — and `movementLocked` is a query the render loop reads, so nothing else would
     // have cleared it.
     this.renderer.setCleanSupply(false, 0);
-    this.renderer.movementLocked = false;
-    this.cleanHeld = false;
+    this.renderer.moveLocked = false;
+    // …and the gun goes back to the player's hands. It left them when the bench opened (`BENCH_
+    // SUBJECT`), and without this the next station's subject check would find nothing carried to
+    // pose and the gun would stay lying on a bench in a room the player has walked out of.
+    this.renderer.setCleanSubject(null);
+    this.polishHeld = false;
+    this.sprayHeld = false;
+    this.cleanWet = 0;
     this.cleanAimX = 0;
     this.cleanAimY = 0;
     this.held.clear();
@@ -1919,12 +1986,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
           this.held.add(e.code);
         }
-        // F while scrubbing is another scrub, not an exit: the bench ends itself when the
-        // supplies run out, and "leave" is ESC like every other mode in here.
-        if (e.code === 'KeyF' && !e.repeat) this.onScrubMove({ movementX: 40, movementY: 0 } as MouseEvent);
-        // ENTER leaves. The bench used to say ESC LEAVE, and ESC cannot be promised while the
-        // station holds the pointer lock — see the note on the review face.
-        if (enter) { this.leaveStation(); return; }
+        // F IS THE BOTTLE, and it is a HOLD: keydown starts the mist, keyup stops it (`onKeyUp`).
+        // No `!e.repeat` guard, because the repeat is the player still holding it down — and it is
+        // not an exit either, which is what F means everywhere else in the warehouse. One key, one
+        // meaning, at two depths: F opens the bench, and inside it F is the fluid.
+        if (e.code === 'KeyF') this.sprayHeld = true;
+        // ⚠ ENTER CONFIRMS THE WORK, it does not merely leave. `finishClean` says what was used
+        // and what the fouling came down to; without it the player was dropped back into the
+        // warehouse with no answer, and `finishClean` became dead code the moment the auto-close
+        // went. One key, one meaning — confirm — and the confirmation is words.
+        if (enter) { this.finishClean(); return; }
         return;
       }
       // photo: wheel for focus, brackets for shutter speed, SPACE to shoot, ESC to leave.

@@ -109,6 +109,24 @@ export function isBusinessDay(d: Date): boolean {
   return !isWeekend(d) && !isHoliday(d);
 }
 
+/**
+ * Is this the market's LAST trading day of the week? True on a business day whose next day is
+ * not one — Friday on a normal week, Thursday when Friday is a holiday.
+ *
+ * It exists so a weekly cadence (the MOD dividend) means "once per week" rather than "on
+ * Friday", because a hard Friday gate silently skips the whole week when Friday is a federal
+ * holiday and the player never learns why the money did not arrive. Deriving the week's last
+ * day from the same `isBusinessDay` the rest of the calendar uses means a holiday moves the
+ * payment the way it moves everything else, instead of deleting it.
+ *
+ * ⚠ The date is read, not the weekday: `getDay() === 5` would be the bug this function is here
+ * to prevent.
+ */
+export function isLastTradingDayOfWeek(d: Date): boolean {
+  const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  return isBusinessDay(d) && !isBusinessDay(next);
+}
+
 export function marketSession(d: Date): Session {
   if (!isBusinessDay(d)) return 'closed';
   const mins = d.getHours() * 60 + d.getMinutes();

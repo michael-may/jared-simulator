@@ -5,7 +5,9 @@
     "category": "tech",
     "startPrice": 128.5,
     "volatility": 0.004,
-    "flavor": "Stable, boring, and somehow still the safest ride on the floor."
+    "flavor": "Stable, boring, and somehow still the safest ride on the floor.",
+    "dividendYield": 0.01,
+    "_comment_dividend": "⚠ PROTOTYPE TUNING (2026-12-27) — the ONLY dividend in the catalog, and deliberately the safest asset's alone. 1% of the position's market value per week, paid on the market's last trading day at SETTLEMENT_HOUR. LONGS ONLY: a short is excluded. WHY A DIVIDEND AT ALL: measured over 5 sessions (median, 400 runs) the price walk returns MOD +16.1%, JRC +35.6%, GUN +47.7%, AMMO +74.4%, MEME +112.6% — so MOD was already last, but its whole case was a walk that a shock can still erase. A dividend is paid on SHARES HELD and is not part of the walk, so it is the one return here that cannot be shocked away; that is what makes 'safest' a strategy instead of a consolation. 1% was picked against that ladder rather than against the real world — a genuine 3%/yr yield would be ~0.06%/week at this time compression and would never be noticed. Raise it if MOD stops being worth holding late, but watch MEME: the ordering, not the number, is the design."
   },
   {
     "symbol": "JRC",

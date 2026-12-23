@@ -687,7 +687,12 @@ console.log('\n== 9. the short-sell gate (personal-account ladder, T23) ==');
   engine.dispatch({ type: 'newGame' });
   const s = () => engine.state;
 
-  // A fresh run starts exactly on ladder rung 1: in debt, gate locked, countdown shown.
+  // A fresh run starts in debt, gate locked, countdown shown. ⚠ It is NOT "exactly on the
+  // rung": the gate moved to LEVEL 2 (savings 500) on 2026-12-23 while the back rent clears
+  // at LEVEL 1 (0), so a fresh run now sits one rung BELOW the gate. That is the point of the
+  // gate — but it means every assertion below that used to treat "rent cleared" as "rung
+  // reached" has to walk the rest of the way, and does so from SHORT_GATE rather than
+  // retyping 500.
   check('the gate is locked on a fresh run', engine.shortSell.unlocked === false,
     JSON.stringify(engine.shortSell));
   check('the gate counts down to the rung', engine.shortSell.missing === SHORT_GATE - s().accounts.savings,
@@ -717,10 +722,19 @@ console.log('\n== 9. the short-sell gate (personal-account ladder, T23) ==');
     (short.message ?? '').includes('short selling unlocks'), short.message ?? '');
   check('nothing was opened', !s().positions.some(p => p.symbol === 'MOD'));
 
-  // Clear the rent (the rung) through the real money path, and the gate opens.
-  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: 2000 });
-  engine.dispatch({ type: 'cashOut', amount: 2000 });
+  // Walk to the gate's rung through the real money path: clear the rent AND the difference
+  // from the rung it now sits on. Sized from SHORT_GATE, not from 2000, so a future re-rung
+  // moves the fixture rather than reddening it.
+  const toRung = SHORT_GATE + 2000;
+  engine.dispatch({ type: 'debugAddFunds', account: 'cash', amount: toRung });
+  engine.dispatch({ type: 'cashOut', amount: toRung });
   check('savings sits on the rung', s().accounts.savings === SHORT_GATE, `savings=${s().accounts.savings}`);
+  // The invariant that matters is the LEVEL, not the dollar figure: `levelOf` is the ladder's
+  // own numbering (ladder.ts), so this reddens if the rung moves under the gate rather than
+  // quietly following it. Restated from the money above because "savings === SHORT_GATE"
+  // passes for any SHORT_GATE, including one someone re-typed back to 0.
+  check('the short-sell gate is LEVEL 2 on the ladder', levelOf(s().accounts.savings) === 2,
+    `savings=${s().accounts.savings} level=${levelOf(s().accounts.savings)}`);
   check('the gate unlocks on the rung', engine.shortSell.unlocked === true,
     JSON.stringify(engine.shortSell));
 

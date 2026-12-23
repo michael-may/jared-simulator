@@ -662,6 +662,8 @@ then let them polish."*
 pitched it, so most of the minigame was re-aiming a table, and the scrub itself was a keypress.
 
 - **Movement is locked** — `WarehouseRenderer.movementLocked`, read by `movePlayer` every frame.
+  (**Renamed `moveLocked` in T71, and look came back** — the gun is on the bench now rather than
+  welded to the camera, which was the entire reason look was locked as well. See T71 §3.)
   A query, not a flag pushed from an effect, because the renderer owns the key set on its own
   listener: the component eating the keydown is not enough, which is the two-drivers trap `busy`
   already documents.
@@ -681,11 +683,15 @@ pitched it, so most of the minigame was re-aiming a table, and the scrub itself 
   scrub rate, cleared before the next press. Spraying and polishing are the same gesture: move.
 - **The key row was advertising a dead key.** It read `WASD TURN GUN`; WASD no longer turns
   anything. It now reads `HOLD LMB SPRAY  MOUSE POLISH  ENTER STOP`.
+  (**Superseded in T71**: one button did both jobs there. It is `HOLD F SPRAY  HOLD LMB POLISH`
+  now — the fluid and the rag are two hands.)
 
 **Verified:** the bench opens on the real F route, fouling goes **90% → 18%** from mouse travel
 alone, and the spray is in frame in the screenshot.
 
-### ⚠ OPEN, and the next thing to do
+### ⚠ OPEN, and the next thing to do — **CLOSED by T71 §6** (the hand was measured at y 507 px,
+inside a card spanning 433..705, and now rests at the crosshair instead). Kept as written because
+the measurement is the reason; do not go looking for this bug in the code.
 
 **The supply prop and the floating gun both sit BEHIND the clean card.** The spray motes are
 visible only because they drift upward out from under it. At rest the hand is at

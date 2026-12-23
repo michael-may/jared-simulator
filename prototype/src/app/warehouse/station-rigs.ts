@@ -13,14 +13,25 @@
 // ---------------------------------------------------------------- cleaning
 
 /**
- * Pixels of mouse travel that buy ONE fouling tick.
+ * Pixels of mouse travel that buy ONE fouling tick, WET.
  *
- * Travel rather than clicks or held-button time, because "scrub" is a rubbing motion: the
- * player moves the mouse back and forth over the gun and the gun comes clean. A held button
- * would make it a progress bar with a mouse under it, which is the same mechanic with less
- * work done and no reason to prefer it.
+ * Travel is still the unit — "scrub" is a rubbing motion, and the player moves the mouse back
+ * and forth over the gun. But the travel now only counts **while the button is held**: LMB is
+ * the polish, and F is what puts the fluid on (see the wetness section below). Held-button time
+ * alone buys nothing, which is the half of the old rule that survives — a progress bar with a
+ * mouse under it is the same mechanic with the work taken out.
+ *
+ * ⚠ WAS 26, which made the whole minigame about nine-tenths of a second. The arithmetic that
+ * showed it: `CLEAN_STEP` is 0.06 of fouling per tick, so a filthy gun (rust 1.0) needs 17 ticks,
+ * and 17 × 26 = **442 pixels** — under half a screen width, less than one brisk swipe. "It's
+ * cleaned basically immediately" was the report, and the number agreed with it exactly.
+ *
+ * 600 puts a full clean at 17 × 600 = **10,200 px**, about nine screen widths of rubbing —
+ * ten to twenty seconds of deliberate back-and-forth, which is a chore the 65/35 split says is
+ * worth doing rather than a formality. ⚠ PROTOTYPE TUNING, and it wants a hand on it: this is
+ * the whole difficulty of the minigame and no headless measurement can say how it feels.
  */
-export const SCRUB_PX_PER_TICK = 26;
+export const SCRUB_PX_PER_TICK = 600;
 
 /** Radians per second of held WASD at the bench, and how far the gun may turn. */
 export const TILT_RATE = 2.1;
@@ -73,6 +84,51 @@ export function offFaceFromYaw(yaw: number): number {
 
 export function scrubFactor(offFace: number): number {
   return 1 - (1 - SCRUB_OFFFACE_FACTOR) * Math.min(1, Math.max(0, offFace));
+}
+
+// ---------------------------------------------------------------- wetness
+//
+// TWO HANDS, TWO KEYS. The bench used to be one gesture — hold the button and move — which made
+// the fluid and the polishing the same act and gave the minigame no order of operations. Now
+// **F dispenses the fluid and LMB polishes**, and a dry gun resists: scrubbing a filthy receiver
+// with a dry rag smears it, which is the thing every player already knows and the one reason the
+// bottle exists in the player's hand at all.
+//
+// Wetness lives HERE and in the component, not in the engine: nothing about it is saved, and the
+// engine's fouling keeps its single owner (`cleanGun`). The dry penalty is applied by buying
+// FEWER ticks per pixel, never by touching `rust` from two places.
+
+/** How much of a scrub lands on a bone-dry surface. Wet is 1; this is the floor. */
+export const SCRUB_DRY_FACTOR = 0.35;
+
+/**
+ * Wetness gained per second of held F, and lost per second of not.
+ *
+ * Soaking takes a little over a second and drying out takes about five, which sets the rhythm of
+ * the minigame: spray, work the surface for a few seconds, spray again. ⚠ PROTOTYPE TUNING —
+ * the fill rate is the only one of the pair that matters for feel, since it is the one the player
+ * waits on, and it wants a hand on it after a playtest.
+ */
+export const WET_FILL_PER_SEC = 0.9;
+export const WET_DRAIN_PER_SEC = 0.18;
+
+/** How wet the surface is after `dt` seconds of spraying (or not). Clamped 0..1. */
+export function stepWet(wet: number, spraying: boolean, dt: number): number {
+  const w = Math.min(1, Math.max(0, wet));
+  const rate = spraying ? WET_FILL_PER_SEC : -WET_DRAIN_PER_SEC;
+  return Math.min(1, Math.max(0, w + rate * dt));
+}
+
+/**
+ * What a unit of travel is worth at this wetness: `SCRUB_DRY_FACTOR` dry, 1 soaked.
+ *
+ * Linear rather than gated. A dry gun still cleans — slowly — for the same reason an un-turned
+ * face does (`SCRUB_OFFFACE_FACTOR`): a control that silently does nothing is indistinguishable
+ * from a stuck input, and the fix here has to be something the player can SEE the card say.
+ */
+export function wetFactor(wet: number): number {
+  const w = Math.min(1, Math.max(0, wet));
+  return SCRUB_DRY_FACTOR + (1 - SCRUB_DRY_FACTOR) * w;
 }
 
 /**

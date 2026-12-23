@@ -19,10 +19,15 @@ One concept, two names — and the second name is the one the player ever sees:
    refuses to open or extend a short until savings reach `shortSellThreshold` (currently 0 —
    clearing the back rent). Closing is never gated. This is the first feature gate on the ladder
    that is neither a slot nor a room, and it is the template for the rest.
+   > **⚠ Superseded 2026-12-23 (user): the threshold is now `500` = LEVEL 2**, one rung above the
+   > margin gate. The mechanic described here is unchanged and is still the right shape — only the
+   > rung moved, which is the thing the separate key exists for. See DESIGN.md §4.1.
 
 ## What is already built (do not re-decide)
 
 - `progression.json` → `shortSellThreshold: 0`, marked ⚠ provisional tuning.
+  (**Now `500` / LEVEL 2 — see the correction above; the key and the mechanic are what this
+  ticket built, and both survived the re-rung untouched.**)
 - `GameEngine.shortSell` — a `{ threshold, have, missing, unlocked }` getter, **derived on read**
   like `roomLock`, so a save can't carry a stale lock and moving the number in content can't lock
   a player out of their own save.

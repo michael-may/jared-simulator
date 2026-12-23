@@ -24,6 +24,21 @@ export interface Asset {
   volatility: number;
   /** market category (crypto / tech / …) — the event system targets categories */
   category: string;
+  /**
+   * Weekly dividend, as a FRACTION OF THE POSITION'S MARKET VALUE (0.01 = 1%). Absent or 0
+   * means the instrument pays nothing, which is the default for every entry but MOD.
+   *
+   * It is the only part of an asset's return that CANNOT be shocked away. Drift is a per-minute
+   * term that a crash wipes out, so the whole case for holding the safest asset rests on a walk
+   * that can still lose; a dividend is paid on shares held and is not. That is what makes MOD
+   * "slow and steady" a strategy rather than a consolation prize.
+   *
+   * ⚠ LONGS ONLY. A short position is excluded from the payment outright — it neither receives
+   * one nor owes one (ruled 2026-12-27; see `payDividends`). Charging a short would be the
+   * more realistic reading, but it is a second mechanic the player cannot see coming off the
+   * position row.
+   */
+  dividendYield?: number;
 }
 
 /**
@@ -38,6 +53,8 @@ export interface InvestableDef {
   startPrice: number;
   volatility: number;
   flavor?: string;
+  /** Weekly dividend as a fraction of market value; absent means it pays nothing. */
+  dividendYield?: number;
 }
 
 export interface Position {
@@ -499,6 +516,14 @@ export interface GameState {
   warehouseUnlocked: boolean;
   /** in-game date string of the last auction settlement (one per business day, SETTLEMENT_HOUR) */
   lastSettledDay: string;
+  /**
+   * in-game date string of the last dividend payment. One per WEEK, not per day — see
+   * `isLastTradingDayOfWeek` for what "week" means when the week has a holiday in it. Empty on
+   * a fresh run and on any save from before dividends existed, which is the correct default:
+   * an old save is paid at its next week's close rather than being charged a week it already
+   * lived through.
+   */
+  lastDividendDay: string;
   /** unified notification inbox (newest appended last) */
   emails: EmailItem[];
   /**

@@ -1,0 +1,5 @@
+# macOS Finder metadata. `prototype/.gitignore` has always listed this, but it is a nested file
+# and the repo-root `.DS_Store` sat above it — tracked, dirty in every `git status`, and never
+# anyone's work. Ignoring a TRACKED path does nothing, so the file also had to come out of the
+# index (`git rm --cached .DS_Store`); the ignore alone would have left it committed and modified.
+.DS_Store

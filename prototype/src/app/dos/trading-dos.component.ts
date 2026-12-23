@@ -2202,6 +2202,21 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
     t.strRight(BX, 16, `VOL ${(asset.volatility * 100).toFixed(1)}%`, BW, { fg: C.dgrey });
 
+    // ⚠ The dividend, on the instrument's own stat row (T72). Row 17 was blank; it sits directly
+    // under VOL because VOL and the yield are the two numbers that say what this instrument is —
+    // one is what it can cost you, the other is what it pays you for just holding it — and the
+    // whole reason MOD is worth holding late is that the second one is outside the walk.
+    //
+    // DRAWN ONLY FOR PAYERS. A `DIV 0.0%` row on the other four would be a row that explains
+    // nothing, and the absence of the row is itself the information: this one pays, those do not.
+    // The rate is the AUTHORED fraction, not a computed payout, so it is a fact about the
+    // instrument rather than a claim about a week that may or may not have happened yet.
+    const divYield = asset.dividendYield;
+    if (divYield && divYield > 0) {
+      t.strFit(X, 17, `DIV ${(divYield * 100).toFixed(1)}% OF VALUE / WK`, 24, { fg: C.lgreen });
+      t.strRight(X, 17, 'LONGS ONLY', W, { fg: C.dgrey });
+    }
+
     // Position readout for the selected symbol.
     const pos = s.positions.find((pp) => pp.symbol === asset.symbol);
     if (pos) {

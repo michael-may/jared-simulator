@@ -17,6 +17,7 @@ import {
 import { CalendarScheduler, ScheduledEventState } from './CalendarScheduler';
 import {
   Session, isBusinessDay, isoDate, marketSession, DELIVERY_HOUR, SETTLEMENT_HOUR,
+  isLastTradingDayOfWeek,
 } from './MarketCalendar';
 import { hourLabel } from './clock-text';
 import { GameClock } from './GameClock';
@@ -956,6 +957,7 @@ function freshState(slot: number): GameState {
     scheduled: [],
     warehouseUnlocked: false,
     lastSettledDay: '',
+    lastDividendDay: '',
     timeScale: 1,
     marginDebt: 0,
     marginCall: false,
@@ -1009,6 +1011,21 @@ export function loadInvestables(): Asset[] {
       console.warn(`[jared-sim] investables.json: bad price/volatility for ${def.symbol}`);
       continue;
     }
+    // A dividend is validated the way the price and the volatility are, and for the same reason:
+    // a typo'd `0.1` where `0.01` was meant is a silent 10% a week, and an authoring slip that
+    // prints money weekly is a bug no playtest attributes to content.
+    if (def.dividendYield !== undefined && !(def.dividendYield >= 0)) {
+      console.warn(`[jared-sim] investables.json: bad dividendYield for ${def.symbol}`);
+      continue;
+    }
+    if ((def.dividendYield ?? 0) > 0.05) {
+      // A warning, not a refusal. 5% of market value a week is ~365%/yr, which is not a
+      // dividend — it is a different game. Say so at load rather than meet it in a run.
+      console.warn(
+        `[jared-sim] investables.json: ${def.symbol} pays ${(def.dividendYield as number * 100).toFixed(1)}% ` +
+          'a week — far above any dividend. Kept, but check it.',
+      );
+    }
     seen.add(def.symbol);
     assets.push({
       symbol: def.symbol,
@@ -1016,6 +1033,7 @@ export function loadInvestables(): Asset[] {
       price: def.startPrice,
       volatility: def.volatility,
       category: def.category,
+      dividendYield: def.dividendYield,
     });
   }
   if (assets.length === 0) throw new Error('investables.json contains no valid entries');
@@ -1923,7 +1941,38 @@ export class GameEngine {
     // The back rent is the one moment the game should say something out loud: it is
     // the first real win condition, and nothing else in the run marks it.
     if (wasInDebt && s.accounts.savings >= 0) {
-      this.toast(BACK_RENT_CLEARED);
+      // ⚠ Clearing the debt unlocks the warehouse IF IT HAS NOT BEEN OPENED YET (2026-12-27).
+      // The normal route is `onboarding-warehouse-open`, which fires on `firstRegularClose` —
+      // the 16:00 close of day one — and in a played run that always lands first, because the
+      // $2,000 the rent needs cannot be raised inside the opening hours. So this is a backstop,
+      // not the primary path, and the backstop is reachable: a debug grant plus `cashOut` clears
+      // the rent at noon on day one, a save can be loaded past a close that never fired, and a
+      // future rule that pays the rent from a letter would take the same route. In each of those
+      // the player clears the one milestone the game announces and is left with the second job
+      // still shut, with no way to reach it and nothing saying why.
+      //
+      // Through `unlock()` rather than by writing the field. Two reasons, and note what the
+      // second one is NOT: `unlock()` is idempotent, so the ordinary case — rent cleared after
+      // the first close, warehouse already open — does nothing at all; and it fires the
+      // `flagSet: warehouseUnlocked` TRIGGER, so a rule can hang off this opening and not only
+      // off `firstRegularClose`. ⚠ It does NOT write `state.flags['warehouseUnlocked']` — only
+      // `setFlag()` does that, and using it here would fire the trigger twice. The two names are
+      // a known trap: `rampDelirium` carries a long note about reading the flag instead of the
+      // field. Nothing here reads either; `unlock()` is simply the door that also tells content.
+      // ⚠ ONE toast, not two, and that is the whole reason this is a ternary instead of an
+      // `if` plus a line. `toast()` holds a single message, so a warehouse notice fired beside
+      // BACK_RENT_CLEARED is overwritten by it within the same call — dead text that reads like
+      // a working announcement. The same reasoning is why `debugLevel` toasts its rung BEFORE
+      // crediting: whichever consequence is more surprising gets the screen. Here the rent is the
+      // milestone and the warehouse is a consequence OF clearing it, so it rides the same line.
+      this.toast(
+        s.warehouseUnlocked
+          ? BACK_RENT_CLEARED
+          : `${BACK_RENT_CLEARED} The warehouse is open — that work keeps no market hours.`,
+      );
+      // Read BEFORE `unlock()`: the ternary above asks "was it already shut", and `unlock()`
+      // answers that question by opening it.
+      if (!s.warehouseUnlocked) this.unlock('warehouse');
     }
   }
 
@@ -2246,6 +2295,9 @@ export class GameEngine {
           // already armed comes due when it was always going to.
           bills: this.migrateBills(loaded),
           lastSettledDay: loaded.lastSettledDay ?? '',
+          // Old saves default to '', i.e. owed nothing: they are paid at their NEXT week's
+          // close. Defaulting to anything else would either skip a payment or invent one.
+          lastDividendDay: loaded.lastDividendDay ?? '',
           packages: loaded.packages ?? [],
           // T46: guns predate `contentId`. Repair deterministically to the catalog entry
           // whose family matches the placeholder they were drawn with — NOT randomly, so
@@ -3376,6 +3428,43 @@ export class GameEngine {
     });
   }
 
+  /**
+   * Pay the week's dividends. Once per week, on the market's last trading day at SETTLEMENT_HOUR
+   * — the caller owns that cadence (`isLastTradingDayOfWeek`), this only decides who is paid.
+   *
+   * ⚠ SHORTS ARE EXCLUDED, and the exclusion is the first line of the loop rather than a
+   * consequence of the arithmetic (ruled 2026-12-27). A short does not receive a dividend. It
+   * also does not PAY one, which is the less realistic half of the real-world rule: charging a
+   * short for a dividend it never received is a second mechanic, invisible on the position row,
+   * and it would make shorting the safest asset the safest thing to lose money on for reasons
+   * the desk never mentions. If that ever becomes a design, it is its own ticket — not a line
+   * added here.
+   *
+   * Paid into CASH, not savings, because savings is the progression currency and the ladder is
+   * derived from it (ladder.ts): a dividend that moved savings would unlock slots and rooms on
+   * a schedule the player did not earn, on a week they did not choose.
+   */
+  private payDividends(dayKey: string): void {
+    const s = this.state;
+    s.lastDividendDay = dayKey;
+    let total = 0;
+    const paid: string[] = [];
+    for (const p of s.positions) {
+      // ⚠ `<= 0` and not `!== 0`: a short is out, and so is a flat row that never got cleaned
+      // up. Only a long is paid.
+      if (p.qty <= 0) continue;
+      const asset = s.assets.find(a => a.symbol === p.symbol);
+      const yieldPerWeek = asset?.dividendYield;
+      if (!yieldPerWeek || yieldPerWeek <= 0) continue;
+      total += p.qty * asset!.price * yieldPerWeek;
+      paid.push(p.symbol);
+    }
+    if (total <= 0) return;
+    s.accounts.cash += total;
+    this.tx('earnings', total, `Dividend — ${paid.join(', ')}`);
+    this.toast(`💵 Dividend paid — $${total.toFixed(2)} on ${paid.join(', ')}`);
+  }
+
   gunValue(gun: Gun): number {
     // DELEGATES, so the sale price and the bar cannot disagree about the same gun. They used to be
     // two expressions of the same product and every change had to be made twice.
@@ -4163,6 +4252,24 @@ export class GameEngine {
       s.lastSettledDay !== dayKey
     ) {
       this.settleAuction(dayKey);
+    }
+
+    // Weekly dividends — the market's LAST trading day, at the settlement hour, right after the
+    // auction closes. Two of those three are load-bearing and both were chosen rather than
+    // defaulted:
+    //
+    //   LAST TRADING DAY, not "Friday": a Friday-only gate loses the entire week's payment on a
+    //   holiday Friday and tells the player nothing. `isLastTradingDayOfWeek` derives the week's
+    //   end from the same `isBusinessDay` the rest of the calendar uses.
+    //   SETTLEMENT_HOUR, not the 16:00 close: a dividend and the day's auction close are the same
+    //   kind of event — the market shutting — and one beat is one toast instead of two events the
+    //   player has to learn are different.
+    if (
+      isLastTradingDayOfWeek(now) &&
+      now.getHours() >= SETTLEMENT_HOUR &&
+      s.lastDividendDay !== dayKey
+    ) {
+      this.payDividends(dayKey);
     }
 
     // Shipments (T46 retool). While the OPENING STOCK is still on the floor the player is

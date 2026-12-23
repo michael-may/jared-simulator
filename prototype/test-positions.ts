@@ -18,6 +18,15 @@
  *   4. cash conservation: brokerage moves by exactly -cost (or +proceeds - repaid debt).
  */
 import { multLevel, GameEngine } from './src/engine/GameEngine';
+import progressionJson from './src/assets/game/progression.json';
+
+/**
+ * The rung the short-sell gate sits on (LEVEL 2 since 2026-12-23; it was LEVEL 1). A fixture
+ * that wants to OPEN a short has to clear it, and `fresh()` defaults savings to 0 — the rung
+ * you get out of the back rent at — so every shorts fixture below passes this rather than
+ * hardcoding 500. Read from content, so a re-rung moves the fixtures instead of reddening them.
+ */
+const SHORT_RUNG = (progressionJson as { shortSellThreshold?: number }).shortSellThreshold ?? 0;
 
 const store = new Map<string, string>();
 (globalThis as unknown as { localStorage: unknown }).localStorage = {
@@ -267,7 +276,10 @@ console.log('\n— cash moves by exactly the trade —');
 // =================================================================== 5. shorts
 console.log('\n— a short is accounted from the price it was sold at —');
 {
-  const eng = fresh(100000);
+  // ⚠ Savings, not just cash: the short-sell gate reads SAVINGS, so a fixture with $100k in
+  // the account and savings at 0 is refused by the ladder. That refusal is correct behaviour —
+  // it read here as "shorting is broken" for four assertions until the gate was named.
+  const eng = fresh(100000, SHORT_RUNG);
   listSlot(eng, SYM);
   setPrice(eng, SYM, 30);
   const eq0 = eng.equity();
@@ -289,7 +301,7 @@ console.log('\n— a short is accounted from the price it was sold at —');
 
 // Covering MORE than the short flips to a long, and the new leg's basis is the fill price.
 {
-  const eng = fresh(100000);
+  const eng = fresh(100000, SHORT_RUNG);
   listSlot(eng, SYM);
   setPrice(eng, SYM, 30);
   eng.dispatch({ type: 'sell', symbol: SYM, qty: 50 }); // short 50 @ 30

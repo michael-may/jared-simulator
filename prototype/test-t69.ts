@@ -17,7 +17,8 @@ import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, 
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
-  offFaceFromYaw, TILT_YAW_MAX,
+  offFaceFromYaw, TILT_YAW_MAX, SCRUB_DRY_FACTOR, WET_FILL_PER_SEC, WET_DRAIN_PER_SEC,
+  stepWet, wetFactor,
   photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, exposureTravelPx,
   focusBand, focusError, defaultShutter, SMEAR_PX_FULL, SHUTTERS, FOCUS_MARK_BANDS,
   NOTE_FLOOR, PHOTO_FOUL_LOSS, FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, type PhotoInputs, type PhotoGrade,
@@ -97,6 +98,25 @@ ck('turned away scrubs slower than square',
    < scrubFouling(SCRUB_PX_PER_TICK, offFaceFromYaw(0)));
 ck('progress 0 at start, 1 at floor', scrubProgress(1, 0.45, 1) === 0 && scrubProgress(1, 0.45, 0.45) === 1);
 ck('progress clamps past the floor', scrubProgress(1, 0.45, 0.2) === 1);
+
+// ---------------------------------------------------------------- wetness (T71)
+// Two hands, two keys: F puts the fluid down, LMB polishes, and a dry surface resists. The
+// arithmetic is the part that can be pinned headlessly; whether the rhythm FEELS right is a
+// playtest, and the numbers below only fix the shape of it.
+ck('a dry scrub is worth less, but not nothing', wetFactor(0) === SCRUB_DRY_FACTOR && SCRUB_DRY_FACTOR > 0);
+ck('a soaked scrub is full rate', wetFactor(1) === 1);
+ck('wetFactor clamps outside 0..1', wetFactor(9) === 1 && wetFactor(-3) === SCRUB_DRY_FACTOR);
+ck('wetness rises monotonically toward soaked', (() => {
+  let w = 0;
+  for (let i = 0; i < 60; i++) w = stepWet(w, true, 1 / 60);
+  return w > 0.8 && w <= 1;
+})(), `${stepWet(0, true, 1).toFixed(2)} after 1s`);
+ck('holding F all day never overflows the meter', stepWet(0.99, true, 100) === 1);
+ck('a dry surface dries out', stepWet(1, false, 100) === 0);
+ck('draining is slower than filling', WET_FILL_PER_SEC > WET_DRAIN_PER_SEC,
+   `${WET_FILL_PER_SEC} vs ${WET_DRAIN_PER_SEC}`);
+ck('spraying and drying in the same second nets a gain',
+   stepWet(0.5, true, 0.5) > 0.5);
 
 // ---------------------------------------------------------------- photo rig
 const r1 = photoRig(1), r2 = photoRig(2), r3 = photoRig(3);
