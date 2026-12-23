@@ -544,10 +544,22 @@ export const PALETTE_RUNGS = [0, 3, 6];
 /**
  * T68 req. 1/2 (settled) — how much of the productivity bar ONE staged gun is worth. The bar
  * measures PRODUCTIVITY and has two feeds: a winning close (DESIGN.md §4.1a, sized by the close's
- * return) and staging. A flat fifth of a bar per gun, as ruled, so five staged guns bank a rung.
- * Flat rather than sized because a staged gun has no return to size against until it settles.
+ * return) and staging. Flat rather than sized because a staged gun has no return to size against
+ * until it settles.
+ *
+ * TWO fifths per gun, as ruled 2026-12-26 — up from one, which made five staged guns bank a rung.
+ * The reason is that one was unreachable, not merely slow. The bar drains over `MULT_BAR_MS`
+ * (15 s) with a `MULT_HOLD_MS` (3 s) grace, so the bar grows only while the gap between fills is
+ * under `hold + 15s * fill`: **6 s per gun at a fifth, 9 s at two fifths.** Walking between the
+ * pile and the gaylord does not fit in 6 s, so the multiplier could not be grown in the warehouse
+ * at all — the player was watching a bar that could only ever go down.
+ *
+ * NOTE the shared bar: this number is also how fast the DESK multiplier climbs, because staging and
+ * a winning close feed ONE bar (T68 req. 1). Raising it therefore makes the desk multiplier easier
+ * too. If the desk starts feeling cheap, the lever is `MULT_BAR_MS` (slow the drain), not this —
+ * but that moves both feeds as well, so it is a ruling rather than a tuning tweak.
  */
-export const STAGE_MULT_FILL = 0.2;
+export const STAGE_MULT_FILL = 0.4;
 
 /**
  * T68 req. 5/6 — rats. ⚠ PROTOTYPE TUNING, INVENTED AND UNPLAYTESTED like the rest of this

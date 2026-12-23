@@ -81,7 +81,10 @@ function engineAt(opts: { savings?: number } = {}) {
   const g = s.guns.find(x => !x.staged)!;
   g.carried = true;
   e.dispatch({ type: 'stageGun', id: g.id });
-  ok('§3 one stage fills a fifth', Math.abs(s.multiplier.bar - STAGE_MULT_FILL) < 1e-9,
+  // Reads the CONSTANT, not a literal, so the ruled value can move without a rewrite. The label
+  // said "a fifth" while the value was two fifths, which is the one way this check could still mislead:
+  // green, and describing a rule nobody ruled.
+  ok(`§3 one stage fills ${STAGE_MULT_FILL} of the bar`, Math.abs(s.multiplier.bar - STAGE_MULT_FILL) < 1e-9,
      `bar=${s.multiplier.bar}`);
   eq('§3 level unchanged by one stage', s.multiplier.level, 0);
 
