@@ -273,6 +273,9 @@ export class StartupComponent implements OnInit, OnDestroy {
     '/models/guns/shotgun_placeholder.glb',
     '/models/guns/ar15_placeholder.glb',
     '/models/props/holster.glb',
+    '/models/props/palette.glb',
+    '/models/props/gaylord.glb',
+    '/models/props/rat.glb',
   ];
 
   /** The dot bar's full width, in dots — the sweep spans most of the tube. */

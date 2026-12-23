@@ -12,7 +12,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
-import { OUTGOING_ZONE, SALE_FLOOR } from '../engine/GameEngine';
+import { OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
@@ -1271,6 +1271,7 @@ export class WarehouseRenderer {
     this.loadCot();
     this.loadGunGlbs();
     this.loadHolsterGlb();
+    this.loadPropGlbs();
 
     // Post chain: SSAO for contact darkening + subtle CA for a lens feel.
     // (Path/ray tracing is deliberately out — too heavy for this prototype.)
@@ -2032,6 +2033,8 @@ export class WarehouseRenderer {
         group.position.set(pkg.x, 0, pkg.z);
       }
     }
+    this.syncStagingProps(state);
+    this.syncRatProps(state);
     for (const item of state.trash) {
       let mesh = this.trashMeshes.get(item.id);
       if (!mesh) {
@@ -3578,6 +3581,18 @@ export class WarehouseRenderer {
   private glbsReady = false;
   /** Storage holster model (T37); null until the GLB lands or if it 404s. */
   private holsterGlb: THREE.Group | null = null;
+
+  /**
+   * T68 staging furniture and rats. Same "null until the GLB lands" contract as the holster: a
+   * box fallback keeps the scene readable while a file is missing or still loading, and the
+   * props are rebuilt once it arrives rather than being stranded as boxes.
+   */
+  private paletteGlb: THREE.Group | null = null;
+  private gaylordGlb: THREE.Group | null = null;
+  private ratGlb: THREE.Group | null = null;
+  /** One entry per palette actually drawn, keyed by index — NOT by gun id. */
+  private stagingMeshes: THREE.Object3D[] = [];
+  private ratMeshes = new Map<string, THREE.Object3D>();
   private carriedPkgMesh: THREE.Mesh | null = null;
   private syncCarried(state: GameState): void {
     // crate held in view (T05) — mutually exclusive with the gun view-model
@@ -4781,6 +4796,114 @@ export class WarehouseRenderer {
       if (mesh.isMesh) mesh.castShadow = true;
     });
     return prop;
+  }
+
+  /**
+   * T68 req. 2/3 — one wooden palette with an open gaylord on it per PALETTE_CAPACITY of
+   * capacity. Drawn under the staging grid so the guns are visibly sitting ON something.
+   *
+   * Keyed by PALETTE INDEX, not by gun id: a palette is furniture, and re-keying furniture to the
+   * guns it holds would rebuild it every time a gun was staged.
+   *
+   * ⚠ Pruned on the way out, mesh and array entry together — the T67 lesson. A staging area that
+   * only ever grew would leave a second palette standing after a save loaded at a lower rung.
+   */
+  private syncStagingProps(state: GameState): void {
+    const cap = Math.max(1, Math.round(state.guns.filter(g => g.staged).length / PALETTE_CAPACITY));
+    // A palette is drawn for the capacity EARNED, and at least one always — an empty staging area
+    // still needs somewhere to put the first gun.
+    const want = Math.max(1, cap);
+    while (this.stagingMeshes.length < want) {
+      const i = this.stagingMeshes.length;
+      const group = new THREE.Group();
+      const cx = (STAGE_FOOTPRINT.x0 + STAGE_FOOTPRINT.x1) / 2;
+      // Palettes line up along +Z, behind the grid, so they never sit under a gun's feet.
+      const cz = STAGE_FOOTPRINT.z1 + 0.9 + i * 1.2;
+      if (this.paletteGlb) {
+        const p = this.paletteGlb.clone(true);
+        p.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+        group.add(p);
+      } else {
+        group.add(new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.177, 0.9),
+          new THREE.MeshStandardMaterial({ color: 0x69551e, roughness: 0.75 })));
+      }
+      if (this.gaylordGlb) {
+        const g = this.gaylordGlb.clone(true);
+        g.position.y = 0.177;
+        g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true; });
+        group.add(g);
+      } else {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.82),
+          new THREE.MeshStandardMaterial({ color: 0x8a7048, roughness: 0.9 }));
+        box.position.y = 0.177 + 0.45;
+        group.add(box);
+      }
+      group.position.set(cx, 0, cz);
+      this.scene.add(group);
+      this.stagingMeshes.push(group);
+    }
+    while (this.stagingMeshes.length > want) {
+      const group = this.stagingMeshes.pop()!;
+      this.scene.remove(group);
+      group.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
+    }
+  }
+
+  /**
+   * T68 req. 5/6 — one prop per rat, pruned when a rat is consumed. The rat GLB faces +X; it is
+   * yawed to face the player's general direction of travel is NOT modelled here (that is the
+   * rush-out animation's job), so a standing rat simply faces +X.
+   */
+  private syncRatProps(state: GameState): void {
+    const rats = state.rats ?? [];
+    for (const rat of rats) {
+      if (this.ratMeshes.has(rat.id)) continue;
+      const prop: THREE.Object3D = this.ratGlb
+        ? this.ratGlb.clone(true)
+        : new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.07),
+            new THREE.MeshStandardMaterial({ color: 0x2a2523, roughness: 0.85 }));
+      prop.position.set(rat.x, 0, rat.z);
+      prop.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true; });
+      this.scene.add(prop);
+      this.ratMeshes.set(rat.id, prop);
+    }
+    for (const [id, prop] of [...this.ratMeshes]) {
+      if (!rats.some(r => r.id === id)) {
+        this.scene.remove(prop);
+        prop.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
+        this.ratMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Load the T68 prop GLBs. Same cache-then-load shape as the holster's. */
+  private loadPropGlbs(): void {
+    const grab = (url: string, set: (g: THREE.Group) => void): void => {
+      const adopt = (scene: THREE.Group): void => {
+        scene.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.castShadow = true; });
+        set(scene);
+      };
+      const cached = takeGlb(url);
+      if (cached) { adopt(cached); return; }
+      new GLTFLoader().load(url, g => adopt(g.scene), undefined,
+        () => console.warn(`glb failed to load: ${url} — keeping box props`));
+    };
+    grab('/models/props/palette.glb', g => { this.paletteGlb = g; this.rebuildStaging(); });
+    grab('/models/props/gaylord.glb', g => { this.gaylordGlb = g; this.rebuildStaging(); });
+    grab('/models/props/rat.glb', g => {
+      this.ratGlb = g;
+      for (const m of this.ratMeshes.values()) this.scene.remove(m);
+      this.ratMeshes.clear();
+    });
+  }
+
+  /** Drop the staged furniture so the next frame redraws it with the GLBs that just landed. */
+  private rebuildStaging(): void {
+    for (const g of this.stagingMeshes) {
+      this.scene.remove(g);
+      g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
+    }
+    this.stagingMeshes = [];
   }
 
   /** Load the holster GLB (T37). Props built before it resolves fall back to the box

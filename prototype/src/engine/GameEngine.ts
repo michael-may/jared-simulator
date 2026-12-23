@@ -164,11 +164,27 @@ export function outgoingZoneIn(room: WorldRect): WorldRect {
 export const OUTGOING_ZONE = outgoingZoneIn(SALE_FLOOR);
 // 5 across, rows down, inset inside the green patch. Max half-extent of a scaled gun
 // is ~0.66 (shotgun), so the inset keeps props off the room walls.
-const STAGE_COLS = 5;
-const STAGE_X0 = OUTGOING_ZONE.x0 + 0.8;
-const STAGE_DX = (OUTGOING_ZONE.x1 - OUTGOING_ZONE.x0 - 1.6) / (STAGE_COLS - 1);
-const STAGE_Z0 = OUTGOING_ZONE.z0 + 0.8;
-const STAGE_DZ = 1.3;
+/**
+ * The staging grid. EXPORTED because the renderer has to draw a palette and a gaylord under the
+ * guns, and a second copy of these numbers in the render layer is exactly the drift the stage-grid
+ * overflow was caused by (ARCHITECTURE.md §4.3).
+ */
+export const STAGE_COLS = 5;
+export const STAGE_X0 = OUTGOING_ZONE.x0 + 0.8;
+export const STAGE_DX = (OUTGOING_ZONE.x1 - OUTGOING_ZONE.x0 - 1.6) / (STAGE_COLS - 1);
+export const STAGE_Z0 = OUTGOING_ZONE.z0 + 0.8;
+export const STAGE_DZ = 1.3;
+
+/**
+ * The staging grid's footprint, for the renderer to lay a palette under. Derived from the same
+ * four constants rather than measured off the placed guns, so it cannot disagree with them.
+ */
+export const STAGE_FOOTPRINT = {
+  x0: STAGE_X0 - STAGE_DX / 2,
+  x1: STAGE_X0 + (STAGE_COLS - 1) * STAGE_DX + STAGE_DX / 2,
+  z0: STAGE_Z0 - 0.65,
+  z1: STAGE_Z0 + 0.65,
+};
 // bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
 // The catalog entry controls the schedule (interval `afterMs`/`everyMs`, a one-shot `fixed`
 // date, or a `cron` day-of-month), the amount, escalation and the occurrence bound.
