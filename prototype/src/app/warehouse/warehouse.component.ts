@@ -747,6 +747,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // the frame's title, which is what the frame is for.
       const t = new Term(cw, 4);
       const boxSt = { fg: C.lgreen, bg: C.black };
+      // ⚠ THE WHOLE BUFFER IS FILLED BLACK FIRST, interior included. `box()` paints only the
+      // characters it draws, so every cell nobody wrote kept the default TRANSPARENT background —
+      // and in the Main Work Room that showed the ceiling through the gaps between the bar, the
+      // price and the captions. Filling the frame is not the same as filling the box.
+      t.fill(0, 0, cw, 4, ' ', { fg: C.black, bg: C.black });
       t.box(0, 0, cw, 4, boxSt, ` ${gun.name.toUpperCase()} `);
       const nameW = 0;
       const parts = this.engine.engine.gunValueParts(gun);
@@ -755,8 +760,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // documents as "the in-game clean+photographed 100% price" — so the pair is exactly the
       // question this bar exists for: what is it worth, and what could it have been worth.
       const price = `${money(parts.total)} / ${money(parts.latent)}`;
-      // Inside the frame, so the bar loses two columns to each wall.
-      const barW = Math.max(8, cw - price.length - 8);
+      // Inside the frame. Three columns of slack, not two: the price is right-aligned into
+      // `cw - px - 2` and a figure long enough to eat its own gutter was touching the right wall.
+      const barW = Math.max(8, cw - price.length - 10);
       const cx0 = 3;
       // ⚠ ONE TRACK, TWO SEGMENTS THAT STACK. The brown is what condition is responsible for and the
       // cyan is what the photograph ADDED on top of it — `gunValueParts` splits the product so the
@@ -1726,6 +1732,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (res.message) this.engine.engine.bus.emit({ type: 'toast', message: res.message });
       return;
     }
+    // ⚠ Repainted HERE, not left to the engine's notify. The dispatch is what banks `gun.photo`, and
+    // the carry bar reads that field — so between the shutter and the next state tick the bar is
+    // showing the pre-photo value, which reads as "taking a photo did nothing". The notify does fire
+    // eventually; it is not synchronous with this keypress, and a player watching the bar at the
+    // shutter sees the stale one.
+    this.drawDosHud();
     if (!gun) { this.closeStation(); return; }
     this.shot.set({
       quality: grade.quality,

@@ -541,6 +541,14 @@ export const DELIRIUM_TIERS = 4;
  * not a mechanic. After that it climbs.
  */
 const DELIRIUM_WAKE_GRACE_H = 14;
+/**
+ * The awake ramp is keyed to the CLOCK from 8pm (tickets/T70 §5b), not to a grace period measured
+ * in hours-awake. `GRACE 14` / `FULL 40` against a 24-hour game day meant the term was zero for the
+ * whole of any normal session. Kept exported-by-use above so the old shape is still readable.
+ */
+const DELIRIUM_NIGHT_START_H = 20;
+/** Hours from 8pm to a full awake ramp — the night is 20:00 to ~02:00 of game time. */
+const DELIRIUM_NIGHT_SPAN_H = 6;
 
 /**
  * Game hours of wakefulness that take the WAKE half of the ramp from 0 to 1. 40 hours is two
@@ -3556,9 +3564,25 @@ export class GameEngine {
     if (d.hold !== undefined) {
       d.level = Math.min(1, Math.max(0, d.hold));
     } else {
+      // ⚠ THE AWAKE TERM KEYS OFF THE CLOCK, from 8pm — not off a 14-hour grace. The old shape
+      // (`GRACE 14` / `FULL 40` game hours against a 24-hour day) meant the term contributed NOTHING
+      // for the first 14 hours and only reached full at 40, so any session shorter than 14 game
+      // hours was driven by filth alone and the awake ramp was invisible. That is not a milder
+      // version of the design; it is the design not arriving. Now it builds across the night from
+      // 20:00 and sleeps reset it.
+      const now = this.inGameNow();
+      const hourOfDay = now.getHours() + now.getMinutes() / 60;
+      // ⚠ The night SPANS MIDNIGHT, so `hourOfDay >= 20` alone was wrong: at 02:00 the hour is 2,
+      // the test fails, and the ramp falls back to zero — a delirium that resets every night at
+      // midnight instead of building through it. Hours-since-20:00 taken modulo the day, gated to
+      // the 10-hour night (20:00 → 06:00) so 19:00 does not read as 23 hours into it.
+      const since8raw = ((hourOfDay - DELIRIUM_NIGHT_START_H) + 24) % 24;
+      const since8pm = since8raw <= DELIRIUM_NIGHT_SPAN_H + 4 ? since8raw : 0;
+      // Clamped by time since sleep so "until the user sleeps" holds: a player who slept two hours
+      // ago cannot have banked four hours of night.
       const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
-      const span = DELIRIUM_WAKE_FULL_H - DELIRIUM_WAKE_GRACE_H;
-      const wake = Math.min(1, Math.max(0, (hoursAwake - DELIRIUM_WAKE_GRACE_H) / span));
+      const nightH = Math.min(since8pm, hoursAwake);
+      const wake = Math.min(1, Math.max(0, nightH / DELIRIUM_NIGHT_SPAN_H));
       const filth = this.filthFrac(s);
       d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
     }

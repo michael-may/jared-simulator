@@ -106,7 +106,12 @@ bottom-left with `FILTH / DEL / MUL x1`.
 
 ## Findings from the first pass
 
-- **5b is NOT missing — it is scheduled past a play session.** `DELIRIUM_WAKE_GRACE_H = 14` and
+- **5b RESOLVED — the awake term now keys off the clock from 8pm.** It builds across the night
+  (20:00 → 02:00, `DELIRIUM_NIGHT_SPAN_H = 6`) and is clamped by time-since-sleep so "until the
+  user sleeps" holds. ⚠ The first attempt used `hourOfDay >= 20`, which **resets the ramp at
+  midnight** — at 02:00 the hour is 2, the test fails, and delirium falls back to zero every night
+  instead of building through it. Hours-since-20:00 modulo the day, gated to a 10-hour night.
+- **5b was NOT missing, it was scheduled past a play session.** `DELIRIUM_WAKE_GRACE_H = 14` and
   `DELIRIUM_WAKE_FULL_H = 40` (game hours), and a game day is 24. So the awake term contributes
   **nothing at all for the first 14 hours** and only reaches full at 40 — nearly two game days.
   `d.level = 0.55 * wake + 0.45 * filth`, so in any session shorter than 14 game hours the bar is
@@ -128,6 +133,6 @@ bottom-left with `FILTH / DEL / MUL x1`.
 - [ ] 3b. filth pickup grants productivity *(mechanic — magnitude TBD)*
 - [ ] 4. long guns clipping the gaylord front face
 - [ ] 5a. DEL bar not updating — probably a consequence of 5b, verify before touching the HUD
-- [ ] 5b. awake acceleration — **implemented, but gated behind 14 game hours**; needs a ruling
+- [x] 5b. awake acceleration — now clock-driven from 8pm; `DELIRIUM_NIGHT_SPAN_H = 6`
 - [ ] 6. rats confined to the dock
 - [ ] 7. settlement jitter *(magnitude awaiting a ruling)*
