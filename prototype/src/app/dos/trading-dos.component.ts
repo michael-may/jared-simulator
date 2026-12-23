@@ -1839,13 +1839,22 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const unread = s.emails.filter((m) => !m.read).length;
 
     t.bar(0, C.grey, C.black);
-    t.str(0, 0, ' JARED SIM 2.1 ', { fg: C.black, bg: C.grey });
+    // ⚠ NO BUILD NUMBER. This read ` JARED SIM 2.1 `, and the bar ran out of room: the chips
+    // reached column 56 while the right-hand block (` JAN 08  11:49 PM  LV. 3 `, 27 columns)
+    // is drawn afterwards and right-aligned into W, so it painted over the tail of the last
+    // chip and F4 read `F4 FINANC`. The version was the least load-bearing text on the bar —
+    // a player cannot act on it — so it went rather than shortening the app's name. `BANK`
+    // for F4 is still on the table if the bar tightens further; that one needs the help
+    // screen's title and the two "on FINANCE" strings renamed with it, or one screen ends up
+    // with two names.
+    const title = ' JARED SIM ';
+    t.str(0, 0, title, { fg: C.black, bg: C.grey });
 
-    // 15, not 14. ` JARED SIM 2.1 ` is fifteen columns (0-14) and its last one is a
-    // space, so starting the next chip at 14 painted that space over with black and the
-    // grey butted straight into F1 HELP's background. One column of grey is the gap the
-    // chip needs to read as a chip.
-    let x = 15;
+    // ⚠ DERIVED, NOT A LITERAL. This was `15` with a comment explaining why it was 15 and not
+    // 14 — the title's last column is a space, and starting the chip on it painted that space
+    // over so the grey butted into F1 HELP with no gap. A literal cannot follow the title when
+    // the title changes, which is how this bar overflowed in the first place.
+    let x = title.length + 1;
     // HELP comes first and is never hidden: unlike the apps it is always reachable,
     // so it is the one menu entry that cannot violate the locked-tab rule — and it is
     // what tells a player why the tabs next to it are missing.

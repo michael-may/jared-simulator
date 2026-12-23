@@ -134,6 +134,7 @@ bottom-left with `FILTH / DEL / MUL x1`.
 - [~] 4. long guns clipping the gaylord front face — **NOT REPRODUCED**, and the opposite
   problem is real (see §16)
 - [~] 5a. DEL bar not updating — **NOT A BUG**; it moves, slowly (§17)
+- [x] 8. menu bar overflow — F4 FINANCE was painted over (§18)
 - [x] 5b. awake acceleration — now clock-driven from 8pm; `DELIRIUM_NIGHT_SPAN_H = 6`
 - [ ] 6. rats confined to the dock
 - [x] 7. settlement jitter — ±3% per gun at settlement, disclosed as `~` *(ruling below)*
@@ -577,3 +578,32 @@ required before measuring anything time-driven headlessly.
 **This is the same complaint as "the delirium effects still feel a bit light"** — the ramp is not
 just slow to arrive, it arrives gently. Both are one conversation about delirium tempo, and it is
 next on the list.
+
+## 18. The menu bar overflowed and ate the tail of F4 FINANCE
+
+**Observed (screenshot):** ` JARED SIM 2.1 | F1 HELP | F2 MAIL | F3 DESK | F4 FINANC` — the last
+chip ran into the right-hand block. Filed with two options: rename it `BANK`, or drop the `2.1`.
+
+**Cause, arithmetically.** The chips reached **column 56**; the right-hand block
+(` JAN 08  11:49 PM  LV. 3 `) is **27 columns**, right-aligned into `W = 80`, so it starts at 53
+and is drawn **after** the chips — it paints over their tail. 58 + 27 = 85 against a bar of 80.
+
+**Fixed by dropping the build number and deriving the gap.** ` JARED SIM 2.1 ` → ` JARED SIM `, and
+`let x = 15` → `let x = title.length + 1`.
+
+- The **literal 15 was the actual defect.** It carried a comment explaining at length why it was 15
+  and not 14 — a comment describing a relationship the code could not maintain. A literal cannot
+  follow its title when the title changes; that is how the bar overflowed. Deriving it means the
+  next edit to the title cannot re-break the row.
+- **The version went rather than the app's name**, because a player cannot act on `2.1` and because
+  renaming FINANCE to BANK means renaming the help screen's title and the two "STAYING ON FINANCE"
+  strings with it, or one screen ends up with two names. **`BANK` is still on the table** if the bar
+  tightens again — noted in the code so the next person does not have to rediscover the cost.
+
+**Verified:** ` JARED SIM   F1 HELP   F2 MAIL   F3 DESK   F4 FINANCE   JAN 05  12:00 PM  LV. 8 ` —
+the full label with a gap before the date. `ng build` clean.
+
+⚠ **Probe premise worth recording:** DESK and FINANCE are gated on engine getters
+(`seedClaimed`, `financeOpen`), and locked tabs are INVISIBLE by design. A bar probe that never
+earns either flag measures a bar with two chips missing and reports the missing chips as clipping.
+Both flags are set directly here — the same fields the real unlock writes.
