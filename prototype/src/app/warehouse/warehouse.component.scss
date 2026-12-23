@@ -209,59 +209,10 @@
   margin-top: 2px;
 }
 
-.photo-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  background: rgba(5, 6, 8, 0.75);
-  cursor: pointer;
-
-  p {
-    color: #aab3c2;
-    font-size: 0.9rem;
-
-    kbd {
-      background: #2c3442;
-      padding: 2px 7px;
-      border-radius: 3px;
-      border: 1px solid #3a4456;
-    }
-  }
-
-  .photo-frame {
-    position: relative;
-    width: 320px;
-    height: 240px;
-    border: 2px solid #4a5568;
-    border-radius: 4px;
-    background: rgba(20, 24, 32, 0.6);
-  }
-
-  .photo-ring {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 96px;
-    height: 96px;
-    transform: translate(-50%, -50%);
-    border: 2px dashed rgba(120, 200, 140, 0.6);
-    border-radius: 50%;
-  }
-
-  .photo-dot {
-    position: absolute;
-    width: 14px;
-    height: 14px;
-    transform: translate(-50%, -50%);
-    background: #e8b84a;
-    border-radius: 50%;
-    box-shadow: 0 0 8px rgba(232, 184, 74, 0.8);
-  }
-}
+/* The old .photo-overlay / .photo-frame / .photo-ring / .photo-dot rules went with the
+   T03 steadiness stub they belonged to. Removed rather than left: the new .viewfinder has
+   its own dot driven by the rig's amplitude, and dead CSS for a class nothing renders is
+   a rule the next reader has to prove is dead before they can trust anything else in it. */
 
 .prompt {
   position: absolute;
@@ -590,4 +541,179 @@
   &.on {
     display: block;
   }
+}
+
+/* ---- stations (tickets/T69) ----------------------------------------------
+   While a station owns the keyboard, the HUD gets out of the way, and for two
+   specific reasons rather than for tidiness.
+
+   1. **The bottom key bar advertises WASD MOVE, SHIFT SPRINT, C CROUCH** — none of
+      which are true at the bench, where WASD turns the gun. A key row that promises
+      keys the mode has re-bound is the exact defect the E/F split exists to prevent,
+      and the station card already prints its own keys, so the bar is not merely wrong
+      here, it is redundant.
+   2. **The STATUS panel painted straight over the review card.** It sits bottom-left
+      and the card is centred, so at 1100x800 the card's left edge went under it and
+      "2 sheets left" rendered as "eft". Measured in a screenshot, not reasoned about.
+
+   The TOP bar stays: FOUL and PHOTO are live numbers the player is acting on.
+   Deliberately NOT the DOS terminal chrome: these are overlays on a 3D room, not
+   screens, and the room shows through. Same ink language as the gate card so
+   they read as the same machine, but no opaque field — the gun stays visible. */
+.station {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 9vh;
+
+  .station-card {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 15px;
+    line-height: 1.45;
+    letter-spacing: 0.06em;
+    color: #d8ffe4;
+    background: rgba(4, 12, 8, 0.82);
+    border: 1px solid #4a7a5c;
+    box-shadow: 0 0 22px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 0, 0, 0.6) inset;
+    padding: 10px 16px;
+    min-width: 460px;
+    text-shadow: 0 0 2px rgba(120, 255, 160, 0.25);
+
+    &.review { min-width: 520px; }
+  }
+
+  .station-title {
+    color: #ffe9a8;
+    margin-bottom: 7px;
+    letter-spacing: 0.12em;
+  }
+
+  .station-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+
+    &.dim { opacity: 0.55; margin-top: -2px; }
+  }
+
+  .station-label {
+    width: 84px;
+    flex: none;
+    color: #8fd6a8;
+
+    &.dim { color: #6f9c80; width: auto; }
+  }
+
+  .station-key { width: 54px; flex: none; color: #8fd6a8; text-align: right; }
+
+  /* min-width, not width: "$390.00" is wider than 58px at this font size and overflowed
+     straight into the next span, rendering "$390.00best case $2,600" as one token. Caught in
+     a screenshot — the markup was right and the box was not. */
+  .station-num { min-width: 58px; flex: none; text-align: right; white-space: nowrap; }
+
+  /* The fouling bar. `i` is the filled part; the track behind it is the whole
+     cleanable range, so the bar fills to the TIER FLOOR rather than to spotless —
+     a ceiling the player can see is the point (T69 Q3). */
+  .station-bar {
+    position: relative;
+    flex: 1 1 auto;
+    height: 13px;
+    background: #10241a;
+    border: 1px solid #2f5442;
+    overflow: hidden;
+
+    i {
+      display: block;
+      height: 100%;
+      background: #6fdc9c;
+    }
+
+    &.auto {
+      border-color: #6a6a3a;
+      i { background: #5c5c3c; }
+    }
+  }
+
+  /* The floor marker on the row beneath the bar: where these supplies stop. */
+  .station-track {
+    position: relative;
+    flex: 1 1 auto;
+    height: 4px;
+    background: #10241a;
+
+    i {
+      position: absolute;
+      top: -3px;
+      width: 2px;
+      height: 10px;
+      background: #ffe9a8;
+    }
+  }
+
+  .station-note { color: #9fc9ae; margin-top: 6px; font-size: 13px; }
+
+  .station-keys {
+    margin-top: 9px;
+    padding-top: 7px;
+    border-top: 1px solid #2f5442;
+    color: #8fd6a8;
+    font-size: 13px;
+    letter-spacing: 0.1em;
+
+    b { color: #ffe9a8; }
+  }
+}
+
+/* The viewfinder: the sway dot over a ring, with the rig card below. The old
+   steadiness frame is gone — the dot now moves with the rig's own amplitude, so a
+   tripod stops it in one place instead of the overlay having a second idea. */
+.viewfinder {
+  position: absolute;
+  inset: 0;
+
+  .vf-sway {
+    position: absolute;
+    width: 9px;
+    height: 9px;
+    margin: -4.5px;
+    border-radius: 50%;
+    background: #ff6b6b;
+    box-shadow: 0 0 10px rgba(255, 80, 80, 0.9);
+    transform: translate(-50%, -50%);
+  }
+
+  .station-card {
+    position: absolute;
+    left: 50%;
+    bottom: 9vh;
+    transform: translateX(-50%);
+  }
+
+  /* a real capture would land here; until then the print is a blurred stand-in */
+  .print {
+    position: absolute;
+    left: 50%;
+    top: 34%;
+    transform: translate(-50%, -50%);
+    width: 300px;
+    height: 210px;
+    background:
+      radial-gradient(ellipse at 50% 46%, #4a5a52 0%, #232e29 58%, #121a16 100%);
+    border: 1px solid #556;
+
+    &.polaroid {
+      border: 10px solid #e8e4d8;
+      border-bottom-width: 34px;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.7);
+    }
+  }
+}
+
+/* A station is up: the HUD stands aside rather than competing with the card. */
+.warehouse.station-on {
+  .hud-bottom { display: none; }
 }

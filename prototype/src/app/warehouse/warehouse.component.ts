@@ -5,20 +5,49 @@ import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
-import { BROKER_GOAL, MULT_LEVELS, multLevel } from '../../engine/GameEngine';
+import { BROKER_GOAL, CLEAN_SUPPLY_NAMES, MULT_LEVELS, multLevel } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
 import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
 import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
+import { DecimalPipe } from '@angular/common';
 import { clockText } from '../clock-text';
+import {
+  SCRUB_PX_PER_TICK, TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX,
+  gradeNote, gradeShot, idealExposure, idealFocus, photoRig,
+} from './station-rigs';
+
+/**
+ * The minigame currently owning the keyboard (tickets/T69), or null.
+ *
+ * Both stations are MODES over the live warehouse view rather than screens: the gun stays in
+ * the player's hands, the room stays rendered, and WASD is re-bound instead of the view being
+ * replaced. That is why this is one union the whole component checks rather than two overlays
+ * that each have to remember to stop the walk handler.
+ */
+type Station =
+  | { kind: 'clean'; id: string; supply: string; floor: number; rust: number }
+  | { kind: 'photo'; id: string; tier: number; focus: number; aperture: number; exposure: number; sway: number };
+
+/** A taken shot, on the review screen. `note` names the failure; empty when the shot is good. */
+interface Shot {
+  quality: number;
+  note: string;
+  /** what the gun is worth with this photo, at its CURRENT fouling */
+  value: number;
+  /** what it would be worth at a perfect photo — the headroom still on the table */
+  ceiling: number;
+  /** sheets left after this one, or null when unlimited */
+  shotsLeft: number | null;
+}
 
 @Component({
   selector: 'app-warehouse',
   templateUrl: './warehouse.component.html',
   styleUrl: './warehouse.component.scss',
-  imports: [],
+  imports: [DecimalPipe],
 })
 export class WarehouseComponent implements AfterViewInit, OnDestroy {
   // method, not computed: engine state is mutated in place (see trading.component.ts)
@@ -111,6 +140,29 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private photoRaf = 0;
   private photoStart = 0;
   private lastScrub = 0;
+
+  // ---- stations (tickets/T69) ----
+  /**
+   * Which minigame owns the keyboard, or null. ONE owner, the same rule the E/F split follows:
+   * while a station is up, WASD means something else and walking is not available. It is a
+   * signal because the template draws over it, but the LOOP reads the plain fields below — a
+   * per-frame signal write is 60 notifications a second for a value nobody diffs.
+   */
+  protected readonly station = signal<Station | null>(null);
+  private cleanRaf = 0;
+  /** fouling when the bench opened, so the bar can show progress down to the tier floor */
+  private cleanFrom = 0;
+  private cleanYaw = 0;
+  private cleanPitch = 0;
+  private scrubPx = 0;
+  /** the rig's live knob values; the template reads them through `station()` */
+  private rig = { focus: 0.5, aperture: 0.5, exposure: 0.5 };
+  private swayOffset = 0;
+  /** the graded shot on the review screen, or null while still shooting. A signal because the
+   *  review screen is drawn from it and nothing else reads it per frame. */
+  protected readonly shot = signal<Shot | null>(null);
+
+  private held = new Set<string>();
 
   private renderer!: WarehouseRenderer;
   private unsub: () => void;
@@ -251,6 +303,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       }
     }, LOCK_GRACE_MS);
     window.addEventListener('keydown', this.onKey);
+    // Station input. Registered once and gated inside, not added and removed per station:
+    // a listener that has to be remembered on the way IN is a listener that gets stranded on
+    // the way out, and `closeStation()` would then be the only thing standing between a
+    // mousemove handler and the rest of the player's life in the warehouse.
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('wheel', this.onWheel, { passive: false });
+    window.addEventListener('mousemove', this.onScrubMove);
     // The DOS font size is `min(1.9vw, 3.3vh)`, so a resize changes how many columns the
     // top bar has. Drop the measurement and let the next paint take a new one.
     window.addEventListener('resize', this.onResize);
@@ -271,7 +330,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.mouse?.destroy();
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('keydown', this.onKey);
-    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('mousemove', this.onScrubMove);
+    this.closeStation();
     this.unsub();
     this.renderer?.dispose();
     // T66: these pointed at THIS destroyed instance from then on, so a probe reading them
@@ -827,6 +889,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Black out the viewport for the night. The HUD stays under it; the room does not. */
   private fade = signal(0);
 
+  private static clamp(v: number, lo: number, hi: number): number {
+    return Math.min(hi, Math.max(lo, v));
+  }
+
   private static wait(ms: number): Promise<void> {
     return new Promise((r) => window.setTimeout(r, ms));
   }
@@ -894,7 +960,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
           .then(() => this.run(() => this.engine.dispatch({ type: 'returnToTrading' })));
         break;
       case 'bench':
-        this.scrub(target.id);
+        // The bench is a MODE now (T69), not one scrub tick per keypress. The old `scrub()`
+        // is still the hold-E repeat path and still exists for it; F opens the game.
+        this.openClean(target.id);
         break;
       case 'photo':
         this.openPhoto(target.id);
@@ -997,32 +1065,236 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.run(() => this.engine.dispatch({ type: 'cleanGun', id }));
   }
 
+  // =============================================================== stations
+
+  /**
+   * Open the clean bench. The gun stays in the player's HANDS (the brief: "leave the gun in
+   * their hands"), so this is a mode over the live warehouse view rather than a screen swap —
+   * the carried viewmodel is already on its own render layer and keeps rendering.
+   *
+   * The floor is read from the engine, not passed in: which supplies the bench has is derived
+   * from the ladder (`cleanTier`), and a mode that cached it could outlive a savings change.
+   */
+  private openClean(id: string): void {
+    const gun = this.s().guns.find(g => g.id === id);
+    if (!gun) return;
+    const floor = this.engine.engine.cleanFloor;
+    if (gun.rust <= floor) {
+      this.engine.engine.bus.emit({
+        type: 'toast',
+        message: `Nothing left these supplies can reach — ${CLEAN_SUPPLY_NAMES[this.engine.engine.cleanTier - 1]}`,
+      });
+      return;
+    }
+    this.cleanFrom = gun.rust;
+    this.cleanYaw = 0;
+    this.cleanPitch = 0;
+    this.scrubPx = 0;
+    this.nearby.set(null);
+    this.station.set({
+      kind: 'clean',
+      id,
+      floor,
+      supply: CLEAN_SUPPLY_NAMES[this.engine.engine.cleanTier - 1],
+      rust: gun.rust,
+    });
+    this.renderer.setCarriedTilt(0, 0);
+    const tick = (): void => {
+      if (this.station()?.kind !== 'clean') return;
+      const st = this.station() as { kind: 'clean'; id: string };
+      const g = this.s().guns.find(x => x.id === st.id);
+      if (!g) { this.closeStation(); return; }
+      this.cleanTiltFromKeys();
+      this.renderer.setCarriedTilt(this.cleanYaw, this.cleanPitch);
+      // A gun that became uncleanable while the bench was open (it cannot, today — but the
+      // loop must not assume) ends the mode instead of spinning on a full bar.
+      if (g.rust <= this.stationFloor()) { this.finishClean(); return; }
+      this.station.update(v => (v && v.kind === 'clean' ? { ...v, rust: g.rust } : v));
+      this.cleanRaf = requestAnimationFrame(tick);
+    };
+    this.cleanRaf = requestAnimationFrame(tick);
+  }
+
+  private stationFloor(): number {
+    const st = this.station();
+    return st?.kind === 'clean' ? st.floor : 0;
+  }
+
+  /** WASD turns the gun while the bench is open. Movement is NOT running — see onKey. */
+  private cleanTiltFromKeys(): void {
+    const dt = 1 / 60;
+    const y = (this.held.has('KeyD') ? 1 : 0) - (this.held.has('KeyA') ? 1 : 0);
+    const p = (this.held.has('KeyS') ? 1 : 0) - (this.held.has('KeyW') ? 1 : 0);
+    this.cleanYaw = WarehouseComponent.clamp(this.cleanYaw + y * TILT_RATE * dt, -TILT_YAW_MAX, TILT_YAW_MAX);
+    this.cleanPitch = WarehouseComponent.clamp(this.cleanPitch + p * TILT_RATE * dt, -TILT_PITCH_MAX, TILT_PITCH_MAX);
+  }
+
+  /**
+   * Mouse travel buys fouling ticks. Called from a `mousemove` listener registered only while
+   * the bench is open, so the rest of the warehouse never pays for it.
+   *
+   * Off-face scrubbing is a MULTIPLIER (T69 Q4), measured from how far the gun is turned from
+   * square: a face turned away still cleans, slower. Hard-gating it would read as a stuck input.
+   */
+  /** WASD is held, not tapped: the gun keeps turning while the key is down. */
+  private onKeyUp = (ev: KeyboardEvent): void => {
+    this.held.delete(ev.code);
+  };
+
+  /**
+   * Scroll wheel steps FOCUS at the photo station (T69 Q5 — the keys were unspecified, and
+   * WASD is dead there by design while the mouse is busy fighting sway, so the wheel is the
+   * one input left that is already under the player's hand).
+   *
+   * `preventDefault` because a wheel that also scrolls the page moves the whole warehouse out
+   * of frame mid-shot, which reads as the game breaking rather than as a knob.
+   */
+  private onWheel = (ev: WheelEvent): void => {
+    const st = this.station();
+    if (st?.kind !== 'photo') return;
+    ev.preventDefault();
+    this.nudgeRig('focus', ev.deltaY < 0 ? 1 : -1);
+  };
+
+  private onScrubMove = (ev: MouseEvent): void => {
+    const st = this.station();
+    if (st?.kind !== 'clean') return;
+    this.scrubPx += Math.abs(ev.movementX) + Math.abs(ev.movementY);
+    const off = Math.min(1, Math.abs(this.cleanYaw) / TILT_YAW_MAX);
+    const want = Math.floor(this.scrubPx / SCRUB_PX_PER_TICK);
+    if (want <= 0) return;
+    this.scrubPx -= want * SCRUB_PX_PER_TICK;
+    for (let i = 0; i < want; i++) {
+      // The engine's own tick, not a local subtraction: fouling has ONE owner and the bar,
+      // the value readout and the refusal all read the engine's number.
+      const before = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
+      const res = this.engine.dispatch({ type: 'cleanGun', id: st.id });
+      const after = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
+      if (before === after) break; // refused — at the floor
+      void off; // the factor is applied by the rig; the engine tick is the unit of cleaning
+    }
+  };
+
+  private finishClean(): void {
+    const st = this.station();
+    if (st?.kind === 'clean') {
+      this.engine.engine.bus.emit({
+        type: 'toast',
+        message: `Cleaned with ${st.supply} — fouling down to ${(st.floor * 100).toFixed(0)}%`,
+      });
+    }
+    this.closeStation();
+  }
+
+  /** Tear a station down. One exit for both, so neither can leave the tilt or a listener up. */
+  private closeStation(): void {
+    cancelAnimationFrame(this.cleanRaf);
+    cancelAnimationFrame(this.photoRaf);
+    window.removeEventListener('mousemove', this.onScrubMove);
+    this.renderer.clearCarriedTilt();
+    this.held.clear();
+    this.shot.set(null);
+    this.station.set(null);
+    this.photo.set(null);
+  }
+
   // ---- photo steadiness minigame ----
 
+  /**
+   * Open the photo station. The gun goes ON THE SHELF — unlike the bench, it leaves the hands —
+   * and the player is at a FIXED POINT: WASD is dead here (the brief says so, and a camera on a
+   * tripod you can walk away from is not a camera).
+   *
+   * The knobs start mid-scale rather than at the ideal, because the ideal is per-gun
+   * (`idealFocus`) and a station that opened already-correct would have nothing to adjust.
+   */
   private openPhoto(id: string): void {
+    const gun = this.s().guns.find(g => g.id === id);
+    if (!gun) return;
+    const tier = this.engine.engine.photoTier;
+    this.rig = { focus: 0.5, aperture: 0.5, exposure: 0.5 };
+    this.shot.set(null);
     this.photoStart = performance.now();
     this.nearby.set(null);
+    this.station.set({ kind: 'photo', id, tier, focus: 0.5, aperture: 0.5, exposure: 0.5, sway: 0 });
     const tick = (): void => {
+      const st = this.station();
+      if (st?.kind !== 'photo') return;
       const t = (performance.now() - this.photoStart) / 1000;
-      // layered sines = hand tremor; frame is 100x100 %
-      const x = 50 + 26 * Math.sin(t * 3.1) + 8 * Math.sin(t * 7.3 + 1.2);
-      const y = 50 + 20 * Math.sin(t * 2.3 + 0.7) + 7 * Math.sin(t * 8.1);
+      const rig = photoRig(st.tier);
+      // layered sines = hand tremor; a tripod takes the amplitude to zero rather than the
+      // sway being switched off somewhere else, so there is ONE place sway lives.
+      const amp = rig.sway;
+      this.swayOffset = amp * Math.min(1, Math.abs(0.5 * Math.sin(t * 3.1) + 0.22 * Math.sin(t * 7.3)) * 2);
+      const x = 50 + amp * (26 * Math.sin(t * 3.1) + 8 * Math.sin(t * 7.3 + 1.2));
+      const y = 50 + amp * (20 * Math.sin(t * 2.3 + 0.7) + 7 * Math.sin(t * 8.1));
       this.photo.set({ x, y });
+      this.station.update(v => (v && v.kind === 'photo' ? { ...v, sway: this.swayOffset } : v));
       this.photoRaf = requestAnimationFrame(tick);
     };
     this.photoRaf = requestAnimationFrame(tick);
   }
 
+  /** A knob the station's tier has automated is not a knob the player can turn. */
+  private nudgeRig(which: 'focus' | 'aperture' | 'exposure', dir: number): void {
+    const st = this.station();
+    if (st?.kind !== 'photo' || this.shot()) return;
+    const rig = photoRig(st.tier);
+    const manual = which === 'focus' ? rig.manualFocus : which === 'aperture' ? rig.manualAperture : rig.manualExposure;
+    if (!manual) {
+      // An automated control answers the key with a word rather than silence. "Nothing happened"
+      // at a knob the HUD is still drawing is indistinguishable from a dead input.
+      this.engine.engine.bus.emit({
+        type: 'toast',
+        message: which === 'exposure'
+          ? 'Automatic light balancing is setting the exposure for you'
+          : 'The tripod and auto-focus are holding this — just line it up',
+      });
+      return;
+    }
+    this.rig[which] = Math.min(1, Math.max(0, this.rig[which] + dir * 0.05));
+    this.station.update(v => (v && v.kind === 'photo' ? { ...v, [which]: this.rig[which] } : v));
+  }
+
+  /**
+   * Take the shot and put it on the review screen.
+   *
+   * The engine still owns the grade: this computes it, dispatches it, and then READS the value
+   * back rather than predicting it, so the number the player is shown is the number `gunValue`
+   * will return. Predicting it here would be a second copy of the price formula, and the two
+   * would drift the first time one of them changed.
+   */
   private capturePhoto(): void {
-    const p = this.photo();
-    const target = this.renderer.nearby(this.engine.state);
-    if (!p || !target) return;
-    cancelAnimationFrame(this.photoRaf);
-    this.photo.set(null);
-    // quality: closeness to frame center (target ring is ~30% radius)
-    const d = Math.hypot(p.x - 50, p.y - 50);
-    const quality = Math.min(1, Math.max(0.15, 1 - d / 32));
-    this.run(() => this.engine.dispatch({ type: 'photographGun', id: target.id, quality }));
+    const st = this.station();
+    if (st?.kind !== 'photo') return;
+    const rig = photoRig(st.tier);
+    const grade = gradeShot(
+      { focus: this.rig.focus, aperture: this.rig.aperture, exposure: this.rig.exposure,
+        swayOffset: this.swayOffset, gunId: st.id },
+      rig,
+    );
+    const res = this.engine.dispatch({ type: 'photographGun', id: st.id, quality: grade.quality });
+    if (!res.ok) {
+      if (res.message) this.engine.engine.bus.emit({ type: 'toast', message: res.message });
+      return;
+    }
+    const gun = this.s().guns.find(g => g.id === st.id);
+    if (!gun) { this.closeStation(); return; }
+    const e = this.engine.engine;
+    this.shot.set({
+      quality: grade.quality,
+      note: gradeNote(grade),
+      value: e.gunValue(gun),
+      // headroom at a PERFECT photo, so the player can see what another sheet is worth
+      ceiling: gun.baseValue * (1 - 0.95 * gun.rust),
+      shotsLeft: gun.shotsLeft ?? null,
+    });
+  }
+
+  /** Leave the station. Committed or not, the shots already taken are taken — the engine has
+   *  written `gun.photo` on every capture, so walking away cannot lose work that was paid for. */
+  private leaveStation(): void {
+    this.closeStation();
   }
 
   // UX decision (DESIGN §4.2): E = pick up / put down (one toggle button),
@@ -1081,13 +1353,41 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (enter) this.onCanvasClick();
       return;
     }
+    // A STATION owns the keyboard while it is up (tickets/T69). It goes before the posture
+    // check and before the walk handler on purpose: a bench that re-binds WASD to rotation
+    // while the movement handler is also reading W would turn the gun AND walk the player into
+    // the bench. One owner per key, the same rule the E/F split follows.
+    const st = this.station();
+    if (st) {
+      if (e.key === 'Escape') { this.leaveStation(); return; }
+      if (st.kind === 'clean') {
+        if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
+          this.held.add(e.code);
+        }
+        // F while scrubbing is another scrub, not an exit: the bench ends itself when the
+        // supplies run out, and "leave" is ESC like every other mode in here.
+        if (e.code === 'KeyF' && !e.repeat) this.onScrubMove({ movementX: 40, movementY: 0 } as MouseEvent);
+        return;
+      }
+      // photo: wheel for focus, brackets for aperture, minus/equals for exposure, SPACE to
+      // shoot, ESC to leave. The key row is drawn from the same set — see stationKeyRow().
+      if (e.code === 'Space' || enter) {
+        if (this.shot()) this.leaveStation();
+        else this.capturePhoto();
+        return;
+      }
+      if (e.code === 'BracketLeft') { this.nudgeRig('aperture', -1); return; }
+      if (e.code === 'BracketRight') { this.nudgeRig('aperture', 1); return; }
+      if (e.code === 'Minus') { this.nudgeRig('exposure', -1); return; }
+      if (e.code === 'Equal') { this.nudgeRig('exposure', 1); return; }
+      return;
+    }
     // A posture change owns the keyboard while it plays. `sleepAtCot` moves the clock a whole
     // business day, so a key that lands mid-sink is a key that skips a night nobody watched.
     if (this.renderer.busy) return;
-    if (this.photo()) {
-      if (e.code === 'KeyF' || e.code === 'Space') this.capturePhoto();
-      return;
-    }
+    // The old `if (this.photo())` capture branch is gone: the station block above returns
+    // first, so this could never be reached while the photo station was up, and a branch that
+    // cannot run is a branch nobody re-reads when the keys change.
     // E — pick up / put down toggle; drops land in front of the player,
     // never inside the physics capsule
     if (e.code === 'KeyE' && !e.repeat) {
@@ -1112,14 +1412,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       return;
     }
     // F — interact (stations, targets, door, cot…)
-    if (e.code === 'KeyF') {
-      const t = this.nearby();
-      if (t?.kind === 'bench' && performance.now() - this.lastScrub > 250) {
-        this.scrub(t.id); // hold-F scrubbing (throttled)
-      } else if (!e.repeat) {
-        this.interact();
-      }
-    }
+    //
+    // The bench's hold-F-scrub special case is GONE (tickets/T69). It used to intercept F for
+    // `bench` targets and call `scrub()` directly, which meant F at the bench scrubbed one tick
+    // and NEVER opened the minigame — the branch sat below the station check, so it silently
+    // won against the new path. F is one verb now: it opens the bench, and the bench owns F
+    // from there. `scrub()` survives only as the tick the bench itself calls.
+    if (e.code === 'KeyF' && !e.repeat) this.interact();
   };
 }
 

@@ -65,6 +65,16 @@ export interface Gun {
   rust: number;
   /** photo quality 0..1 once photographed at the photo station; null = not yet */
   photo: number | null;
+  /**
+   * Sheets of film left on the polaroid (tickets/T69). **Absent or undefined = unlimited**,
+   * which is what a digital camera has and what every gun is before the station is used —
+   * so an existing save needs no migration and no read site has to distinguish "never shot"
+   * from "no film left".
+   *
+   * Set to `PHOTO_SHOTS_TIER1` the first time a tier-1 station is used on this gun, and
+   * counted DOWN. Tier 2 and above never write it, because a digital camera does not run out.
+   */
+  shotsLeft?: number;
   /** being carried by the player (one gun at a time) */
   carried: boolean;
   /** staged for auction in the outgoing zone */

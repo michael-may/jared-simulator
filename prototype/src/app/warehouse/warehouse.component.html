@@ -1,4 +1,4 @@
-<div class="warehouse dos-hud">
+<div class="warehouse dos-hud" [class.station-on]="!!station()">
   <canvas id="warehouse-canvas"></canvas>
 
   <!-- Debug coords (G). Always in the DOM so the ViewChild never has to be re-found across
@@ -60,13 +60,82 @@
       </div>
     </div>
 
-  @if (photo(); as p) {
-    <div class="photo-overlay" (click)="capturePhoto()">
-      <div class="photo-frame">
-        <div class="photo-ring"></div>
-        <div class="photo-dot" [style.left.%]="p.x" [style.top.%]="p.y"></div>
-      </div>
-      <p>Steady… <kbd>E</kbd> / <kbd>Space</kbd> / click to capture</p>
+  <!-- Stations (tickets/T69). A station is a MODE over the live room, not a screen: the gun
+       stays in hand, the warehouse keeps rendering behind, and WASD is re-bound rather than
+       the view being replaced. `station()` is the single owner of "a minigame is up", which is
+       why the walk handler and these overlays cannot both be live at once.
+
+       The knob bars draw the AUTOMATED ones filled and dimmed rather than hiding them: a knob
+       the tripod is holding is still a knob the player can see, and a control that vanishes
+       reads as a control that was never there. -->
+  @if (station(); as st) {
+    <div class="station" [class.busy]="st.kind === 'clean'">
+      @if (st.kind === 'clean') {
+        <div class="station-card">
+          <div class="station-title">CLEAN BENCH — {{ st.supply }}</div>
+          <div class="station-row">
+            <span class="station-label">FOULING</span>
+            <span class="station-bar"><i [style.width.%]="100 - st.rust * 100"></i></span>
+            <span class="station-num">{{ (st.rust * 100) | number:'1.0-0' }}%</span>
+          </div>
+          <div class="station-row dim">
+            <span class="station-label"></span>
+            <span class="station-track"><i [style.left.%]="100 - st.floor * 100"></i></span>
+            <span class="station-num">{{ (st.floor * 100) | number:'1.0-0' }}%</span>
+          </div>
+          <div class="station-note">these supplies stop at {{ (st.floor * 100) | number:'1.0-0' }}%</div>
+          <div class="station-keys">
+            <b>W A S D</b> turn the gun &nbsp;·&nbsp; <b>MOUSE</b> scrub &nbsp;·&nbsp; <b>ESC</b> stop
+          </div>
+        </div>
+      } @else {
+        <div class="viewfinder" [class.shot]="shot()">
+          <div class="vf-sway" [style.left.%]="photo()?.x ?? 50" [style.top.%]="photo()?.y ?? 50"></div>
+          @if (!shot()) {
+            <div class="station-card rig">
+              <div class="station-title">{{ st.tier === 1 ? 'POLAROID — 3 SHEETS' : st.tier === 2 ? 'DIGITAL' : 'DIGITAL + TRIPOD' }}</div>
+              <div class="station-row">
+                <span class="station-label">FOCUS</span>
+                <span class="station-bar" [class.auto]="st.tier >= 3"><i [style.width.%]="st.focus * 100"></i></span>
+                <span class="station-key">SCROLL</span>
+              </div>
+              <div class="station-row">
+                <span class="station-label">APERTURE</span>
+                <span class="station-bar" [class.auto]="st.tier >= 3"><i [style.width.%]="st.aperture * 100"></i></span>
+                <span class="station-key">[ ]</span>
+              </div>
+              <div class="station-row">
+                <span class="station-label">EXPOSURE</span>
+                <span class="station-bar" [class.auto]="st.tier >= 2"><i [style.width.%]="st.exposure * 100"></i></span>
+                <span class="station-key">- =</span>
+              </div>
+              <div class="station-keys">
+                <b>SPACE</b> shoot &nbsp;·&nbsp; <b>ESC</b> leave
+              </div>
+            </div>
+          } @else if (shot(); as sh) {
+            <!-- The review. The photo itself is a STAND-IN (see the ticket): a blurred, brightened
+                 frame rather than a real render of the gun, because the grade is what the player
+                 has to act on and a real offscreen pass is a later piece of work. -->
+            <div class="print" [style.filter]="'blur(' + ((1 - sh.quality) * 6) + 'px) brightness(' + (0.55 + sh.quality * 0.7) + ')'"
+                 [class.polaroid]="st.tier === 1"></div>
+            <div class="station-card review">
+              <div class="station-title">{{ (sh.quality * 100) | number:'1.0-0' }}% — {{ sh.note || 'A CLEAN SHOT' }}</div>
+              <div class="station-row">
+                <span class="station-label">VALUE</span>
+                <span class="station-num">${{ sh.value | number:'1.2-2' }}</span>
+                <span class="station-label dim">best case ${{ sh.ceiling | number:'1.0-0' }}</span>
+              </div>
+              @if (sh.shotsLeft !== null) {
+                <div class="station-note">{{ sh.shotsLeft }} sheet{{ sh.shotsLeft === 1 ? '' : 's' }} left</div>
+              }
+              <div class="station-keys">
+                <b>SPACE</b> keep and leave &nbsp;·&nbsp; <b>ESC</b> leave
+              </div>
+            </div>
+          }
+        </div>
+      }
     </div>
   }
 </div>

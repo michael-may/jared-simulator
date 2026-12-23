@@ -224,6 +224,13 @@ const GUN_COLLIDER: Record<GunModel, [number, number, number]> = {
  */
 const GUN_SCALE = 1.6;
 /**
+ * Where the carried gun sits and points, in camera-local space. Named because the clean bench
+ * (T69) ADDS a rotation on top of it rather than overwriting it: the pose is tuned against the
+ * longest guns and measured, not eyeballed, and a bench that reset it would throw that framing
+ * away the moment the player let go of W.
+ */
+const CARRY_POSE: [number, number, number] = [0.12, -0.6, 0.22];
+/**
  * Where the stink cloud starts and finishes fading with camera distance (T48).
  *
  * This REPLACED a hard cull, and the reason is that a hard cull is only invisible if it
@@ -2513,14 +2520,24 @@ export class WarehouseRenderer {
     // pipeline stations only matter while carrying a gun (T03)
     const carried = state.guns.find(g => g.carried);
     if (carried) {
+      // These three went through the SAME `wins()` as everything else in the targeting rework
+      // (T69 / Q9). They were still on the old distance-only comparison, so while carrying a
+      // gun, standing within INTERACT_RANGE of the bench prompted "clean" regardless of which
+      // way the player faced — the exact defect fixed for litter and doorways. It matters more
+      // now than it did: both station minigames are ENTERED from these prompts, so the prompt
+      // is the door into the mechanic, not just a label.
       const bd = this.distXZ(BENCH_INTERACT[0], BENCH_INTERACT[1]);
-      if (bd < bestDist) {
+      const bRank = this.viewRank(BENCH_INTERACT[0], BENCH_INTERACT[1]);
+      if (wins(bd, bRank)) {
         bestDist = bd;
+        bestRank = bRank;
         best = { kind: 'bench', id: carried.id, label: `clean ${carried.name} (hold F)` };
       }
       const pd = this.distXZ(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
-      if (pd < bestDist) {
+      const pRank = this.viewRank(PHOTO_INTERACT[0], PHOTO_INTERACT[1]);
+      if (wins(pd, pRank)) {
         bestDist = pd;
+        bestRank = pRank;
         best = { kind: 'photo', id: carried.id, label: `photograph ${carried.name}` };
       }
       if (this.roomAt(this.pos.x, this.pos.z) === 'Outgoing (sale floor)') {
@@ -3908,6 +3925,36 @@ export class WarehouseRenderer {
     u['grain'].value = on ? 0 : LENS_GRAIN;
     u['grainChroma'].value = on ? 0 : LENS_GRAIN_CHROMA;
   }
+  /**
+   * Rotate the carried gun on top of its carry pose (tickets/T69, the clean bench).
+   *
+   * Radians, ADDED to the pose the gun is carried in rather than replacing it — the carry pose
+   * is tuned against the longest guns and measured, not eyeballed, so overwriting it to turn
+   * the gun would throw that framing away every time the player let go of W. 0/0 is the pose
+   * you already carry it in. Cleared by `clearCarriedTilt()` when the bench closes.
+   */
+  setCarriedTilt(yaw: number, pitch: number): void {
+    this.carriedTilt = { yaw, pitch };
+    this.applyCarriedTilt();
+  }
+
+  clearCarriedTilt(): void {
+    this.carriedTilt = null;
+    this.applyCarriedTilt();
+  }
+
+  private carriedTilt: { yaw: number; pitch: number } | null = null;
+
+  private applyCarriedTilt(): void {
+    if (!this.carriedMesh) return;
+    const t = this.carriedTilt;
+    this.carriedMesh.rotation.set(
+      CARRY_POSE[0] + (t?.pitch ?? 0),
+      CARRY_POSE[1] + (t?.yaw ?? 0),
+      CARRY_POSE[2],
+    );
+  }
+
   /** Renders LAYER_OVERLAY after SSAO; rides the main camera as its child. */
   private overlayCam!: THREE.PerspectiveCamera;
 
@@ -4021,7 +4068,7 @@ export class WarehouseRenderer {
       // foreshortening the length so long guns stop dominating the view.
       // Tuned against the longest guns; measured, not eyeballed (see /tmp/vmframe.mjs).
       this.carriedMesh.position.set(0.26, -0.36, -0.72);
-      this.carriedMesh.rotation.set(0.12, -0.6, 0.22);
+      this.applyCarriedTilt();
       // out of the SSAO pass — see LAYER_OVERLAY. set() does not cascade, so walk it.
       this.carriedMesh.traverse(o => o.layers.set(LAYER_OVERLAY));
     }

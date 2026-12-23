@@ -21,7 +21,7 @@ import {
 import { hourLabel } from './clock-text';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
-import { ladderRungs, levelFor, levelOf } from './ladder';
+import { ladderRungs, levelFor, levelOf, rungOfGear } from './ladder';
 import {
   AccountName,
   Asset,
@@ -113,9 +113,41 @@ export const BROKER_GOAL = 5_000;
  */
 export const RUST_VALUE_LOSS = 0.95;
 // pipeline (T03) — prototype tuning
-export const CLEAN_CAP_BASELINE = 0.25; // baseline water/paper-towel tier can't clean below this fouling
 export const CLEAN_STEP = 0.06; // fouling removed per scrub tick
+
+/**
+ * The deepest clean each supply tier can reach, as a fouling FLOOR (tickets/T69).
+ * Index 0 is the baseline tier, so `CLEAN_FOUL_FLOOR[cleanTier - 1]`.
+ *
+ * ⚠ This replaces `CLEAN_CAP_BASELINE = 0.25`, which moved DOWN A RUNG on the user's ruling:
+ * "76 is way too high for tier 1 — that should likely be tier 2, with tier 3 being 100." So
+ * 0.25 is now tier 2's floor and tier 3 reaches spotless outright. Value is
+ * `1 - RUST_VALUE_LOSS * fouling`, so these are 57%, 76% and 100% of clean value.
+ *
+ * ⚠ THE FIRST ENTRY IS NOT A FREE NUMBER. Stink is the stage-2 cloud and stage 2 is
+ * `rust >= 0.5` (`FOUL_STAGE_BREAKS`), so tier 1's floor must sit strictly BELOW 0.5 or the
+ * gun it cleans still stinks — and "remove the stink" is the one thing tier 1 was described as
+ * doing. From the opening pile at fouling 1.0 that means clearing more than half the fouling,
+ * which is more than "maybe some of the dirt" implies; the two readings cannot both be literal.
+ * 0.45 is the assumption made to break the tie. Moving it means re-checking
+ * `src/render/gun-fouling.ts`, whose stage breaks MUST straddle it.
+ */
+export const CLEAN_FOUL_FLOOR = [0.45, 0.25, 0.0] as const;
+
+/**
+ * What the bench actually has, by tier. Prose lives here rather than in content because the
+ * prompt NAMES the supplies and a prompt is a promise — but the numbers above are the tuning.
+ */
+export const CLEAN_SUPPLY_NAMES = ['PAPER TOWELS + WATER', 'BRAKE CLEANER + RAGS', 'SOLVENTS + PATCHES'] as const;
 export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half price
+/**
+ * Sheets of film a tier-1 polaroid carries (tickets/T69 Q7). Lives HERE rather than beside the
+ * photo rig math because the engine owns the budget: it decrements `gun.shotsLeft` and refuses
+ * the fourth shot, so the number has to be readable from the lower layer. The rig imports it
+ * back down rather than keeping its own copy — two numbers for one fact is how a polaroid ends
+ * up with three sheets on the label and four in the tank.
+ */
+export const PHOTO_SHOTS_TIER1 = 3;
 // The staging patch inside the Outgoing (sale floor) room. Single source for the
 // engine's stage-slot grid AND the renderer's green floor marking — they were two
 // typed copies and drifted: the room became its own ROOMS entry while the stage grid
@@ -1557,6 +1589,45 @@ export class GameEngine {
    * Derived on read, like roomLock — the gate is a property of the ladder, not a state a
    * save can carry, so moving the threshold in content can't leave a save locked out.
    */
+  /**
+   * Which supply tier the bench has: 1, 2 or 3. **Derived from the ladder, never stored** —
+   * the same reasoning as `roomLock` and `shortSell`, and for the same reason: a tier is a
+   * fact about savings, and granting it would let a save carry a tier the ladder disagrees
+   * with. Tier 1 is the room's own unlock, so before the Cleaning / Mod room is reachable
+   * there is no bench at all and the answer is still 1 — the caller's room gate is what keeps
+   * it out of reach, not this number.
+   */
+  get cleanTier(): number {
+    const l = levelOf(this.state.accounts.savings);
+    for (const [key, tier] of [['clean3', 3], ['clean2', 2]] as const) {
+      const r = rungOfGear(key);
+      if (r !== null && l >= r) return tier;
+    }
+    return 1;
+  }
+
+  /** The level a gear key sits on, for copy that has to NAME a rung rather than a price. */
+  private gearLevelOf(key: string): number {
+    const r = rungOfGear(key);
+    return r === null ? -1 : r;
+  }
+
+  /** Which photo station the player has: 1 (polaroid, 3 sheets), 2 (digital), 3 (+ tripod).
+   *  Same derivation as `cleanTier`; see there for why it is not stored. */
+  get photoTier(): number {
+    const l = levelOf(this.state.accounts.savings);
+    for (const [key, tier] of [['photo3', 3], ['photo2', 2]] as const) {
+      const r = rungOfGear(key);
+      if (r !== null && l >= r) return tier;
+    }
+    return 1;
+  }
+
+  /** Fouling floor the player's current supplies can reach — `CLEAN_FOUL_FLOOR[cleanTier-1]`. */
+  get cleanFloor(): number {
+    return CLEAN_FOUL_FLOOR[Math.min(CLEAN_FOUL_FLOOR.length - 1, Math.max(0, this.cleanTier - 1))];
+  }
+
   get shortSell(): { threshold: number; have: number; missing: number; unlocked: boolean } {
     const threshold = (progressionJson as { shortSellThreshold?: number }).shortSellThreshold ?? 0;
     const have = this.state.accounts.savings;
@@ -2288,15 +2359,38 @@ export class GameEngine {
       case 'cleanGun': {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || !gun.carried) return fail('Carry the gun to the bench first');
-        if (gun.rust <= CLEAN_CAP_BASELINE) return fail('Baseline supplies can’t get it cleaner');
-        gun.rust = Math.max(CLEAN_CAP_BASELINE, gun.rust - CLEAN_STEP);
+        const floor = this.cleanFloor;
+        if (gun.rust <= floor) {
+          return fail(`These supplies can’t get it cleaner — LEVEL ${this.cleanTier} is the limit`);
+        }
+        gun.rust = Math.max(floor, gun.rust - CLEAN_STEP);
         return { ok: true };
       }
       case 'photographGun': {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || !gun.carried) return fail('Carry the gun to the photo station');
-        gun.photo = Math.min(1, Math.max(0.15, cmd.quality));
-        this.toast(`${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%`);
+        const tier = this.photoTier;
+        // A polaroid has three sheets and a digital camera does not (T69 Q7). The budget is
+        // what makes the value estimate on the review screen a DECISION rather than a loop:
+        // `gunValue` is deterministic in `photo`, so unlimited retakes plus an exact number
+        // was "re-shoot until it stops moving" with nothing to weigh.
+        if (tier < 2) {
+          const left = gun.shotsLeft ?? PHOTO_SHOTS_TIER1;
+          if (left <= 0) {
+            return fail('No film left — a digital camera unlocks at LEVEL ' + this.gearLevelOf('photo2'));
+          }
+          gun.shotsLeft = left - 1;
+        }
+        // BEST shot wins, not the last one (T69 Q10, assumption — flagged for review). Taking
+        // the last would mean shot 3 could leave the gun worse off than shot 1, so a player
+        // who spent a scarce resource would come out behind for spending it. It also keeps the
+        // estimate honest: with "best of N" the number on screen is the number that sticks.
+        const q = Math.min(1, Math.max(0.15, cmd.quality));
+        gun.photo = gun.photo === null ? q : Math.max(gun.photo, q);
+        this.toast(
+          `${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%` +
+            (gun.shotsLeft !== undefined ? ` · ${gun.shotsLeft} sheet${gun.shotsLeft === 1 ? '' : 's'} left` : ''),
+        );
         return { ok: true };
       }
       case 'stageGun': {

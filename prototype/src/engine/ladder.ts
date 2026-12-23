@@ -21,12 +21,33 @@ export function ladderRungs(): number[] {
   const j = progressionJson as {
     slotThresholds?: number[];
     roomThresholds?: Record<string, number>;
+    gearThresholds?: Record<string, number>;
   };
   const set = new Set<number>([
     ...(j.slotThresholds ?? []),
     ...Object.values(j.roomThresholds ?? {}),
+    // Gear rungs (T69) are on the ladder or they are not levels at all. Including them
+    // here is what makes `levelFor` able to NAME them; left out, a gear threshold falls
+    // through to the money-copy fallback and the player is told "$5,000 in savings"
+    // instead of "LEVEL 5" — and the station tiers would be keyed to numbers no readout
+    // could explain.
+    ...Object.values(j.gearThresholds ?? {}),
   ]);
   return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * Which rung a gear key sits on, or null when the key is missing from content.
+ *
+ * The station tiers are DERIVED from the ladder rather than granted and stored, for the
+ * same reason room locks are: a rung is a fact about savings, and storing it would let a
+ * save carry a tier the ladder no longer agrees with. `cleanTier()`/`photoTier()` in the
+ * engine are the only readers.
+ */
+export function rungOfGear(key: string): number | null {
+  const j = progressionJson as { gearThresholds?: Record<string, number> };
+  const t = j.gearThresholds?.[key];
+  return t === undefined ? null : ladderRungs().indexOf(t);
 }
 
 /**

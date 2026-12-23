@@ -20,12 +20,21 @@ export type FoulingStage = 0 | 1 | 2;
 /**
  * Stage boundaries on the 0..1 fouling value.
  *
- * ⚠ These MUST straddle `CLEAN_CAP_BASELINE` (0.25, GameEngine). The old [0.34, 0.67] put
- * that floor *below* the first break, so a gun cleaned with the free water-and-paper-towels
- * rendered spotless while `gunValue` still charged it 23.75% — a discount the player could
- * see no reason for. With [0.12, 0.5] the baseline floor lands inside stage 1: a baseline
- * wipe leaves it *lightly soiled*, and only the solvent tier (§4.4.1) reaches spotless.
- * If `CLEAN_CAP_BASELINE` ever moves, re-check that it sits strictly between these two.
+ * ⚠ These MUST straddle the supply-tier floors in `CLEAN_FOUL_FLOOR` (GameEngine, T69):
+ * **[0.45, 0.25, 0.0]**. The old [0.34, 0.67] put the baseline floor *below* the first break,
+ * so a gun cleaned with the free water-and-paper-towels rendered spotless while `gunValue`
+ * still charged it 23.75% — a discount the player could see no reason for. With [0.12, 0.5]
+ * the top two floors land inside stage 1: a wipe leaves the gun *lightly soiled*, and only the
+ * solvent tier reaches spotless.
+ *
+ * If any floor moves, re-check that it sits strictly between these two.
+ *
+ * ⚠ KNOWN FLATNESS, recorded rather than fixed: with three stages and floors at 0.45 / 0.25 /
+ * 0.0, **tier 1 and tier 2 render the same** — both land in stage 1 — so a brake-cleaner pass
+ * looks like no pass at all until the value readout changes. A fourth break between 0.25 and
+ * 0.45 would fix it, but "stage 2" is hard-coded as the stink gate (`WarehouseRenderer`
+ * `stage === 2`) so inserting a break silently moves which stage stinks. That is a real edit
+ * to the art pass, not a constant, and it is left for a later pass on purpose.
  */
 export const FOUL_STAGE_BREAKS = [0.12, 0.5] as const;
 

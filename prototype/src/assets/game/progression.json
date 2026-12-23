@@ -15,5 +15,13 @@
     "Storage": 500,
     "Photo Room": 1500,
     "Cleaning / Mod": 3000
+  },
+
+  "_comment_gear": "\u26a0 PROVISIONAL NUMBERS \u2014 INVENTED, NOT PLAYTESTED, same caveat as the room ladder. These are GEAR rungs (tickets/T69): they unlock a cleaning-supply tier or a photo-station tier and NOTHING ELSE. Two consequences that are easy to miss. (1) **They open no desk slot.** Slots are tied to the catalog \u2014 five slots because investables.json holds exactly five assets \u2014 so rungs past the fifth are gear-only, and no readout may imply the desk gained a slot. (2) They are what makes the two station ladders INTERLEAVE: photo room L3, clean room L4, photo 2 L5, clean 2 L6, photo 3 L7, clean 3 L8. The spacing (room unlock, then two levels, then two more) is the user's, and it is what the brief asked for. Like the rooms, replace these with real numbers after a playtest \u2014 they are a shape, not a curve.",
+  "gearThresholds": {
+    "photo2": 5000,
+    "clean2": 8000,
+    "photo3": 13000,
+    "clean3": 20000
   }
 }
