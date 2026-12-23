@@ -1764,6 +1764,13 @@ export class WarehouseRenderer {
     let best: { door: DoorLeaf; d2: number } | null = null;
     for (const d of this.doors) {
       const px = d.axis === 'z' ? this.pos.x : this.pos.z;
+      // Facing, not just reach. A doorway you have walked past and turned your back on is not
+      // a target — and since `nearby()` falls back to this for the door prompt, leaving it
+      // distance-only is what let litter you had already passed keep naming the prompt.
+      // The door's own centre, which is what the player is looking THROUGH.
+      const cx = d.axis === 'z' ? d.at : d.plane;
+      const cz = d.axis === 'z' ? d.plane : d.at;
+      if (!this.inFrontOf(cx, cz)) continue;
       const d2 = (px - d.at) ** 2 + this.distToWall(d) ** 2;
       if (d2 < INTERACT_RANGE ** 2 && (!best || d2 < best.d2)) best = { door: d, d2 };
     }
@@ -2455,7 +2462,7 @@ export class WarehouseRenderer {
       const d = this.distXZ(gx, gz);
       // Sight is tested only once the candidate has won the distance comparison, so the frame
       // loop is not segment-testing every prop in the building to find the nearest one.
-      if (d < bestDist && this.lineOfSight(gx, gz)) {
+      if (d < bestDist && this.inFrontOf(gx, gz) && this.lineOfSight(gx, gz)) {
         bestDist = d;
         // T68 req. 2: a staged gun is NO LONGER A TARGET AT ALL. It used to offer RETRIEVE,
         // which was a promise the mechanic no longer keeps. Skipping it here rather than offering
@@ -2469,7 +2476,7 @@ export class WarehouseRenderer {
     // "[F] CONSUME RAT" without a second key mapping to keep in step.
     for (const rat of state.rats ?? []) {
       const d = this.distXZ(rat.x, rat.z);
-      if (d < bestDist && this.lineOfSight(rat.x, rat.z)) {
+      if (d < bestDist && this.inFrontOf(rat.x, rat.z) && this.lineOfSight(rat.x, rat.z)) {
         bestDist = d;
         best = { kind: 'rat', id: rat.id, label: 'rat' };
       }
@@ -2477,7 +2484,7 @@ export class WarehouseRenderer {
     for (const holster of state.holsters) {
       if (holster.collected) continue;
       const d = this.distXZ(holster.x, holster.z);
-      if (d < bestDist && this.lineOfSight(holster.x, holster.z)) {
+      if (d < bestDist && this.inFrontOf(holster.x, holster.z) && this.lineOfSight(holster.x, holster.z)) {
         bestDist = d;
         best = { kind: 'holster', id: holster.id, label: 'Holster' };
       }
@@ -2486,14 +2493,14 @@ export class WarehouseRenderer {
       if (pkg.opened) continue;
       const [px, pz] = this.physPos(pkg.id, pkg.x, pkg.z);
       const d = this.distXZ(px, pz);
-      if (d < bestDist && this.lineOfSight(px, pz)) {
+      if (d < bestDist && this.inFrontOf(px, pz) && this.lineOfSight(px, pz)) {
         bestDist = d;
         best = { kind: 'package', id: pkg.id, label: `crate (${pkg.count} guns inside)` };
       }
     }
     for (const item of state.trash) {
       const d = this.distXZ(item.x, item.z);
-      if (d < bestDist && this.lineOfSight(item.x, item.z)) {
+      if (d < bestDist && this.inFrontOf(item.x, item.z) && this.lineOfSight(item.x, item.z)) {
         bestDist = d;
         // Named per kind (T67). One label for four shapes meant the prompt said "CLEAN UP
         // PACKING TRASH" while you were looking at a puddle. `undefined` is pre-T67 waste.
@@ -5289,6 +5296,32 @@ export class WarehouseRenderer {
 
   private distXZ(x: number, z: number): number {
     return Math.hypot(this.pos.x - x, this.pos.z - z);
+  }
+
+  /**
+   * Is this point in front of the player rather than behind them?
+   *
+   * `nearby()` and `doorTarget()` were BOTH pure distance, so walking past a pile of rodent
+   * droppings and turning around stopped the doorway behind you from being reachable: the
+   * prompt named the litter you had already walked past, while a door sat at the same distance
+   * in plain sight the other way. Distance is a fine tie-break and the wrong gate.
+   *
+   * This is the camera-plane test and nothing more — anything behind you is not a target, and
+   * everything in front of you still competes on distance. A wider FOV wedge was considered and
+   * deliberately not built: it would change WHICH target wins rather than removing the
+   * impossible one, and the reported bug is entirely about the impossible one.
+   *
+   * Standing exactly on a point counts as in view. There is no direction to it, and dropping it
+   * would make the cot or the desk unreachable at the moment you arrive.
+   */
+  private inFrontOf(x: number, z: number): boolean {
+    const dx = x - this.pos.x;
+    const dz = z - this.pos.z;
+    if (dx === 0 && dz === 0) return true;
+    // The renderer's forward in XZ, from the yaw (see the movement integration).
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    return dx * fx + dz * fz > 0;
   }
 
   /**
