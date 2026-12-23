@@ -90,7 +90,13 @@ export class Ambience {
    */
   private static readonly RED_RIFF = [0, 0, 2, 0, 3, 2, 0, 1];
   /**
-   * EXPERIMENT — expected to be reverted. Redline doubled the beat to sixteenths but left the LEAD
+   * KEPT, heard and approved 2026-12-26 — it shipped as an experiment marked for reverting and
+   * survived, so the label would now be a lie and a future pass would throw away working code.
+   * One caveat worth recording: the approval was for the bed as a whole, not this layer in
+   * isolation. If the arp specifically turns out to be too much, `57d748c` is the single commit to
+   * pull and nothing else depends on it.
+   *
+   * Redline doubled the beat to sixteenths but left the LEAD
    * at roughly one pluck per two beats, so the top of the bed went from "sparse with a pulse"
    * straight to "a pulse with nothing on it". This is the missing middle: a sixteenth-note
    * arpeggio that gives the sixteenth kicks something to sit against.
