@@ -352,3 +352,34 @@ bugs, and both are worth recording because they will look like bugs again:
 - **The photo review "print" is a stand-in** — a blurred/brightened frame, not a render of the gun.
 - **The gear thresholds are shape, not a curve.** 5000/8000/13000/20000 is a provisional
   interleaving to be replaced after playtest.
+
+### 6.5 Where every question actually landed
+
+| Q | Status as built |
+|---|---|
+| Q1 supplies permanent | Ruled. Implemented; tier derived from the ladder, nothing stored. |
+| Q2 fouling floors | **Half-ruled.** `[0.45, 0.25, 0.0]` shipped. Tier 2/3 are the ruling; **tier 1's 0.45 is invented** and unplaytested. |
+| Q3 which maximum | Built as proposed — the tier's own floor; the remainder is dead track. |
+| Q4 un-turned face | Built as proposed — slower, not locked out. `scrubFactor` 1.0 → 0.35. |
+| Q5 keys | Built as proposed — wheel focus, `[` `]` aperture, `-` `=` exposure. **Awaiting confirmation**: the key row is a promise. |
+| Q6 tier 3 automation | Built as proposed — autofocus, no aperture, no sway. |
+| Q7 shot budget | Ruled. Three polaroid sheets at tier 1, unlimited digital after. |
+| Q8 stink ∝ fouling | Ruled, and verified **already true** — zero lines. It produced the constraint that tier 1 must land under 0.5. |
+| Q9 prompts through `wins()` | Done — bench and photo both rank on visibility now, not distance alone. |
+| Q10 best vs last | Built as proposed — **best** shot sticks. Flagged as an assumption. |
+| Q11 estimate timing | Built as proposed — shown on the review card, after a shot, never live. |
+
+Everything in this table marked "as proposed" is **my proposal implemented, not a ruling**. They
+are listed here so a playtest can reverse any of them without having to reverse-engineer what the
+code decided.
+
+### 6.6 Dressing (added to the brief mid-pass)
+
+Both stations were empty tables while the game named their contents in the prompt. Two Blender
+props closed that: `cameratripod.glb` and `benchkit.glb` (see
+`references/blender-t69-builders.py`). Neither has a collider or any behaviour — they are absent,
+not replaced by boxes, if a load fails.
+
+Still unbuilt and still worth doing: **the pegboards are empty.** Three boards with 135 holes and
+nothing hanging on them. Tools on them would finish the clean room; it was left out of this pass
+rather than approximated badly.
