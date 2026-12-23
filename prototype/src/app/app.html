@@ -35,6 +35,23 @@
     <div class="crt-flash"></div>
   }
 
+  @if (pausedOverlay()) {
+    <!-- AFTER the @switch and after crt-flash, for the same reason the toast has to be:
+         the terminal is opaque, so an overlay placed earlier in the DOM is painted over
+         and is invisible with no error. Measured, not assumed.
+
+         Only while a simulation is actually running. Blur pauses the clock in every phase,
+         so gating on `paused` alone would flash this box over the title screen and the
+         credits — pausing a menu is not a thing that happened to the player. -->
+    <div class="sys-paused" role="status">
+      <div class="sys-paused-box">
+        <div class="sys-paused-title">SYSTEM PAUSED</div>
+        <div class="sys-paused-body">The clock is stopped. Nothing is<br />moving while this window<br />is in the background.</div>
+        <div class="sys-paused-hint">Click this window to resume.</div>
+      </div>
+    </div>
+  }
+
 </main>
 
 <!-- Debug is a tool, not a screen, so it floats over the terminal rather than

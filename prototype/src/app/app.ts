@@ -1,4 +1,4 @@
-import { Component, HostListener, effect, signal } from '@angular/core';
+import { Component, HostListener, computed, effect, signal } from '@angular/core';
 import { GameState } from '../engine/types';
 import { EngineService } from './engine.service';
 import { WarehouseComponent } from './warehouse/warehouse.component';
@@ -50,6 +50,38 @@ export class App {
   /** The DOS boot sequence plays once per page load, in place of the menu (view-level,
    *  not an engine phase — a reload replays it; see startup.component.ts). */
   protected readonly booted = signal(false);
+
+  /**
+   * Phases that already paint their own "the machine stopped" card, so the shell's overlay
+   * stands down for them. The warehouse draws one (`gatePaused`) when the pointer lock drops,
+   * and blur drops the lock too — so an unconditioned shell overlay would stack a second box
+   * on top of the first, every time the player tabs out of the warehouse.
+   *
+   * An EXCLUSION list rather than an inclusion list on purpose: a view built later gets the
+   * overlay for free and has to opt out deliberately, where the reverse silently leaves a new
+   * screen with no indication at all — which is the bug this exists to fix.
+   */
+  private static readonly PAUSES_ITSELF = new Set<string>(['warehouse']);
+
+  /**
+   * Show the shell's SYSTEM PAUSED box.
+   *
+   * Blur pauses the clock in EVERY phase, so the signal alone is not enough: pausing the title
+   * screen or the credits is not something that happened to the player, and a box flashing over
+   * them reads as a bug. The trading desk had no pause affordance whatsoever — it simply froze,
+   * which is indistinguishable from a hang.
+   *
+   * `version()` is read here for the same reason `s()` reads it: `state` is a plain getter over
+   * an object the engine mutates in place, so a `computed()` that only touched `state` would
+   * never re-run (ARCHITECTURE.md §4.5).
+   */
+  protected readonly pausedOverlay = computed(() => {
+    this.engine.version();
+    const phase = this.engine.state.phase;
+    return (
+      this.engine.paused() && !App.PAUSES_ITSELF.has(phase)
+    );
+  });
 
   /** Debug panel, owned here so the top bar button and the keyboard shortcut drive
    *  the same instance. Lost when the DOS view became the default — the top bar, which
