@@ -184,8 +184,23 @@ export const PHOTO_TIER_CEIL = [0.7, 0.85, 1.0];
  * never disagree about the same photograph — the bar and the sale price read it independently.
  */
 export function photoValueFactor(photo: number | null | undefined): number {
-  return Math.max(NO_PHOTO_FACTOR, photo ?? NO_PHOTO_FACTOR);
+  if (photo === null || photo === undefined) return NO_PHOTO_FACTOR;
+  // ANY photograph, however poor, clears the no-photo price by at least `MIN_PHOTO_GAIN`.
+  return Math.max(NO_PHOTO_FACTOR + MIN_PHOTO_GAIN, photo);
 }
+
+/**
+ * The smallest thing a photograph may add, as a share of latent value.
+ *
+ * "ANY photo should be worth something. it should be part of the core loop. it should also always
+ * be worth the time to take one compared to just banking the guns." (2026-12-24)
+ *
+ * A floor rather than a curve: a shot that scores 0.15 still lifts the gun above what staging it
+ * unphotographed would have fetched. The review card keeps reporting the TRUE quality — this moves
+ * what the photograph is WORTH, not what the shot was, so the card and the bar never tell the
+ * player their print was better than it was.
+ */
+export const MIN_PHOTO_GAIN = 0.15;
 
 /** The photo factor a shot of this quality banks on this camera. Pure, for the tests. */
 export function photoFactorOf(quality: number, photoTier: number): number {
@@ -3300,10 +3315,9 @@ export class GameEngine {
   }
 
   gunValue(gun: Gun): number {
-    // clean quality = 1 - RUST_VALUE_LOSS*fouling; photo quality gates the rest
-    // (no photo = half price). See RUST_VALUE_LOSS for why this is not simply `1 - rust`.
-    const clean = 1 - RUST_VALUE_LOSS * gun.rust;
-    return gun.baseValue * clean * photoValueFactor(gun.photo);
+    // DELEGATES, so the sale price and the bar cannot disagree about the same gun. They used to be
+    // two expressions of the same product and every change had to be made twice.
+    return this.gunValueParts(gun).total;
   }
 
   /**
@@ -3325,14 +3339,32 @@ export class GameEngine {
     // everything above it is the photograph's. A gun with no photo has an EMPTY cyan segment, which
     // is the other half of the same rule — the bar reports work done, not work owed.
     const clean = Math.max(0, 1 - RUST_VALUE_LOSS * gun.rust);
-    // FLOORED, so a weak shot cannot push the condition segment below the no-photo price and make
-    // taking the photograph read as a loss on the bar as well as in the bank.
     const pf = photoValueFactor(gun.photo);
-    const total = gun.baseValue * clean * pf;
+    // ⚠ THE PHOTOGRAPH'S SHARE IS **NOT** MULTIPLIED BY CONDITION. This is the change that makes a
+    // photograph worth the time, and it answers: *"ANY photo should be worth something… it should
+    // also always be worth the time to take one compared to just banking the guns."*
+    //
+    // The old model was `base × clean × pf`, which multiplied the photo's gain by condition too —
+    // so on a fully fouled gun (clean 0.05) a 72% photograph of a $1,300 rifle added **$13** over
+    // staging it unphotographed. Thirteen dollars for walking to another room, pressing F, working
+    // two knobs and reading a review card. The shot was fine; the MULTIPLIER was eating it, and no
+    // amount of skill at the minigame could outrun a 0.05.
+    //
+    // Condition now owns the half-price baseline and the photograph ADDS on top of it, in dollars:
+    //
+    //   condition$ = base × clean × NO_PHOTO_FACTOR     what the gun's state is worth
+    //   photo$     = base × (pf − NO_PHOTO_FACTOR)      what the photograph added
+    //
+    // They still sum to the price exactly, and BOTH services are still required for full latent:
+    // clean + perfect = 0.5b + 0.5b = b, and cleaning alone (0.5b) is still worth more than a
+    // photograph alone on a filthy gun (0.025b + 0.20b = 0.225b). What changed is that the
+    // photograph's contribution no longer collapses with the gun it was taken of.
+    const condition = gun.baseValue * clean * NO_PHOTO_FACTOR;
+    const photo = gun.baseValue * Math.max(0, pf - NO_PHOTO_FACTOR);
     return {
-      condition: gun.baseValue * clean * Math.min(pf, NO_PHOTO_FACTOR),
-      photo: gun.baseValue * clean * Math.max(0, pf - NO_PHOTO_FACTOR),
-      total,
+      condition,
+      photo,
+      total: condition + photo,
       latent: gun.baseValue,
     };
   }

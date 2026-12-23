@@ -12,7 +12,7 @@
 };
 
 import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, PHOTO_TIER_CEIL, RUST_VALUE_LOSS, photoRoomLight,
-  photoTubeFlicker, NO_PHOTO_FACTOR, photoValueFactor } from './src/engine/GameEngine';
+  photoTubeFlicker, NO_PHOTO_FACTOR, photoValueFactor, MIN_PHOTO_GAIN } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
@@ -575,8 +575,12 @@ console.log('\n\u00a7PHOTO FLOOR \u2014 a weak shot must never be worth less tha
   // below the floor and the gun sold for LESS than if it had never been photographed at all.
   // Observed as "taking photos doesn't seem to be updating the bar" \u2014 it was not updating it,
   // because for any shot under 0.5 the price moved DOWN.
-  ck('the floor is the no-photo price', photoValueFactor(0.481) === NO_PHOTO_FACTOR,
-     `${photoValueFactor(0.481)}`);
+  // ⚠ A TAKEN shot floors ABOVE the no-photo price now, not at it: "ANY photo should be worth
+  // something… always worth the time to take one compared to just banking the guns." The floor is
+  // `NO_PHOTO_FACTOR + MIN_PHOTO_GAIN`, so a 0.48 shot still lifts the gun clear of staging it bare.
+  ck('a weak taken shot floors above the no-photo price',
+     photoValueFactor(0.481) === NO_PHOTO_FACTOR + MIN_PHOTO_GAIN,
+     `${photoValueFactor(0.481)} vs floor ${NO_PHOTO_FACTOR + MIN_PHOTO_GAIN}`);
   ck('a null photo is the no-photo price', photoValueFactor(null) === NO_PHOTO_FACTOR, '');
   ck('undefined is the no-photo price', photoValueFactor(undefined) === NO_PHOTO_FACTOR, '');
   ck('a good shot passes through untouched', photoValueFactor(0.7) === 0.7, '');
@@ -597,7 +601,7 @@ console.log('\n\u00a7PHOTO FLOOR \u2014 a weak shot must never be worth less tha
   const bare = e.gunValue(g);
   const weak = (() => { g.photo = 0.481; return e.gunValue(g); })();
   const good = (() => { g.photo = 0.7; return e.gunValue(g); })();
-  ck('a weak photograph never loses value against no photograph', weak >= bare - 1e-9,
+  ck('a weak photograph BEATS no photograph, not merely ties it', weak > bare + 1e-9,
      `$${bare.toFixed(2)} -> $${weak.toFixed(2)}`);
   ck('a good photograph still beats no photograph', good > bare, `$${bare.toFixed(2)} -> $${good.toFixed(2)}`);
   // the bar's two segments must still add up to the price the sale uses

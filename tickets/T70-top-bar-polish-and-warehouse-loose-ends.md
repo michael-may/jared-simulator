@@ -372,3 +372,56 @@ Carrying them forward also makes iteration legible: adjust one knob, retake, wat
 false — auto-focus holds the ring and refuses the wheel with a toast. The probe was moving a knob
 that is locked by design and reading the lock as a broken carry-forward. **Focus is only manual at
 tier 1–2.**
+
+### 13 A photograph is no longer multiplied into nothing — the photo is now worth the time
+
+**Ruling (2026-12-24):** *"ANY photo should be worth something. it should be part of the core loop.
+it should also always be worth the time to take one compared to just banking the guns."* With the
+example: *"this is pretty good photo, but it did not add much value at all, which means there's no
+point in the user wasting their time."*
+
+**The AR-15 in the screenshot is the whole argument.** A 72% photograph — a genuinely good shot,
+`+ Focus + Exposure + Framing` — moved a fully fouled $1,300 rifle from **$33 to $46**. Thirteen
+dollars for walking to another room, pressing F, working two knobs and reading a review card.
+
+**The cause was never the shot. It was the multiplier.** `gunValue` was `base × clean × pf`, which
+multiplied the photo's gain by condition too. On a fully fouled gun `clean = 0.05`, so **no amount
+of skill at the minigame could outrun it** — a perfect shot was capped at 5% of latent by the state
+of the gun, and the review card's score was irrelevant to what the gun fetched.
+
+**Condition now owns the half-price baseline and the photograph ADDS on top, in dollars:**
+
+```
+condition$ = base × clean × NO_PHOTO_FACTOR      what the gun's state is worth
+photo$     = base × (pf − NO_PHOTO_FACTOR)       what the photograph added
+```
+
+`gunValue` now **delegates to `gunValueParts`**, so the sale price and the bar are one expression
+rather than two that every change had to be made in twice.
+
+| gun | no photo | worst photo | 72% (t1 cap .70) | perfect |
+|---|---|---|---|---|
+| filthy ($1,300) | $32.50 | **$227.50** | **$292.50** | $682.50 |
+| tier-1 clean | $372.12 | $567.12 | $632.12 | $1,022.12 |
+| spotless | $650.00 | $845.00 | $910.00 | **$1,300.00** |
+
+**The user's case: $32.50 → $292.50, a $260 gain where it used to be $13.** Verified live through
+the real keypress route — a careless 0.48 shot on a $520 gun now reads **$13 → $91** with 6 filled
+cells instead of 1, and the bar, the price and the engine agree at the shutter and after ACCEPT.
+
+**`MIN_PHOTO_GAIN = 0.15`** — any taken shot clears the no-photo price by at least that, so "any
+photo is worth something" is a floor and not a curve. It moves what the photograph is *worth*, not
+what the shot *was*: the review card still reports the true quality, so the card and the bar never
+tell the player their print was better than it was.
+
+**Both services are still required for full latent, which is the part of the old design that still
+holds:** clean + perfect = `0.5b + 0.5b = b`, and cleaning alone (0.5b) still beats a photograph
+alone on a filthy gun (0.225b). What changed is that the photograph's contribution no longer
+collapses with the gun it was taken of.
+
+**Test premises repaired, not relaxed:** the floor assertion read `photoValueFactor(0.481) ===
+NO_PHOTO_FACTOR`; a taken shot now floors *above* it, so it asserts the new floor. And
+"a weak photograph never LOSES value" was strengthened to "**BEATS** no photograph, not merely ties
+it" — the old assertion would have passed on a photo worth exactly nothing.
+
+test-t69 133/133, test-rules 267/267, test-delirium 60/60, test-bills 76/76, `ng build` clean.
