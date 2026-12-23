@@ -144,12 +144,13 @@
    it: the panel is absolute against the host, so the host has to be somewhere. */
 app-debug.dos-debug {
   position: fixed;
-  top: 10px;
-  /* LEFT, not right. The panel hangs off the RIGHT of its toggle by default and grows
-     downward, which in the DOS view put it straight over the right column — including the
-     STATUS box, which is the one thing a developer may want to look at WHILE the panel is
-     open (the mult-bar tiers are set from here). Anchored left, it clears that column. */
-  left: 16px;
+  /* BOTTOM RIGHT, moved from the top left on request. The panel's anchor has to travel with it
+     — see `:host(.dos-debug) .debug-panel` in debug.component.scss, which now opens UP and to
+     the LEFT. Moving the toggle alone left the panel hanging off the right edge of the screen. */
+  top: auto;
+  bottom: 16px;
+  right: 16px;
+  left: auto;
   z-index: 60;
   /* The PANEL's anchor is NOT set here. A parent stylesheet cannot reach into a child
      component's template under emulated encapsulation — this rule compiles to

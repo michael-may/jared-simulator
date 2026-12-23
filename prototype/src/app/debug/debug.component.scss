@@ -16,9 +16,16 @@
    ~30px-wide host at x=16 and its 260px min-width ran off the side of the screen.
    `:host(.class)` is the only way to reach this from inside the component: a parent sheet
    cannot style a child's template under emulated encapsulation. */
+/* The DOS view pins the toggle to the BOTTOM RIGHT (app.scss), so the panel has to open the
+   other way: UP, with its right edge level with the toggle's. Left as `top: 110%` it grew
+   downward off the bottom of the screen; left at `right: 0` against a toggle now at the right
+   edge it hung most of its 260px off the side. This is the same trap the toggle's own move out
+   of the topbar hit — the panel's anchor cannot live in the parent's stylesheet. */
 :host(.dos-debug) .debug-panel {
-  left: 0;
-  right: auto;
+  left: auto;
+  right: 0;
+  top: auto;
+  bottom: 110%;
 }
 
 .debug-panel {
