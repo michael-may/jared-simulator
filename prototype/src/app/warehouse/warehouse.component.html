@@ -129,8 +129,16 @@
               @if (sh.shotsLeft !== null) {
                 <div class="station-note">{{ sh.shotsLeft }} sheet{{ sh.shotsLeft === 1 ? '' : 's' }} left</div>
               }
+              <!-- SPACE stays on the row only while there is film to spend it. Once the last
+                   sheet is used it can only refuse, and a row that advertises a dead key is
+                   worse than a row that drops it. `shotsLeft === null` is the digital camera,
+                   which never runs out, so it keeps SPACE. -->
               <div class="station-keys">
-                <b>SPACE</b> keep and leave &nbsp;·&nbsp; <b>ESC</b> leave
+                @if (sh.shotsLeft !== null && sh.shotsLeft === 0) {
+                  <b>ESC</b> keep and leave
+                } @else {
+                  <b>SPACE</b> retake &nbsp;·&nbsp; <b>ESC</b> keep and leave
+                }
               </div>
             </div>
           }

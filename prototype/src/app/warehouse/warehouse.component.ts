@@ -1390,9 +1390,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       }
       // photo: wheel for focus, brackets for aperture, minus/equals for exposure, SPACE to
       // shoot, ESC to leave. The key row is drawn from the same set — see stationKeyRow().
+      // SPACE is SHOOT, then RETAKE, then SHOOT again. The review does not end the mode —
+      // T69 §2.2 is "Show it to the player. They may **retake**. ... Commit, or retake."
+      //
+      // It used to leave on the review, which quietly broke two things at once: the sheet
+      // budget became "one shot per walk-in" rather than three sheets, and the card's
+      // "N sheets left" line counted sheets the player had no route whatever to spend. ESC is
+      // the way out; when the film runs out the row drops SPACE rather than advertising a key
+      // that can only refuse.
       if (e.code === 'Space' || enter) {
-        if (this.shot()) this.leaveStation();
-        else this.capturePhoto();
+        this.capturePhoto();
         return;
       }
       if (e.code === 'BracketLeft') { this.nudgeRig('aperture', -1); return; }
