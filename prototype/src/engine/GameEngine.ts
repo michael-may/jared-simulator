@@ -418,22 +418,54 @@ const DELIRIUM_FILTH_WEIGHT = 0.45;
 const DELIRIUM_WAKE_WEIGHT = 1 - DELIRIUM_FILTH_WEIGHT;
 
 /**
- * Effect pools, one per tier. A tier DRAWs from its pool when it is crossed rather than
- * applying all of it, so the same tier reads differently across runs.
+ * One entry per delirium effect, in the order T67 §3a lists them.
  *
- * These are ids, not prose: the seam that will show them is `statusBars` → `activeEffects`,
- * which currently returns `[]`. Naming ids now means the presentation layer can decide later
- * what each one looks like without the engine knowing.
+ * Two facts replace the old per-tier pools:
  *
- * ASSUMPTION (T67 §8.3): a drawn effect does NOT expire in this pass. Expiry is unbuilt and
- * listed as not-done, so the pools are deliberately small.
+ *  - **`tier` is a FLOOR, not a slot.** An effect declared at tier 2 is live at tiers 2, 3 and 4.
+ *    The pools drew exactly one id per tier and dropped it on the way down, so a player who reached
+ *    tier 4 was running two effects out of the eight spec'd for it. §3a asks for the opposite.
+ *  - **`rate` is a RATE, not a coin flip on entering a tier.** Expected events per in-game hour,
+ *    rolled every tick against real `dt`. "Slightly increase their prevalence" is a sentence about
+ *    rates, and there was no way to express one before — which is why the pools could not have
+ *    carried the spec however they were drawn.
+ *
+ * `kind: 'level'` entries are continuous (they are a number the presentation reads) and are never
+ * rolled; `kind: 'event'` entries fire and are gone. There is no expiry to build, because an event
+ * was never on in the first place.
  */
-export const DELIRIUM_POOLS: string[][] = [
-  ['grain', 'jitter'],
-  ['whispers', 'color-drift'],
-  ['time-stutter', 'hud-bleed'],
-  ['full-auto', 'walls-breathe'],
+export interface DeliriumEffectDef {
+  id: string;
+  /** First tier at which this can occur. Present at every tier above it. */
+  tier: number;
+  kind: 'level' | 'event';
+  /** Expected events per in-game hour at its own tier. `event` only. */
+  rate?: number;
+}
+
+/**
+ * The effects that are WIRED, in tier order. This list is deliberately short and every line in it
+ * has a consumer: §3a names ten, and the other eight are recorded in T67 as specced-but-unbuilt
+ * rather than listed here as data nothing reads.
+ *
+ * `full-auto` and `walls-breathe` were invented by the pools and are NOT in §3a. They are gone.
+ */
+export const DELIRIUM_EFFECTS: readonly DeliriumEffectDef[] = [
+  // Progressive: starts at tier 1, full strength at tier 4. A level, so it is never rolled.
+  { id: 'music-corrupt', tier: 1, kind: 'level' },
+  // "Notification sound", §3a tier 1. The dock bell — the same one a real 08:00 delivery rings,
+  // so a ding with no crate on it leaves the player unable to say whether anything arrived.
+  { id: 'ding', tier: 1, kind: 'event', rate: 0.2 },
 ];
+
+/**
+ * §3a's "slightly increases their prevalence": the multiplier on an effect's own rate, indexed by
+ * tier - 1. Indexed by tier rather than by gap-from-first-tier, so a tier-4 effect does not read
+ * as rare forever and a tier-1 effect does not double on the strength of being old.
+ *
+ * Roughly 1× to 2× across the whole ladder — "slightly", not "mostly". Prototype numbers.
+ */
+export const DELIRIUM_PREVALENCE: readonly number[] = [1, 1.25, 1.6, 2];
 
 /**
  * The filth ceiling, and ONE place says it. The warehouse FILTH meter and the delirium ramp both
@@ -604,7 +636,7 @@ function freshState(slot: number): GameState {
     trash: [],
     // Delirium opens at zero. It is INERT until the player has been kicked into the warehouse
     // (`warehouseUnlocked`), and a fresh save has not been.
-    delirium: { level: 0, tier: 0, sinceSleepMs: 0, effects: [] },
+    delirium: { level: 0, tier: 0, sinceSleepMs: 0 },
     lastDeliveryDay: '',
     brokerEarned: 0,
     billAmount: BILL_EVENT?.effect.amount ?? 0,
@@ -2290,19 +2322,13 @@ export class GameEngine {
         // The filth drop is not a second effect to write: removing the rat is enough, because
         // `filthDensity` counts rats. What it does NOT remove is the droppings already laid — those
         // are trash now and need [E], which is the point of the trade being two-step.
-        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const before = d.level;
         d.level = Math.min(1, d.level + RAT_DELIRIUM_COST);
-        d.tier = Math.min(DELIRIUM_TIERS, Math.max(0, Math.ceil(d.level * DELIRIUM_TIERS)));
-        // A tier crossed going UP draws an effect, exactly as the ramp does — the pools are the
-        // only source, so nothing here invents one.
-        for (const pool of DELIRIUM_POOLS.slice(0, d.tier)) {
-          const pick = pool[Math.floor(Math.random() * pool.length)];
-          if (!d.effects.includes(pick)) {
-            d.effects.push(pick);
-            break;
-          }
-        }
+        // The TIER is refreshed here through the ramp's own rule, so the cost is not a stale number
+        // for the frame between this dispatch and the next tick. `corrupt` is NOT touched: it is a
+        // curve on the level and only the ramp draws it.
+        d.tier = this.tierOf(d.level);
         this.toast(
           d.level > before
             ? `Gone. One less mess on the floor — and something worse in your head.`
@@ -2322,14 +2348,12 @@ export class GameEngine {
         // delirium system", which was true and is now past tense — the system is here, so the
         // holster is the thing that spends it. Half a BAR, literally half of the 0..1 level, not
         // a fixed number of effects: the bar is the mechanic's one visible quantity.
-        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const before = d.level;
         d.level = Math.max(0, d.level - 0.5);
-        // Re-derive the tier and drop what the spent half drew, so relief is visible in the
-        // effects and not only in a number. Same rule the ramp uses on the way down.
-        d.tier = Math.min(DELIRIUM_TIERS, Math.max(0, Math.ceil(d.level * DELIRIUM_TIERS)));
-        const allowed = DELIRIUM_POOLS.slice(0, d.tier).flat();
-        d.effects = d.effects.filter((e, i) => allowed.includes(e) || d.effects.indexOf(e) !== i);
+        // No effect surgery. The tier is refreshed through the ramp's rule for the same reason the
+        // rat's is; the corruption follows on the next tick from the level, not from here.
+        d.tier = this.tierOf(d.level);
         this.toast(
           d.level < before
             ? `Down half a bar. The room holds still for a minute.`
@@ -2362,12 +2386,12 @@ export class GameEngine {
         s.elapsedMs = (target.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
         // SLEEP RESETS DELIRIUM (T67). Zeroed rather than eased: you slept, so the pressure is
         // gone, and a partially-relieved player who sleeps again gets no credit for it.
-        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const wasLevel = d.level;
         d.level = 0;
-        d.tier = 0;
+        d.tier = this.tierOf(0);
         d.sinceSleepMs = 0;
-        d.effects = [];
+        d.corrupt = 0;
         // The hour is quoted from the same definition the cot's prompt advertises, so the
         // morning the player is told about is the morning they were promised.
         this.toast(
@@ -2819,7 +2843,7 @@ export class GameEngine {
         // Pin or release the LEVEL. Everything downstream still goes through the ramp on the next
         // tick — tier derived from the pinned level, effects drawn and dropped, bar redrawn — so
         // this cannot strand a tier-4 effect on a player the ramp would have called calm.
-        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         // `?? undefined`, not the value as-is: the field is `hold?: number`, and storing a literal
         // `null` would satisfy the ramp's `!== undefined` test and pin to nothing.
         d.hold = cmd.level ?? undefined;
@@ -3133,6 +3157,19 @@ export class GameEngine {
     return items / FILTH_AREA_M2;
   }
 
+  /**
+   * Level → tier, in ONE place. Four call sites used to carry this arithmetic
+   * (`ceil(level * TIERS)` clamped to 0..4) and each one had to be right; the first version of the
+   * ramp additionally clamped the floor to 1, which parked a tier-1 effect on a clean, well-rested
+   * player forever. `ceil(0 * 4)` is already 0 — the clamp was fighting the arithmetic.
+   *
+   * 0..4, and tier 0 is NOT reserved for the gate: a player who cleans the floor and sleeps has to
+   * be able to come back to it, or the tier sticks.
+   */
+  private tierOf(level: number): number {
+    return level <= 0 ? 0 : Math.min(DELIRIUM_TIERS, Math.ceil(level * DELIRIUM_TIERS));
+  }
+
   private rampDelirium(dt: number): void {
     const s = this.state;
     if (!s || s.phase === 'menu' || s.phase === 'gameover') return;
@@ -3145,7 +3182,7 @@ export class GameEngine {
     // and the unpayable-bill path, which write the field directly, left delirium permanently
     // inert. Two ways to say one thing is exactly the trap; read the one with a type on it.
     if (s.warehouseUnlocked !== true) return;
-    const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+    const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
     d.sinceSleepMs += dt;
 
     // A pinned level (debug) replaces the DERIVATION, not the system: the tier below is still
@@ -3161,27 +3198,33 @@ export class GameEngine {
       d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
     }
 
-    // 0..4. Tier 0 is "flat", and it is NOT reserved for the gate: a player who cleans the floor
-    // and sleeps has to come back to it, or the tier sticks and the effect it drew never leaves.
-    //
-    // ⚠ The first version clamped `Math.max(1, …)` on the reasoning that the gate owns tier 0.
-    // That was wrong and the probe caught it: a flat bar computed tier 1, so `tier === d.tier`
-    // short-circuited, the drop-back never ran, and the tier-1 effect stayed on a clean, well
-    // rested player forever. `ceil(0 * 4)` is already 0 — the clamp was fighting the arithmetic.
-    const tier = d.level <= 0 ? 0 : Math.min(DELIRIUM_TIERS, Math.ceil(d.level * DELIRIUM_TIERS));
-    if (tier === d.tier) return;
-
-    const up = tier > d.tier;
+    const tier = this.tierOf(d.level);
     d.tier = tier;
-    if (up) {
-      // Draw ONE from the tier just entered. A pool of two means a run sees half of it.
-      const pool = DELIRIUM_POOLS[tier - 1] ?? [];
-      if (pool.length) d.effects.push(pool[Math.floor(Math.random() * pool.length)]);
-      return;
+
+    // The continuous effect, derived from the level and nothing else. It ramps across tiers 1..4
+    // rather than switching on at 1: §3a calls it "progressive", and a corruption that snapped on
+    // would be a switch the player could learn to ignore.
+    //
+    // Computed from `level`, not from `tier`, so the four tier steps do not turn into four audible
+    // jumps inside a bar that is drawn continuously.
+    d.corrupt = Math.min(1, Math.max(0, (d.level - 1 / DELIRIUM_TIERS) / (1 - 1 / DELIRIUM_TIERS)));
+
+    if (tier === 0) return;
+
+    // Event effects. Rolled against real dt, every tick, at whatever the current tier makes them
+    // worth — so an effect's own prevalence climbs with the bar and a long stay at tier 4 sees more
+    // of them than a brief one, which is what "prevalence" is supposed to mean.
+    const dtHours = dt / DELIRIUM_GAME_HOUR_MS;
+    const prev = DELIRIUM_PREVALENCE[Math.min(tier, DELIRIUM_PREVALENCE.length) - 1];
+    for (const e of DELIRIUM_EFFECTS) {
+      if (e.kind !== 'event' || e.rate === undefined || e.tier > tier) continue;
+      // Poisson-ish: p = rate * dtHours, clamped. At 0.2/hour and a 60× clock a tick is nowhere
+      // near the rate, so the clamp is a guard against a stalled frame, not part of the model.
+      const p = Math.min(0.5, e.rate * prev * dtHours);
+      if (p > 0 && Math.random() < p) {
+        if (e.id === 'ding') this.bus.emit({ type: 'sfx', name: 'ding' });
+      }
     }
-    // Falling: keep only what tiers at or below the new one could have drawn.
-    const allowed = DELIRIUM_POOLS.slice(0, tier).flat();
-    d.effects = d.effects.filter((e, i) => allowed.includes(e) || d.effects.indexOf(e) !== i);
   }
 
   private syncFinanceGate(): void {

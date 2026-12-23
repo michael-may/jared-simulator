@@ -147,11 +147,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       this.flags.lightExposure();
       this.flags.lightPoints();
       this.renderer?.setLightTest(this.flags.lightExposure(), this.flags.lightPoints());
-      // The soundtrack's energy and corruption. Nothing drives these in play yet — the
-      // delirium bar will own them — so the debug panel is the only way to hear either end.
+      // The soundtrack's energy. Nothing drives it in play yet — the delirium bar owns CORRUPTION
+      // (below) but not energy, so the debug panel is still the only way to hear this end.
       this.flags.musicEnergy();
-      this.flags.musicCorrupt();
       this.renderer?.setMusicEnergy(this.flags.musicEnergy());
+      // CORRUPTION IS ALSO DRIVEN BY THE GAME, but not from here: `state.delirium.corrupt` is not a
+      // signal and engine state is mutated in place, so an effect() reading it would never re-run
+      // (ARCHITECTURE.md §4.5). `onState` pushes it each tick instead, which is the one place that
+      // already runs on every tick with the renderer in hand.
+      this.flags.musicCorrupt();
       this.renderer?.setMusicCorruption(this.flags.musicCorrupt());
     });
     this.unsub = this.engine.engine.bus.on((e) => {
@@ -356,6 +360,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   private onState = (): void => {
     this.renderer.sync(this.engine.state);
+    // Delirium corruption (T67 §3a tier 1, "progressive music corruption"). Pushed here rather
+    // than from the constructor's effect() because the engine's state is mutated in place and
+    // carries no signal to subscribe to.
+    //
+    // MAX against the debug slider, not a replacement for it: the slider is how you audition the
+    // effect, and a max means it still works at the top end while the game is delirious. The cost
+    // is that you cannot audition a QUIETER room than the game is currently running, which is the
+    // half of a debug control nobody reaches for.
+    const corrupt = this.engine.state.delirium?.corrupt ?? 0;
+    this.renderer.setMusicCorruption(Math.max(corrupt, this.flags.musicCorrupt()));
     this.heading.set(this.renderer.heading);
     const t = this.photo() ? null : this.renderer.nearby(this.engine.state);
     this.nearby.set(t);

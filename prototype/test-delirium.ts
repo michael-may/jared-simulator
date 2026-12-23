@@ -1,7 +1,7 @@
 // T67 targeted probe: the delirium gate, the ramp, sleep reset, holster spend,
 // the trash-removal bug at the ENGINE level, and the filth ceiling sharing one number.
 import { GameEngine } from './src/engine/GameEngine';
-import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_POOLS, FILTH_BAD_DENSITY, FILTH_AREA_M2 } from './src/engine/GameEngine';
+import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_EFFECTS, DELIRIUM_PREVALENCE, FILTH_BAD_DENSITY, FILTH_AREA_M2 } from './src/engine/GameEngine';
 import { INGAME_SPEED } from './src/engine/Env';
 
 (globalThis as any).localStorage = {
@@ -115,41 +115,97 @@ console.log('\n§2 RAMP — wake and filth, weighted and capped');
 }
 
 // ---- §3 tiers draw from pools -----------------------------------------------------------
-console.log('\n§3 POOLS — a tier draws one, and falling drops it');
+/**
+ * §3 THE MODEL — effects are a function of the tier, and prevalence is a rate.
+ *
+ * This section replaced one written against `DELIRIUM_POOLS`, which drew a single id per tier and
+ * dropped it on the way down. T67 §3a asks for the opposite: every tier carries the effects of all
+ * the tiers below it, and climbing "slightly increases their prevalence". Neither sentence can be
+ * expressed by a pool of two, so the pools were replaced by a registry with a tier FLOOR and a RATE.
+ */
+console.log('\n§3 EFFECTS — cumulative tiers, and prevalence as a rate');
 {
+  check('the prevalence ladder is one rung per tier',
+    DELIRIUM_PREVALENCE.length === DELIRIUM_TIERS,
+    `len=${DELIRIUM_PREVALENCE.length} tiers=${DELIRIUM_TIERS}`);
+  check('it starts at 1x (a tier-1 effect fires at its own stated rate)',
+    DELIRIUM_PREVALENCE[0] === 1, `first=${DELIRIUM_PREVALENCE[0]}`);
+  check('it strictly increases ("slightly increases their prevalence")',
+    DELIRIUM_PREVALENCE.every((v, i) => i === 0 || v > DELIRIUM_PREVALENCE[i - 1]),
+    JSON.stringify(DELIRIUM_PREVALENCE));
+  check('every effect declares a tier inside the ladder',
+    DELIRIUM_EFFECTS.every(x => x.tier >= 1 && x.tier <= DELIRIUM_TIERS),
+    JSON.stringify(DELIRIUM_EFFECTS.map(x => x.tier)));
+  check('every event effect declares a rate',
+    DELIRIUM_EFFECTS.every(x => x.kind !== 'event' || (x.rate !== undefined && x.rate > 0)));
+  check('no effect id is declared twice',
+    new Set(DELIRIUM_EFFECTS.map(x => x.id)).size === DELIRIUM_EFFECTS.length);
+
   const e = boot();
   toWarehouse(e);
   const s = e.state!;
   const d = s.delirium!;
-  check('four pools, one per tier', DELIRIUM_POOLS.length === DELIRIUM_TIERS);
-  check('every pool non-empty', DELIRIUM_POOLS.every(p => p.length > 0));
 
-  // Walk up one tier at a time on a clean, barely-awake floor. Driven by the METER reading
-  // rather than an item count: T68 made filth a density, so "12 items" no longer means anything
-  // on its own and a tier sweep written against FILTH_MAX would never leave tier 0.
+  // CORRUPTION IS PROGRESSIVE, not a switch. Driven by the METER reading rather than an item
+  // count: T68 made filth a density, so a tier sweep written against FILTH_MAX would never leave
+  // tier 0. Both level inputs matter here — the ramp is 0.55 awake + 0.45 filth, so a sweep over
+  // filth alone with the wake clock at zero tops out at 0.45 and can never reach the top rung.
+  // Wake clock at zero, so the only input moving is the floor. The top of the ladder is tested
+  // separately below with a held level: no single input sweep can reach both ends, because the
+  // ramp is 0.55 awake + 0.45 filth and each one alone leaves the other's share on the table.
   cleanFloor(s);
-  d.sinceSleepMs = 0; d.level = 0; d.tier = 0; d.effects = [];
-  const drawn: string[] = [];
-  let last = 0;
-  for (const frac of [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]) {
+  d.sinceSleepMs = 0;
+  const curve: number[] = [];
+  for (const frac of [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0]) {
     filthTo(s, frac);
     e['rampDelirium'](1);
-    if (d.tier !== last) { last = d.tier; drawn.push(...d.effects.slice(drawn.length)); }
+    curve.push(d.corrupt ?? -1);
   }
-  check('effects accumulate as tiers are crossed', d.effects.length > 0,
-    `effects=${JSON.stringify(d.effects)}`);
-  check('each drawn effect belongs to its tier\'s pool',
-    d.effects.every(id => DELIRIUM_POOLS.flat().includes(id)),
-    JSON.stringify(d.effects));
-  check('no duplicates (one draw per crossing)',
-    new Set(d.effects).size === d.effects.length, JSON.stringify(d.effects));
+  check('corruption is flat at the bottom of the ladder', curve[0] === 0, `curve=${curve}`);
+  check('and climbs smoothly on the way up, never stepping',
+    curve.every((v, i) => i === 0 || v >= curve[i - 1]) && curve.some(v => v > 0 && v < 1),
+    `curve=${curve}`);
 
-  // Falling back must drop the higher tiers' effects.
+  // The top of the ladder, reached the way a player reaches it: fully awake AND filthy.
+  d.hold = 1;
+  e['rampDelirium'](1);
+  check('corruption reaches full at the top of the bar', d.tier === 4 && d.corrupt === 1,
+    `tier=${d.tier} corrupt=${d.corrupt}`);
+
+  // Tier 0 owns NOTHING. The first version of the ramp clamped the tier to 1 and left a tier-1
+  // effect running on a clean, well-rested player forever; this is the regression test for that.
+  //
+  // The level is HELD rather than driven, because driving it is not available: every tick accrues
+  // `sinceSleepMs`, so 60 ticks of "stay flat" is 60 in-game hours awake, which walks the bar up to
+  // tier 3 by itself and the test fails for a reason that has nothing to do with the gate. `hold`
+  // replaces the DERIVATION only — tier, effects and the rate roll all still run.
+  cleanFloor(s);
+  d.hold = 0;
+  let dingsAtZero = 0;
+  const off = e.bus.on((ev: any) => { if (ev.type === 'sfx' && ev.name === 'ding') dingsAtZero++; });
+  for (let i = 0; i < 60; i++) e['rampDelirium'](HOUR);   // 60 in-game hours, held flat
+  off();
+  check('tier 0 fires no event effects at all', d.tier === 0 && dingsAtZero === 0,
+    `tier=${d.tier} dings=${dingsAtZero}`);
+
+  // ...and a held tier 4 over the same 60 hours does fire. p is clamped to 0.5 per call, so
+  // missing all 60 has probability 2^-60: this tests that the mechanism RUNS, not that the rate is
+  // 0.2. The rate itself is asserted through DELIRIUM_PREVALENCE above, as a pure function.
+  d.hold = 0.9;
+  let dings = 0;
+  const on = e.bus.on((ev: any) => { if (ev.type === 'sfx' && ev.name === 'ding') dings++; });
+  for (let i = 0; i < 60; i++) e['rampDelirium'](HOUR);
+  on();
+  check('a delirious player hears notification sounds', d.tier === 4 && dings > 0,
+    `tier=${d.tier} dings=${dings}`);
+  d.hold = undefined;
+
+  // Falling back must clear the continuous effect on its own — nothing hand-edits it.
   cleanFloor(s);
   d.sinceSleepMs = 0;
   e['rampDelirium'](1);
-  check('a clean floor drops back toward flat', d.tier === 0 || d.effects.length === 0,
-    `tier=${d.tier} effects=${JSON.stringify(d.effects)}`);
+  check('a clean floor drops back to flat corruption', d.tier === 0 && (d.corrupt ?? 1) === 0,
+    `tier=${d.tier} corrupt=${d.corrupt}`);
 }
 
 // ---- §4 sleep resets --------------------------------------------------------------------
@@ -160,15 +216,15 @@ console.log('\n§4 SLEEP — the reset');
   const s = e.state!;
   const d = s.delirium!;
   s.trash = Array.from({ length: FILTH_MAX }, (_, i) => ({ id: `z${i}`, x: 0, z: 0 }));
-  d.sinceSleepMs = 80 * HOUR; d.level = 0.9; d.tier = 4; d.effects = ['grain', 'full-auto'];
-  const before = { level: d.level, tier: d.tier, since: d.sinceSleepMs, n: d.effects.length };
+  d.sinceSleepMs = 80 * HOUR; d.level = 0.9; d.tier = 4; d.corrupt = 0.87;
+  const before = { level: d.level, tier: d.tier, since: d.sinceSleepMs, c: d.corrupt };
   const r = e.dispatch({ type: 'sleepAtCot' } as any);
   check('sleep is accepted', r.ok === true, JSON.stringify(r));
   check('level zeroed', d.level === 0, `level=${d.level}`);
   check('tier zeroed', d.tier === 0, `tier=${d.tier}`);
   check('wake clock zeroed', d.sinceSleepMs === 0, `since=${d.sinceSleepMs}`);
-  check('drawn effects cleared', d.effects.length === 0, JSON.stringify(d.effects));
-  check('it really was delirious before', before.level === 0.9 && before.n === 2);
+  check('the continuous effect is cleared with it', d.corrupt === 0, `corrupt=${d.corrupt}`);
+  check('it really was delirious before', before.level === 0.9 && before.c === 0.87);
 }
 
 // ---- §5 the holster spends half a bar ----------------------------------------------------
@@ -181,16 +237,19 @@ console.log('\n§5 HOLSTER — half a bar');
   check('the run starts with a holster to find', s.holsters.length > 0);
   const h = s.holsters.find(x => !x.collected)!;
 
-  d.level = 1; d.tier = 4; d.effects = ['grain', 'full-auto'];
+  d.level = 1; d.tier = 4; d.corrupt = 1;
   const r = e.dispatch({ type: 'collectHolster', id: h.id } as any);
   check('consuming is accepted', r.ok === true, JSON.stringify(r));
   check('down exactly half a bar', Math.abs(d.level - 0.5) < 1e-9, `level=${d.level}`);
   check('tier re-derived from the new level', d.tier === 2, `tier=${d.tier}`);
-  check('the spent tier\'s effect went', !d.effects.includes('full-auto'),
-    JSON.stringify(d.effects));
+  // The branch no longer touches the effects at all — `rampDelirium` owns them from the level.
+  // Driving one tick is what proves relief reaches the effects without the consumable's help.
+  e['rampDelirium'](1);
+  check('relief reaches the continuous effect on the next tick',
+    (d.corrupt ?? 1) < 1, `corrupt=${d.corrupt}`);
 
   // A second holster on a flat bar must say so rather than claim relief it did not give.
-  d.level = 0; d.tier = 0; d.effects = [];
+  d.level = 0; d.tier = 0;
   const h2 = s.holsters.find(x => !x.collected);
   if (h2) {
     const r2 = e.dispatch({ type: 'collectHolster', id: h2.id } as any);

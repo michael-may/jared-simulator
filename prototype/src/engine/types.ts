@@ -148,8 +148,10 @@ export interface Holster {
 }
 
 /**
- * Delirium, T67. Four tiers, each owning a POOL of effects; entering a tier draws from the pool
- * rather than applying all of it, so the same tier reads differently across runs.
+ * Delirium, T67. Effects are a function of the TIER, not a set that accumulates as tiers are
+ * crossed: an effect that first appears at tier 1 is present at tiers 1, 2, 3 and 4, and one that
+ * appears at tier 3 is present at 3 and 4 (T67 §3a, "every step includes the previous level's
+ * effects"). Nothing is stored, so nothing can drift from the bar and there is no expiry to build.
  *
  * `sinceSleepMs` is the ramp's other input and it is in GAME milliseconds, because the clock is
  * the thing being measured against. `filth` is not stored — it is read off `trash.length` when
@@ -163,8 +165,14 @@ export interface Delirium {
   tier: number;
   /** Game ms since the last cot sleep. Resets with the rest of the struct. */
   sinceSleepMs: number;
-  /** Ids of the effects currently applied, drawn from each tier's pool as tiers are crossed. */
-  effects: string[];
+  /**
+   * 0..1, the tier-1 effect made numeric: how far the music has come apart. Derived from `level`
+   * every tick by `rampDelirium`, never written by anything else.
+   *
+   * It is stored rather than derived at the point of use because the consumer is the renderer, and
+   * the renderer must not know the ramp's curve. Optional, so no save migration.
+   */
+  corrupt?: number;
   /**
    * Debug only: when set, `rampDelirium` uses THIS as the level instead of deriving it from hours
    * awake and filth, and leaves everything downstream alone — the tier is still computed from it,
