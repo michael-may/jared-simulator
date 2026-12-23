@@ -18,7 +18,7 @@ import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
-import { C, Style, Term } from './term';
+import { C, DELIRIUM_RAMP, Style, TIER_RAMP, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
   DEFAULT_ORDER_QTY,
@@ -55,34 +55,6 @@ const CRT_OFF_MS = 620;
  */
 type DosApp = DosScreen;
 
-/**
- * One colour per TIER, coldest first: grey -> light blue -> yellow -> red. A status row draws
- * TWO of them: entry `n` is the track (the tier you are ON) and entry `n+1` is the fill (the
- * tier you are climbing toward). So 1x is a grey bar filling blue, 2x is blue filling yellow,
- * 3x is yellow filling red.
- *
- * Clamped at the top rung, not wrapped: there is nothing above 4x, so the last tier fills with
- * its own colour and the row stays red end to end. A wrap would paint grey into a red track
- * and read as a fifth tier that does not exist.
- *
- * The array is meant to track MULT_LEVELS, so a ladder change and a colour change are one edit.
- * Two earlier forms of this were wrong in the same way: a five-colour ramp banded across the
- * BAR by cell position (a half-full bar came out grey-then-blue-then-yellow, reading as three
- * meters), and then one uniform colour per row (which threw away the "next" half).
- */
-const TIER_RAMP = [C.grey, C.lblue, C.yellow, C.lred];
-
-/**
- * The DEL bar's four rungs, indexed by `state.delirium.tier` (0..4).
- *
- * Deliberately NOT `TIER_RAMP`. That ramp is the multiplier's 1x-4x ladder and starts at index 1;
- * delirium has a tier 0 that means "nothing is happening", and handing TIER_RAMP a 0 would ask
- * for `TIER_RAMP[-1]`. Two systems that both happen to have four rungs are not on one ladder.
- *
- * Calm grey while flat, then up through yellow and red — the same direction FILTH reads in, so the
- * two meters that feed each other do not disagree about what bad looks like.
- */
-const DELIRIUM_RAMP = [C.dgrey, C.yellow, C.yellow, C.lred, C.lred];
 
 /**
  * The temporary cell — earned progress that has not banked and is draining. '░' (LIGHT SHADE)

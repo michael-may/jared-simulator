@@ -9,7 +9,7 @@ import { BROKER_GOAL } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
-import { C, Term } from '../dos/term';
+import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
 
@@ -577,11 +577,19 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // FILTH, not DIRT: everything in this warehouse is dirty, so "dirt" was not telling
     // you which of several things it meant. The meter is a LIMIT, not a score — bright
     // only once it starts costing something.
+    //
+    // THREE meters, not one (2026-12-23). The comment above has been reserving a row for the
+    // delirium bar since T67 and the row never arrived, because the DEL bar was built into the
+    // DESK's STATUS box — a different screen, which the player is not looking at while they are
+    // in the warehouse. The two meters that drive delirium and the one that delirium's whole
+    // purpose is to feed all belong on the screen where they can be watched.
+    //
+    // Order is cause then effect: FILTH and DEL are the condition, MUL is what it is costing you.
     const mw = 30;
-    const s = new Term(mw, 3);
+    const s = new Term(mw, 5);
     // STATUS, not SHIFT (T67). "SHIFT" named the sprint key, which this panel has nothing to do
     // with — two SHIFTs on one screen, one a control and one a readout.
-    panel(s, mw, 3, ' STATUS ');
+    panel(s, mw, 5, ' STATUS ');
     const dirt = st.trash.length;
     const dirtFrac = this.dirtPct() / 100;
     // Meter starts at 9, not 8: FILTH is five letters where GOAL and DIRT were four.
@@ -590,8 +598,39 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // against a maximum the player is not told about, and an exact integer next to a meter turns
     // a felt condition into a quota to be ground to zero. The ramp still reads it either way —
     // `state.trash.length` against FILTH_MAX, whether or not this panel is drawn.
+    //
+    // The same rule applies to DEL: a fraction, no number. An exact figure beside a felt
+    // condition turns it into a quota, and delirium is the most felt condition in the game.
     s.str(2, 1, 'FILTH', label);
     s.meter(9, 1, mw - 11, dirtFrac, { fg: dirt > 0 ? C.lred : C.dgrey });
+
+    // DEL — blank until the warehouse is open, which is the ramp's own gate. A gauge that cannot
+    // move must not be drawn: a dead bar at the bottom of a panel reads as a broken meter.
+    const del = st.delirium;
+    if (st.warehouseUnlocked === true && del) {
+      const tier = Math.min(del.tier, DELIRIUM_RAMP.length - 1);
+      s.str(2, 2, 'DEL', label);
+      // `1 - level`: every other meter here fills as the thing it measures GOES UP, and a bar
+      // that fills as you get worse is the one the player will read backwards. What grows is
+      // how much of you is left.
+      s.meter(9, 2, mw - 11, 1 - del.level, { fg: DELIRIUM_RAMP[tier] });
+    }
+
+    // MUL — the productivity the staging and the winning closes are both feeding (T68). Same
+    // track/fill rule the desk uses: the colour is the TIER, not the fill, so every cell changes
+    // together when the level does.
+    //
+    // ONE colour, not the desk's two. The desk's row draws the tier you are ON in solid and the
+    // tier you are climbing toward in dots, which needs a bespoke painter; `Term.meter` takes one
+    // style for both halves. Taking the ON colour keeps the panel internally consistent (every
+    // row here is one colour) and keeps the reading that matters — the colour is the rung, not
+    // the fill — without importing a second bar idiom into the same three rows.
+    const m = st.multiplier;
+    s.str(2, 3, 'MUL', label);
+    s.meter(9, 3, mw - 11, m.bar, {
+      fg: TIER_RAMP[Math.min(Math.max(m.level - 1, 0), TIER_RAMP.length - 1)],
+    });
+
     this.paint(this.hudShift, s);
 
     // ---- Prompt, above the bottom cluster. Inverse video: it is the live thing. ----
