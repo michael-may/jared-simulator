@@ -196,12 +196,21 @@ export const STAGE_FOOTPRINT = {
 // to these numbers; changing one without the other means the guns sit in a box that does not fit
 // them. The builder carries the matching note.
 
-/** Wooden palette, metres, pre-scale. Origin at its base. */
-export const PALLET_DIMS = { w: 1.10, d: 0.90, h: 0.177 };
+/**
+ * Wooden palette, metres, pre-scale. Origin at its base.
+ *
+ * ⚠ All three numbers MUST match `build_palette()` in blender-t68-builders.py. This is the real
+ * EUR/EPAL pallet (1.20 x 0.80 x 0.144); it started as a near-square 1.10 x 0.90 x 0.177, which was
+ * both the wrong shape and a quarter too tall. `h` is the height the staged guns stand on — the
+ * renderer offsets the gaylord by it and `stageSlot()` lifts every gun by it, so a mismatch there is
+ * guns floating over, or sunk into, the pallet.
+ */
+export const PALLET_DIMS = { w: 1.20, d: 0.80, h: 0.144 };
 /** Open gaylord sitting ON the palette, metres, pre-scale. Wall thickness is not interior. */
-// ⚠ `h` is shallow on purpose and MUST match `build_gaylord()` in blender-t68-builders.py: at
-// 0.90 the walls hid every staged gun and a loaded box was indistinguishable from an empty one.
-export const GAYLORD_DIMS = { w: 1.00, d: 0.82, h: 0.46, wall: 0.025 };
+// ⚠ `h` MUST match `build_gaylord()` in blender-t68-builders.py. It was briefly dropped to 0.46 so
+// the contents were visible; the user put it back at 0.90 and the readability problem was solved
+// instead by standing the guns UP, so they lean out of the top of the box.
+export const GAYLORD_DIMS = { w: 1.00, d: 0.82, h: 0.90, wall: 0.025 };
 
 /**
  * Uniform scale applied to both props.
@@ -222,14 +231,32 @@ export const STAGING_SPACING = 2.9;
 export const STAGING_ROW_Z = 17.0;
 
 /**
- * Where the guns sit INSIDE a gaylord: a pile, not a tidy grid. A gun is ~0.8 m long and the box
- * interior is ~1.2 m across at scale, so ten of them cannot tile — they read as LOADED IN, which
- * is what staging a gun to auction actually looks like.
+ * Where the guns sit INSIDE a gaylord, as settled 2026-12-23.
+ *
+ * LONG GUNS STAND VERTICAL AROUND THE INSIDE PERIMETER, pistols stack in the middle. A rifle is
+ * ~1.1 m long and the box is 0.9 m deep, so laid flat they could not fit and, worse, the walls hid
+ * every one of them. Standing them up puts the muzzle out over the rim: a loaded box is legible at
+ * a glance from across the room, which was the actual complaint.
+ *
+ * They are allowed to CLIP EACH OTHER — the user wants it, it reads as goofy and full. They are
+ * NOT allowed to clip the SIDES, which is what `ringInset` is for: it keeps a standing gun's body
+ * clear of the corrugated wall even though the guns cross each other in the middle of the ring.
  *
  * Offsets are DERIVED FROM THE INDEX, never `Math.random()`: the position is game state that gets
  * saved, and a random pile would reshuffle on load.
  */
-const STAGE_IN = { cols: 5, rows: 1, layers: 2, layerH: 0.14, inset: 0.16 };
+const STAGE_IN = {
+  /** how far a standing gun's centre sits in from the inside face of a wall */
+  ringInset: 0.17,
+  /** slots on the perimeter ring; a long gun beyond these falls through to the middle */
+  ringSlots: 8,
+  /** the pistol stack: cols x rows x layers in the middle of the box */
+  stackCols: 2,
+  stackRows: 2,
+  stackLayers: 3,
+  stackGap: 0.16,
+  stackLayerH: 0.13,
+};
 
 /**
  * How many palette+gaylord units the player has EARNED, from savings alone.
@@ -246,41 +273,87 @@ export function palettesEarned(savings: number): number {
   return Math.max(1, n);
 }
 
-/** Centre of gaylord `i` in the row, world X. */
+/**
+ * Centre of gaylord `i` in the row, world X.
+ *
+ * The row runs from HIGH x to LOW x, which is the direction the player reads it as they walk in.
+ * You spawn at the trading desk with yaw π — forward `+Z` (the renderer's forward is
+ * `(-sin yaw, -cos yaw)`, and strafe-right works out to `-X` at that yaw) — so `-X` is on your
+ * RIGHT and `+X` on your LEFT. Box 0 is the one you reach first, so it goes on the left; the old
+ * order put it against the -X wall, which reads as the far right of the room from the doorway.
+ *
+ * Everything downstream follows from here: `stageSlot()` takes its `cx` from this function, and the
+ * renderer draws the palette, the gaylord and the collider off the same call, so reversing the sign
+ * moves the guns, the furniture and the blocking volume together.
+ */
 export function stagingCenterX(i: number): number {
   const cx = (STAGE_FOOTPRINT.x0 + STAGE_FOOTPRINT.x1) / 2;
-  return cx + (i - (STAGING_SLOTS - 1) / 2) * STAGING_SPACING;
+  return cx - (i - (STAGING_SLOTS - 1) / 2) * STAGING_SPACING;
+}
+
+/** Evenly spaced points walking the perimeter of a rectangle, `n` of them, starting at -X/-Z. */
+function ringPoint(i: number, count: number, w: number, d: number): { x: number; z: number } {
+  const per = 2 * (w + d);
+  const t = (i / count) * per;
+  if (t < w) return { x: -w / 2 + t, z: -d / 2 };
+  if (t < w + d) return { x: w / 2, z: -d / 2 + (t - w) };
+  if (t < 2 * w + d) return { x: w / 2 - (t - w - d), z: d / 2 };
+  return { x: -w / 2, z: d / 2 - (t - 2 * w - d) };
 }
 
 /**
- * The world position staged gun number `n` takes, IN THE BOX it belongs to.
+ * The world position staged gun `gun` takes, IN THE BOX it belongs to.
  *
- * `n` counts every staged gun, so gun 0..9 land in the first gaylord, 10..19 in the second, and so
- * on — the same arithmetic `paletteCapacity` earns them with, which is the point of keeping both
- * here.
+ * `longIndex` is which long gun this is among the staged long guns IN THIS BOX; `stackIndex` is the
+ * same for pistols. Counting the two CLASSES separately rather than one `n` is the whole trick: a
+ * pistol staged first must not take a rifle's slot on the ring, and adding a rifle later must not
+ * move the pistols that are already in the middle.
+ *
+ * A long gun past the ring falls through to the middle stack, and a pistol is always in the middle,
+ * so nothing is ever left unplaced when a box overflows.
  */
-export function stageSlot(n: number): { x: number; y: number; z: number } {
-  const perBox = STAGE_IN.cols * STAGE_IN.rows * STAGE_IN.layers;
-  const box = Math.floor(n / perBox);
-  const k = n % perBox;
-  const col = k % STAGE_IN.cols;
-  const row = Math.floor(k / STAGE_IN.cols) % STAGE_IN.rows;
-  // The pile climbs: the first layer fills the floor of the box, the next sits on it. With one row
-  // deep and two layers, PALETTE_CAPACITY guns make a 5-across, 2-high stack that reads as LOADED.
-  const layer = Math.floor(k / (STAGE_IN.cols * STAGE_IN.rows));
+export function stageSlot(
+  longIndex: number,
+  stackIndex: number,
+  isPistol: boolean,
+  box = 0,
+): { x: number; y: number; z: number } {
   const innerW = (GAYLORD_DIMS.w - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
   const innerD = (GAYLORD_DIMS.d - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
-  const usableW = Math.max(0.05, innerW - STAGE_IN.inset);
-  const usableD = Math.max(0.05, innerD - STAGE_IN.inset);
-  // A staggered lattice: alternating rows push half a cell along X, so the pile does not read as
-  // a grid printed on the floor of the box.
-  const stagger = row % 2 === 1 ? 0.5 / STAGE_IN.cols : 0;
-  const fx = STAGE_IN.cols === 1 ? 0.5 : (col + stagger) / (STAGE_IN.cols - 1 + stagger);
-  const x = stagingCenterX(box) + (fx - 0.5) * usableW;
-  const z = STAGING_ROW_Z + (STAGE_IN.rows === 1 ? 0 : (row / (STAGE_IN.rows - 1) - 0.5) * usableD);
-  // Base is the palette top; each layer above it lifts by one gun's worth of height.
-  const y = PALLET_DIMS.h * STAGING_SCALE + layer * STAGE_IN.layerH;
-  return { x, y, z };
+  const base = PALLET_DIMS.h * STAGING_SCALE;
+  const cx = stagingCenterX(box);
+
+  if (isPistol) {
+    // Middle of the box, stacked. Clipping between pistols is wanted.
+    const per = STAGE_IN.stackCols * STAGE_IN.stackRows;
+    const k = stackIndex % per;
+    const layer = Math.floor(stackIndex / per);
+    const col = k % STAGE_IN.stackCols;
+    const row = Math.floor(k / STAGE_IN.stackCols) % STAGE_IN.stackRows;
+    return {
+      x: cx + (col - (STAGE_IN.stackCols - 1) / 2) * STAGE_IN.stackGap,
+      y: base + layer * STAGE_IN.stackLayerH,
+      z: STAGING_ROW_Z + (row - (STAGE_IN.stackRows - 1) / 2) * STAGE_IN.stackGap,
+    };
+  }
+
+  const ring = longIndex < STAGE_IN.ringSlots;
+  const i = ring ? longIndex : longIndex - STAGE_IN.ringSlots;
+  if (ring) {
+    // Around the inside perimeter, standing. `ringInset` is the side-clipping guard: the ring is
+    // measured from the inside faces, not from the box centre.
+    const w = Math.max(0.05, innerW - 2 * STAGE_IN.ringInset);
+    const d = Math.max(0.05, innerD - 2 * STAGE_IN.ringInset);
+    const p = ringPoint(i, STAGE_IN.ringSlots, w, d);
+    return { x: cx + p.x, y: base, z: STAGING_ROW_Z + p.z };
+  }
+  // Overflow: more long guns than ring slots. Stand them in the middle too, lifted a little so the
+  // pile reads as more rather than as guns buried at the bottom.
+  return {
+    x: cx + ((i % 3) - 1) * STAGE_IN.stackGap,
+    y: base + 0.10 + Math.floor(i / 3) * STAGE_IN.stackLayerH,
+    z: STAGING_ROW_Z,
+  };
 }
 // bills are calendar events now (src/assets/game/events.json — DESIGN.md §4.3.2).
 // The catalog entry controls the schedule (interval `afterMs`/`everyMs`, a one-shot `fixed`
@@ -2104,7 +2177,20 @@ export class GameEngine {
         // INTO THE BOX, not onto the floor under it. The slot comes from the same layout the
         // renderer draws the furniture from, so a gun cannot land beside an empty patch of floor
         // (or inside a gaylord that is not there).
-        const slot = stageSlot(n);
+        //
+        // The two classes are counted SEPARATELY: long guns take the perimeter ring, pistols take
+        // the middle stack. Counting them together would let a pistol take a rifle's ring slot and
+        // would shuffle the pistols every time a rifle went in after them.
+        const pistol = gunContentById(gun.contentId)?.family === 'pistol';
+        // Counted among the guns staged BEFORE this one, and relative to the box this one is going
+        // into. ⚠ The first version filtered `!g.staged` out of a list it had just filtered TO
+        // `g.staged`, so the long-gun index was permanently 0 and every rifle took slot 0.
+        const box = Math.floor(n / PALETTE_CAPACITY);
+        const before = s.guns.filter(g => g.staged && g.id !== gun.id);
+        const inBox = before.filter((g, i) => Math.floor(i / PALETTE_CAPACITY) === box);
+        const longIndex = inBox.filter(g => gunContentById(g.contentId)?.family !== 'pistol').length;
+        const stackIndex = inBox.filter(g => gunContentById(g.contentId)?.family === 'pistol').length;
+        const slot = stageSlot(longIndex, stackIndex, pistol, box);
         gun.x = slot.x;
         gun.y = slot.y;
         gun.z = slot.z;

@@ -108,12 +108,18 @@ def join_export(prefix, name, out_dir):
 def build_palette():
     """A wooden pallet: three bearer boards under, blocks between, deck boards over.
 
-    Real pallets are 1.0-1.2 m square; this is 1.1 x 0.9 so it reads as a pallet next to a
-    person-scale room without eating the sale floor.
+    Sized to the EUR/EPAL pallet — 1.20 x 0.80 x 0.144 m, the most common pallet on earth — rather
+    than the near-square 1.10 x 0.90 x 0.177 this started as. Two reasons the old numbers were wrong:
+    a real pallet is rectangular and reads as a pallet BECAUSE it is 3:2, and 0.177 m is a quarter
+    too tall for any pallet in service. `PALLET_DIMS` in GameEngine.ts MUST match all three numbers;
+    the renderer takes the stacked height off it, so a mismatch is guns floating over a pallet.
+
+    Height budget: bearer + block + deck must sum to 0.124 so the two battens on top (0.020 each,
+    with a 0.010 air gap under the first) land the deck at exactly 0.144.
     """
     purge(['PAL_'])
-    W, D = 1.10, 0.90
-    board_h, block_h, deck_h = 0.060, 0.075, 0.022
+    W, D = 1.20, 0.80
+    board_h, block_h, deck_h = 0.022, 0.080, 0.022
     # --- bottom bearer boards, running along X ---
     for i, y in enumerate((-D / 2 + 0.06, 0.0, D / 2 - 0.06)):
         add_cube(f'PAL_b{i}', (0, y, board_h / 2), (W, 0.10, board_h), plywood_dark, [])
@@ -142,10 +148,11 @@ def build_gaylord():
     palette's top height rather than this file having to know the palette's height.
     """
     purge(['GAY_'])
-    # ⚠ SHALLOW ON PURPOSE. At H 0.90 the walls hid everything staged inside: from eye height the
-    #   player could not tell a loaded gaylord from an empty one, which made "guns stage in the box"
-    #   unreadable. `GAYLORD_DIMS.h` in GameEngine.ts MUST match this number.
-    W, D, H, t = 1.00, 0.82, 0.46, 0.025
+    # H is the height the user settled on (2026-12-23) — it was briefly shortened to 0.46 so the
+    # contents were visible, and that was wrong: the guns now stand VERTICAL and lean up out of the
+    # box, which is the readable answer to "can I tell it's loaded". `GAYLORD_DIMS.h` in
+    # GameEngine.ts MUST match this number.
+    W, D, H, t = 1.00, 0.82, 0.90, 0.025
     # floor
     add_cube('GAY_floor', (0, 0, t / 2), (W, D, t), corrugated_dark, [])
     # four walls; the two long ones get a printed band so the box is not a flat brown blob

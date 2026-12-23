@@ -2005,6 +2005,18 @@ export class WarehouseRenderer {
         this.removeBody(gun.id);
         group.visible = !gun.pickedUp && !gun.carried && !gun.packed;
         group.position.set(gun.x, gun.y ?? 0, gun.z); // staged guns snap to auction slots
+        // A staged gun STANDS UP in the gaylord (T68, settled): the muzzle points at +Y so the
+        // barrel leans out over the rim and a loaded box reads as loaded from across the room.
+        // Laid flat they could not fit a 0.9 m box anyway, and the walls hid every one of them.
+        //
+        // Euler order XYZ applies Z to the vector FIRST, so rotation.z = PI/2 tips the gun from
+        // its +X muzzle to +Y, and the leftover rotation.y becomes a roll about the gun's own long
+        // axis — which is why the pile looks casually dumped rather than rack-organised.
+        //
+        // Reset on the way OUT, or a gun that was staged and is back on the floor would still be
+        // standing on its grip. This loop owns the transform whenever a body does not.
+        if (gun.staged) group.rotation.set(0, gun.rot ?? 0, Math.PI / 2);
+        else group.rotation.set(0, gun.rot ?? 0, 0);
       }
       this.applyFouling(gun);
     }
@@ -3596,6 +3608,14 @@ export class WarehouseRenderer {
   private ratGlb: THREE.Group | null = null;
   /** One entry per palette actually drawn, keyed by index — NOT by gun id. */
   private stagingMeshes: THREE.Object3D[] = [];
+  /**
+   * One collision-only AABB per gaylord — the boxes stand 1.35 m tall and the player walked
+   * straight through the staging row like fog. Owned by `syncStagingBoxes`, which rebuilds the
+   * whole set from the box COUNT rather than growing it alongside the meshes.
+   */
+  private stagingBoxes: WallBox[] = [];
+  /** The box count `stagingBoxes` was last built for; -1 until the first build. */
+  private stagingBoxWant = -1;
   private ratMeshes = new Map<string, THREE.Object3D>();
   private carriedPkgMesh: THREE.Mesh | null = null;
   private syncCarried(state: GameState): void {
@@ -4854,6 +4874,52 @@ export class WarehouseRenderer {
       this.scene.remove(group);
       group.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
     }
+    this.syncStagingBoxes(want);
+  }
+
+  /**
+   * The gaylord colliders, rebuilt whenever the NUMBER of boxes changes and otherwise left alone.
+   *
+   * Deliberately not fused into the mesh loop above, which is the shape this first grew in and
+   * which measured wrong: the two arrays drifted by one (a frame entered the grow loop seeing an
+   * empty mesh array while a box was already on the list), and a collider list maintained as a
+   * side effect of "push one mesh" cannot tell you it is wrong. Keyed off `want` instead, it is a
+   * pure function of the rung the player is on — drop every AABB this renderer owns, re-add one per
+   * box — so it cannot drift no matter what the mesh loop does.
+   *
+   * They go into `wallBoxes` alongside the couch and the trading desk, which means they are
+   * OCCLUDERS TOO: you cannot reach a target across a gaylord any more than across a couch. That
+   * is the one rule the shared list already has, not a special case.
+   */
+  private syncStagingBoxes(want: number): void {
+    if (want === this.stagingBoxWant) return;
+    this.stagingBoxWant = want;
+    for (const b of this.stagingBoxes) {
+      const at = this.wallBoxes.indexOf(b);
+      if (at >= 0) this.wallBoxes.splice(at, 1);
+    }
+    this.stagingBoxes = [];
+    for (let i = 0; i < want; i++) {
+      const box = this.gaylordBox(i);
+      this.stagingBoxes.push(box);
+      this.wallBoxes.push(box);
+    }
+  }
+
+  /**
+   * The world-space footprint of box `i`'s gaylord, derived from the same two numbers the mesh is
+   * built from. `STAGING_SCALE` is not optional here: the group is scaled 1.25×, so an AABB taken
+   * from the raw dims would be a quarter too small and the player would still clip the wall.
+   *
+   * Taken from `GAYLORD_DIMS` rather than the loaded GLB's bounding box on purpose — this must
+   * agree with the number the ENGINE and the fallback box use, and a collider that changed size
+   * a frame after the GLB landed would be a bug nobody could reproduce.
+   */
+  private gaylordBox(i: number): WallBox {
+    const w = (GAYLORD_DIMS.w + 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+    const d = (GAYLORD_DIMS.d + 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+    const cx = stagingCenterX(i);
+    return { x0: cx - w / 2, x1: cx + w / 2, z0: STAGING_ROW_Z - d / 2, z1: STAGING_ROW_Z + d / 2 };
   }
 
   /**
@@ -4911,6 +4977,10 @@ export class WarehouseRenderer {
       g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry?.dispose?.(); });
     }
     this.stagingMeshes = [];
+    // The colliders are NOT touched here — a GLB landing does not move a box — but the memo has to
+    // be cleared anyway so the next frame re-derives them rather than trusting a list that this
+    // method's caller may have rebuilt alongside the meshes.
+    this.stagingBoxWant = -1;
   }
 
   /** Load the holster GLB (T37). Props built before it resolves fall back to the box
