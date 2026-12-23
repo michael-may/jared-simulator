@@ -62,12 +62,33 @@ export class Ambience {
    *  at its loudest stage — this is a tuning number to come back to, not a derived one. */
   private static readonly RED_LEVEL = 0.5;
   /**
-   * The riff: four eighth notes per bar, walking the LOW end of the pentatonic. Pentatonic for
-   * the same reason the whole bed is — under distortion every interval is a clash waiting to
-   * happen, and a major third through a soft clipper is a different instrument from the one the
-   * bed is playing. Octaves and fifths only, played fast.
+   * The riff: four eighth notes per bar walking the low end of the scale.
+   *
+   * **Indices into `AMB_SCALE`, not semitone offsets — and that is the whole point of the change.**
+   * This used to be offsets, and one of them was outside the key outright. Measured, by converting
+   * each offset back to a pitch: `3` is F, in; `4` is **F#**, which is not in D minor pentatonic at
+   * all and lands under a soft clipper with everything else in the bed — the one genuine clash in
+   * the layer. `-2` is **C**, which IS a pentatonic note in the abstract but is not one of the eight
+   * tones this bed ever plays (`AMB_SCALE` is D F G A and nothing else), so it sat outside the
+   * harmony the rest of the track was built from. F# was the PEAK of the riff, so it was the note
+   * you heard.
+   *
+   * The old doc comment claimed "octaves and fifths only" and "pentatonic for the same reason the
+   * whole bed is". The offsets were 0, 3, 4 and -2 — root, minor third, MAJOR third, and a whole
+   * step below the root — with no fifth and no octave anywhere in the array. A comment describing a
+   * riff the data does not play is worse than no comment, because it is the thing that stops anyone
+   * checking the data. (Writing the replacement comment, I got the two pitches wrong on the first
+   * pass — G# and C# rather than F# and C — and the conversion script above is what caught it.)
+   *
+   * The new intervals, measured the same way, are 0, 3, 5 and 7 semitones from the root: root,
+   * minor third, perfect fourth, perfect fifth. Every one of them is a note the bed uses.
+   *
+   * As indices it is now structurally impossible to write a note the bed is not in — the same
+   * reasoning as a name that arrives as a string costing a membership check. The contour keeps the
+   * old shape (oscillate around the root, peak, settle) and the register is untouched: index 0 is
+   * still D2, and the call site still halves it.
    */
-  private static readonly RED_RIFF = [0, 0, 3, 0, 4, 3, 0, -2];
+  private static readonly RED_RIFF = [0, 0, 2, 0, 3, 2, 0, 1];
 
   // ---- state ----
   private ambGain: GainNode | null = null;
@@ -83,6 +104,23 @@ export class Ambience {
   private nextBeat = 0;
   private beatIdx = 0;
   private pump: number | null = null;
+
+  /**
+   * Where the lead line is, and which way it is going. State rather than a per-note roll because
+   * a melody is the difference between the two: the lead used to pick a uniformly random scale
+   * note on every beat, which is a note GENERATOR. Nothing in D minor pentatonic clashes with
+   * anything else in it, so at low corruption that only reads as aimless — but as the bed climbs
+   * it stops being able to hide. At redline there is a riff underneath establishing a key and an
+   * expectation of where the line goes, and a random pluck against it lands somewhere else every
+   * time; and `corruptFreq` is throwing semitone lurches at it by then, which is what turns
+   * "aimless" into "discordant".
+   *
+   * A walk with a direction that PERSISTS is what makes it a line: a fresh random sign every beat
+   * is still a random walk with no contour, but keeping the direction produces a run up the scale
+   * that has to come back down, and the ear follows it.
+   */
+  private leadStep = 0;
+  private leadDir = 1;
 
   private energy = 0;
   private corrupt = 0;
@@ -348,8 +386,10 @@ export class Ambience {
         this.playAmbNote(this.corruptFreq(S[Math.floor(Math.random() * S.length)]), t, 3 + Math.random() * 2.5);
       }
       // Lead: plucks on the beat, skipping some so it reads as a part rather than a sequencer.
+      // The skip stays — a line played on every eighth is a sequencer — but the PITCH now walks
+      // instead of being rolled.
       if (leadOn && Math.random() < 0.55) {
-        const f = this.corruptFreq(S[Math.floor(Math.random() * S.length)] * 2);
+        const f = this.corruptFreq(this.leadNote());
         this.playLead(f, t, 0.16 + Math.random() * 0.12);
       }
       if (drumOn) {
@@ -388,9 +428,9 @@ export class Ambience {
         const step = this.beatIdx % Ambience.RED_RIFF.length;
         // Index 0 of the scale is the root at ~73 Hz; the riff sits an octave under the lead and
         // two octaves under nothing, which is where a distorted line has room to be felt rather
-        // than heard as a second melody fighting the lead.
-        const semi = Ambience.RED_RIFF[step];
-        const f = S[0] * Math.pow(2, semi / 12) * 0.5;
+        // than heard as a second melody fighting the lead. An INDEX into the scale rather than an
+        // offset from it, so every note here is one the bed already uses.
+        const f = S[Ambience.RED_RIFF[step]] * 0.5;
         this.playSaw(f, t + spb * 0.5 * human, spb * 0.46, red);
       }
       this.nextBeat += spb * human;
@@ -426,6 +466,35 @@ export class Ambience {
     o2.start(when);
     o.stop(when + dur + 0.1);
     o2.stop(when + dur + 0.1);
+  }
+
+  /**
+   * The next note of the lead line. Mostly stepwise, with the occasional leap, and the direction
+   * held between notes so it travels rather than jitters.
+   *
+   * The ends BOUNCE rather than clamp. Clamping would park the line on the top or bottom note
+   * indefinitely — the direction keeps asking for the way out — and a lead stuck on one pitch for
+   * four seconds is the sequencer sound this is meant to avoid.
+   *
+   * `corruptFreq` is applied by the CALLER, not here: the corruption is a property of the world at
+   * this moment, and a melodic line that is being corrupted should still be a line underneath it.
+   */
+  private leadNote(): number {
+    const n = Ambience.AMB_SCALE.length;
+    if (Math.random() < 0.3) this.leadDir = -this.leadDir;
+    // A leap is rare enough to be an event. Stepwise motion is the bulk of what reads as melody;
+    // leaps are punctuation, and at 0.5 the "line" is two unrelated notes in a row.
+    const step = Math.random() < 0.15 ? 2 : 1;
+    let next = this.leadStep + this.leadDir * step;
+    if (next < 0 || next > n - 1) {
+      this.leadDir = -this.leadDir;
+      next = this.leadStep + this.leadDir * step;
+      if (next < 0) next = 0;
+      if (next > n - 1) next = n - 1;
+    }
+    this.leadStep = next;
+    // The lead sits an octave over the pad, as it always has.
+    return Ambience.AMB_SCALE[this.leadStep] * 2;
   }
 
   /** A plucked lead note — the "guitar"/synth layer. Fast attack, quick decay, so it sits
