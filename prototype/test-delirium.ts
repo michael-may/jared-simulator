@@ -1,7 +1,7 @@
 // T67 targeted probe: the delirium gate, the ramp, sleep reset, holster spend,
 // the trash-removal bug at the ENGINE level, and the filth ceiling sharing one number.
 import { GameEngine } from './src/engine/GameEngine';
-import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_POOLS } from './src/engine/GameEngine';
+import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_POOLS, FILTH_BAD_DENSITY, FILTH_AREA_M2 } from './src/engine/GameEngine';
 import { INGAME_SPEED } from './src/engine/Env';
 
 (globalThis as any).localStorage = {
@@ -28,6 +28,24 @@ const boot = () => {
   e.dispatch({ type: 'newGame', slot: 1 } as any);
   return e;
 };
+/**
+ * T68 redefined filth as a DENSITY that counts trash, guns and rats, so `s.trash = []` no longer
+ * means a clean floor — a fresh run has ~34 guns lying about and they all count. These two helpers
+ * are the repair: they set the floor to the condition the test MEANS, rather than relaxing the
+ * assertion to whatever the new density happens to produce.
+ */
+const cleanFloor = (s: any) => {
+  s.trash = [];
+  s.guns = [];
+  s.rats = [];
+};
+/** Lay down exactly enough mess to read `frac` on the shared 0..1 meter. */
+const filthTo = (s: any, frac: number) => {
+  cleanFloor(s);
+  const n = Math.round(frac * FILTH_BAD_DENSITY * FILTH_AREA_M2);
+  for (let i = 0; i < n; i++) s.trash.push({ id: `f${i}`, x: 0, z: 0 });
+};
+
 const toWarehouse = (e: GameEngine) => {
   // The real route: unlock, then WALK IN. `debugUnlockWarehouse` only moves the phase if you
   // were in 'trading', and a fresh run is not, so `goToWarehouse` is the actual transition and
@@ -69,29 +87,29 @@ console.log('\n§2 RAMP — wake and filth, weighted and capped');
   const s = e.state!;
   const d = s.delirium!;
 
-  d.sinceSleepMs = 0; s.trash = [];
+  cleanFloor(s); d.sinceSleepMs = 0;
   e['rampDelirium'](1);
   check('fresh + clean = flat', d.level === 0, `level=${d.level}`);
 
   // Inside the grace window: awake a long while, still zero.
-  d.sinceSleepMs = 10 * HOUR; s.trash = [];
+  cleanFloor(s); d.sinceSleepMs = 10 * HOUR;
   e['rampDelirium'](1);
   check('inside the wake grace window = flat', d.level === 0, `level=${d.level}`);
 
   // Filth alone cannot max it.
   d.sinceSleepMs = 0;
-  s.trash = Array.from({ length: FILTH_MAX }, (_, i) => ({ id: `f${i}`, x: 0, z: 0 }));
+  filthTo(s, 0.5);
   e['rampDelirium'](1);
   check('filth alone is capped below full', d.level > 0 && d.level < 1, `level=${d.level}`);
   check('filth alone does not reach tier 4', d.tier < DELIRIUM_TIERS, `tier=${d.tier}`);
 
-  // Beyond FILTH_MAX the bar must not exceed 1.
-  s.trash = Array.from({ length: 99 }, (_, i) => ({ id: `f${i}`, x: 0, z: 0 }));
+  // Past the display threshold the bar must not exceed 1, however filthy the floor gets.
+  filthTo(s, 40);
   e['rampDelirium'](1);
   check('level never exceeds 1', d.level <= 1, `level=${d.level}`);
 
   // Two missed nights of wakefulness alone, clean floor.
-  d.sinceSleepMs = 60 * HOUR; s.trash = [];
+  cleanFloor(s); d.sinceSleepMs = 60 * HOUR;
   e['rampDelirium'](1);
   check('a clean floor after two nights still climbs', d.level > 0.5, `level=${d.level}`);
 }
@@ -106,13 +124,15 @@ console.log('\n§3 POOLS — a tier draws one, and falling drops it');
   check('four pools, one per tier', DELIRIUM_POOLS.length === DELIRIUM_TIERS);
   check('every pool non-empty', DELIRIUM_POOLS.every(p => p.length > 0));
 
-  // Walk up one tier at a time on a clean, barely-awake floor.
-  s.trash = [];
+  // Walk up one tier at a time on a clean, barely-awake floor. Driven by the METER reading
+  // rather than an item count: T68 made filth a density, so "12 items" no longer means anything
+  // on its own and a tier sweep written against FILTH_MAX would never leave tier 0.
+  cleanFloor(s);
   d.sinceSleepMs = 0; d.level = 0; d.tier = 0; d.effects = [];
   const drawn: string[] = [];
   let last = 0;
-  for (let i = 1; i <= FILTH_MAX; i++) {
-    s.trash = Array.from({ length: i }, (_, k) => ({ id: `p${k}`, x: 0, z: 0 }));
+  for (const frac of [0.1, 0.3, 0.5, 0.7, 0.9, 1.0]) {
+    filthTo(s, frac);
     e['rampDelirium'](1);
     if (d.tier !== last) { last = d.tier; drawn.push(...d.effects.slice(drawn.length)); }
   }
@@ -125,7 +145,7 @@ console.log('\n§3 POOLS — a tier draws one, and falling drops it');
     new Set(d.effects).size === d.effects.length, JSON.stringify(d.effects));
 
   // Falling back must drop the higher tiers' effects.
-  s.trash = [];
+  cleanFloor(s);
   d.sinceSleepMs = 0;
   e['rampDelirium'](1);
   check('a clean floor drops back toward flat', d.tier === 0 || d.effects.length === 0,
@@ -204,12 +224,16 @@ console.log('\n§6 FILTH — one ceiling, and collectTrash really removes');
   check('collecting twice fails rather than double-decrementing',
     s.trash.length === n);
 
-  // Filth feeds the ramp through the SAME ceiling the meter uses.
-  s.trash = Array.from({ length: FILTH_MAX + 5 }, (_, i) => ({ id: `c${i}`, x: 0, z: 0 }));
+  // Filth feeds the ramp through the SAME reading the meter uses. ⚠ This used to recompute
+  // `trash.length / FILTH_MAX` locally, which is the drift T68 exists to end: a test that keeps
+  // its own copy of the formula passes while the real meter says something else. It now asks the
+  // engine, so the check can only fail if the engine and the meter disagree.
+  cleanFloor(s);
+  filthTo(s, 3);
   s.delirium!.sinceSleepMs = 0;
   e['rampDelirium'](1);
-  const pct = Math.min(100, (s.trash.length / FILTH_MAX) * 100);
-  check('the meter saturates at the ceiling, not past it', pct === 100, `pct=${pct}`);
+  const pct = e.filthFrac(s) * 100;
+  check('the meter saturates at the threshold, not past it', pct === 100, `pct=${pct}`);
   check('and the ramp agrees with the meter', s.delirium!.level > 0);
 }
 

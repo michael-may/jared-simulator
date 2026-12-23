@@ -1,0 +1,237 @@
+/**
+ * T68 — warehouse loop rework. Engine-side rules only; the geometry (palette prop, gaylord, rat
+ * model, the rush-out animation) is not covered here and is not claimable from this file.
+ *
+ * Run: npx esbuild test-t68.ts --bundle --platform=node --format=esm \
+ *        --outfile=/tmp/t68.mjs --loader:.json=json && node /tmp/t68.mjs
+ */
+import { GameEngine, PALETTE_CAPACITY, PALETTE_RUNGS, STAGE_MULT_FILL, FILTH_BAD_DENSITY } from './src/engine/GameEngine';
+
+let pass = 0;
+const fails: string[] = [];
+function ok(name: string, cond: boolean, extra = '') {
+  if (cond) { pass++; return; }
+  fails.push(`${name}${extra ? ' — ' + extra : ''}`);
+}
+function eq(name: string, got: unknown, want: unknown) {
+  ok(name, got === want, `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+}
+
+/** A run that has reached the warehouse, with the startup gates walked. */
+function engineAt(opts: { savings?: number } = {}) {
+  const e = new GameEngine();
+  e.dispatch({ type: 'newGame', slot: 1 });
+  const s = e.state;
+  s.warehouseUnlocked = true;
+  if (opts.savings !== undefined) s.accounts.savings = opts.savings;
+  return e;
+}
+
+// ---------------------------------------------------------------- §1 staging capacity
+{
+  const e = engineAt();
+  const s = e.state;
+  // Level 0 → one rung reached → ONE palette.
+  eq('§1 capacity at level 0', e.paletteCapacity(s), PALETTE_CAPACITY);
+  eq('§1 palette rungs', PALETTE_RUNGS.join(','), '0,3,6');
+
+  // Fill the gaylord, then check the refusal.
+  let staged = 0;
+  for (const g of s.guns.filter(g => !g.staged).slice(0, 40)) {
+    g.carried = true;
+    const r = e.dispatch({ type: 'stageGun', id: g.id });
+    if (r.ok) staged++;
+  }
+  eq('§1 stages exactly one palette worth', staged, PALETTE_CAPACITY);
+  eq('§1 no gun past capacity', s.guns.filter(g => g.staged).length, PALETTE_CAPACITY);
+
+  // The refusal must be a refusal IN WORDS, naming the number and the way out.
+  const next = s.guns.find(g => !g.staged);
+  if (next) {
+    next.carried = true;
+    const r = e.dispatch({ type: 'stageGun', id: next.id });
+    ok('§1 over-capacity refused', !r.ok);
+    ok('§1 refusal names the capacity', /10/.test(r.message ?? ''), r.message);
+    ok('§1 refusal says the gun is NOT consumed', next.carried === true);
+  }
+}
+
+// ---------------------------------------------------------------- §2 a second palette at rung 3
+{
+  // rung indices 0, 3 → at savings 500 (rung index 2) still ONE palette; the ladder's rung 3 is
+  // where the second arrives. Read the rung, not a typed savings figure.
+  const e = engineAt();
+  const s = e.state;
+  s.accounts.savings = 1500; // rung index 3 on today's ladder: -2000, 0, 500, 1500, 3000
+  eq('§2 two palettes past rung 3', e.paletteCapacity(s), PALETTE_CAPACITY * 2);
+  s.accounts.savings = 3000;
+  eq('§2 still two palettes (rung 6 does not exist yet)', e.paletteCapacity(s), PALETTE_CAPACITY * 2);
+}
+
+// ---------------------------------------------------------------- §3 staging feeds the bar
+{
+  const e = engineAt();
+  const s = e.state;
+  s.multiplier.level = 0;
+  s.multiplier.bar = 0;
+  const g = s.guns.find(x => !x.staged)!;
+  g.carried = true;
+  e.dispatch({ type: 'stageGun', id: g.id });
+  ok('§3 one stage fills a fifth', Math.abs(s.multiplier.bar - STAGE_MULT_FILL) < 1e-9,
+     `bar=${s.multiplier.bar}`);
+  eq('§3 level unchanged by one stage', s.multiplier.level, 0);
+
+  // Five stages bank a rung.
+  let n = 1;
+  while (n < 5) {
+    const g2 = s.guns.find(x => !x.staged && !x.carried);
+    if (!g2) break;
+    g2.carried = true;
+    e.dispatch({ type: 'stageGun', id: g2.id });
+    n++;
+  }
+  ok('§3 five stages bank a level', s.multiplier.level >= 1, `level=${s.multiplier.level}`);
+}
+
+// ---------------------------------------------------------------- §4 the warehouse never wipes the bar
+{
+  const e = engineAt();
+  const s = e.state;
+  s.multiplier.level = 2;
+  s.multiplier.bar = 0.5;
+  // Staging into a FULL gaylord must leave the bar exactly as it was — a refused action changes
+  // nothing at all, including the bar.
+  for (const g of s.guns.filter(g => !g.staged).slice(0, 40)) {
+    g.carried = true;
+    e.dispatch({ type: 'stageGun', id: g.id });
+  }
+  const barAfterFill = s.multiplier.bar;
+  const over = s.guns.find(g => !g.staged && !g.carried);
+  if (over) {
+    over.carried = true;
+    e.dispatch({ type: 'stageGun', id: over.id });
+    ok('§4 a refused stage does not touch the bar', s.multiplier.bar === barAfterFill);
+  }
+  ok('§4 the bar survived the warehouse', s.multiplier.level >= 2, `level=${s.multiplier.level}`);
+}
+
+// ---------------------------------------------------------------- §5 no unstage anywhere
+{
+  const e = engineAt();
+  const s = e.state;
+  const g = s.guns.find(x => !x.staged)!;
+  g.carried = true;
+  e.dispatch({ type: 'stageGun', id: g.id });
+  ok('§5 gun is staged', g.staged === true);
+  // The command is gone from the union, so a cast is the only way to ask for it. The handler must
+  // NOT exist: apply()'s default is a bare return, so this is a silent no-op, and a silent no-op
+  // is exactly why the prompt was removed rather than left advertising the key.
+  const before = { staged: g.staged, carried: g.carried };
+  (e.dispatch as (c: unknown) => { ok: boolean })({ type: 'unstageGun', id: g.id });
+  ok('§5 unstageGun does nothing', g.staged === before.staged && g.carried === before.carried);
+}
+
+// ---------------------------------------------------------------- §6 filth is a density with exclusions
+{
+  const e = engineAt();
+  const s = e.state;
+  const d0 = e.filthDensity(s);
+  ok('§6 density is a number', typeof d0 === 'number' && !Number.isNaN(d0));
+
+  // A staged gun leaves the count: the sale floor is excluded, and staged guns live there.
+  const g = s.guns.find(x => !x.staged && !x.carried)!;
+  const before = e.filthDensity(s);
+  g.staged = true;
+  g.x = 10; g.z = 15; // inside OUTGOING_ZONE
+  const after = e.filthDensity(s);
+  ok('§6 a staged gun stops counting', after < before, `${before} -> ${after}`);
+
+  // ⚠ Premise repaired, not the assertion: the start guns are ALREADY in the dock, so moving one
+  //   there changes nothing and the original check was measuring a no-op. The real claim is the
+  //   pair — the same gun stops counting on the sale floor and counts again once it is back in the
+  //   dock, with everything else held fixed.
+  const g2 = s.guns.find(x => !x.staged && !x.carried)!;
+  const clean = e.filthDensity(s);
+  g2.x = 10; g2.z = 15; // sale floor
+  const onFloor = e.filthDensity(s);
+  ok('§6 a gun on the sale floor stops counting', onFloor < clean, `${clean} -> ${onFloor}`);
+  g2.x = -10; g2.z = 5; // dock
+  ok('§6 the same gun counts again in the dock', e.filthDensity(s) > onFloor);
+
+  // Rats count.
+  const b3 = e.filthDensity(s);
+  s.rats = [{ id: 'r1', x: -12, z: 6, bornMs: 0 }];
+  ok('§6 a rat counts as filth', e.filthDensity(s) > b3);
+
+  // UNBOUNDED: nothing clamps it.
+  for (let i = 0; i < 5000; i++) s.trash.push({ id: `x${i}`, x: -10 + (i % 3), z: 5 });
+  ok('§6 density is unbounded', e.filthDensity(s) > FILTH_BAD_DENSITY * 10);
+  ok('§6 but the reading pegs at 1', e.filthFrac(s) === 1);
+}
+
+// ---------------------------------------------------------------- §7 rats: arrival, persistence, dropping
+{
+  const e = engineAt();
+  const s = e.state;
+  // No ladder room open yet → no rats. (lockedRooms derives from savings vs room thresholds.)
+  s.accounts.savings = -2000;
+  e['syncRats'](s);
+  eq('§7 no rats before the first door', (s.rats ?? []).length, 0);
+
+  // Past the Storage rung → rats arrive.
+  s.accounts.savings = 500;
+  e['syncRats'](s);
+  ok('§7 rats arrive after the first door', (s.rats ?? []).length > 0);
+  const n1 = s.rats!.length;
+
+  // They PERSIST: another beat adds none, removes none.
+  e['syncRats'](s);
+  eq('§7 rats persist across beats', s.rats!.length, n1);
+
+  // Filthier room → more rats, up to the cap.
+  for (let i = 0; i < 60; i++) s.trash.push({ id: `d${i}`, x: -10, z: 5, kind: 'droppings' });
+  e['syncRats'](s);
+  ok('§7 filth breeds rats', s.rats!.length >= n1);
+  ok('§7 rats are capped', s.rats!.length <= 6);
+}
+
+// ---------------------------------------------------------------- §8 consuming a rat is a trade
+{
+  const e = engineAt();
+  const s = e.state;
+  s.accounts.savings = 500;
+  s.phase = 'warehouse';
+  s.delirium = { level: 0.2, tier: 1, sinceSleepMs: 0, effects: [] };
+  e['syncRats'](s);
+  const rat = s.rats![0];
+  const ratsBefore = s.rats!.length;
+  const trashBefore = s.trash.length;
+
+  const r = e.dispatch({ type: 'consumeRat', id: rat.id });
+  ok('§8 consume succeeds', r.ok, r.message);
+  eq('§8 the rat is gone', s.rats!.length, ratsBefore - 1);
+  eq('§8 the rat is NOT replaced by trash', s.trash.length, trashBefore);
+  ok('§8 eating a rat COSTS delirium', s.delirium!.level > 0.2, `level=${s.delirium!.level}`);
+
+  // A second consume on the same id fails rather than double-charging.
+  const lvl = s.delirium!.level;
+  const r2 = e.dispatch({ type: 'consumeRat', id: rat.id });
+  ok('§8 re-consuming fails', !r2.ok);
+  eq('§8 no double charge', s.delirium!.level, lvl);
+
+  // The MIRROR: the holster spends delirium DOWN, the rat spends it UP. Both must be true at once
+  // or one of the two reads as a bug.
+  const e2 = engineAt();
+  const s2 = e2.state;
+  s2.phase = 'warehouse';
+  s2.delirium = { level: 0.8, tier: 3, sinceSleepMs: 0, effects: [] };
+  const holster = { id: 'h1', x: -10, z: 5, collected: false };
+  (s2 as unknown as { holsters: unknown[] }).holsters = [holster];
+  e2.dispatch({ type: 'collectHolster', id: 'h1' });
+  ok('§8 holster still spends delirium DOWN', s2.delirium!.level < 0.8, `level=${s2.delirium!.level}`);
+}
+
+// ---------------------------------------------------------------- report
+console.log(`\nT68: ${pass}/${pass + fails.length} passed`);
+if (fails.length) { console.log('\nFAILURES:'); for (const f of fails) console.log('  ✗ ' + f); }
+process.exit(fails.length ? 1 : 0);

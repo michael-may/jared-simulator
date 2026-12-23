@@ -5,7 +5,7 @@ import { AudioVolume } from '../audio-volume';
 import { SharedAudio } from '../shared-audio';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
-import { BROKER_GOAL, FILTH_MAX } from '../../engine/GameEngine';
+import { BROKER_GOAL } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
@@ -341,11 +341,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     return Math.min(100, (this.s().brokerEarned / BROKER_GOAL) * 100);
   }
 
-  /** dirtiness meter (T05): uncashed packing trash; infestation coupling is backlog */
+  /**
+   * dirtiness meter (T05). T68 req. 4 redefined what it measures — density over the whole map,
+   * guns and rats included, sale floor excluded — and it now reads the ENGINE's method rather
+   * than recomputing a count here. One derivation, so the bar and the delirium ramp cannot drift;
+   * that is the same rule that moved FILTH_MAX into the engine in T67.
+   *
+   * The meter pegs at FILTH_BAD_DENSITY while the internal density keeps rising (ruled): the bar
+   * shows an arbitrary "bad" line, the simulation is unbounded.
+   */
   protected dirtPct(): number {
-    // FILTH_MAX, not a typed 12 (T67). The delirium ramp measures the same floor against the
-    // same ceiling, so the bar the player sees and the pressure the engine feels cannot drift.
-    return Math.min(100, (this.s().trash.length / FILTH_MAX) * 100);
+    return this.engine.engine.filthFrac(this.s()) * 100;
   }
 
   private onState = (): void => {
@@ -608,8 +614,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                     ? 'USE'
                     : target.kind === 'stage'
                       ? 'STAGE'
-                      : target.kind === 'unstage'
-                        ? 'RETRIEVE'
+                      : target.kind === 'rat'
+                        ? 'CONSUME'
                         : target.kind === 'trash'
                           ? 'CLEAN UP'
                           : target.kind === 'cot'
@@ -752,8 +758,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       case 'stage':
         this.run(() => this.engine.dispatch({ type: 'stageGun', id: target.id }));
         break;
-      case 'unstage':
-        this.run(() => this.engine.dispatch({ type: 'unstageGun', id: target.id }));
+      case 'rat':
+        this.run(() => this.engine.dispatch({ type: 'consumeRat', id: target.id }));
         break;
       case 'openpkg':
       case 'package':

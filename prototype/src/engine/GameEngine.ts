@@ -253,6 +253,57 @@ export const DELIRIUM_POOLS: string[][] = [
 export const FILTH_MAX = 12;
 
 /**
+ * T68 req. 2/3 — the staging area is a wooden palette with an open gaylord on it. ONE holds
+ * PALETTE_CAPACITY guns, and a further palette is earned on each rung listed in PALETTE_RUNGS.
+ * ⚠ THE LADDER IS BEING REWORKED (the ticket asked for a palette at level 6 and there is no level
+ * 6 today), so these are rung INDICES read against `levelOf` — never a level number typed into
+ * copy, and never a second copy of the thresholds. See `paletteCapacity`.
+ */
+export const PALETTE_CAPACITY = 10;
+export const PALETTE_RUNGS = [0, 3, 6];
+
+/**
+ * T68 req. 1/2 (settled) — how much of the productivity bar ONE staged gun is worth. The bar
+ * measures PRODUCTIVITY and has two feeds: a winning close (DESIGN.md §4.1a, sized by the close's
+ * return) and staging. A flat fifth of a bar per gun, as ruled, so five staged guns bank a rung.
+ * Flat rather than sized because a staged gun has no return to size against until it settles.
+ */
+export const STAGE_MULT_FILL = 0.2;
+
+/**
+ * T68 req. 5/6 — rats. ⚠ PROTOTYPE TUNING, INVENTED AND UNPLAYTESTED like the rest of this
+ * ticket's numbers. `RAT_SPAWN` is in the dock, away from the sale floor so a rat is never standing
+ * on the one patch of floor that does not count as filth.
+ */
+const RAT_MAX = 6;
+const RAT_DROP_MS = 20_000;
+const RAT_SPAWN = { x: -11, z: 5 };
+/** How much delirium eating a rat costs, as a fraction of the 0..1 bar. ⚠ Prototype tuning. */
+const RAT_DELIRIUM_COST = 0.15;
+
+/**
+ * T68 req. 4 — the density at which the meter pegs. "We can pick whatever number we want to
+ * display, even if it internally is more than the top level": the internal density is UNBOUNDED and
+ * keeps feeding the delirium ramp, while the BAR stops here. This is a display threshold, not a
+ * simulation cap — do not "fix" the ramp by clamping what feeds it.
+ *
+ * ⚠ DERIVED FROM THE MEASURED OPENING, NOT A ROUND GUESS. The first value tried here was 0.09 and
+ * it put a FRESH RUN AT MAXIMUM FILTH: the start holds 34 guns and 14 trash, and since T68 counts
+ * GUNS, that is 48 items over 477 m² = 0.1006 — already over the peg before the player takes a
+ * step. Delirium would open maxed and T67's whole arc (filth drives it, cleaning is relief) would
+ * run backwards.
+ *
+ * At 0.20 the measured readings are: opening floor 0.50, spotless 0.00, pegged at ~95 items. So the
+ * place starts HALF dirty, shipping and sweeping can take it to clean, and letting rats breed
+ * droppings pegs it. Those are the three conditions the meter has to separate, and this is the
+ * smallest round number that does.
+ *
+ * ⚠ Still PROTOTYPE TUNING. It is derived from the start-up mix, which is itself invented, so it
+ * needs a playtest judgment — but it is no longer a number that contradicts the game it measures.
+ */
+export const FILTH_BAD_DENSITY = 0.2;
+
+/**
  * Game ms per game hour, in `elapsedMs` units. NOTE the unit: `elapsedMs` is NOT real ms and is
  * not even game ms — `INGAME_SPEED` divides it, so a whole game day is
  * `GAME_DAY_MS = 86_400_000 / 60`. A game hour is therefore 60,000 of these, not 3,600,000.
@@ -554,6 +605,33 @@ const DOCK_INNER = { x0: -16.3, x1: -5.7, z0: -1.3, z1: 11.3 };
  */
 const WORK_INNER = { x0: -4.3, x1: 16.3, z0: -1.3, z1: 11.3 };
 
+function inRect(r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number): boolean {
+  return x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+}
+
+function rectArea(r: { x0: number; x1: number; z0: number; z1: number }): number {
+  return Math.max(0, r.x1 - r.x0) * Math.max(0, r.z1 - r.z0);
+}
+
+/**
+ * T68 req. 4 — the floor area the density is measured over. The whole building, one number, as
+ * ruled ("items per m² ... averaged across the whole map").
+ *
+ * DERIVED from the room rects this module already owns, NOT typed: re-planning a room moves the
+ * area with it instead of silently rescaling every filth reading in the game. The three rects are
+ * the INTERIOR of each room, which is the floor a mess can actually land on — wall-to-wall extents
+ * would count space the player can never put anything in.
+ *
+ * ⚠ Declared down HERE rather than beside FILTH_BAD_DENSITY because `const` is not hoisted: the
+ * rects above are in the same module and reading them from a line further up is a TDZ crash.
+ *
+ * ⚠ This covers the Dock, the Main Work Room and the sale floor only. Rooms added by T54's re-plan
+ * are NOT in here, so a new room's mess counts against an area that does not include it — add the
+ * rect when a room is added. Until then the density reads slightly high in a bigger building.
+ */
+export const FILTH_AREA_M2 =
+  rectArea(DOCK_INNER) + rectArea(WORK_INNER) + rectArea(SALE_FLOOR);
+
 /**
  * The kinds of mess, in the order they are dealt out at start-up. Weighted toward plain waste so
  * the floor reads as generally filthy rather than as a museum of one novelty item; `pee` is rare
@@ -843,6 +921,19 @@ export class GameEngine {
     // one it forgets is a trade. Diffing the book needs no maintenance.
     const bookBefore = TradeSignature(this.state);
     const result = this.apply(cmd);
+    // `apply()` is an exhaustive switch with NO default, so TypeScript proves every member of the
+    // union returns a result — and proves nothing at runtime. A command that matches no case falls
+    // off the end as `undefined`, and this line used to dereference it: a STALE command type did
+    // not no-op, it CRASHED the page. T68 hit this for real by deleting `unstageGun` while a save
+    // or a caller could still name it.
+    //
+    // Refusing loudly rather than swallowing: a silent no-op is how a dead key hides behind a
+    // prompt that still advertises it, and this project's rule is the opposite — a refusal is
+    // answered in words. The command name is named so the failure is diagnosable.
+    if (result === undefined) {
+      this.notify();
+      return { ok: false, message: `Unknown command: ${String((cmd as { type?: string })?.type)}` };
+    }
     if (result.ok) {
       if (TradeSignature(this.state) !== bookBefore) this.state.deskTrades++;
       // rules may listen for any command; they react *after* the command's own
@@ -1233,6 +1324,24 @@ export class GameEngine {
    * is belt-and-braces — but a save loaded from an older build gets topped up here for
    * free, which is the useful half.
    */
+  /**
+   * T68 req. 3 (settled): how many guns the staging area holds right now. One wooden palette
+   * with an open gaylord holds PALETTE_CAPACITY, and a further palette arrives on each rung in
+   * PALETTE_RUNGS the player has reached.
+   *
+   * ⚠ THE RUNGS ARE INDEXED, NOT TYPED. The ticket asked for palettes at level 3 and level 6 and
+   * recorded that "there is no level 6 — the ladder is being reworked", so this reads PALETTE_RUNGS
+   * against `levelOf(savings)` rather than against a level number written in copy. On TODAY'S
+   * ladder (five rungs, top index 4) that yields two palettes — 0 and 3 — and the third appears on
+   * its own the day the reworked ladder has an index 6. Nothing here has to be edited then.
+   */
+  paletteCapacity(s: GameState): number {
+    const level = levelOf(s.accounts.savings);
+    let n = 0;
+    for (const rung of PALETTE_RUNGS) if (level >= rung) n += 1;
+    return Math.max(1, n) * PALETTE_CAPACITY;
+  }
+
   private syncSlotLadder(): void {
     const s = this.state;
     // Loop, not if: a save or a large cash-out can clear several rungs at once.
@@ -1871,28 +1980,33 @@ export class GameEngine {
       case 'stageGun': {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || !gun.carried) return fail('Carry the gun to the outgoing zone');
+        // T68 req. 2/3: the gaylord has a capacity, and it is the rungs you have reached that
+        // buy more of them. Ten guns on the first palette.
+        const cap = this.paletteCapacity(s);
         const n = s.guns.filter(g => g.staged).length;
+        if (n >= cap) {
+          return fail(
+            `The gaylord holds ${cap} — clear it at the ${hourLabel(SETTLEMENT_HOUR)} settlement`,
+          );
+        }
         gun.carried = false;
         gun.staged = true;
         gun.x = STAGE_X0 + (n % 5) * STAGE_DX;
         gun.z = STAGE_Z0 + Math.floor(n / 5) * STAGE_DZ;
+        // T68 req. 1/2 (settled): staging feeds the SAME productivity bar a winning close fills.
+        // One bar, two paths — the bar measures PRODUCTIVITY, and loading a pallet is work.
+        // Filling it here is what makes the warehouse a second engine for the same reward.
+        this.advanceMultBar(s, STAGE_MULT_FILL);
         // The hour is READ, not typed. It used to be a hardcoded `18:00`, which went stale the
         // day the settlement moved and would have told the player a wrong time in their own
         // words — and 24-hour on top of that, in a game that says 8:00 PM everywhere else.
         this.toast(`Staged ${gun.name} for auction — settles at ${hourLabel(SETTLEMENT_HOUR)}`);
         return { ok: true };
       }
-      case 'unstageGun': {
-        // settled T04 behavior: retrieving a staged gun keeps its fouling level
-        // but resumes the fouling timer (it's no longer "handled")
-        const gun = s.guns.find(g => g.id === cmd.id);
-        if (!gun || !gun.staged) return fail('Gun is not staged');
-        if (s.guns.some(g => g.carried)) return fail('Already carrying a gun');
-        gun.staged = false;
-        gun.carried = true;
-        this.toast(`Retrieved ${gun.name} — fouling timer resumed`);
-        return { ok: true };
-      }
+      // T68 req. 2: `unstageGun` is GONE, and so is the prompt that offered it. A gun loaded
+      // into the gaylord stays loaded until the settlement ships it. The player is not warned —
+      // the warning was the thing that made staging feel like a trap; the fix is that the game
+      // simply stops offering a key that no longer exists (never advertise a dead key).
       case 'pickupPackage': {
         const pkg = s.packages.find(p => p.id === cmd.id);
         if (!pkg || pkg.opened) return fail('Package not available');
@@ -1956,6 +2070,39 @@ export class GameEngine {
         const item = s.trash.find(t => t.id === cmd.id);
         if (!item) return fail('Nothing to clean up');
         s.trash = s.trash.filter(t => t.id !== cmd.id);
+        return { ok: true };
+      }
+      case 'consumeRat': {
+        const rat = (s.rats ?? []).find(r => r.id === cmd.id);
+        if (!rat) return fail('No rat there');
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        s.rats = (s.rats ?? []).filter(r => r.id !== cmd.id);
+        // T68 req. 5 (settled): the FIRST item in the game the player spends delirium ON PURPOSE to
+        // buy cleanliness. The holster goes the other way — it spends delirium for relief — so the
+        // two consumables are MIRROR IMAGES and the direction has to be legible in the words or
+        // one of them reads as a bug. This one says it costs you.
+        //
+        // The filth drop is not a second effect to write: removing the rat is enough, because
+        // `filthDensity` counts rats. What it does NOT remove is the droppings already laid — those
+        // are trash now and need [E], which is the point of the trade being two-step.
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0, effects: [] });
+        const before = d.level;
+        d.level = Math.min(1, d.level + RAT_DELIRIUM_COST);
+        d.tier = Math.min(DELIRIUM_TIERS, Math.max(0, Math.ceil(d.level * DELIRIUM_TIERS)));
+        // A tier crossed going UP draws an effect, exactly as the ramp does — the pools are the
+        // only source, so nothing here invents one.
+        for (const pool of DELIRIUM_POOLS.slice(0, d.tier)) {
+          const pick = pool[Math.floor(Math.random() * pool.length)];
+          if (!d.effects.includes(pick)) {
+            d.effects.push(pick);
+            break;
+          }
+        }
+        this.toast(
+          d.level > before
+            ? `Gone. One less mess on the floor — and something worse in your head.`
+            : `Gone. One less mess on the floor. Your head was already past this.`,
+        );
         return { ok: true };
       }
       case 'collectHolster': {
@@ -2678,6 +2825,94 @@ export class GameEngine {
    * iteration: an eased ramp would need a rate constant nobody has chosen, and a JUMP is honest
    * about the inputs while the numbers are still guesses (T67 §8.2).
    */
+  /**
+   * T68 req. 5/6 — the rat population for the current filth, and the dropping cadence.
+   *
+   * ARRIVAL is gated on the first ladder room opening (Storage / Photo Room / Cleaning-Mod), which
+   * is DERIVED here from `lockedRooms()` rather than stored as a flag: a room is open because
+   * savings crossed a line, so "at least one door has opened" is true or false the moment you ask.
+   * No latch to go stale, and no second way to say it.
+   *
+   * POPULATION grows with filth, which is req. 5's "the rats will show up quicker" — and because
+   * rats lay droppings on a cadence that ALSO shortens with filth, the room has a real feedback
+   * loop: filth breeds rats, rats breed filth. `F CONSUME RAT` is the only lever the player gets
+   * over it, and it costs delirium.
+   *
+   * ⚠ The cadence and the caps below are PROTOTYPE TUNING, unplaytested, like every other number
+   * in this ticket.
+   */
+  private syncRats(s: GameState): void {
+    const doorsOpened =
+      Object.keys(GameEngine.roomThresholds()).length - this.lockedRooms().length;
+    if (doorsOpened < 1) return;
+    const rats = (s.rats ??= []);
+    const frac = this.filthFrac(s);
+    // Two rats on a clean-ish building, up to six in a filthy one. Filth buys rats faster, not
+    // more rats forever — the cap is what keeps the loop from ending the game.
+    const want = Math.min(RAT_MAX, 2 + Math.floor(frac * (RAT_MAX - 2)));
+    while (rats.length < want) {
+      rats.push({
+        id: `rat-${rats.length}-${Math.floor(Math.random() * 1e6)}`,
+        x: RAT_SPAWN.x + (Math.random() - 0.5) * 4,
+        z: RAT_SPAWN.z + (Math.random() - 0.5) * 4,
+        bornMs: s.elapsedMs,
+      });
+    }
+    // Droppings. The interval SHORTENS as the room gets filthier (req. 5), down to a fifth of the
+    // base cadence at maximum filth.
+    const interval = RAT_DROP_MS * (1 - 0.8 * frac);
+    for (const r of rats) {
+      const from = r.lastDropMs ?? r.bornMs;
+      if (s.elapsedMs - from < interval) continue;
+      r.lastDropMs = s.elapsedMs;
+      s.trash.push({
+        id: `rat-drop-${r.id}-${Math.floor(Math.random() * 1e6)}`,
+        x: r.x + (Math.random() - 0.5) * 1.5,
+        z: r.z + (Math.random() - 0.5) * 1.5,
+        kind: 'droppings',
+      });
+    }
+  }
+
+  /**
+   * T68 req. 4 — the 0..1 filth reading EVERY consumer shares: the delirium ramp and the HUD's
+   * meter. One method, so what the player sees and what the engine feels cannot drift apart — the
+   * same rule that put FILTH_MAX in one place in T67.
+   *
+   * The meter pegs at FILTH_BAD_DENSITY while `filthDensity` itself keeps climbing. That asymmetry
+   * is the ruling: the bar shows an arbitrary "bad" threshold, the simulation does not cap.
+   */
+  filthFrac(s: GameState): number {
+    return Math.min(1, this.filthDensity(s) / FILTH_BAD_DENSITY);
+  }
+
+  /**
+   * T68 req. 4 (settled) — filth is a DENSITY over the whole map, not a count against a ceiling.
+   *
+   * What counts: every trash item, every gun, and every rat — EXCEPT anything on the sale floor
+   * (the staging area IS the sale floor, so a staged gun has left the dirty part of the building)
+   * and except holsters, which are equipment rather than mess.
+   *
+   * Two consequences worth stating rather than discovering later:
+   * 1. **Shipping is cleaning.** Staged guns stop counting, so the daily settlement is the single
+   *    biggest filth drop in the game. That falls out of the geometry, not from a rule added for it.
+   * 2. **"Averaged across the whole map" is the user's wording and it is ONE number.** A filthy
+   *    corner and a clean one average out, so the player cannot fix one room and watch the bar
+   *    move much. Recorded as a choice.
+   *
+   * UNBOUNDED, as ruled — nothing here clamps. The clamp lives in `filthFrac`.
+   */
+  filthDensity(s: GameState): number {
+    let items = 0;
+    for (const t of s.trash) if (!inRect(OUTGOING_ZONE, t.x, t.z)) items += 1;
+    for (const g of s.guns) {
+      if (g.staged) continue;
+      if (!inRect(OUTGOING_ZONE, g.x, g.z)) items += 1;
+    }
+    for (const r of s.rats ?? []) if (!inRect(OUTGOING_ZONE, r.x, r.z)) items += 1;
+    return items / FILTH_AREA_M2;
+  }
+
   private rampDelirium(dt: number): void {
     const s = this.state;
     if (!s || s.phase === 'menu' || s.phase === 'gameover') return;
@@ -2696,7 +2931,7 @@ export class GameEngine {
     const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
     const span = DELIRIUM_WAKE_FULL_H - DELIRIUM_WAKE_GRACE_H;
     const wake = Math.min(1, Math.max(0, (hoursAwake - DELIRIUM_WAKE_GRACE_H) / span));
-    const filth = Math.min(1, s.trash.length / FILTH_MAX);
+    const filth = this.filthFrac(s);
     d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
 
     // 0..4. Tier 0 is "flat", and it is NOT reserved for the gate: a player who cleans the floor
@@ -3097,6 +3332,7 @@ export class GameEngine {
     // Delirium ramps on the same continuous beat as rust (T67): it is a function of how long
     // it has been, not of anything the player does, so it needs one call site rather than one
     // per command that could change sleep or filth.
+    this.syncRats(s);
     this.rampDelirium(dt);
 
     // calendar events (bills etc.) fire in every phase — the landlord doesn't care where you are

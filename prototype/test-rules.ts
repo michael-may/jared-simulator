@@ -4,7 +4,7 @@
  *   npx esbuild test-rules.ts --bundle --platform=node --format=esm --outfile=test-rules.mjs \
  *     --loader:.json=json && node test-rules.mjs
  */
-import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE, SIM_MS_PER_GAME_MINUTE } from './src/engine/GameEngine';
+import { GameEngine, SEED_GRANT, STARTING_DEBT, OUTGOING_ZONE, PALETTE_CAPACITY, SIM_MS_PER_GAME_MINUTE } from './src/engine/GameEngine';
 import eventsJson from './src/assets/game/events.json';
 import rulesJson from './src/assets/game/rules.json';
 import { RuleDispatcher, loadRules, parseEmailBody, ConditionSpec, EffectSpec } from './src/engine/Rules';
@@ -1048,7 +1048,13 @@ console.log('\n== 13. the stage grid lands on the sale floor ==');
     if (!engine.dispatch({ type: 'pickupGun', id: g.id }).ok) continue;
     if (engine.dispatch({ type: 'stageGun', id: g.id }).ok) staged++;
   }
-  check('the guns stage', staged === guns.length, `${staged}/${guns.length}`);
+  // ⚠ Premise repaired for T68 req. 2, assertion NOT relaxed: staging used to be unbounded, so
+  //   this demanded every gun in the crate go in. The gaylord now holds PALETTE_CAPACITY, so the
+  //   true claim is "exactly one palette's worth goes in and the rest are REFUSED" — a stronger
+  //   statement than the old one, which only ever checked a count.
+  check('the guns stage up to one palette, then refuse',
+    staged === PALETTE_CAPACITY && staged < guns.length,
+    `${staged}/${guns.length}, capacity ${PALETTE_CAPACITY}`);
   const onPatch = (g: { x: number; z: number }) =>
     g.x >= OUTGOING_ZONE.x0 && g.x <= OUTGOING_ZONE.x1 &&
     g.z >= OUTGOING_ZONE.z0 && g.z <= OUTGOING_ZONE.z1;

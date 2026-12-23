@@ -55,7 +55,7 @@ export interface NearbyTarget {
     | 'bench'
     | 'photo'
     | 'stage'
-    | 'unstage'
+    | 'rat'
     | 'package'
     | 'openpkg'
     | 'trash'
@@ -2208,11 +2208,20 @@ export class WarehouseRenderer {
       // loop is not segment-testing every prop in the building to find the nearest one.
       if (d < bestDist && this.lineOfSight(gx, gz)) {
         bestDist = d;
-        // staged guns on the sale floor can be retrieved (T04 settled behavior:
-        // fouling timer resumes, fouling level is kept)
-        best = gun.staged
-          ? { kind: 'unstage', id: gun.id, label: gun.name }
-          : { kind: 'gun', id: gun.id, label: gun.name };
+        // T68 req. 2: a staged gun is NO LONGER A TARGET AT ALL. It used to offer RETRIEVE,
+        // which was a promise the mechanic no longer keeps. Skipping it here rather than offering
+        // a dead key is how "we removed the references to unstaging" lands in the prompt: the
+        // player simply never sees the offer, and nothing advertises a key that is gone.
+        if (gun.staged) continue;
+      }
+    }
+    // Rats (T68 req. 5/6). `promptKey` gives every non-gun/package target F, so this reads
+    // "[F] CONSUME RAT" without a second key mapping to keep in step.
+    for (const rat of state.rats ?? []) {
+      const d = this.distXZ(rat.x, rat.z);
+      if (d < bestDist && this.lineOfSight(rat.x, rat.z)) {
+        bestDist = d;
+        best = { kind: 'rat', id: rat.id, label: 'rat' };
       }
     }
     for (const holster of state.holsters) {

@@ -112,6 +112,26 @@ export interface TrashItem {
   kind?: 'waste' | 'box' | 'droppings' | 'pee';
 }
 
+/**
+ * A rat. T68 req. 5/6 (settled).
+ *
+ * Rats are FILTH-PRODUCING, not merely filth: they add droppings on a timer, and T68 req. 5 makes
+ * that timer SHORTER as the room gets filthier, which is the propagation loop the ticket asked
+ * for. They arrive after the first new door unlocks and they PERSIST — the user ruled that a
+ * one-time reveal would leave a rat that does nothing, which reads as a bug.
+ *
+ * `bornMs` is game time, so the dropping cadence survives a save without a second clock.
+ */
+export interface Rat {
+  id: string;
+  x: number;
+  z: number;
+  /** game ms the rat arrived; the dropping cadence is measured from here */
+  bornMs: number;
+  /** game ms this rat's last dropping was laid; `undefined` = never laid one yet */
+  lastDropMs?: number;
+}
+
 export interface Holster {
   id: string;
   x: number;
@@ -301,6 +321,17 @@ export interface GameState {
    * missing struct as a fresh zeroed one.
    */
   delirium?: Delirium;
+  /**
+   * The rats in the building (T68 req. 5/6).
+   *
+   * Optional, and absent on a save written before T68 — the same no-migration rule as `delirium`
+   * and `TrashItem.kind`. Readers use `s.rats ?? []`.
+   *
+   * They PERSIST once they arrive (ruled): a rat that vanished after the intro rush would be a
+   * prop with no mechanic, and the mechanic — dropping filth faster in a filthier room — is the
+   * point. `F CONSUME RAT` is how the player gets rid of one, and it costs delirium to do it.
+   */
+  rats?: Rat[];
   lastDeliveryDay: string;
   /** lifetime broker earnings — used for the "return to trading" goal */
   brokerEarned: number;
@@ -468,7 +499,10 @@ export type Command =
   | { type: 'cleanGun'; id: string }
   | { type: 'photographGun'; id: string; quality: number }
   | { type: 'stageGun'; id: string }
-  | { type: 'unstageGun'; id: string }
+  // `unstageGun` is REMOVED (T68 req. 2): a gun loaded into the gaylord stays loaded until the
+  // settlement ships it. Deleting the command is what makes the prompt honest — the view can no
+  // longer offer a key whose handler is gone.
+  | { type: 'consumeRat'; id: string }
   | { type: 'pickupPackage'; id: string }
   | { type: 'dropPackage'; x: number; z: number }
   | { type: 'dropGun'; x: number; z: number }
