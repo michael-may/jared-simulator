@@ -229,6 +229,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // thresholds itself — one copy of "savings >= threshold", the same reason the engine
     // exposes `nextSlot` instead of making every client do the arithmetic.
     this.renderer.roomLockProvider = (room) => this.engine.engine.roomLock(room);
+    // Doors were renderer-local for a long time and that was written down as deliberate:
+    // `doorOpened` answers "when did it open", which is what a rule wants, and nothing else
+    // needed the fact. A save needs it — every route back to the desk rebuilds this renderer
+    // and every leaf is built shut, so the building used to forget itself on each visit.
+    // The renderer stays the ONLY writer; the engine holds a mirror so it survives.
+    this.renderer.doorStateSink = (open) => this.engine.dispatch({ type: 'doorStates', open });
+    this.renderer.applyDoorState(this.engine.engine.state.doors);
     this.room.set(this.renderer.room);
     this.renderer.start();
     // Drop in. Every route into the warehouse is a click or an ENTER on another screen, so
@@ -924,11 +931,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         void this.sleepSequence();
         break;
       case 'door': {
-        // Door state itself stays renderer-local — the leaf swings here and nowhere else.
-        // What is *not* renderer-local is the moment it swings: an open raises `doorOpened`
-        // below, so content can hang a thing off a doorway without the engine ever holding
-        // a door. State would have to be persisted to answer "is it open right now"; an
-        // event answers "when did it open", which is what rules actually want.
+        // The leaf still swings HERE and nowhere else — the engine holds a mirror of the
+        // result only so it survives a trip to the desk, and the renderer pushes it through
+        // its own sink rather than this path writing state. What is *not* renderer-local is
+        // the moment it swings: an open raises `doorOpened` below, so content can hang a
+        // thing off a doorway without the engine ever having to know which wall it is on.
         const lock = this.renderer.doorLock(target.id);
         if (lock) {
           // A blocked keypress still answers. The prompt already shows the rung; the toast

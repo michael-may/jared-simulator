@@ -397,6 +397,23 @@ export interface GameState {
    * point. `F CONSUME RAT` is how the player gets rid of one, and it costs delirium to do it.
    */
   rats?: Rat[];
+  /**
+   * Which doorway leaves the player has swung open (T68). Keyed by the renderer's door id —
+   * `"door:z-2:-1"`, derived from the wall spec, NOT from the content key, so a rename in
+   * content cannot orphan a record and a re-planned map leaves unreadable entries rather
+   * than mis-opening a different doorway.
+   *
+   * Optional: absent on a save written before this, and every reader treats absent as "all
+   * shut", which is what the layout has always done. No migration.
+   *
+   * **This is the renderer's fact, mirrored here — never the other way round.** The leaf
+   * swings in the renderer and nothing else moves it; the engine holds the copy only so the
+   * swing survives leaving the warehouse. A door the ladder re-locks is shut by the renderer
+   * and the mirror follows it down, so the record is always the current truth rather than an
+   * intention that outlives the permission. Reopening is the player's action, not the
+   * mirror's: "nothing opens on its own" still holds after a load.
+   */
+  doors?: Record<string, boolean>;
   lastDeliveryDay: string;
   /** lifetime broker earnings — used for the "return to trading" goal */
   brokerEarned: number;
@@ -675,6 +692,16 @@ export type Command =
    * modal or a mechanic unlock gets hung off a door.
    */
   | { type: 'doorOpened'; door: string }
+  /**
+   * Mirror the renderer's door leaves into the save. The renderer is the ONLY writer of a
+   * door's open state — it owns the leaf and the collider — so this carries its whole map
+   * rather than one door, and there is no path here that could disagree with it. Written on
+   * every swing AND on every forced shut by the ladder, through one call.
+   *
+   * Raises no trigger: `doorOpened` answers "when did it open", this answers "is it open
+   * now", and only the first is news.
+   */
+  | { type: 'doorStates'; open: Record<string, boolean> }
   /** Take a rules-raised modal down. The view calls this when the player dismisses it. */
   | { type: 'closeModal' }
   /**

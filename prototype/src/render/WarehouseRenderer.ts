@@ -1236,6 +1236,8 @@ export class WarehouseRenderer {
    * disagreeing about what is open (the same reason `nextSlot` exists on the engine).
    */
   roomLockProvider: ((room: string) => RoomLock | null) | null = null;
+  /** Receives the whole open/shut map whenever a leaf moves. See `noteDoors`. */
+  doorStateSink: ((open: Record<string, boolean>) => void) | null = null;
   private nearbyKey = '';
   onLockChange: ((locked: boolean) => void) | null = null;
 
@@ -1706,6 +1708,7 @@ export class WarehouseRenderer {
    */
   private applyRoomLocks(): void {
     if (!this.roomLockProvider) return;
+    let relocked = false;
     for (const d of this.doors) {
       const lock = this.lockOf(d);
       if (lock) {
@@ -1715,6 +1718,10 @@ export class WarehouseRenderer {
           d.t = 0;
           d.hinge.rotation.y = d.base;
           this.setDoorBox(d, true);
+          // A door the ladder re-shut is shut in the save too. Without this the record
+          // keeps the `true` the player earned, and the next load hands them a doorway
+          // that opens itself — the one thing "nothing opens on its own" forbids.
+          relocked = true;
         }
         d.locked = true;
         continue;
@@ -1724,6 +1731,7 @@ export class WarehouseRenderer {
       // their business, and so is opening it (see toggleDoor).
       d.locked = false;
     }
+    if (relocked) this.noteDoors();
   }
 
   /** Toggle the nearest door, if any. Returns the room it leads to, or null when there is
@@ -1738,7 +1746,48 @@ export class WarehouseRenderer {
     // closing on a lock change is not the player's action to hear.
     this.playDoorSound(hit.door.open);
     this.playHingeSqueak(hit.door.open);
+    this.noteDoors();
     return hit.label;
+  }
+
+  /**
+   * Hand the caller the whole open/shut map, so the shell can mirror it into the save.
+   *
+   * The renderer is the ONLY writer of a leaf's state — it owns the hinge, the collider and
+   * the ladder — so this is a push of the truth rather than a second source to reconcile.
+   * Fired on the player's swing AND on a forced shut below, through this one call, so there
+   * is no path by which a record outlives the leaf it describes.
+   */
+  private noteDoors(): void {
+    if (!this.doorStateSink) return;
+    const open: Record<string, boolean> = {};
+    for (const d of this.doors) if (d.open) open[d.id] = true;
+    this.doorStateSink(open);
+  }
+
+  /**
+   * Restore which leaves the player had swung open, from `state.doors`. Called once, before
+   * `start()`, because a warehouse visit rebuilds the renderer and every leaf is built shut —
+   * without this the building forgets itself every time you go back to the desk.
+   *
+   * Only ever makes a door OPEN. A leaf is never opened here that the caller did not record,
+   * and `applyRoomLocks()` on the first frame shuts back anything the ladder holds — the same
+   * order the live game uses, so a relocked room cannot be walked into on the strength of a
+   * save written before the relock.
+   *
+   * `dir` is left at its default. It is picked from the side the player stands on when they
+   * swing, which has not happened yet; a restored leaf simply swings one consistent way when
+   * they do, and pretending to know the swing direction from a save would be theatre.
+   */
+  applyDoorState(open: Record<string, boolean> | undefined): void {
+    if (!open) return;
+    for (const d of this.doors) {
+      if (!open[d.id]) continue;
+      d.open = true;
+      d.t = 1;
+      d.hinge.rotation.y = d.base + d.dir * DOOR_SWING;
+      this.setDoorBox(d, false);
+    }
   }
 
   /** Sign for the leaf to rotate so it opens AWAY from the player.

@@ -2735,6 +2735,14 @@ export class GameEngine {
         this.rules.raise({ trigger: 'doorOpened', door: cmd.door });
         return { ok: true };
       }
+      case 'doorStates': {
+        // A mirror of the renderer, not a second opinion about it. The map REPLACES the old
+        // one rather than merging, because a door the ladder shut must not keep a stale
+        // `true` — merging would make this the only path where a record could outlive the
+        // permission that produced it. Absent keys are simply shut.
+        this.state.doors = { ...cmd.open };
+        return { ok: true };
+      }
       case 'closeModal': {
         this.state.modal = null;
         return { ok: true };
