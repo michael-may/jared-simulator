@@ -327,7 +327,59 @@ def build_peg_rule():
     return join_export('pr_', 'PegRule', OUT_PROPS)
 
 
+def build_camera_body():
+    """A cheap boxy instant camera — the LEVEL 1 camera, and deliberately the least capable
+    thing in the room.
+
+    Why this is a separate prop from `build_camera_tripod` and not a variant of it: the tripod
+    prop has a full field camera joined onto its head, so shipping it as the room's only camera
+    meant LEVEL 1 opened on a large-format field camera on a 1.5 m tripod. The player's first
+    photo station was supposed to be a polaroid with three sheets of film and no autofocus, and
+    the room was advertising the opposite. The tripod prop is now gated to tier 3 (where the
+    card says TRIPOD) and this is what sits on the shelf below it.
+
+    ⚠ It is intentionally crude: one lens cylinder, a flash bar, a viewfinder block, a shutter
+      button. Seven parts against the tripod camera's fourteen. "Very basic" is the brief, and
+      the difference has to be visible from across the room or the tier-3 upgrade has nothing to
+      upgrade FROM.
+
+    Faces +X (the lens), origin at the base, same rule as every other prop here.
+    """
+    purge(['cb_'])
+    parts = []
+
+    BW, BD, BH = 0.20, 0.105, 0.15          # width (Y), depth (X), height (Z)
+    zc = BH / 2                              # body sits ON z=0, so its centre is half its height
+    add_cube('cb_body', (0, 0, zc), (BD, BW, BH), plastic_white, parts)
+    # A dark front plate rather than one flat white mass — the two-tone is most of what makes it
+    # read as a camera and not as a white brick.
+    add_cube('cb_face', (BD / 2 + 0.004, 0, zc), (0.012, BW * 0.86, BH * 0.80), plastic_dark, parts)
+
+    # Lens: barrel + glass, cylinders only. Sits low on the face, under the flash.
+    add_cyl('cb_lens', (BD / 2 + 0.030, 0, zc - 0.012), 0.040, 0.048, plastic_dark, parts,
+            rot=(0, math.pi / 2, 0), vertices=12)
+    add_cyl('cb_glass', (BD / 2 + 0.056, 0, zc - 0.012), 0.028, 0.006, lens_glass, parts,
+            rot=(0, math.pi / 2, 0), vertices=12)
+
+    # Flash bar across the top of the face. The widest single shape on the prop, and the one a
+    # player recognises from an instant camera.
+    add_cube('cb_flash', (BD / 2 + 0.008, 0, zc + BH * 0.36), (0.020, BW * 0.70, 0.030),
+             plastic_white, parts)
+    # Viewfinder block on top, offset toward the back (-X) so it is not centred over the lens.
+    add_cube('cb_finder', (-BD * 0.18, 0, zc + BH / 2 + 0.014), (0.046, 0.052, 0.028),
+             plastic_dark, parts)
+    # Shutter release, next to the finder, on the side a thumb reaches.
+    add_cyl('cb_shutter', (BD * 0.10, BW * 0.30, zc + BH / 2 + 0.008), 0.013, 0.016,
+            plastic_red, parts, vertices=8)
+    # Film eject slot on the face, below the lens: a polaroid has nowhere else for the print.
+    add_cube('cb_slot', (BD / 2 + 0.006, 0, zc - BH * 0.34), (0.010, BW * 0.52, 0.014),
+             plastic_dark, parts)
+
+    return join_export('cb_', 'CameraBody', OUT_PROPS)
+
+
 build_camera_tripod()
+build_camera_body()
 build_bench_kit()
 build_peg_wrench()
 build_peg_brush()

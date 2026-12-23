@@ -148,6 +148,26 @@ export const NO_PHOTO_FACTOR = 0.5; // staged without a photo sells at half pric
  * up with three sheets on the label and four in the tank.
  */
 export const PHOTO_SHOTS_TIER1 = 3;
+
+/**
+ * How much light the PHOTO ROOM gives, by station tier — the ONE number for how dark the room
+ * is (tickets/T69).
+ *
+ * Two consumers, one fact, and they cannot be allowed to disagree: the grade in
+ * `station-rigs.ts` charges the player for a slow shutter in a dim room, and the warehouse
+ * renderer builds the room's actual light from it. A room darker than the grade thinks is a
+ * penalty for lighting the art did not provide; a room brighter is a free pass on a term the
+ * card is still charging for.
+ *
+ * Tier 1 also FLICKERS (renderer-side — `updatePhotoRoom`), which is a state of this level
+ * rather than a different brightness: the tube is dying, not dimmer by design.
+ */
+export const PHOTO_ROOM_LIGHT = [0.42, 1.0] as const;
+
+/** `PHOTO_ROOM_LIGHT[tier - 1]`, clamped. Index 0 is tier 1. */
+export function photoRoomLight(tier: number): number {
+  return PHOTO_ROOM_LIGHT[Math.min(PHOTO_ROOM_LIGHT.length - 1, Math.max(0, Math.round(tier) - 1))];
+}
 // The staging patch inside the Outgoing (sale floor) room. Single source for the
 // engine's stage-slot grid AND the renderer's green floor marking — they were two
 // typed copies and drifted: the room became its own ROOMS entry while the stage grid

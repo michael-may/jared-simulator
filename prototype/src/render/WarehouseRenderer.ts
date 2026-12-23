@@ -17,6 +17,7 @@ import {
   STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
 } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
+import { photoRoomLight } from '../engine/GameEngine';
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
   noduleColor, noduleSpots, noduleSpacing, NODULE_COUNT, NoduleCandidate, NoduleSpot,
@@ -282,6 +283,19 @@ const STINK_CLIMB_HEIGHT = 0.5;
 const HOLSTER_Y = 0.9;
 /** Drop-ceiling height — 3.0m (10ft) commercial standard; 2.75m read cramped at eye height. */
 const CEIL_H = 3.0;
+
+/**
+ * A stable 0..1 from an integer, for anything that has to vary without varying between runs.
+ * `Math.random()` is banned for scene dressing: a bug screenshot has to be reproducible, and a
+ * flicker that re-rolls per frame cannot be screenshotted at all (the pegboard hang and the
+ * fouling nodules follow the same rule).
+ */
+function hashUnitInt(a: number, salt: number): number {
+  let h = Math.imul(a + 1, 374761393) ^ Math.imul(salt + 1, 2246822519);
+  h ^= h >>> 13;
+  h = Math.imul(h, 1274126177);
+  return ((h >>> 0) % 10000) / 10000;
+}
 
 const WALL_H = 5;
 const WALL_T = 0.2;
@@ -1131,6 +1145,8 @@ export class WarehouseRenderer {
   private keys = new Set<string>();
   private gunMeshes = new Map<string, THREE.Group>();
   private hemi!: THREE.HemisphereLight;
+  /** What `applyDoorEscalation` computed for the fill this frame. `applyRoomLighting` scales it. */
+  private hemiBase = 1.0;
   /** Outside Place escalation state (T06) */
   private escalT = 0;
   private stabAcc = 0;
@@ -1243,6 +1259,23 @@ export class WarehouseRenderer {
    * disagreeing about what is open (the same reason `nextSlot` exists on the engine).
    */
   roomLockProvider: ((room: string) => RoomLock | null) | null = null;
+  /**
+   * Which photo station the player has, so the photo room can be built to match the card.
+   * Polled per frame rather than pushed, for the same reason `roomLockProvider` is: the tier is
+   * a fact about savings and savings moves while the player stands in the room.
+   */
+  photoTierProvider: (() => number) | null = null;
+  /** The photo room's own tubes and lights. Its own material instance — see buildLights. */
+  private photoTubes: THREE.MeshStandardMaterial[] = [];
+  private photoLights: THREE.PointLight[] = [];
+  /** Tube baseline intensity, read once at build, so the flicker multiplies a known number. */
+  private photoTubeBase = 2.2;
+  private photoLightBase = 22;
+  /** The shelf camera and the tripod rig, shown by tier. Null until their GLBs land. */
+  private camBodyGlb: THREE.Group | null = null;
+  private tripodGlb: THREE.Group | null = null;
+  /** True while the photo station is open: the camera is in the player's hands, not on display. */
+  private photoCamHeld = false;
   /** Receives the whole open/shut map whenever a leaf moves. See `noteDoors`. */
   doorStateSink: ((open: Record<string, boolean>) => void) | null = null;
   private nearbyKey = '';
@@ -1477,6 +1510,10 @@ export class WarehouseRenderer {
       this.checkRoom();
       this.checkNearby();
       this.applyRoomLocks();
+      // AFTER applyDoorEscalation, which sets `hemiBase`. Reordering these two silently removes
+      // the photo room's dimming rather than breaking anything loudly, so the order is the
+      // contract and `applyRoomLighting` says so.
+      this.applyRoomLighting(now / 1000);
       this.renderer.info.reset();
       this.composer.render();
       if (this.perfEl) this.perfTick(t);
@@ -2840,19 +2877,40 @@ export class WarehouseRenderer {
     for (const x of [8, 14]) spots.push([x, 15.5]); // outgoing
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xb9bdc2, metalness: 0.6, roughness: 0.5 });
     const tubeMat = new THREE.MeshStandardMaterial({ color: 0xf4fff6, emissive: 0xeafff2, emissiveIntensity: 2.2 });
-    for (const [x, z] of spots) {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.07, 0.36), frameMat);
-      frame.position.set(x, CEIL_H - 0.035, z);
-      this.scene.add(frame);
-      for (const dz of [-0.09, 0.09]) {
-        const tube = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.035, 0.09), tubeMat);
-        tube.position.set(x, CEIL_H - 0.075, z + dz);
-        this.scene.add(tube);
-      }
-      const light = new THREE.PointLight(0xeaf6ff, 22, 11, 1.8);
-      light.position.set(x, CEIL_H - 0.3, z);
-      this.scene.add(light);
+    for (const [x, z] of spots) this.addCeilFixture(x, z, frameMat, tubeMat);
+
+    // ⚠ THE PHOTO ROOM HAD NO FIXTURE. Every other room is in `spots` above; the photo room
+    // (x -5..3, z -12..-2) is in none of them, so it was lit only by the hemisphere fill —
+    // which is why it read as an unlit filing room rather than a darkroom. It gets one now, on
+    // its OWN tube material, because `applyRoomLighting` drives that material's emissive every
+    // frame and a shared material would make every other room in the building flicker with it.
+    //
+    // The tier gate is the room's own ladder: dim and stuttering on a tier-1 polaroid, steady
+    // and full from tier 2. That is the same `photoRoomLight` the grade charges for.
+    for (const x of [-2.5, 0.5]) {
+      const tube = new THREE.MeshStandardMaterial({ color: 0xf4fff6, emissive: 0xeafff2, emissiveIntensity: 2.2 });
+      const f = this.addCeilFixture(x, -7, frameMat, tube);
+      this.photoTubes.push(tube);
+      this.photoLights.push(f);
     }
+  }
+
+  /** One ceiling fluorescent: frame, two tubes, and the point light under them. Returns the light. */
+  private addCeilFixture(
+    x: number, z: number, frameMat: THREE.Material, tubeMat: THREE.Material,
+  ): THREE.PointLight {
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.07, 0.36), frameMat);
+    frame.position.set(x, CEIL_H - 0.035, z);
+    this.scene.add(frame);
+    for (const dz of [-0.09, 0.09]) {
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.035, 0.09), tubeMat);
+      tube.position.set(x, CEIL_H - 0.075, z + dz);
+      this.scene.add(tube);
+    }
+    const light = new THREE.PointLight(0xeaf6ff, 22, 11, 1.8);
+    light.position.set(x, CEIL_H - 0.3, z);
+    this.scene.add(light);
+    return light;
   }
 
   /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
@@ -3859,6 +3917,65 @@ export class WarehouseRenderer {
     osc.stop(t + 0.16);
   }
 
+  /**
+   * The photo room's light and its two cameras (tickets/T69).
+   *
+   * One place owns three facts that used to be able to contradict each other: what the card
+   * calls the station, what the room is actually lit at, and which camera is physically present.
+   * Before this the room shipped a large-format FIELD CAMERA ON A 1.5 M TRIPOD at every tier,
+   * while the card said POLAROID with three sheets of film and no autofocus — the room was
+   * advertising the tier-3 rig to a player on tier 1.
+   *
+   * Tier 1: a cheap instant camera on the shelf, and a tube that stutters. Tier 2: the same
+   * camera, steady light (the digital's automatic light balancing — see `photoRig`). Tier 3:
+   * the field camera on the tripod, which is the upgrade the card names.
+   */
+  private applyRoomLighting(t: number): void {
+    // Runs while the player is INSIDE the photo room only. Scaling the fill globally at all
+    // times would dim the work room too, and the room you are standing in is the one that has
+    // to look right — a darkroom you can see into through its doorway is not the same ask.
+    const here = this.roomAt(this.pos.x, this.pos.z) === 'Photo Room';
+    const tier = Math.min(3, Math.max(1, Math.round(this.photoTierProvider?.() ?? 1)));
+    // A dying tube: mostly full, with dropouts, plus mains hum so the lit part is not dead flat.
+    // Deterministic in `t` — no Math.random, so two frames at the same instant agree and a
+    // screenshot of a flicker is reproducible (the same rule the pegboard hang follows).
+    const flick = !here || tier >= 2 ? 1 : this.tubeFlicker(t);
+    const k = here ? photoRoomLight(tier) * flick : 1;
+    this.hemi.intensity = this.hemiBase * k;
+    if (this.photoLights.length) {
+      for (const l of this.photoLights) l.intensity = this.photoLightBase * k;
+      for (const m of this.photoTubes) m.emissiveIntensity = this.photoTubeBase * k;
+    }
+
+    // The tripod rig is never "picked up": you do not carry a tripod. The shelf camera is.
+    if (this.tripodGlb) this.tripodGlb.visible = tier >= 3;
+    if (this.camBodyGlb) this.camBodyGlb.visible = tier < 3 && !this.photoCamHeld;
+  }
+
+  /**
+   * A stuttering fluorescent, 0..1. Steps rather than sine-wobbles: a smooth dip reads as a
+   * slow pulse, and the thing that reads as a failing tube is the light being OFF and then on.
+   * 11 changes a second is faster than a blink and slower than a strobe.
+   */
+  private tubeFlicker(t: number): number {
+    const cell = Math.floor(t * 11);
+    const r = hashUnitInt(cell, 7);
+    // 72% full, 20% a dim ember, 8% almost out. The rare deep drop is what sells it — a tube
+    // that only ever dips to half is a dim tube, not a failing one.
+    const f = r < 0.72 ? 1 : r < 0.92 ? 0.34 : 0.10;
+    return f * (0.94 + 0.06 * Math.sin(t * 31));
+  }
+
+  /**
+   * The photo station opened or closed. The camera leaves the shelf with it — the player is
+   * holding it, and the viewfinder is what it sees. Only the shelf cameras: the tripod rig stays
+   * put (see `applyRoomLighting`).
+   */
+  setPhotoCamHeld(on: boolean): void {
+    this.photoCamHeld = on;
+    if (this.camBodyGlb) this.camBodyGlb.visible = !on && (this.photoTierProvider?.() ?? 1) < 3;
+  }
+
   private applyDoorEscalation(dt: number): void {
     this.escalT += dt;
     const d = this.distXZ(DOOR_POS[0], DOOR_POS[1]);
@@ -3866,7 +3983,12 @@ export class WarehouseRenderer {
 
     // tier 1+: light flicker (gated sine beats = irregular stutter)
     const flick = tier >= 1 && Math.sin(this.escalT * 23) * Math.sin(this.escalT * 7.7) > 0.2 ? 0.4 : 1;
-    this.hemi.intensity = 1.0 * flick * (tier >= 2 ? 0.75 : 1);
+    // ⚠ THE BASE, NOT THE INTENSITY. `hemi` is the light that dominates EVERY room — the point
+    // lights are a local delta on top of it — so the photo room's per-tier dimming has to scale
+    // this or it does nothing visible. Measured: pinning the photo room's two fixtures to 10%
+    // and to 100% produced two screenshots that were indistinguishable, because this fill never
+    // moved. So `applyRoomLighting()` owns `hemi.intensity` and runs after this, same frame.
+    this.hemiBase = 1.0 * flick * (tier >= 2 ? 0.75 : 1);
 
     // tier 2+: sickly red shift of background + fog
     const tint = tier >= 2 ? 0.75 : tier === 1 ? 0.12 : 0;
@@ -5364,12 +5486,18 @@ export class WarehouseRenderer {
     // staged furniture they are plain scene children with no rebuild path, and on a load failure
     // they are simply ABSENT rather than replaced by a box stand-in: the room then looks exactly
     // as it does today, which beats a second copy of the prop that has to be kept in step.
-    const dress = (url: string, at: [number, number, number], yaw: number): void => {
+    // ⚠ A SINK, NOT A RETURN VALUE. `grab` falls through to GLTFLoader on a cache miss, so the
+    // callback runs a frame or three LATER — `return out` handed back null on every cold load
+    // and the caller stored null forever, which reads exactly like "the prop was never built".
+    // Measured: both camera props were null in a live scene with the GLBs on disk.
+    const dress = (url: string, at: [number, number, number], yaw: number,
+                   sink?: (g: THREE.Group) => void): void => {
       grab(url, g => {
         g.position.set(at[0], at[1], at[2]);
         g.rotation.y = yaw;
         g.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.receiveShadow = true; });
         this.scene.add(g);
+        sink?.(g);
       });
     };
     // The tripod faces +X out of the builder. Object yaw maps +X to (cos yaw, 0, -sin yaw), so
@@ -5384,8 +5512,22 @@ export class WarehouseRenderer {
     const backdropZ = (photoRoom?.z0 ?? -12) + WALL_T / 2 + RAIL_T;
     const CAM_X = -2.5;
     const CAM_Z = -10.4;
-    dress('/models/props/cameratripod.glb', [CAM_X, 0, CAM_Z],
-      Math.atan2(-(backdropZ - CAM_Z), PHOTO_POS[0] - CAM_X));
+    const camYaw = Math.atan2(-(backdropZ - CAM_Z), PHOTO_POS[0] - CAM_X);
+    // TIER 3 ONLY. This prop is a field camera joined to its tripod, so shipping it at every
+    // tier put a large-format rig in front of a tier-1 player whose card said POLAROID, three
+    // sheets, no autofocus. `applyRoomLighting` shows it when the ladder says so.
+    dress('/models/props/cameratripod.glb', [CAM_X, 0, CAM_Z], camYaw, g => { this.tripodGlb = g; });
+
+    // The tier 1-2 camera, ON THE SHELF. The table top is 0.08 thick centred at y 0.8, so its
+    // surface is 0.84 and the prop's origin is at its base. Set down pointing at the backdrop
+    // (the yaw formula above, same derivation) rather than squared to the room: it reads as a
+    // camera that was mid-shot, and `setPhotoCamHeld` lifting it is then a camera being picked
+    // up rather than a prop blinking.
+    //
+    // Off to one side of the table rather than centred, because the gun goes on the shelf too
+    // and two props dead centre on a 1.4 m top read as one blob from the interact point.
+    dress('/models/props/camerabody.glb',
+      [PHOTO_POS[0] - 0.42, 0.84, PHOTO_POS[1] + 0.12], camYaw, g => { this.camBodyGlb = g; });
     // Bench top is 0.1 thick centred at y 0.9, so its surface is 0.95. The kit's origin is at
     // its base, so that is the y it goes at — anything less and the tray sinks into the wood.
     dress('/models/props/benchkit.glb', [BENCH_POS[0] + 0.2, 0.95, BENCH_POS[1]], Math.PI);

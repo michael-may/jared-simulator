@@ -112,9 +112,11 @@ export interface PhotoRig {
 
 // Owned by the engine, imported rather than restated: the engine decrements `gun.shotsLeft`
 // and refuses the fourth shot, so the budget's owner is the lower layer. A local copy here
-// would be a second number for one fact.
+// would be a second number for one fact. Same reason `light` is not typed as `0.42` below —
+// the renderer builds the room out of that same number, and the grade must not charge for a
+// darkness the room does not have.
 export { PHOTO_SHOTS_TIER1 } from '../../engine/GameEngine';
-import { PHOTO_SHOTS_TIER1 } from '../../engine/GameEngine';
+import { PHOTO_SHOTS_TIER1, photoRoomLight } from '../../engine/GameEngine';
 
 export function photoRig(tier: number): PhotoRig {
   const t = Math.min(3, Math.max(1, tier));
@@ -123,7 +125,7 @@ export function photoRig(tier: number): PhotoRig {
     manualAperture: t < 3,
     manualExposure: t < 2,
     sway: t >= 3 ? 0 : 1,
-    light: t >= 2 ? 1 : 0.42,
+    light: photoRoomLight(t),
     shots: t >= 2 ? Number.POSITIVE_INFINITY : PHOTO_SHOTS_TIER1,
   };
 }

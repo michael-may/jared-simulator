@@ -11,7 +11,7 @@
   removeItem(k: string) { this._m.delete(k); },
 };
 
-import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, RUST_VALUE_LOSS } from './src/engine/GameEngine';
+import { GameEngine, CLEAN_FOUL_FLOOR, PHOTO_SHOTS_TIER1, RUST_VALUE_LOSS, photoRoomLight } from './src/engine/GameEngine';
 import { ladderRungs, rungOfGear } from './src/engine/ladder';
 import {
   SCRUB_PX_PER_TICK, SCRUB_OFFFACE_FACTOR, scrubProgress, scrubFouling, scrubFactor,
@@ -25,7 +25,10 @@ const ck = (n: string, c: boolean, d = '') => { c ? pass++ : fail++; console.log
 // ---------------------------------------------------------------- ladder
 const rungs = ladderRungs();
 ck('nine rungs', rungs.length === 9, JSON.stringify(rungs));
-ck('photo room L3 / clean room L4', rungOfGear('photo2') === 5 && rungOfGear('clean2') === 6
+// Named for what it ASSERTS, not for the room order that used to sit beside it: these are the
+// four GEAR rungs. The room unlocks moved to L1/L2/L3 (see test-rules.ts) and the gear numbers
+// deliberately did not follow.
+ck('gear rungs are 5, 6, 7, 8', rungOfGear('photo2') === 5 && rungOfGear('clean2') === 6
    && rungOfGear('photo3') === 7 && rungOfGear('clean3') === 8);
 ck('the two ladders interleave', rungs[3] === 1500 && rungs[4] === 3000 && rungs[5] === 5000);
 
@@ -141,6 +144,29 @@ at(20000); gun(1.0);
 for (let i = 0; i < 10; i++) e.dispatch({ type: 'photographGun', id: 'g1', quality: 0.5 + i * 0.01 } as any);
 ck('digital never runs out', s.guns[0].shotsLeft === undefined, `${s.guns[0].shotsLeft}`);
 ck('digital keeps the best of ten', Math.abs(s.guns[0].photo - 0.59) < 1e-9, `${s.guns[0].photo}`);
+
+// ------------------------------------------------- the photo room's light
+// ONE number for how dark the room is. The grade charges the player for a slow shutter in a dim
+// room; the renderer builds the room's actual light from the same export. Asserted equal rather
+// than asserted plausible, because the failure is silent: a room darker than the grade thinks is
+// a penalty for lighting the art did not provide, and nothing on screen would say so.
+ck('tier 1 is dimmer than tier 2, and tier 3 is no brighter',
+   photoRoomLight(1) < photoRoomLight(2) && photoRoomLight(3) === photoRoomLight(2),
+   `${photoRoomLight(1)} / ${photoRoomLight(2)} / ${photoRoomLight(3)}`);
+ck('photoRoomLight clamps instead of returning undefined',
+   photoRoomLight(0) === photoRoomLight(1) && photoRoomLight(99) === photoRoomLight(3));
+ck('the rig and the room are the SAME light',
+   photoRig(1).light === photoRoomLight(1) && photoRig(2).light === photoRoomLight(2)
+   && photoRig(3).light === photoRoomLight(3),
+   `${photoRig(1).light} vs ${photoRoomLight(1)}`);
+// The grade is the consumer that makes the number matter: dim light must actually cost quality,
+// or the room's dimness is set dressing rather than a reason to buy the lighting upgrade.
+{
+  const dim = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), aperture: 0.5, exposure: 0.5, swayOffset: 0.5 }, photoRig(1));
+  const lit = gradeShot({ gunId: 'ak47', focus: idealFocus('ak47'), aperture: 0.5, exposure: 0.5, swayOffset: 0.5 }, photoRig(2));
+  ck('a dim room costs a hand-held shot quality', dim.quality < lit.quality,
+     `${dim.quality.toFixed(2)} vs ${lit.quality.toFixed(2)}`);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

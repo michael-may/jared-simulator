@@ -296,6 +296,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // thresholds itself — one copy of "savings >= threshold", the same reason the engine
     // exposes `nextSlot` instead of making every client do the arithmetic.
     this.renderer.roomLockProvider = (room) => this.engine.engine.roomLock(room);
+    // Which camera the photo room is dressed with, so the room matches the card. Polled by the
+    // renderer each frame rather than pushed here: savings can cross a rung while the player is
+    // standing in the room, and a pushed value would be whichever tier the last dispatch saw.
+    this.renderer.photoTierProvider = () => this.engine.engine.photoTier;
     // Doors were renderer-local for a long time and that was written down as deliberate:
     // `doorOpened` answers "when did it open", which is what a rule wants, and nothing else
     // needed the fact. A save needs it — every route back to the desk rebuilds this renderer
@@ -1339,6 +1343,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.shot.set(null);
     this.station.set(null);
     this.photo.set(null);
+    this.renderer.setPhotoCamHeld(false);
   }
 
   // ---- photo steadiness minigame ----
@@ -1360,6 +1365,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.photoStart = performance.now();
     this.nearby.set(null);
     this.station.set({ kind: 'photo', id, tier, focus: 0.5, aperture: 0.5, exposure: 0.5, sway: 0 });
+    // The camera comes off the shelf with the station. The viewfinder is the room through it,
+    // so a camera still standing on the table is a camera nobody is looking through.
+    this.renderer.setPhotoCamHeld(true);
     const tick = (): void => {
       const st = this.station();
       if (st?.kind !== 'photo') return;
