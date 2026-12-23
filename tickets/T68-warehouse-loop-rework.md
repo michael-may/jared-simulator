@@ -208,8 +208,59 @@ first item in the game where the player **deliberately spends delirium to buy cl
 holster goes the other way (spends delirium for relief), so the two consumables are mirror images
 and the direction has to be legible or one of them reads as a bug.
 
+## Landed so far
+
+**`2d36516` — the engine rules.** `PALETTE_CAPACITY = 10` and `PALETTE_RUNGS = [0, 3, 6]`, read as
+rung INDICES against `levelOf(savings)` rather than as typed levels, so the third palette arrives on
+its own when the reworked ladder has an index 6. `unstageGun` deleted with its prompt and its
+`TargetKind` — a staged gun is simply not a target, which settles the irreversibility question by
+not warning about it. Staging feeds the same bar via `STAGE_MULT_FILL = 0.2`. Filth is a density over
+`FILTH_AREA_M2`, derived from the three room rects the engine already owns; `filthFrac()` is the one
+reading the HUD and the ramp share. Rats arrive once a ladder room is open (derived from
+`lockedRooms()`, not latched), persist, lay droppings on a cadence that shortens with filth, and are
+removed by `consumeRat`, which costs `RAT_DELIRIUM_COST`.
+
+**`b25ebbf` — the assets.** `references/blender-t68-builders.py` builds the palette, the gaylord and
+the rat; the renderer draws furniture keyed by palette INDEX and rats keyed by id, both pruned
+mesh-and-entry together.
+
+### Two things the work turned up that were not in the ticket
+
+**`dispatch` crashed on any unmatched command.** `apply()` is an exhaustive switch with **no
+`default`**, so TypeScript proved every member returns a result and proved nothing at runtime: a
+command matching no case fell off the end as `undefined`, and `dispatch` dereferenced it. Deleting
+`unstageGun` walked straight into it. A stale command type now refuses in words instead of taking
+the page down.
+
+**The first filth threshold put a fresh run at MAXIMUM filth.** `FILTH_BAD_DENSITY` started at 0.09;
+a fresh run holds 34 guns and 14 trash, and since guns now count that is 0.1006 over 477 m² — over
+the peg before the player takes a step. Delirium would have opened maxed and T67's whole arc would
+have run backwards. Set to **0.20**, derived from the measured opening (0.50) and the spotless floor
+(0.00), which pegs at ~95 items.
+
+**`test-rules` is 265/265 for the first time.** The long-parked stage-grid overflow — rows continuing
+at z 19.5, 20.8, 22.1, 23.4, off the sale floor — is now structurally impossible, because only ten
+guns can stage and ten guns occupy two rows. Requirement 2 fixed a bug the ticket did not know it
+owned. Its "every gun stages" premise became "one palette, then refuse", which is a **stronger**
+claim than the one it replaces.
+
+`test-delirium`'s filth driver was rebuilt on the meter rather than an item count: it used to
+recompute `trash.length / FILTH_MAX` locally, which is the drift this ticket exists to end — a test
+keeping its own copy of the formula passes while the real meter says something else.
+
 ## Not done
 
-All of it, still. Geometry for the palette, gaylord and rat comes from Blender
-(`references/blender-asset-builders.py`); the filth rework and rat consumption land on top of T67.
+1. **The rush-out animation (req. 6).** Rats exist, persist and are consumable, but they arrive
+   silently — there is no animation of them pouring out of the newly opened room. This is the last
+   unimplemented requirement.
+2. **The ladder rework.** `PALETTE_RUNGS` names index 6 and today's ladder tops out at index 4, so
+   the third palette is unreachable until the user reworks `progression.json`. The engine side is
+   already written for it; only the content is missing.
+3. **Nothing here is playtested.** `RAT_MAX`, `RAT_DROP_MS`, `RAT_DELIRIUM_COST` and
+   `FILTH_BAD_DENSITY` are invented numbers, and the filth density being **one number for the whole
+   building** means the player cannot fix one room and watch the bar move much. That is the user's
+   wording, recorded as a choice — but it is the first thing to revisit if cleaning stops feeling
+   like it does anything.
+4. **Rats have no movement.** They stand where they spawn. The rush animation and any idle wandering
+   are the same missing piece of work.
 Blender was confirmed open and ready before work started.
