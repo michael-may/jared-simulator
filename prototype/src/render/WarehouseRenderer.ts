@@ -1610,6 +1610,15 @@ export class WarehouseRenderer {
         // floor no matter how carefully it was held.
         this.camera.rotation.set(this.pitch, this.yaw, this.roll);
       }
+      if (this.photoRefPending) {
+        this.photoRefPending = false;
+        // Refresh the matrices BY HAND: `matrixWorldInverse` is only written during a draw, and
+        // projecting with the last frame's is exactly the stale-aim measurement this defers to
+        // avoid. `updateMatrixWorld` alone is not enough — `project()` reads the inverse.
+        this.camera.updateMatrixWorld(true);
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
+        this.photoFillRef = this.photoSubjectCoverage().fill;
+      }
       this.animateDoors(dt);
       this.applyDoorEscalation(dt);
       if (this.debugEl) {
@@ -4189,6 +4198,100 @@ export class WarehouseRenderer {
     return c.distanceTo(new THREE.Vector3(PHOTO_SUBJECT[0], PHOTO_SUBJECT[1], PHOTO_SUBJECT[2]));
   }
 
+  /**
+   * How the subject is FRAMED, in two numbers, both 0..1. THE framing score's only inputs.
+   *
+   * "Points should be docked for including the wall" needs a number, and there is exactly one
+   * honest one available without a render pass: the share of the frame the subject occupies. Wall
+   * in the picture and subject-small-in-frame are the SAME measurement seen from two sides — a
+   * frame that is 90% wall is one where the gun covers 10%.
+   *
+   * ⚠ THE SPREAD IS 20x, AND THAT KILLED THE OBVIOUS DESIGN. Measured at one pose, one distance:
+   * a SIG P365 covers 0.019 of the frame and a Mosin-Nagant 0.38. A long thin rifle's bounding box
+   * is a huge fraction of the view and a pistol's is not, and that is PHYSICALLY CORRECT — the
+   * rifle really is the bigger subject. But a framing score with an absolute threshold would then
+   * call every pistol badly framed and every rifle well framed for reasons the player cannot act
+   * on, which is a grade about the CONTENT LIST rather than the photograph.
+   *
+   * So the coverage is scored AGAINST THE GUN'S OWN reference framing: the coverage this same gun
+   * produced when the station opened and aimed itself (see `photoFillRef`). One gun, one yardstick.
+   * Backing off to film the wall drops the ratio; aiming past the subject drops it to nothing; and
+   * a pistol is no longer penalised for being a pistol.
+   *
+   * THE APPROXIMATION, stated rather than hidden: this projects the subject's eight bounding-box
+   * corners and takes their 2D hull, so it measures the BOX the gun sits in, not its silhouette.
+   * A rifle angled across the frame overstates its coverage. Dividing by the gun's own reference
+   * removes that error to first order, because the same box produced the reference. A pixel-accurate
+   * mask would need a depth pass for a game whose whole look is 0.5-resolution blocks.
+   *
+   * `crop` is the share of the box that falls OUTSIDE the frame. Kept separate from the ratio
+   * because the two failures are opposite: backing off makes coverage small, leaning in makes it
+   * large, and a single ratio cannot tell them apart without rewarding cropping the gun in half.
+   */
+  private photoSubjectCoverage(): { fill: number; crop: number; off: number } {
+    const group = this.photoSubjectId ? this.gunMeshes.get(this.photoSubjectId) : undefined;
+    if (!group || !group.visible) return { fill: 0, crop: 0, off: 0 };
+    const bb = new THREE.Box3().setFromObject(group);
+    if (bb.isEmpty()) return { fill: 0, crop: 0, off: 0 };
+    const cam = this.camera;
+    const fwd = cam.getWorldDirection(new THREE.Vector3());
+    const eye = cam.getWorldPosition(new THREE.Vector3());
+    const v = new THREE.Vector3();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    let any = false;
+    for (let i = 0; i < 8; i++) {
+      v.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z);
+      // A point BEHIND the eye projects to a mirrored position, which would stretch the box across
+      // half the frame and score a gun the player cannot see as covering all of it.
+      if ((v.x - eye.x) * fwd.x + (v.y - eye.y) * fwd.y + (v.z - eye.z) * fwd.z <= 0) continue;
+      v.project(cam);
+      x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x);
+      y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+      any = true;
+    }
+    if (!any) return { fill: 0, crop: 1, off: 1 };
+    const full = (x1 - x0) * (y1 - y0);
+    // CLAMPED to the frame: a gun half out of shot covers half as much of the picture, and that is
+    // a WORSE photograph than the same gun fully in it.
+    const w = Math.min(1, x1) - Math.max(-1, x0);
+    const h = Math.min(1, y1) - Math.max(-1, y0);
+    const inFrame = Math.max(0, w * h);
+    // NDC spans 2x2, so an area divides by 4 to become a fraction of the frame.
+    const fill = Math.min(1, inFrame / 4);
+    const crop = full > 0 ? Math.max(0, Math.min(1, 1 - inFrame / full)) : 0;
+    // HOW FAR OFF CENTRE the subject sits, in frame fractions. NDC centre is (0,0) and the frame
+    // edge is 1 on each axis, so 1.0 means the subject's middle is at the edge of the picture.
+    // "Including the wall" is very often this rather than distance: the gun is the right size and
+    // the camera is pointed past it at a wall, which no coverage measure can see.
+    const off = Math.min(1, Math.hypot((x0 + x1) / 2, (y0 + y1) / 2));
+    return { fill, crop, off };
+  }
+
+  /**
+   * The framing score's two inputs, against THIS gun's own yardstick. See `photoSubjectCoverage`
+   * for why the raw coverage cannot carry an absolute threshold on its own.
+   */
+  photoFraming(): { ratio: number; crop: number; off: number } {
+    const { fill, crop, off } = this.photoSubjectCoverage();
+    // No reference means no yardstick, and grading framing as 0 is honest: inventing a baseline
+    // would score a gun against a size it was never measured at.
+    return { ratio: this.photoFillRef > 0 ? fill / this.photoFillRef : 0, crop, off };
+  }
+
+  /** How much of the frame the subject covers, 0..1 — raw coverage, before the per-gun reference. */
+  get photoSubjectFill(): number {
+    return this.photoSubjectCoverage().fill;
+  }
+
+  /**
+   * The coverage THIS subject produced in the station's own opening pose. The framing score's
+   * yardstick, and it is per-gun because the raw spread between a pistol and a rifle is 20x.
+   * Zero means "no reference yet", which grades framing as 0 rather than inventing a baseline.
+   */
+  private photoFillRef = 0;
+  /** Set by `aimAtPhotoSubject()`; measured on the next frame once the camera matrix is real. */
+  private photoRefPending = false;
+
   setPhotoSubject(id: string | null): void {
     this.photoSubjectId = id;
     // THE TOP-TIER CAMERA HAS NO GRAIN, and it has to be applied HERE rather than by the caller
@@ -4206,6 +4309,12 @@ export class WarehouseRenderer {
       if (!group) continue;
       this.syncGunPose(gun, group);
     }
+    // THE PER-GUN FRAMING YARDSTICK, taken here and only here. `aimAtPhotoSubject()` has already
+    // pointed the camera at the gun by the time this runs, so the reference IS the station's own
+    // opening framing — the pose the player is handed for free, which is the only defensible
+    // "well framed" for a given gun. Measured after the pose, never before: a box measured while
+    // the gun is still on the floor is a box in a different part of the room.
+    // NO reference captured here — the camera is not aimed at the gun yet. See aimAtPhotoSubject.
   }
 
   /**
@@ -4234,6 +4343,18 @@ export class WarehouseRenderer {
     // and the low-pass holds that speed for a couple of hundred ms — a smear over the first frames
     // of the station, from a camera the player never moved.
     this.resetCameraMotion();
+    // THE PER-GUN FRAMING YARDSTICK IS DEFERRED TO THE NEXT FRAME, and both halves of that matter.
+    //
+    // It cannot be taken in `setPhotoSubject`, which runs first and while the camera still points
+    // at whatever the player was last looking at. And it cannot be taken HERE either, because
+    // `yaw`/`pitch` are only written into `camera.rotation` by the update loop — projecting off a
+    // matrix that has not been refreshed measures the PREVIOUS aim, so the reference became
+    // wherever the camera happened to be pointing when the station opened. That is why well-framed
+    // shots were sometimes reading `crop: 1, off: 1` and scoring nothing.
+    //
+    // Per-gun because the raw spread between a SIG P365 and a Mosin-Nagant at one pose is 20x
+    // (0.019 vs 0.38), which no absolute threshold can grade.
+    this.photoRefPending = true;
   }
 
   /** Forget the previous frame's aim, so the next measurement starts from a standstill. */

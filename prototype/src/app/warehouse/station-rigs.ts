@@ -357,6 +357,77 @@ export function focusError(focus: number, subjectM: number): number {
  */
 export const PHOTO_FOUL_LOSS = 0.25;
 
+// ---------------------------------------------------------------- framing
+//
+// "Points should be docked for including the wall" — and the renderer publishes the three numbers
+// that make that checkable (`WarehouseRenderer.photoFraming`): how big the subject is against its
+// OWN opening framing, how much of it is outside the frame, and how far off centre it sits.
+//
+// ⚠ ALL THREE CUTS ARE UNPLAYTESTED. They are set from one measured sweep of a single rifle at one
+// table, and the honest first playtest question is whether a well-composed shot ever shows up as
+// anything other than all-plus.
+/**
+ * Coverage at or above this fraction of the gun's own opening framing is well framed. 0.7 is about
+ * one step back from the pose the station hands you — far enough that the table and the wall start
+ * to appear, not so far that the gun is lost in the room.
+ */
+export const FRAMING_RATIO_GOOD = 0.7;
+/** This much of the subject outside the frame is a fully failed frame. A third crops it visibly. */
+export const FRAMING_CROP_FULL = 0.34;
+/**
+ * Free off-centre, and fully bad off-centre, in frame fractions (1.0 = the subject's middle is at
+ * the edge of the picture).
+ *
+ * ⚠ The free band has to be wider than the TREMOR'S OWN EXCURSION, and the first value here was
+ * not. Measured: the hand shake swings the aim about 0.16 of a frame at full amplitude, so a
+ * 0.15 free band meant the well-framed shot was charged a Framing minus every single time — the
+ * grade was scoring the tremor as bad composition. The band now clears the excursion with room
+ * for the player's own aim on top of it, and "aimed at the wall" (off ≈ 1.0) is still fully bad.
+ */
+export const FRAMING_OFF_FREE = 0.30;
+export const FRAMING_OFF_FULL = 0.75;
+
+/** The three framing measurements the renderer publishes. */
+export interface FramingInput { ratio: number; crop: number; off: number }
+
+/**
+ * How badly the subject is framed, 0..1. The WORST of three independent failures, because they are
+ * opposite in one direction and unrelated in the others: backing off makes the gun small, leaning in
+ * crops it, and pointing past it at a wall leaves it the right size and off centre. A single
+ * coverage number cannot tell those apart — that is why the renderer publishes three.
+ */
+export function framingError(f: FramingInput): number {
+  // Below the opening framing: the wall and the table edges are creeping in. Above it this term is
+  // silent — coming CLOSER is not a framing fault, and `crop` is what catches leaning in too far.
+  const small = clamp01((FRAMING_RATIO_GOOD - f.ratio) / FRAMING_RATIO_GOOD);
+  const cropped = clamp01(f.crop / FRAMING_CROP_FULL);
+  const offCentre = clamp01((f.off - FRAMING_OFF_FREE) / (FRAMING_OFF_FULL - FRAMING_OFF_FREE));
+  return Math.max(small, cropped, offCentre);
+}
+
+/**
+ * The shot's attributes as a labelled list, for the review card's +/- breakdown.
+ *
+ * EXPORTED rather than assembled in the component: which terms a shot has, and what they are worth,
+ * is the grade's business. A card that kept its own list would be free to name an attribute the
+ * grade never charged for — the same failure as a second opinion about one knob.
+ *
+ * `loss` is always a fraction of THIS shot's quality that the attribute cost, so the card can split
+ * the list at `NOTE_FLOOR` without knowing what any of the terms mean.
+ */
+export interface PhotoAttr { label: string; loss: number }
+
+export function photoAttrs(g: PhotoGrade): PhotoAttr[] {
+  return [
+    { label: 'Focus', loss: g.misfocus },
+    { label: 'Exposure', loss: g.exposureErr },
+    { label: 'Cleanliness', loss: g.foulLoss },
+    { label: 'Framing', loss: g.framing },
+    { label: 'Steadiness', loss: g.blur },
+  ];
+}
+
+
 /**
  * The smallest failure the review is allowed to BLAME. A term below this is not a cause.
  *
@@ -445,6 +516,12 @@ export interface PhotoInputs {
    * photograph worthless rather than merely worse.
    */
   fouling?: number;
+  /**
+   * How the subject sits in the frame — coverage against its own opening framing, how much is
+   * outside it, and how far off centre. Absent means "framed as well as it could be", which is
+   * what a station with no subject in it should score rather than a framing of zero.
+   */
+  framing?: FramingInput;
 }
 
 export interface PhotoGrade {
@@ -459,9 +536,11 @@ export interface PhotoGrade {
   stops: number;
   /**
    * The share of the shot the subject's filth cost, 0..1 — `PHOTO_FOUL_LOSS * fouling`.
-   * Already a quality-loss fraction, so it ranks and floors alongside the other three.
+   * Already a quality-loss fraction, so it ranks and floors alongside the others.
    */
   foulLoss: number;
+  /** How badly the subject is framed, 0..1. See `framingError`. */
+  framing: number;
   /** the frame was BRIGHT-side wrong, so the note can say "faster" rather than "slower" */
   blown: boolean;
   /** the tube was down at the shutter — the one exposure error no knob can answer */
@@ -510,17 +589,27 @@ export function gradeShot(inp: PhotoInputs, rig: PhotoRig): PhotoGrade {
   const fouling = Math.min(1, Math.max(0, inp.fouling ?? 0));
   const foulLoss = PHOTO_FOUL_LOSS * fouling;
 
+  // AND HOW IT IS FRAMED — the one failure that is neither a knob nor the gear nor the gun's
+  // condition, but the player's own composition. It is the term the request was about: points for
+  // leaving the wall in the picture.
+  const framing = framingError(inp.framing ?? { ratio: 1, crop: 0, off: 0 });
+
   const quality = clamp01(
-    (1 - misfocus) * (1 - blur) * (1 - 0.85 * exposureErr) * (1 - foulLoss));
+    (1 - misfocus) * (1 - blur) * (1 - 0.85 * exposureErr) * (1 - foulLoss) * (1 - framing));
   // "Failed" is the deep part of the stutter specifically (below half the room's design light),
   // not any dip: a 26% ember costs some exposure but the player who sees it coming can wait.
-  return { quality, blur, misfocus, exposureErr, foulLoss, stops, blown: over > under,
+  return { quality, blur, misfocus, exposureErr, foulLoss, framing, stops, blown: over > under,
     lightFailed: live < rig.light * 0.5 };
 }
 
 /**
  * A one-line diagnosis — the worst failure that is ACTUALLY big enough to have caused this, or
  * nothing when there is none to report.
+ *
+ * ⚠ IT CURRENTLY HAS NO READER IN THE UI. The review card dropped its status row in favour of the
+ * per-attribute +/- list, so this is exercised by the tests and drawn by nothing. Kept because it
+ * is still the correct diagnosis and the list is a different shape of answer (a named cause and
+ * where to walk vs. a score per attribute) — but if nothing takes it back up, it should go.
  *
  * Player-facing prose, so it lives with the math that produced it rather than in a component
  * that would have to re-derive which term dominated.
@@ -541,6 +630,7 @@ export function gradeNote(g: PhotoGrade): string {
     { k: 'focus', v: g.misfocus },
     { k: 'smear', v: g.blur },
     { k: 'fouling', v: g.foulLoss },
+    { k: 'framing', v: g.framing },
     { k: 'exposure', v: g.exposureErr },
   ].filter((t) => t.v >= NOTE_FLOOR).sort((a, b) => b.v - a.v);
   // Nothing cleared the floor, so nothing is the cause. Saying nothing is the truth here: the value
@@ -556,6 +646,8 @@ export function gradeNote(g: PhotoGrade): string {
   // Last of the fixable-sounding ones, because it is the one this screen cannot fix: the note has
   // to send the player OUT of the station, not to a knob in it.
   if (worst === 'fouling') return 'DIRTY GUN — CLEAN IT FIRST';
+  // Same shape as the filth note: it sends the player somewhere the knob is not.
+  if (worst === 'framing') return 'BAD FRAMING — FILL THE FRAME';
   // The light failing is not something the shutter can fix, so naming the shutter would send the
   // player to turn a control that cannot help. It outranks the exposure term and nothing else.
   if (g.lightFailed && g.exposureErr > 0.2) return 'THE LIGHT FAILED — WAIT FOR IT';

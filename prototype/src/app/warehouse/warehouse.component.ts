@@ -18,7 +18,8 @@ import { clockText } from '../clock-text';
 import {
   FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS,
   TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX, defaultShutter, exposureStops, focalDistance,
-  focusBand, focusError, gradeNote, gradeShot, handTremor, offFaceFromYaw, photoRig, scrubFactor,
+  focusBand, focusError, gradeShot, handTremor, offFaceFromYaw, photoAttrs, photoRig,
+  scrubFactor, NOTE_FLOOR, type PhotoAttr, type FramingInput,
 } from './station-rigs';
 
 /**
@@ -45,16 +46,24 @@ type Station =
  */
 const PHOTO_FOCUS_DEFAULT = 0.5;
 
-/** A taken shot, on the review screen. `note` names the failure; empty when the shot is good. */
+/**
+ * A taken shot, on the review screen.
+ *
+ * NO DOLLARS AND NO NOTE any more. The photo is going to be an INPUT into the gun's total possible
+ * value rather than a price of its own, so a `$12 / $18` pair on this card was quoting a range the
+ * design no longer has — and the diagnosis line it replaced is now the +/- attribute list, which
+ * says the same thing per-attribute instead of as one superlative.
+ */
 interface Shot {
   quality: number;
-  note: string;
-  /** what the gun is worth with this photo, at its CURRENT fouling */
-  value: number;
-  /** what it would be worth at a perfect photo — the headroom still on the table */
-  ceiling: number;
   /** sheets left after this one, or null when unlimited */
   shotsLeft: number | null;
+  /**
+   * The shot's attributes with what each one cost, straight off the grade. The review card's +/-
+   * list READS this rather than rebuilding a list of its own: a card with its own list can name an
+   * attribute the grade never charged for.
+   */
+  attrs: PhotoAttr[];
   /**
    * THE FRAME THE SHUTTER CLOSED ON, as a data URL — or null if the canvas could not be read.
    *
@@ -968,7 +977,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const dim = { fg: C.dgrey };
     const auto = { fg: C.brown };
     const rig = photoRig(st.tier);
-    const h = sh ? 8 : 9;
+    // The review card is as TALL as its list. Rows are RESERVED, not packed, so the attribute count
+    // decides the height and the key row sits at the bottom of whatever that is — a fixed height
+    // would either clip the list or leave a blank band above the keys.
+    const badN = sh ? sh.attrs.filter(x => x.loss >= NOTE_FLOOR).length : 0;
+    const goodN = sh ? sh.attrs.length - badN : 0;
+    const h = sh ? 4 + Math.min(3, badN) + Math.min(3, goodN) : 9;
     const t = new Term(W, h);
     // `strRight`'s third argument is a WIDTH and its first is the LEFT edge, so a column that is
     // meant to end at the border has to be written as `W - 2 - w`. Passing `W - 2` as the edge
@@ -996,41 +1010,57 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // "3 SHEETS" is printed ONLY while the budget is actually being spent — a title that advertises
     // a constraint the code does not impose is a label that lies.
     panelField(t, W, h, '');
-    t.strFit(2, 1, sh || !PHOTO_SHEETS_ENABLED ? cam
-      : `${cam} — ${PHOTO_SHOTS_TIER1} SHEETS`, W - 4, { fg: C.yellow });
+    // THE CAMERA TIER IS THE RIG CARD'S TITLE ONLY. Row 1 of the review face is PHOTO SCORE, and
+    // this used to write to row 1 on BOTH faces — so the review rendered "PHOTO SCOREERA", the
+    // tail of INSTANT CAMERA left standing under the shorter new title. Two writers, one row, and
+    // the second one only overwrites as far as it is long.
+    if (!sh) {
+      t.strFit(2, 1, !PHOTO_SHEETS_ENABLED ? cam
+        : `${cam} — ${PHOTO_SHOTS_TIER1} SHEETS`, W - 4, { fg: C.yellow });
+    }
 
     if (sh) {
-      // The grade is the one number that decides what to do next, so it gets the title row rather
-      // than a percentage buried in a line. `note` is the production diagnosis (gradeNote) — not
-      // re-derived here, or this card could name a different failure than the shot was graded on.
-      t.strFit(2, 2, `${Math.round(sh.quality * 100)}% — ${sh.note || 'A CLEAN SHOT'}`, W - 4,
-        sh.note ? { fg: C.yellow } : { fg: C.lgreen });
-      const money = (v: number): string => `$${v.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
-      // A BAR TOWARD THE BEST CASE, with both numbers still on it. Two labelled rows ("BEST CASE
-      // $18 / VALUE $11") made the player do the division: $11 of $18 is two thirds, and "is that
-      // good?" is a question you should not have to answer arithmetic-wise while deciding whether
-      // to spend another sheet. The bar answers it; the numbers stay because a bar with no scale
-      // is a shape.
+      // THE TITLE NAMES THE SCREEN, not the camera. "PHOTO SCORE" is what this card is FOR; the
+      // camera tier went away with it because the print directly above already says which camera
+      // this was — an instant print and a digital one look nothing alike.
+      // The split is computed here, above the title, because the title's colour reads off it: a
+      // shot with anything it lost is yellow and a shot with nothing is green. It used to read off
+      // the note, and the note is gone.
+      const good = sh.attrs.filter(x => x.loss < NOTE_FLOOR);
+      const bad = sh.attrs.filter(x => x.loss >= NOTE_FLOOR).sort((x, y) => y.loss - x.loss);
+      const tint = bad.length ? { fg: C.yellow } : { fg: C.lgreen };
+      const SCORE_W = 8;
+      t.strFit(2, 1, 'PHOTO SCORE', W - 4 - SCORE_W, { fg: C.yellow });
+      t.strRight(W - 2 - SCORE_W, 1, `${Math.round(sh.quality * 100)}%`, SCORE_W, tint);
+
+      // THE BAR IS THE CARD, and it is the SCORE — the same number the title prints, drawn rather
+      // than repeated. It used to draw `value / ceiling`, a price, which is now wrong twice over:
+      // the photo is an input into the gun's total value rather than a price of its own, so a bar
+      // of one price against another was measuring something the design has stopped having. The
+      // percentage beside the title is its scale, so the bar is not a shape without numbers.
+      t.meter(2, 2, W - 4, sh.quality, { fg: C.brown });
+
+      // THE BREAKDOWN, and it is the diagnosis now — the one-line "THE LIGHT FAILED" status row is
+      // gone, and this replaces it per-attribute instead of as a single superlative.
       //
-      // The ceiling sits on the BAR's row and the achieved amount directly UNDER it, so the pair
-      // reads as a stack — what is possible on top, what you have on the bottom — rather than as
-      // two unrelated columns. `frac` is the same ratio the bar draws, and both numbers come from
-      // the engine's own `gunValue`, never recomputed here (see capturePhoto).
-      t.str(2, 3, 'BEST', dim);
-      t.meter(BAR_X, 3, BAR_W, sh.ceiling > 0 ? sh.value / sh.ceiling : 1,
-        { fg: C.brown });
-      t.strRight(VAL_X, 3, money(sh.ceiling), VAL_W, dim);
-      t.str(2, 4, 'THIS SHOT', dim);
-      t.strRight(VAL_X, 4, money(sh.value), VAL_W, { fg: C.lgreen });
-      if (sh.shotsLeft !== null) {
-        t.strFit(2, 5, `${sh.shotsLeft} sheet${sh.shotsLeft === 1 ? '' : 's'} left`, W - 4, dim);
-      }
-      // SPACE stays on the row only while there is film to spend it. Once the last sheet is used
-      // it can only refuse, and a row that advertises a dead key is worse than a row that drops
-      // it. `shotsLeft === null` — the digital camera, and every shot while the budget is
-      // suspended — keeps SPACE.
-      const dead = sh.shotsLeft !== null && sh.shotsLeft === 0;
-      t.strFit(2, 6, dead ? 'ESC KEEP AND LEAVE' : 'SPACE RETAKE  ESC KEEP AND LEAVE', W - 4, dim);
+      // PLUSES FIRST. The wins are what tells the player the shot is worth keeping at all; leading
+      // with the red made every review read as a scolding even on a good shot.
+      //
+      // Both halves are capped at three so the card cannot grow past the screen, and the split is
+      // the SAME `NOTE_FLOOR` the grade uses to decide what it is allowed to blame: an attribute
+      // too small to be a cause is not printed as a minus.
+      //
+      // NO SHEETS ROW ANYMORE. It printed `gun.shotsLeft` off the save, and while the budget is
+      // suspended that field is a stale artifact of an older save — the card was advertising "0
+      // sheets left" against a camera that has unlimited film, which is a label that lies.
+      let row = 3;
+      for (const a of good.slice(0, 3)) { t.str(2, row, `+ ${a.label}`, { fg: C.lgreen }); row++; }
+      for (const a of bad.slice(0, 3)) { t.str(2, row, `- ${a.label}`, { fg: C.lred }); row++; }
+
+      // ENTER ACCEPTS and ESC RETAKES. ESC is still "back out one level" — off the rig face that is
+      // the station, off this one it is the sheet — so the key means the same thing on both faces
+      // at a different depth. SPACE is the shutter and belongs to the rig face only.
+      t.strFit(2, row, 'ENTER ACCEPT   ESC RETAKE', W - 4, dim);
       return t;
     }
 
@@ -1627,7 +1657,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // and HOW FILTHY the subject is, read at the shutter for the same reason as everything
         // else here. Absent means clean rather than dirty, so a station with no gun behind it
         // grades a clean frame instead of charging a filth it cannot see.
-        fouling: gun?.rust ?? 0 },
+        fouling: gun?.rust ?? 0,
+        // AND how the subject sits in the frame — coverage against this gun's own opening framing,
+        // how much of it is off the edge, how far off centre. Measured at the shutter for the same
+        // reason as everything else in this object: the player can walk while the station is up.
+        framing: this.renderer.photoFraming() },
       rig,
     );
     const res = this.engine.dispatch({ type: 'photographGun', id: st.id, quality: grade.quality });
@@ -1636,18 +1670,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       return;
     }
     if (!gun) { this.closeStation(); return; }
-    const e = this.engine.engine;
     this.shot.set({
       quality: grade.quality,
-      note: gradeNote(grade),
-      value: e.gunValue(gun),
-      // Headroom at a PERFECT photo, so the player can see what another sheet is worth.
-      // Asked of the engine's own `gunValue` rather than recomputed here: this used to be
-      // `gun.baseValue * (1 - 0.95 * gun.rust)`, a second copy of the price formula with the
-      // coefficient typed in. Retuning RUST_VALUE_LOSS would have left the review card quoting
-      // a ceiling the gun cannot reach, and nothing would have failed to tell us.
-      ceiling: e.gunValue({ ...gun, photo: 1 }),
       shotsLeft: gun.shotsLeft ?? null,
+      attrs: photoAttrs(grade),
       // READ NOW, from the frame the player was looking at when the key went down. The renderer
       // keeps its drawing buffer for exactly this (`preserveDrawingBuffer`) — a key handler runs
       // between frames, so without it the read comes back blank and looks like a photo that never
@@ -1751,7 +1777,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // the bench. One owner per key, the same rule the E/F split follows.
     const st = this.station();
     if (st) {
-      if (e.key === 'Escape') { this.leaveStation(); return; }
+      // ESC BACKS OUT ONE LEVEL. Off the rig face that is the station; off the photo review it is
+      // the RETAKE, which is one level back from the review and not out of the mode. One key, one
+      // MEANING, two depths — and the review's card says exactly this.
+      if (e.key === 'Escape') {
+        if (st.kind === 'photo' && this.shot()) { this.retakePhoto(); return; }
+        this.leaveStation();
+        return;
+      }
       if (st.kind === 'clean') {
         if (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD') {
           this.held.add(e.code);
@@ -1765,21 +1798,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // The key row is drawn from the same set — see photoCard(). MINUS/EQUAL are gone with the
       // exposure knob they drove, and a key row that still offered them would be advertising a
       // control that no longer exists.
-      // SPACE is SHOOT, then RETAKE, then SHOOT again. The review does not end the mode —
-      // T69 §2.2 is "Show it to the player. They may **retake**. ... Commit, or retake."
-      //
-      // It used to leave on the review, which quietly broke two things at once: the sheet
-      // budget became "one shot per walk-in" rather than three sheets, and the card's
-      // "N sheets left" line counted sheets the player had no route whatever to spend. ESC is
-      // the way out; when the film runs out the row drops SPACE rather than advertising a key
-      // that can only refuse.
-      if (e.code === 'Space' || enter) {
-        // SHOOT on the rig face, RETAKE on the review face. One key, one meaning per face, and
-        // the card prints exactly this pair ("SPACE RETAKE" only appears while the review is up).
-        if (this.shot()) { this.retakePhoto(); return; }
-        this.capturePhoto();
-        return;
-      }
+      // SPACE IS THE SHUTTER and ENTER IS ACCEPT, one per face, and ESC is the RETAKE (above).
+      // ENTER used to be dead here: the review guard returned before the key was ever read, so the
+      // card advertised "ENTER ACCEPT" on a face where pressing it did nothing.
+      if (this.shot()) { if (enter) this.leaveStation(); return; }
+      if (e.code === 'Space') { this.capturePhoto(); return; }
       if (e.code === 'BracketLeft') { this.nudgeRig('shutter', -1); return; }
       if (e.code === 'BracketRight') { this.nudgeRig('shutter', 1); return; }
       return;

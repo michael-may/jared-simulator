@@ -2475,7 +2475,11 @@ export class GameEngine {
         gun.photo = gun.photo === null ? q : Math.max(gun.photo, q);
         this.toast(
           `${gun.name} photographed — quality ${(gun.photo * 100).toFixed(0)}%` +
-            (gun.shotsLeft !== undefined
+            // Gated on the budget actually being in force. `gun.shotsLeft` is a SAVED field, so
+            // while `PHOTO_SHEETS_ENABLED` is false a save from before the suspension still carries
+            // a count that was never decremented since — and the toast was reporting sheets against
+            // a camera with unlimited film. Same lie the review card used to print.
+            (PHOTO_SHEETS_ENABLED && gun.shotsLeft !== undefined
               ? ` · ${gun.shotsLeft} sheet${gun.shotsLeft === 1 ? '' : 's'} left` : ''),
         );
         return { ok: true };

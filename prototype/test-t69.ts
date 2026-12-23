@@ -20,6 +20,7 @@ import {
   photoRig, focalDistance, gradeShot, gradeNote, exposureStops, motionSmear, exposureTravelPx,
   focusBand, focusError, defaultShutter, SMEAR_PX_FULL, SHUTTERS, FOCUS_MARK_BANDS,
   NOTE_FLOOR, PHOTO_FOUL_LOSS, FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, type PhotoInputs, type PhotoGrade,
+  framingError, photoAttrs, FRAMING_RATIO_GOOD, FRAMING_CROP_FULL, FRAMING_OFF_FULL, type FramingInput,
   FOCUS_NEAR_M, FOCUS_FAR_M, FOCUS_OCTAVES, METER_STOPS,
   SHUTTERS, SHUTTER_LABELS, PHOTO_SHOTS_TIER1 as RIG_SHOTS,
 } from './src/app/warehouse/station-rigs';
@@ -356,6 +357,82 @@ ck('stepping out of focus walks the mark DOWN, not off a cliff', (() => {
   const far = Math.log((d * 2.4) / FOCUS_NEAR_M) / Math.log(FOCUS_FAR_M / FOCUS_NEAR_M);
   return focusBand(focusError(ring, d)) === 0 &&
     focusBand(focusError(near, d)) > 0 && focusBand(focusError(far, d)) === 2;
+})());
+
+// ---- framing -------------------------------------------------------------------
+// `perfect()` frames the shot as well as it can be framed; every case below breaks exactly one of
+// the three measurements the renderer publishes.
+const wellFramed = (): FramingInput => ({ ratio: 1, crop: 0, off: 0 });
+const pf = (over: Partial<FramingInput> = {}): PhotoGrade =>
+  perfect({ framing: { ...wellFramed(), ...over } });
+ck('the pose the station hands you is well framed',
+   framingError(wellFramed()) === 0);
+ck('coming CLOSER than the opening pose is not a fault',
+   framingError({ ratio: 1.8, crop: 0, off: 0 }) === 0,
+   `ratio 1.8 → ${framingError({ ratio: 1.8, crop: 0, off: 0 }).toFixed(3)}`);
+ck('backing off until the wall creeps in is penalised',
+   framingError({ ratio: FRAMING_RATIO_GOOD * 0.5, crop: 0, off: 0 }) > 0.2);
+ck('a fully backed-off frame is fully bad',
+   framingError({ ratio: 0, crop: 0, off: 0 }) === 1);
+// THE REQUEST: "points should be docked for including the wall" — and the gun can be the right
+// SIZE and perfectly un-cropped while the camera is aimed past it. Only `off` sees that.
+ck('aiming at the wall is docked even when the size is perfect', (() => {
+  const f = framingError({ ratio: 1, crop: 0, off: FRAMING_OFF_FULL });
+  return f > 0.9 && pf({ off: FRAMING_OFF_FULL }).quality < 0.2;
+})(), `${framingError({ ratio: 1, crop: 0, off: FRAMING_OFF_FULL }).toFixed(3)}`);
+ck('cropping the subject is docked even when it is centred and full size',
+   framingError({ ratio: 1, crop: FRAMING_CROP_FULL, off: 0 }) === 1);
+// The free band has to clear the hand tremor's own swing (~0.16 of a frame), or a well-framed
+// shot is charged a Framing minus for the shake.
+ck('the tremor\'s own excursion is free', framingError({ ratio: 1, crop: 0, off: 0.20 }) === 0,
+   `off 0.20 → ${framingError({ ratio: 1, crop: 0, off: 0.20 }).toFixed(3)}`);
+ck('framing is monotone in every input', (() => {
+  for (let i = 1; i <= 20; i++) {
+    if (framingError({ ratio: i / 20, crop: 0, off: 0 }) >
+        framingError({ ratio: (i - 1) / 20, crop: 0, off: 0 })) return false;
+    if (framingError({ ratio: 1, crop: i / 20, off: 0 }) <
+        framingError({ ratio: 1, crop: (i - 1) / 20, off: 0 })) return false;
+    if (framingError({ ratio: 1, crop: 0, off: i / 20 }) <
+        framingError({ ratio: 1, crop: 0, off: (i - 1) / 20 })) return false;
+  }
+  return true;
+})());
+ck('framing costs the shot, like every other term', (() => {
+  const clean = pf(); const off = pf({ off: 0.5 });
+  return Math.abs(off.quality - clean.quality * (1 - framingError({ ...wellFramed(), off: 0.5 }))) < 1e-12;
+})());
+ck('a badly framed shot is named as a framing fault',
+   gradeNote(pf({ off: FRAMING_OFF_FULL })) === 'BAD FRAMING — FILL THE FRAME',
+   gradeNote(pf({ off: FRAMING_OFF_FULL })));
+ck('framing does not outrank a real smear', (() => {
+  const g = perfect({ framing: { ratio: FRAMING_RATIO_GOOD * 0.5, crop: 0, off: 0 },
+    travelPx: SMEAR_PX_FULL * 0.9 });
+  return g.blur > g.framing && gradeNote(g).startsWith('SMEARED');
+})());
+ck('a station with no subject is not framed at zero', (() => {
+  // absent framing input means "as well as it could be", not "as badly as possible"
+  return gradeShot({ focus: ringFor(0), shutter: 2, travelPx: 0, subjectM: SUBJECT_M }, r2).framing === 0;
+})());
+
+// ---- the review card's attribute breakdown ------------------------------------
+ck('the attribute list has one row per scored failure', (() => {
+  const a = photoAttrs(perfect());
+  return a.length === 5 && a.every(x => x.label.length > 0);
+})(), photoAttrs(perfect()).map(x => x.label).join(','));
+ck('attribute losses ARE the grade terms', (() => {
+  const g = pf({ off: 0.5, fouling: 1 });
+  const by = (l: string): number => photoAttrs(g).find(x => x.label === l)!.loss;
+  return by('Framing') === g.framing && by('Cleanliness') === g.foulLoss
+    && by('Focus') === g.misfocus && by('Exposure') === g.exposureErr && by('Steadiness') === g.blur;
+})());
+ck('the card splits at the SAME floor the note blames at', (() => {
+  // Framing is big enough to be a minus; focus and steadiness are not, so they are pluses.
+  const g = pf({ off: 0.5 });
+  const bad = photoAttrs(g).filter(x => x.loss >= NOTE_FLOOR).map(x => x.label);
+  return bad.length === 1 && bad[0] === 'Framing';
+})(), photoAttrs(pf({ off: 0.5 })).filter(x => x.loss >= NOTE_FLOOR).map(x => x.label).join(','));
+ck('a perfect shot is all plus', (() => {
+  return photoAttrs(perfect()).every(x => x.loss < NOTE_FLOOR);
 })());
 
 // the tube failing mid-shutter is a failure the shutter CANNOT answer, and the note says so

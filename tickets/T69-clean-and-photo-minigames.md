@@ -364,6 +364,50 @@ meter"*. So there are now **two** knobs, not three:
   - Measured live: pinned-light pairs, **ratio 0.7500 exactly**; dirty `DIRTY GUN — CLEAN IT FIRST`,
     clean no note. The ceiling (`gunValue` with `photo: 1`) is untouched by the tax, so the review's
     bar still reads as "fraction of the best possible".
+- **THE REVIEW CARD WAS REBUILT around the score.** *"Put the positive attributes first and remove
+  that whole 'THE LIGHT FAILED' status line... Let's remove the dollar values, since this is going
+  to end up being an input into the total possible value of the gun, not a fixed dollar range."*
+  - `PHOTO SCORE` is the title (the camera tier was the rig card's, and writing row 1 on BOTH faces
+    left the tail of `INSTANT CAM`+`ERA` standing under the new title — **"PHOTO SCOREERA"**).
+  - **The bar is the SCORE**, not a price ratio. It drew `value / ceiling`, which the request
+    removed twice over: the photo is an input into the gun's value, not a price of its own. The
+    percentage beside the title is its scale, so it is not a shape without numbers.
+  - **No dollars, no status line.** `Shot` lost `value`, `ceiling` and `note` — three fields nothing
+    read any more. The +/- list is the diagnosis now, per attribute, instead of one superlative.
+  - **Pluses first.** Leading with the red made every review read as a scolding, even a good shot.
+  - **ENTER ACCEPT / ESC RETAKE.** ESC is still "back out one level" — the station off the rig face,
+    the sheet off the review — so one key keeps one meaning at two depths. ENTER ACCEPT was DEAD on
+    the first pass: the review guard returned before the key was read, so the card advertised a key
+    that did nothing.
+  - **The "N sheets left" row is gone and so is its cause.** It printed `gun.shotsLeft` off the
+    save, and while `PHOTO_SHEETS_ENABLED` is false that field is a stale artifact of an older save
+    — the user's screenshot showed `0 sheets left` against a camera with unlimited film. The engine
+    toast printed the same lie and is gated the same way now.
+- **FRAMING IS SCORED, and the obvious version of it is wrong.** *"Points should be docked for
+  including the wall... this might be tricky, so we can push back, but we need some way to quantify
+  how visible the gun is in the frame."*
+  - `WarehouseRenderer.photoFraming()` projects the subject's bounding-box corners and publishes
+    three numbers: **coverage against this gun's own opening framing** (`ratio`), **how much of it is
+    outside the frame** (`crop`), and **how far off centre** it sits (`off`). `framingError` takes the
+    worst of the three, because they are opposite failures — backing off makes the gun small, leaning
+    in crops it, and pointing past it leaves it the right size and off centre. No single coverage
+    number can tell those apart.
+  - ⚠ **An absolute coverage threshold would have been a bug, and measuring it is what caught that.**
+    At one pose, one distance: a SIG P365 covers **0.019** of the frame and a Mosin-Nagant **0.38** —
+    a 20x spread, because a rifle really is the bigger subject. A band tuned to either end would
+    grade the CONTENT LIST rather than the photograph. So coverage is scored against the same gun's
+    own reference framing, captured per station open.
+  - ⚠ **Two ways the reference could be wrong, both found by measurement.** It cannot be taken in
+    `setPhotoSubject` (the camera still points wherever the player was looking) **nor** in
+    `aimAtPhotoSubject` (`yaw`/`pitch` are only written into the camera by the update loop, so the
+    projection uses the previous frame's matrix). It is deferred to the next frame with the matrices
+    refreshed by hand. Verified: **ratio 1.009, crop 0, off 0.137** at the opening pose.
+  - ⚠ **The off-centre band has to clear the hand tremor's own swing (~0.16 of a frame).** The first
+    value (0.15 free) charged a Framing minus to every well-framed shot — the grade was scoring the
+    shake as bad composition. Now 0.30 free / 0.75 full.
+  - ⚠ **A probe that poses before `pos.y` finishes easing aims the camera at the ceiling** (pitch
+    came out +1.29 rad) and every framing number then reads "out of frame" about a product that is
+    fine. Same class as the stale-`ng serve` trap: the number the code cannot produce.
 - **The exposure meter is a READOUT, not a control.** A 21-cell track with `+` at centre, a needle
   (`<` / `>` / `O`) that moves with the current light, and a stops number. It cannot be adjusted —
   it tells you which way the shutter has to go. That matters because the light **moves**: the
