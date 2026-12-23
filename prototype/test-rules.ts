@@ -1070,18 +1070,21 @@ console.log('\n== 14. ladder levels + save net worth ==');
 // does), so leveraged shares are not counted as wealth twice on the slot screen.
 {
   // Pure ladder math against the shipped progression.json.
-  // PREMISE CHANGED by T69: the ladder grew from five rungs to nine when the clean bench and
-  // the photo station each became a tier ladder. The gear thresholds are interleaved with the
-  // room ones on purpose (photo room, clean room, photo2, clean2, photo3, clean3) so the two
-  // minigames do not both unlock in one jump. Asserted exactly rather than "length >= 5" —
-  // the old assertion was not wrong, it was describing a ladder that no longer ships.
+  // PREMISE CHANGED twice. T69 grew the ladder from five rungs to nine when the clean bench and
+  // the photo station each became a tier ladder. Then the room ORDER was ruled on (2026-12-23):
+  // Storage L1, Photo L2, Cleaning L3 — three consecutive rungs, so the rooms are the first
+  // thing the ladder is for, and they land ON the thresholds desk slots 2/3/4 already use.
+  // The gear rungs did not move (L5..L8), so the rung LIST below is unchanged by that ruling —
+  // which is exactly why the room mapping needs its own assertion: nothing here would have
+  // noticed the rooms moving. Asserted exactly rather than "length >= 5" — the old assertion
+  // was not wrong, it was describing a ladder that no longer ships.
   check('rungs are slot + room + gear thresholds, sorted and deduped',
     JSON.stringify(ladderRungs()) ===
     JSON.stringify([-2000, 0, 500, 1500, 3000, 5000, 8000, 13000, 20000]),
     ladderRungs().join(','));
   check('a fresh run (savings -$2,000) is level 0 — there is no level -1',
     levelOf(-STARTING_DEBT) === 0 && levelOf(-99999) === 0);
-  check('rent 1, storage 2, photo 3, mod 4, then gear rungs 5..8; the top holds',
+  check('rent 1, photo 2, mod 3, slot 5 alone at 4, then gear rungs 5..8; the top holds',
     levelOf(0) === 1 && levelOf(499) === 1 && levelOf(500) === 2 &&
     levelOf(1500) === 3 && levelOf(3000) === 4 &&
     levelOf(4999) === 4 && levelOf(5000) === 5 && levelOf(8000) === 6 &&
@@ -1094,6 +1097,26 @@ console.log('\n== 14. ladder levels + save net worth ==');
   const engine = new GameEngine();
   engine.dispatch({ type: 'newGame' });
   const s = () => engine.state;
+
+  // THE ROOM ORDER IS A RULING, so it gets a ruling's worth of assertions. `roomLock` returns
+  // null both for "reached" and for "a room the ladder does not govern", so the shut side is
+  // checked at the opening balance and the open side rung by rung: a room key that no longer
+  // matches ROOMS in the renderer reads as an ungoverned room, which UNLOCKES it silently
+  // rather than failing — the one failure mode this file's comments have to guard.
+  check('all three locked rooms are shut on a fresh run',
+    JSON.stringify(engine.lockedRooms().sort()) ===
+    JSON.stringify(['Cleaning / Mod', 'Photo Room', 'Storage'].sort()),
+    engine.lockedRooms().join(' | '));
+  const opensAt = (savings: number): string[] => {
+    s().accounts.savings = savings;
+    return ['Storage', 'Photo Room', 'Cleaning / Mod'].filter(r => engine.roomLock(r) === null);
+  };
+  check('Storage opens at LEVEL 1, Photo at LEVEL 2, Cleaning at LEVEL 3',
+    opensAt(0).join() === 'Storage' &&
+    opensAt(500).join() === 'Storage,Photo Room' &&
+    opensAt(1500).join() === 'Storage,Photo Room,Cleaning / Mod',
+    `${opensAt(0)} / ${opensAt(500)} / ${opensAt(1500)}`);
+  s().accounts.savings = -STARTING_DEBT;
 
   engine.save.save(1, s());
   const meta = engine.save.meta(1)!;

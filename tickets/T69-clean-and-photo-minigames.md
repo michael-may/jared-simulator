@@ -167,6 +167,13 @@ refinement and supersedes (f)**, but it leaves focus and aperture unassigned —
 
 ## 3. The ladder — this is the ladder rework that was already pending
 
+> **⚠ SUPERSEDED (2026-12-23).** The room row of the table below is wrong: the room unlock order
+> was then ruled as **Storage L1, Photo L2, Cleaning / Mod L3** (three consecutive rungs, on the
+> thresholds slots 2/3/4 already use). The gear rungs did not move — still L5-L8 — so the
+> "room unlock, then two levels, then two more" spacing below no longer describes the shipped
+> ladder and was never chosen as a spacing in its own right. `DESIGN.md` §4.7 holds the landed
+> version; the table stays as the record of what this ticket specced.
+
 `progression.json` today has **five** rungs, `[-2000, 0, 500, 1500, 3000]` → levels 0-4. Rooms sit
 at Storage 500 (L2), Photo 1500 (L3), Cleaning / Mod 3000 (L4). The brief's spacing —
 

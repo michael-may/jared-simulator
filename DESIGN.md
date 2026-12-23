@@ -363,12 +363,21 @@ Implementation shape (see [tickets/T14](tickets/T14-savings-ladder-locked-rooms.
   ARCHITECTURE, avoided by construction). Feature gates (short sell, after-hours) keep their own
   threshold keys so the numbers can diverge after playtest; a gate whose number is not a rung says
   the money instead of inventing a level.
-- **The thresholds are provisional numbers, labelled as such** (`roomThresholds` in
-  `progression.json`): Storage 500, Photography 1500, Cleaning / Mod 3000 against a run that
-  starts at −$2,000. **Invented for the build, not derived from a curve and not playtested.**
-  They exist so the ladder is testable end to end; the real values are a design pass away.
-  The keys must match the room names the renderer builds, because a typo silently unlocks a
-  room rather than failing loudly.
+- **The room ORDER is settled; the room NUMBERS are still provisional.** Ruled 2026-12-23:
+  **Storage at LEVEL 1, Photo Room at LEVEL 2, Cleaning / Mod at LEVEL 3** — three consecutive
+  rungs in that order, so the three rooms are the first thing the ladder is *for* rather than a
+  back half. Because levels are 0-indexed and rung 1 is savings $0, those three land on the
+  thresholds desk slots 2/3/4 already use, which is the "a rung opens a slot AND a room on the
+  same beat" pattern above; slot 5 at $3,000 is the one early rung with nothing else on it.
+  The gear rungs (photo 2 / clean 2 / photo 3 / clean 3) did **not** move — they are still
+  LEVELS 5-8, one per level and alternating — so the stations open at L2/L3 and the first gear
+  rung is two levels later with slot 5 in between. That gap is a **consequence of the room
+  ruling, not a spacing anyone chose**; if it should close, move the four gear numbers.
+
+  What remains invented is only the money: `roomThresholds` are 0 / 500 / 1,500 against a run
+  that starts at −$2,000. Still not derived from a curve and not playtested — they exist so the
+  ladder is testable end to end. The keys must match the room names the renderer builds, because
+  a typo silently unlocks a room rather than failing loudly (now asserted in `test-rules.ts`).
 - **The leaf does not GATE anything — but its open/closed state is now persisted.** Two claims
   that were once one. Locking a room does _not_ move the gate into the engine: the gate stays a
   pure function of engine state (savings vs `roomThresholds`), derived on read, so no save can
