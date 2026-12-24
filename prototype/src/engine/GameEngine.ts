@@ -4013,6 +4013,35 @@ export class GameEngine {
         // The panel readout and the STATUS row itself both show it happening.
         return { ok: true, message: msg };
       }
+      case 'debugRoomSwap': {
+        const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
+        const tier = Math.min(DELIRIUM_TIERS, Math.ceil((d.level ?? 0) * DELIRIUM_TIERS));
+        // Zero the cooldown rather than lowering the tier: the gap table is indexed by tier, so a
+        // player at T1 who wants to see a swap would otherwise need the tier pinned too — two debug
+        // buttons to press to test one feature, and the tier pin would change every OTHER effect.
+        d.swapGapMs = 0;
+        const names = ROOM_RECTS.map((r) => r.name);
+        const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
+        const inView = cmd.force ? [] : (this.roomVis ? names.filter((n) => this.roomVis!(n)) : names);
+        const pair = pickRoomPair(names, footprints, inView);
+        if (!pair) {
+          return {
+            ok: false,
+            message: cmd.force
+              ? `No legal pair (tier ${tier}). The Main Work Room is exempt and pairs must share a row.`
+              : `Refused — every legal pair is in view (tier ${tier}). Walk somewhere the rooms are not visible.`,
+          };
+        }
+        const [ai, bi] = pair;
+        if (!applyRoomSwap(s, names[ai], names[bi])) {
+          return { ok: false, message: `Refused — ${names[ai]} / ${names[bi]} is not a movable pair.` };
+        }
+        d.swapCount = (d.swapCount ?? 0) + 1;
+        return {
+          ok: true,
+          message: `Swapped ${names[ai]} ↔ ${names[bi]}${cmd.force ? ' (gate BYPASSED)' : ''}. Swaps: ${d.swapCount}.`,
+        };
+      }
       case 'debugDelirium': {
         // Pin or release the LEVEL. Everything downstream still goes through the ramp on the next
         // tick — tier derived from the pinned level, effects drawn and dropped, bar redrawn — so

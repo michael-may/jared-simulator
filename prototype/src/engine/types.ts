@@ -1047,6 +1047,9 @@ export type Command =
   /** Reset the multiplier to 1x with an empty bar — the same end state a losing close
    *  produces, minus the toast. Debug only. */
   | { type: 'debugMultClear' }
+  /** T78 — force a room swap now. `force` skips the out-of-sight gate so the mechanics can be
+   *  checked without hunting for a room the player cannot see into. */
+  | { type: 'debugRoomSwap'; force?: boolean }
   // Spendable accounts only — adding to SAVINGS would hand out ladder progress the player did
   // not earn, and `debugAddFunds` does not go through `creditSavings()`.
   | { type: 'debugAddFunds'; account: 'cash'; amount: number }

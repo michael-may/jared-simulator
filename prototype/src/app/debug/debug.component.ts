@@ -131,6 +131,20 @@ export class DebugComponent {
    * time is how you walk the ramp, and this is how you get back down without having to trade
    * a losing position just to reset it.
    */
+  /**
+   * T78 — force a room swap, with or without the out-of-sight gate.
+   *
+   * Two buttons on purpose. `false` honours the gate, which is the ruling and the part most likely
+   * to be broken (the raycast against the wall colliders has never run in a live scene); `true`
+   * bypasses it, which is how you check the contents actually move without first finding a spot you
+   * cannot see into. Testing only the bypassing one would prove the swap works and prove nothing
+   * about the gate.
+   */
+  roomSwap(force: boolean): void {
+    const res = this.engine.dispatch({ type: 'debugRoomSwap', force });
+    this.soundCheck.set(res.message ?? (res.ok ? 'SWAPPED.' : 'REFUSED.'));
+  }
+
   multClear(): void {
     const res = this.engine.dispatch({ type: 'debugMultClear' });
     this.soundCheck.set(res.message ?? (res.ok ? 'CLEARED.' : 'REFUSED.'));

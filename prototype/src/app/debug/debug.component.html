@@ -41,6 +41,19 @@
     </div>
 
     <div class="row">
+      <button
+        (click)="roomSwap(false)"
+        title="T78 - forces a room swap RIGHT NOW instead of waiting for the delirium cooldown. HONOURS the out-of-sight gate: if every legal pair is visible from where you are standing it refuses and tells you so, which is the thing worth checking. Nothing happens at T1 or T2 by design, but this button bypasses the cooldown, not the tier check, so pin the delirium level first if you want it to fire.">
+        🔀 Swap rooms
+      </button>
+      <button
+        (click)="roomSwap(true)"
+        title="The same swap with the out-of-sight gate BYPASSED, so the mechanics can be checked without hunting for a spot you cannot see into. Use it to confirm the contents actually move; use the button above to confirm the gate actually blocks.">
+        🔀 Swap rooms (ignore view)
+      </button>
+    </div>
+
+    <div class="row">
       <button (click)="unlockWarehouse()">🏭 Unlock warehouse</button>
       <button
         (click)="releaseDelirium()"
