@@ -1351,7 +1351,13 @@ console.log('\n== 14. ladder levels + save net worth ==');
 const GATED_DOOR = 'Main Work Room|Photo Room';
 const OTHER_CARD_DOOR = 'Cleaning / Mod|Main Work Room';
 const NO_CARD_GATED_DOOR = 'Loading Dock|Storage';
-const UNGATED_DOOR = 'Main Work Room|Office';
+// ⚠ The negative control MOVED (2026-12-31). It used to be `Main Work Room|Office`, chosen because
+// that door USED to raise the card and so would keep passing if a retarget had silently not landed.
+// The office door now raises it on purpose — the player SPAWNS in the Office, so it is the first
+// doorway of the run and the only one they are guaranteed to meet. A control has to exclude the
+// condition under test, and that door IS the condition now. The sale-floor door is ungated by
+// anything in the catalog and is not on the spawn side of the building.
+const UNGATED_DOOR = 'Main Work Room|Outgoing (sale floor)';
 {
   console.log('\n-- doorOpened -> modal --');
   const engine = new GameEngine();
@@ -1361,9 +1367,7 @@ const UNGATED_DOOR = 'Main Work Room|Office';
   check('no modal is up at run start', s().modal === null);
 
   // A different door must NOT raise the briefing: the rule names doorways, and the whole
-  // point of keying by room pair is that other doors do other things. ⚠ The office door is the
-  // right negative now — it is the one that USED to raise this card, so it is the one that would
-  // keep passing if the retarget had silently not landed.
+  // point of keying by room pair is that other doors do other things.
   engine.dispatch({ type: 'doorOpened', door: UNGATED_DOOR });
   check('a door the rule does not name raises no modal', s().modal === null);
 
@@ -1463,9 +1467,10 @@ const UNGATED_DOOR = 'Main Work Room|Office';
   check('the shipped rules name a plausible pair of doorways', (() => {
     const rules = loadRules(rulesJson).filter((r) => r.id.startsWith('warehouse-intro-on-'));
     const doors = rules.map((r) => r.when[0]?.door);
-    // ⚠ TWO rules of ONE string each, not one rule of an array: `once` is per rule, so an any-of
-    // array can only ever fire for the first room the player opens (T75). And no Storage.
-    return rules.length === 2
+    // ⚠ THREE rules of ONE string each, not one rule of an array: `once` is per rule, so an any-of
+    // array can only ever fire for the first room the player opens (T75). Office is the third —
+    // the spawn side of the building, and the first door of the run. And no Storage.
+    return rules.length === 3
       && doors.every((d) => typeof d === 'string')
       && !doors.some((d) => (d as string).includes('Storage'));
   })());

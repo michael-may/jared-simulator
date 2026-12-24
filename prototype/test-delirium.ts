@@ -1,7 +1,7 @@
 // T67 targeted probe: the delirium gate, the ramp, sleep reset, holster spend,
 // the trash-removal bug at the ENGINE level, and the filth ceiling sharing one number.
 import { GameEngine } from './src/engine/GameEngine';
-import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_EFFECTS, DELIRIUM_PREVALENCE, FILTH_BAD_DENSITY, FILTH_AREA_M2, DELIRIUM_WAKE_WEIGHT, DELIRIUM_FILTH_WEIGHT, FILTH_DELIRIUM_MAX_MULT } from './src/engine/GameEngine';
+import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_EFFECTS, DELIRIUM_PREVALENCE, FILTH_BAD_DENSITY, FILTH_AREA_M2, DELIRIUM_WAKE_WEIGHT, DELIRIUM_FILTH_WEIGHT } from './src/engine/GameEngine';
 import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
 import { isBusinessDay } from './src/engine/MarketCalendar';
 
@@ -59,23 +59,6 @@ const filthTo = (s: any, frac: number) => {
   for (let i = 0; i < n; i++) s.trash.push({ id: `f${i}`, x: 0, z: 0 });
 };
 
-/**
- * Walk in with the filth BASELINE zeroed, for the sections that predate it.
- *
- * With `filthBaseline === 0`, `deliriumFilth` is arithmetically IDENTICAL to the old `filthFrac`
- * (`(dens - 0) / FILTH_BAD_DENSITY`), so these keep measuring exactly what they always measured —
- * the ramp's SHAPE, its weights and its caps — rather than the baseline, which §13 and §14 own and
- * which reach the capture through the real `goToWarehouse` dispatch instead of this helper.
- *
- * ⚠ Do not "simplify" this into `toWarehouse`. The baseline is captured on the walk-in, so a section
- * that pushes trash AFTER entering is measuring mess above a floor it did not ask for — which is how
- * three green sections went red on a correct build.
- */
-const enterClean = (e: GameEngine) => {
-  toWarehouse(e);
-  e.state!.filthBaseline = 0;
-};
-
 const toWarehouse = (e: GameEngine) => {
   // The real route: unlock, then WALK IN. `debugUnlockWarehouse` only moves the phase if you
   // were in 'trading', and a fresh run is not, so `goToWarehouse` is the actual transition and
@@ -98,10 +81,7 @@ console.log('\n§1 GATE — inert until kicked into the warehouse');
   check('sinceSleepMs still accumulates (harmless, but not scored)',
     s.delirium!.sinceSleepMs > 0);
 
-  // ⚠ enterClean, not toWarehouse: this section pushes trash AFTER entering, and the baseline is
-  // captured ON the walk-in — so the plain helper would have scored it against a floor it never asked
-  // for and it would have read "tier 3" on a build whose ramp was fine.
-  enterClean(e);
+  toWarehouse(e);
   const s2 = e.state!;
   check('the kick actually set the unlock field', s2.warehouseUnlocked === true);
   s2.delirium!.sinceSleepMs = 30 * HOUR;
@@ -117,7 +97,7 @@ console.log('\n§1 GATE — inert until kicked into the warehouse');
 console.log('\n§2 RAMP — wake and filth, weighted and capped');
 {
   const e = boot();
-  enterClean(e);
+  toWarehouse(e);
   const s = e.state!;
   const d = s.delirium!;
 
@@ -177,7 +157,7 @@ console.log('\n§3 EFFECTS — cumulative tiers, and prevalence as a rate');
     new Set(DELIRIUM_EFFECTS.map(x => x.id)).size === DELIRIUM_EFFECTS.length);
 
   const e = boot();
-  enterClean(e);
+  toWarehouse(e);
   const s = e.state!;
   const d = s.delirium!;
 
@@ -320,7 +300,7 @@ console.log('\n§5 HOLSTER — 0.6 of a STEP');
 console.log('\n§6 FILTH — one ceiling, and collectTrash really removes');
 {
   const e = boot();
-  enterClean(e);
+  toWarehouse(e);
   const s = e.state!;
   check('start-up trash is spread, not empty', s.trash.length > 0);
   const kinds = new Set(s.trash.map(t => t.kind));
@@ -356,7 +336,7 @@ console.log('\n§6 FILTH — one ceiling, and collectTrash really removes');
 console.log('\n§10 TIMED EFFECTS — the duration half');
 {
   const e = boot();
-  enterClean(e);
+  toWarehouse(e);
   const s = e.state!;
   const d = s.delirium!;
   cleanFloor(s);
@@ -428,7 +408,7 @@ console.log('\n§10 TIMED EFFECTS — the duration half');
 console.log('\n§11 STROBE — the CGA burst flashes rather than holding');
 {
   const e = boot();
-  enterClean(e);
+  toWarehouse(e);
   const s = e.state!;
   const d = s.delirium!;
   cleanFloor(s);
@@ -492,7 +472,7 @@ console.log('\n§12 CONSUMABLES — rat +0.4 step, holster -0.6 step, holsters r
 {
   const STEP = 1 / DELIRIUM_TIERS; // 0.25 of the bar
   const e = boot();
-  enterClean(e);
+  toWarehouse(e);
   const s = e.state!;
   const d = s.delirium!;
 
@@ -564,110 +544,123 @@ console.log('\n§12 CONSUMABLES — rat +0.4 step, holster -0.6 step, holsters r
     s.holsters.every(x => x.collected), 'restocked twice in one day');
 }
 
-// ---- §13 the first walk-in gate: filth is IGNORED until the player has been in the room -------
-// 2026-12-30 ruling: "just IGNORE filth until the user enters the warehouse for the first time."
+// ---- §13 filth is ABSOLUTE: the opening stock counts, and the walk-in gate survives ----------
+// 2026-12-31 ruling: "the magnitude of the filth should drive the delirium speed generally, so
+// it shouldn't matter where it starts."
 //
-// ⚠ The control here excludes exactly the condition under test. Filth alone tops out at
-// WAKE_WEIGHT-off * FILTH_WEIGHT = 0.443, and that number is the whole point: the opening stock is
-// 94 items and "filthy" is 95, so a ramp that counts filth before the first walk-in puts the player
-// at TIER 2 on the tick the warehouse unlocks — which is the bug this gate exists to remove. A test
-// that only checked "level is 0 before walking in" would also pass on a ramp that never ran at all,
-// so the same fixture has to show the level RISING once the flag flips.
-console.log('\n\u00a713 FIRST WALK-IN \u2014 filth does not count until the room has been entered');
-{
-  // ⚠ THE ASSERTION IS "FILTH CHANGES NOTHING", NOT "LEVEL IS ZERO". The awake term still runs
-  // before the walk-in — the ruling was to ignore FILTH, not the ramp — and at 30 h awake / 02:00
-  // it sits at WAKE_WEIGHT = 0.55 on its own. An earlier version of this section asserted level === 0
-  // and failed on a build that was behaving correctly.
-  //
-  // So the fixture runs the SAME clock twice, clean floor and filthy floor, and compares them. Before
-  // the walk-in the two must be identical; after it, the filthy one must be higher. That control
-  // excludes exactly the condition under test, and it cannot pass on a ramp that never ran.
-  const run = (filthy: boolean, walkedIn: boolean) => {
-    const e = boot();
-    e.dispatch({ type: 'debugUnlockWarehouse' } as any);   // the accounting event, at the desk
-    if (walkedIn) e.dispatch({ type: 'goToWarehouse' } as any);
-    const s = e.state!;
-    if (filthy) filthTo(s, 40); else cleanFloor(s);
-    s.delirium = { level: 0, tier: 0, sinceSleepMs: 30 * HOUR };
-    atHour(e, 2);
-    e['rampDelirium'](HOUR);
-    return { e, s, level: s.delirium!.level, tier: s.delirium!.tier, frac: e.filthFrac(s) };
-  };
-
-  const dirty = run(true, false);
-  const clean = run(false, false);
-  check('unlocked but never entered', dirty.s.warehouseUnlocked === true && dirty.s.warehouseVisited === false);
-  check('the floor really is filthy (input control)', dirty.frac > 0.9, `filthFrac=${dirty.frac}`);
-  check('the ramp really did run (not a frozen world)', dirty.level > 0, `level=${dirty.level}`);
-  check('⚠ filth is IGNORED before the first walk-in: filthy == clean',
-    dirty.level === clean.level, `filthy=${dirty.level} clean=${clean.level}`);
-  check('and so is the tier', dirty.tier === clean.tier, `filthy=${dirty.tier} clean=${clean.tier}`);
-  check('that shared level is the AWAKE term alone, not zero',
-    Math.abs(dirty.level - DELIRIUM_WAKE_WEIGHT) < 1e-9, `level=${dirty.level}`);
-
-  const dirtyIn = run(true, true);
-  const cleanIn = run(false, true);
-  check('walking in sets the flag', dirtyIn.s.warehouseVisited === true);
-  check('⚠ CONTROL: after walking in, the same filth now COUNTS',
-    dirtyIn.level > cleanIn.level + 0.4, `filthy=${dirtyIn.level} clean=${cleanIn.level}`);
-  check('and pins the top tier', dirtyIn.tier === DELIRIUM_TIERS, `tier=${dirtyIn.tier}`);
-
-  // A clean floor still ramps on the night alone — "ignore filth" must not have become "ignore the
-  // ramp", which is the other way this ruling could have been got wrong.
-  check('a clean floor still ramps on the night alone', cleanIn.level > 0.5,
-    `level=${cleanIn.level} filth=${cleanIn.frac}`);
-}
-
-// ---- §14 the ramp starts at ZERO, not tier 2 ---------------------------------------------
-// 2026-12-30 ruling: "delirium shouldn't START at tier 2. that's too fast a ramp."
+// ⚠ THIS REPLACES A RULING, and the replaced one is worth naming because the replacement is not
+// "the old behaviour was a typo". Delirium used to read the mess ABOVE a baseline captured on the
+// first walk-in, so a clean start never counted — and neither did a filthy one. It measured
+// unreachable: the run opens on 94 items against a "filthy" threshold of 95, so the baseline was
+// captured at the ceiling and the whole 0.45 weight was inert for the first hours of play. The
+// escape hatch in that comment — "a player who enters a warehouse that is already clean" —
+// described a run that does not exist.
 //
-// The opening stock is 94 items and "filthy" is 95, so the ABSOLUTE meter reads 0.985 in a room the
-// player has done nothing to. Delirium now measures the mess ABOVE the first-walk-in baseline
-// (`deliriumFilth`), so the seeded stock is a zero. These checks say so, and say the HUD's number
-// did NOT change to match — that is the trap this section exists to close.
-console.log('\n\u00a714 THE RAMP STARTS AT ZERO \u2014 the opening stock is a baseline, not a floor');
+// The ramp reads `filthFrac` now — the SAME 0..1 number the HUD already showed — and
+// `deliriumFilth` plus `s.filthBaseline` are gone. What SURVIVES is the gate: filth is ignored
+// until the player has stood in the room, which is what stops a new run from arriving delirious
+// while it is still paying a bill at the desk.
+console.log('\n§13 FILTH IS ABSOLUTE — magnitude, not distance from a baseline');
 {
   const e = boot();
-  e.dispatch({ type: 'debugUnlockWarehouse' } as any);
   const s = e.state!;
-  check('before the walk-in there is no baseline', s.filthBaseline === 0, `baseline=${s.filthBaseline}`);
 
-  // Walk in on the SEEDED stock: this is the moment the old code put the player at tier 2.
-  e.dispatch({ type: 'goToWarehouse' } as any);
-  const s2 = e.state!;
-  check('the walk-in captures the opening mess as the baseline', s2.filthBaseline > 0.15,
-    `baseline=${s2.filthBaseline}`);
-  check('⚠ the HUD number is UNCHANGED by the baseline (it reports the room as it stands)',
-    e.filthFrac(s2) > 0.9, `filthFrac=${e.filthFrac(s2)}`);
-  check('⚠ but delirium sees ZERO of it', e.deliriumFilth(s2) === 0,
-    `deliriumFilth=${e.deliriumFilth(s2)}`);
-
-  s2.delirium = { level: 0, tier: 0, sinceSleepMs: 0 };
-  atHour(e, 8);                       // 08:00 — the night term is at zero, so ONLY filth can move it
+  // ⚠ THE GATE IS THE PART THAT SURVIVED, so prove it first: without this a future reader cannot
+  // tell which of the two mechanisms is load-bearing.
+  s.delirium!.level = 0; s.delirium!.tier = 0;
+  atHour(e, 8);
+  check('the opening stock is already filthy', e.filthFrac(s) > 0.9, `frac=${e.filthFrac(s)}`);
   e['rampDelirium'](HOUR);
-  check('⚠ a fresh walk-in does NOT start at tier 2', s2.delirium!.tier < 2,
-    `tier=${s2.delirium!.tier} level=${s2.delirium!.level}`);
-  check('and in the day it starts at nothing at all', s2.delirium!.level === 0,
-    `level=${s2.delirium!.level}`);
+  check('⚠ …and the ramp ignores it until the player has walked in',
+    s.delirium!.level === 0 && s.delirium!.tier === 0, `level=${s.delirium!.level}`);
 
-  // Now make the mess the term is actually measuring. ⚠ `filthTo` takes a FRACTION OF
-  // FILTH_BAD_DENSITY, not a density — passing the target density directly asked for 0.394 of a
-  // threshold that is itself 0.2, landed the floor at 0.079, which is BELOW the 0.197 baseline, and
-  // the term correctly read 0. Convert to the scale the helper actually speaks.
-  filthTo(s2, (s2.filthBaseline * FILTH_DELIRIUM_MAX_MULT) / FILTH_BAD_DENSITY);
-  check('the baseline-plus-one-multiples floor reads as maxed',
-    Math.abs(e.deliriumFilth(s2) - 1) < 1e-9, `deliriumFilth=${e.deliriumFilth(s2)}`);
-  s2.delirium = { level: 0, tier: 0, sinceSleepMs: 0 };
+  toWarehouse(e);
+  const s2 = e.state!;
+  check('the walk-in set the gate', s2.warehouseVisited === true);
+  s2.delirium!.level = 0; s2.delirium!.tier = 0;
   atHour(e, 8);
   e['rampDelirium'](HOUR);
-  check('filth alone still carries its share at the top of the new scale',
-    Math.abs(s2.delirium!.level - DELIRIUM_FILTH_WEIGHT) < 1e-9, `level=${s2.delirium!.level}`);
+  check('the first walk-in scores the mess it can see', s2.delirium!.level > 0,
+    `level=${s2.delirium!.level}`);
+  // ⚠ The HUD and the ramp used to be able to DISAGREE, and that disagreement was the bug. They
+  // read one function now, so assert they are the same number rather than both merely non-zero.
+  check('the HUD reading and the ramp term are now the SAME figure',
+    Math.abs(s2.delirium!.level - DELIRIUM_FILTH_WEIGHT * e.filthFrac(s2)) < 1e-9,
+    `level=${s2.delirium!.level} weight*frac=${DELIRIUM_FILTH_WEIGHT * e.filthFrac(s2)}`);
+  check('⚠ magnitude means a seeded run starts at a real tier, not zero',
+    s2.delirium!.tier >= 2, `tier=${s2.delirium!.tier} level=${s2.delirium!.level}`);
 
-  // Cleaning back below the baseline must not go negative.
+  // ⚠ Cleaning must LOWER it now. Under the baseline version it could not: a room already at the
+  // baseline was scored as zero, however clean it got.
+  const before = s2.delirium!.level;
   cleanFloor(s2);
-  check('a cleaned room floors at zero, never negative', e.deliriumFilth(s2) === 0,
-    `deliriumFilth=${e.deliriumFilth(s2)}`);
+  s2.delirium!.level = 0;
+  atHour(e, 8);
+  e['rampDelirium'](HOUR);
+  check('cleaning the room drops the filth term', s2.delirium!.level < before,
+    `after=${s2.delirium!.level} before=${before}`);
+  check('a cleaned room floors at zero, never negative', e.filthFrac(s2) === 0,
+    `frac=${e.filthFrac(s2)}`);
+}
+
+// ---- §14 the shape — weights, caps, and a negative control on the filth term ---------------
+console.log('\n§14 THE SHAPE — weights, caps, and the night ramp');
+{
+  const e = boot();
+  toWarehouse(e);
+  const s2 = e.state!;
+
+  // ⚠ Both terms start at zero, so fill BOTH or the weights below are measured against nothing.
+  s2.delirium!.level = 0; s2.delirium!.tier = 0; s2.delirium!.sinceSleepMs = 0;
+  atHour(e, 8);                       // outside the night
+  filthTo(s2, 0.5);
+  // ⚠ Read the meter back rather than asserting against the nominal 0.5. `filthTo` lays its items
+  // all at x=0,z=0 and the density EXCLUDES some of them, so the pile that "means half" reads a
+  // little under half — a nominal comparison fails on a correct build. Assert the relation between
+  // the two readings instead, which is what the ramp actually claims.
+  const half = e.filthFrac(s2);
+  check('the fixture really laid about half the meter', half > 0.4 && half < 0.6, `frac=${half}`);
+  e['rampDelirium'](HOUR);
+  check('day + filthy: the filth share of the READING, and nothing else',
+    Math.abs(s2.delirium!.level - DELIRIUM_FILTH_WEIGHT * half) < 1e-9,
+    `level=${s2.delirium!.level} weight*frac=${DELIRIUM_FILTH_WEIGHT * half}`);
+
+  s2.delirium!.level = 0;
+  filthTo(s2, 1.0);
+  atHour(e, 8);
+  const full = e.filthFrac(s2);
+  e['rampDelirium'](HOUR);
+  check('day + max filth = the filth weight exactly',
+    Math.abs(s2.delirium!.level - DELIRIUM_FILTH_WEIGHT * full) < 1e-9 && full > 0.99,
+    `level=${s2.delirium!.level} frac=${full}`);
+
+  // Night, max awake, no filth: the awake weight only.
+  s2.delirium!.level = 0;
+  cleanFloor(s2);
+  s2.delirium!.sinceSleepMs = 30 * HOUR;
+  atHour(e, 2);                       // 02:00, six hours into the night
+  e['rampDelirium'](HOUR);
+  check('night + long awake + clean floor = the awake weight',
+    Math.abs(s2.delirium!.level - DELIRIUM_WAKE_WEIGHT) < 1e-9, `level=${s2.delirium!.level}`);
+
+  // Both maxed must clamp at 1, never over.
+  s2.delirium!.level = 0;
+  filthTo(s2, 1.0);
+  atHour(e, 2);
+  e['rampDelirium'](HOUR);
+  check('both terms maxed clamps at 1', s2.delirium!.level <= 1 + 1e-9, `level=${s2.delirium!.level}`);
+  check('…and lands on the TOP tier (index == DELIRIUM_TIERS)', s2.delirium!.tier === DELIRIUM_TIERS, `tier=${s2.delirium!.tier}`);
+
+  // ⚠ A NEGATIVE CONTROL on the filth term specifically: awake at full, night, EMPTY room. If this
+  // read the filth weight too, the wake term would be double-counting filth — and `undefined < 0.99`
+  // is false, so this asserts an equality, not a ceiling.
+  s2.delirium!.level = 0;
+  cleanFloor(s2);
+  s2.delirium!.sinceSleepMs = 30 * HOUR;
+  atHour(e, 2);
+  e['rampDelirium'](HOUR);
+  check('⚠ negative control: awake at full with an EMPTY room is the wake weight alone',
+    Math.abs(s2.delirium!.level - DELIRIUM_WAKE_WEIGHT) < 1e-9, `level=${s2.delirium!.level}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

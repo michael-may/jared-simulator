@@ -760,17 +760,6 @@ export interface GameState {
    */
   warehouseVisited: boolean;
   /**
-   * The filth DENSITY the building was at on the player's first walk-in (2026-12-30). Delirium's
-   * filth term measures the mess ABOVE this, so the seeded opening stock is a zero rather than a
-   * floor. Captured once, never updated — a player who cleans up keeps their baseline and the term
-   * goes back to 0, which is the honest reading of "I made this mess again".
-   *
-   * 0 until the first entry, which is also what an unmigrated save carries, so no migration is
-   * needed: a returning player's baseline is simply unset and the term falls back to the absolute
-   * density for as long as they have not walked in (which `warehouseVisited` already gates).
-   */
-  filthBaseline: number;
-  /**
    * When each supply-billed room was first opened, as elapsed-ms (2026-12-30). The invoice for a
    * room starts a month AFTER the player walks into it, so a room they unlock and never enter does
    * not start billing them for supplies they cannot use yet.

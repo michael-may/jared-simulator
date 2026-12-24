@@ -209,7 +209,14 @@ head('8. the tutorial rule is ANY-OF, and fires once');
   // ⚠ T75: Storage is gated for the RATS and off the list for the CARD.
   ok(`"${NO_CARD_DOOR}" does NOT raise it`, cardFor(NO_CARD_DOOR) === null,
     `got ${cardFor(NO_CARD_DOOR)}`);
-  ok('the office door does NOT raise it', cardFor('Main Work Room|Office') === null);
+  // ⚠ 2026-12-31, reversed on purpose. The player SPAWNS in the Office, so `Main Work Room|Office`
+  // is the first doorway of the run — and the two rules above named only the Cleaning and Photo
+  // doors, which a player can reach late or never. The briefing was effectively lost. This assertion
+  // used to say the office door does NOT raise it; it now says it does, and it is the one door
+  // every run is guaranteed to meet.
+  ok('the office door DOES raise it (the spawn side of the building)',
+    cardFor('Main Work Room|Office') === 'warehouse-intro',
+    `got ${cardFor('Main Work Room|Office')}`);
   ok('a bare doorOpened does NOT raise it', cardFor(undefined) === null);
 
   // The latch and the card are two halves of one beat WHERE THEY STILL SHARE ONE. If they ever
@@ -243,8 +250,8 @@ head('9. the rule names a SUBSET of the gated rooms, and the gap is deliberate')
   const keys = allRules
     .filter((r) => r.id.startsWith('warehouse-intro-on-'))
     .flatMap((r) => ([] as string[]).concat(r.when[0]?.door ?? []));
-  ok('the briefing is two rules, one per room',
-    allRules.filter((r) => r.id.startsWith('warehouse-intro-on-')).length === 2,
+  ok('the briefing is three rules, one per doorway',
+    allRules.filter((r) => r.id.startsWith('warehouse-intro-on-')).length === 3,
     `got ${allRules.filter((r) => r.id.startsWith('warehouse-intro-on-')).length}`);
   ok('each rule names ONE doorway, not a list',
     allRules.filter((r) => r.id.startsWith('warehouse-intro-on-'))
@@ -252,9 +259,21 @@ head('9. the rule names a SUBSET of the gated rooms, and the gap is deliberate')
     `got ${JSON.stringify(allRules.map((r) => r.when[0]?.door))}`);
 
   // A rule key naming a room the engine does not gate on raises a tutorial with nothing behind it.
+  // ⚠ ONE EXEMPTION, written down (2026-12-31): `Main Work Room|Office`. It raises the card and no
+  // rats, which is the opposite of the failure this check guards — the card is not ONLY a rats
+  // beat, and the Office is where the player spawns, so it is the first doorway of every run and
+  // the only one guaranteed to be met. Without it the briefing depended on the player finding the
+  // Cleaning or Photo door early, and in practice they did not.
+  const CARD_ONLY = ['Main Work Room|Office'];
   for (const key of keys) {
+    if (CARD_ONLY.includes(key)) {
+      ok(`"${key}" is card-only, and that is recorded`, true);
+      continue;
+    }
     ok(`"${key}" is a gated room`, RAT_GATE_ROOMS.some((room) => key.includes(room)));
   }
+  ok('the card-only exemption names a real doorway',
+    CARD_ONLY.every((k) => keys.includes(k)), `keys=${keys.join(', ')}`);
   // And a gated room named by no key must still be the one exception — otherwise it is a room where
   // the rats arrive and the beat is silently dropped for a reason nobody wrote down.
   const unnamed = RAT_GATE_ROOMS.filter((room) => !keys.some((k) => k.includes(room)));

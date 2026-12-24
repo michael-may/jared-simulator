@@ -120,6 +120,23 @@
     "once": true
   },
   {
+    "id": "warehouse-intro-on-office-door",
+    "_comment_door": "⚠ THIS IS THE ONE THAT ACTUALLY FIRES FIRST, and it was MISSING -- which is what 'the warehouse tutorial is lost' meant (found 2026-12-31). The two rules below are keyed to LOCKED rooms, and the run opens with the player standing in the OFFICE (spawn x 10.7, z -9.7, inside Office 3..17 x -12..-2). The only door out of the Office is `Main Work Room|Office`, which neither of them names, so the briefing waited for a locked room the player might not reach for a long while. Confirmed by measurement: dispatching `doorOpened` on the cleaning key raises `warehouse-intro`, and the renderer lists six doors and NOT ONE of them is the one the player opens first. Key format is `Room A|Room B` SORTED, same as the others -- and the same fragility applies: rename the Office and this stops firing with no error.",
+    "when": [
+      {
+        "trigger": "doorOpened",
+        "door": "Main Work Room|Office"
+      }
+    ],
+    "then": [
+      {
+        "effect": "modal",
+        "id": "warehouse-intro"
+      }
+    ],
+    "once": true
+  },
+  {
     "id": "warehouse-intro-on-cleaning-door",
     "_comment_door": "SPLIT OUT OF `warehouse-intro-on-first-door` IN T75. That rule was ONE ANY-OF rule over every card room, and it had to split because a rule's `once` is PER RULE, not per door: one rule meant the briefing played on the FIRST locked room the player opened and never again, so the second room's black bar stayed black for the whole run. One rule per room is what makes `once` mean 'the first time you open THIS room', which is the sentence the card is trying to say. Both halves share ONE card id on purpose - the prose is the briefing and only the un-redacted line differs, chosen by `state.modal.door`, which the `modal` effect now carries. Two copies of the card would be two briefings that drift apart. Keys are `Room A|Room B` SORTED, built by WarehouseRenderer.doorKey from the wall table. A doorway whose room is RENAMED silently stops firing this rule - the matcher compares strings and drops a non-match with no error.",
     "when": [
