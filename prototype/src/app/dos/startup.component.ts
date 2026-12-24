@@ -12,6 +12,7 @@ import {
   signal,
 } from '@angular/core';
 import { PALETTE } from './term';
+import { GAME_VERSION } from './version';
 import { TitleMusic } from '../title-music';
 import { preloadGlb } from '../../render/glb-cache';
 
@@ -419,11 +420,15 @@ export class StartupComponent implements OnInit, OnDestroy {
     ctx.fillText('simulator', 0, 0);
     ctx.restore();
 
-    // VERSION 2.1 — gray metal with a white shine band sweeping across the letters.
+    // The build line — gray metal with a white shine band sweeping across the letters. The
+    // string comes from `GAME_VERSION` so the splash and the menu cannot disagree (see version.ts).
+    const versionLine = `VERSION ${GAME_VERSION}`;
     ctx.font = '10px "Courier New", monospace';
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '2px';
     const vy = 84;
-    const vw = ctx.measureText('VERSION 2.1').width;
+    // Measured for the shine clip and the stars, so it has to be the SAME string that gets drawn
+    // two passes later — a literal here and a constant there would put the flare off-centre.
+    const vw = ctx.measureText(versionLine).width;
     // textAlign is 'center' from the JARED pass: everything on this line positions off
     // the centre, vx is only the left edge the shine clip and the stars hang off.
     const vx = W / 2 - vw / 2;
@@ -448,7 +453,7 @@ export class StartupComponent implements OnInit, OnDestroy {
     }
     shine.addColorStop(1, PALETTE[7]);
     ctx.fillStyle = shine;
-    ctx.fillText('VERSION 2.1', W / 2, vy);
+    ctx.fillText(versionLine, W / 2, vy);
 
     // Two stars, blinking out of phase.
     ctx.fillStyle = PALETTE[14];

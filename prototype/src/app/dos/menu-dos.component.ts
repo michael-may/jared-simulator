@@ -11,6 +11,7 @@ import { EngineService } from '../engine.service';
 import { SaveMeta } from '../../engine/SaveSystem';
 import { C, Term } from './term';
 import { drawLogo } from './logo';
+import { GAME_VERSION } from './version';
 import { DosMouse } from './dos-mouse';
 
 /** Bundled runtime libraries + their licenses (prototype: links stand in for the real
@@ -338,7 +339,7 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     // The machine answers. A silent menu is indistinguishable from a broken one.
     if (this.note) t.strFit(4, 19, `> ${this.note}`, W - 8, { fg: C.lgreen });
 
-    t.strRight(0, 21, 'v2.1  ', W, { fg: C.dgrey });
+    t.strRight(0, 21, `v${GAME_VERSION}  `, W, { fg: C.dgrey });
 
     // The confirm covers the list it is asking about. It is drawn after everything else
     // on the screen and registers its own hit region last, so it claims the keys and the
