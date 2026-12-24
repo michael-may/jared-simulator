@@ -2020,6 +2020,11 @@ export class WarehouseRenderer {
     this.resize();
     window.addEventListener('resize', this.resize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
+    // Both of these are RECONCILIATION points, not pause points: the lock can be gone by the
+    // time focus comes back, and the event that would have said so may never have arrived.
+    document.addEventListener('visibilitychange', this.syncLock);
+    window.addEventListener('focus', this.syncLock);
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('keydown', this.onKeyDown);
@@ -2084,6 +2089,11 @@ export class WarehouseRenderer {
       this.wasPaused = paused;
       const dt = paused ? 0 : rawDt;
       const now = paused ? this.frozenAt : t;
+      // ⚠ BEFORE the movement gate, not after: the flag decides whether WASD does anything, so
+      // reconciling below it would move the player for one frame on a lock the browser has
+      // already taken away. One property read per frame; `applyLock` makes a no-op of a value
+      // that has not changed, so this costs nothing on the ninety-nine frames in a hundred.
+      this.syncLock();
       if (this.locked) this.movePlayer(dt);
       // Eye height eases toward the posture's target (works even standing still). The
       // physics capsule doesn't shrink while crouched — fine for a prototype.
@@ -2745,6 +2755,9 @@ export class WarehouseRenderer {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('pointerlockerror', this.onPointerLockError);
+    document.removeEventListener('visibilitychange', this.syncLock);
+    window.removeEventListener('focus', this.syncLock);
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('keydown', this.onKeyDown);
@@ -2794,7 +2807,18 @@ export class WarehouseRenderer {
 
   requestLock(): void {
     this.ensureAudio(); // user-gesture context for the Outside Place drone/stabs
-    this.canvas.requestPointerLock();
+    // ⚠ `requestPointerLock()` returns a promise in modern browsers and REJECTS when the
+    // document is not focused or the user has just left a lock with Escape. A bare call leaves
+    // that rejection unhandled, so the click silently does nothing and the player is left
+    // clicking a prompt that looks alive. Reconcile either way: the rejection handler reports
+    // it, and the success path re-reads the document rather than assuming it took.
+    try {
+      const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') p.catch(() => this.onPointerLockError());
+    } catch {
+      this.onPointerLockError();
+    }
+    this.syncLock();
   }
 
   /** Room name the player is currently standing in. */
@@ -8956,8 +8980,50 @@ export class WarehouseRenderer {
   }
 
   private onPointerLockChange = (): void => {
-    this.locked = document.pointerLockElement === this.canvas;
-    if (!this.locked) this.releaseKeys();
+    this.applyLock(document.pointerLockElement === this.canvas);
+  };
+
+  /**
+   * ⚠ THE LOCK FLAG IS RECONCILED AGAINST THE DOM, NOT TRUSTED FROM THE EVENT (2026-12-30).
+   *
+   * `locked` used to be written in exactly one place — the `pointerlockchange` handler. That is
+   * fine while the event always arrives, and the browser does not always send it. Walk away from
+   * the machine and the lock goes: an alt-tab, a locked screen, the tab being throttled or
+   * hidden, the OS taking focus. Some of those paths drop `pointerLockElement` without our
+   * handler ever running, and then `this.locked` stays TRUE against a canvas that is no longer
+   * locked. The consequences compound, which is why it read as "sometimes":
+   *
+   *   - the component gates its click-to-play overlay on `!locked()`, so with the flag stuck
+   *     true there is NOTHING TO CLICK. No overlay, no prompt, no way back but a reload;
+   *   - `onMouseMove` still passes its `!this.locked` guard, but `movementX` is 0 without a
+   *     real lock, so the mouse does nothing and looks broken rather than unavailable;
+   *   - Escape is no help either — there is no lock left for it to exit.
+   *
+   * So the truth is read from the document rather than recalled from an event that may not
+   * have come. `applyLock` is the one writer and it only fires the callback on a CHANGE, so
+   * calling this every frame costs one property read and no signal churn.
+   */
+  private syncLock(): void {
+    this.applyLock(document.pointerLockElement === this.canvas);
+  }
+
+  /** The only writer of `locked`. Idempotent: a same-value call does nothing at all. */
+  private applyLock(next: boolean): void {
+    if (next === this.locked) return;
+    this.locked = next;
+    if (!next) this.releaseKeys();
+    this.onLockChange?.(next);
+  }
+
+  /**
+   * A request the browser refused. Without this a failed `requestPointerLock()` is silent:
+   * the overlay stays up, the click appears to do nothing, and the player has no way to tell
+   * "the browser said no" from "the game is broken". Chrome throttles re-requests briefly
+   * after the player exits a lock with Escape, so the first click back in can genuinely fail.
+   */
+  private onPointerLockError = (): void => {
+    console.warn('[warehouse] pointer lock request refused — click again to retry');
+    this.applyLock(false);
     this.onLockChange?.(this.locked);
   };
 
@@ -8975,6 +9041,9 @@ export class WarehouseRenderer {
 
   private onBlur = (): void => {
     this.releaseKeys();
+    // Losing focus very often takes the lock with it. Re-read the document rather than waiting
+    // for an event that, per `applyLock`, is not guaranteed to come.
+    this.syncLock();
   };
 
   private onMouseMove = (e: MouseEvent): void => {
