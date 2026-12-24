@@ -12,12 +12,11 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
-import {
-  OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT, FRONT_DOOR,
+import {   OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT, FRONT_DOOR,
   STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
   LOGBOOK_POS,
   LOGBOOK_RANGE,
-} from '../engine/GameEngine';
+  IMMUTABLE_ROOM_NAME } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import type { FoulRegion } from '../engine/fouling';
 import { photoRoomLight, photoTubeFlicker, ROOM_RECTS, ROOM_COLORS } from '../engine/GameEngine';
@@ -1486,10 +1485,28 @@ const PERIMETER_HANDLES: ReadonlySet<string> = new Set<string>([
   ['Main Work Room', 'Outgoing (sale floor)'].sort().join('|'),
 ]);
 
+/**
+ * The edges of the building that have NO doorway, keyed by **SLOT GEOMETRY**, not by room names.
+ *
+ * ⚠ THIS WAS KEYED BY NAME PAIR, and it is the mechanism behind "there are three doors on the same
+ * wall". The rule "Office and Photo Room share a solid wall" is a fact about the BUILDING — where two
+ * rects meet — not about who is living in them. Keying it by name meant that exchanging two rooms'
+ * identities changed which name pair sat on each edge, so an edge that had been solid acquired a door
+ * and one that had a door lost it. The wall graph was supposed to be FIXED and it was moving.
+ *
+ * Keyed on the touching plane and the overlap extent, both of which never change under the fixed-
+ * architecture ruling. `slotEdgeKey` below is the single way to build one.
+ */
+export function slotEdgeKey(axis: 'x' | 'z', plane: number, a: number, b: number): string {
+  return `${axis}${plane}:${a}-${b}`;
+}
 export const NO_DOOR_EDGES: ReadonlySet<string> = new Set<string>([
-  ['Office', 'Photo Room'].sort().join('|'),
-  ['Photo Room', 'Storage'].sort().join('|'),
-  ['Cleaning / Mod', 'Outgoing (sale floor)'].sort().join('|'),
+  // Office (3..17 x -12..-2) | Photo Room (-5..3 x -12..-2) — the divide at x=3.
+  slotEdgeKey('x', 3, -12, -2),
+  // Photo Room (-5..3) | Storage (-17..-5) — the divide at x=-5.
+  slotEdgeKey('x', -5, -12, -2),
+  // Cleaning / Mod (-5..5 x 12..19) | Outgoing (5..17 x 12..19) — the divide at x=5.
+  slotEdgeKey('x', 5, 12, 19),
 ]);
 
 /**
@@ -1520,9 +1537,13 @@ export function deriveInteriorWalls(
         a = Math.max(A.x0, B.x0); b = Math.min(A.x1, B.x1);
       }
       if (!axis || b <= a) continue;
+      // ⚠ PERIMETER_HANDLES stays name-keyed: those two edges exist because the MAIN WORK ROOM is
+      // exempt and never swaps, so their identities really are fixed. NO_DOOR_EDGES does not — it is
+      // geometry, and must survive an identity exchange.
       const key = [A.name, B.name].sort().join('|');
       if (PERIMETER_HANDLES.has(key)) continue;
-      out.push({ axis, plane, a, b, doors: NO_DOOR_EDGES.has(key) ? [] : [(a + b) / 2] });
+      const noDoor = NO_DOOR_EDGES.has(slotEdgeKey(axis, plane, a, b));
+      out.push({ axis, plane, a, b, doors: noDoor ? [] : [(a + b) / 2] });
     }
   }
   return out;
@@ -4056,27 +4077,86 @@ export class WarehouseRenderer {
    * ⚠ The CALLER refuses when the player could be inside either room. Moving the floor out from under
    * the player is not a hallucination, it is a fall-through bug.
    */
-  /** T78 — the renderer's answer to "may these two exchange at all?". */
+  /**
+   * T78 — may these two exchange?
+   *
+   * ⚠ This used to be `canSwapRoomSlots`, which snapshot-and-restored a REPARTITION to see whether the
+   * wall graph survived it — and refused four pairs the engine considered legal, which is what made two
+   * presses in three do nothing (§15). With the architecture FIXED there is nothing left to survive:
+   * the rects never move, so no pair can break the building. Only the exempt room and a room standing
+   * in a doorway are refused.
+   */
   canSwap(a: string, b: string): boolean {
-    return canSwapRoomSlots(a, b);
+    if (a === b) return false;
+    if (a === IMMUTABLE_ROOM_NAME || b === IMMUTABLE_ROOM_NAME) return false;
+    return ROOMS.some((r) => r.name === a) && ROOMS.some((r) => r.name === b);
   }
 
+  /**
+   * T78 — swap two rooms. **THE ARCHITECTURE DOES NOT MOVE.**
+   *
+   * ⚠ USER RULING, and it reverses §11–13 of the ticket outright: *"rooms should swap with FIXED door
+   * positions (even if the labels change). this is causing rooms to bleed together. that is NOT the
+   * requirement."*
+   *
+   * What was built before repartitioned the row — rects were exchanged, walls DERIVED from the new
+   * rects, doors re-cut at the centre of each new overlap. That produced three doors on one wall, rooms
+   * bleeding into each other, and a wall graph that drifted with every swap. Every one of those was a
+   * consequence of moving the building, and none of them was asked for.
+   *
+   * The building is FIXED. A room is an IDENTITY — a name, a floor colour, a set of contents — that
+   * occupies one of a fixed set of slots. Swapping two rooms exchanges those identities between two
+   * rects that never move. Doors stay exactly where they were cut; the SIGN above a door changes, which
+   * is the disorientation the feature is for.
+   */
   swapRooms(a: string, b: string): boolean {
-    // ⚠ Re-tag from CURRENT positions before anything moves. The build-time pass cannot see props
-    // created later — the staging palettes are spawned as capacity is earned, so they were absent from
-    // the registry and stayed in the old room while the room they stood in moved away from them.
+    const ra = this.rectOf(a);
+    const rb = this.rectOf(b);
+    if (!ra || !rb || a === b) return false;
+    // ⚠ Re-tag from CURRENT positions: the build-time pass cannot see props created later — the staging
+    // palettes spawn as capacity is earned, so they were absent and stayed behind.
     this.tagRoomContents();
-    const oldA = this.rectOf(a);
-    const oldB = this.rectOf(b);
-    if (!swapRoomSlots(a, b)) return false;
-    // ⚠ The contents move in the SAME call as the walls, and before the rebuild: a room whose furniture
-    // stayed behind is the bug this whole section exists to remove.
-    const newA = this.rectOf(a);
-    const newB = this.rectOf(b);
-    if (oldA && newA) this.moveRoomContents(a, oldA, newA);
-    if (oldB && newB) this.moveRoomContents(b, oldB, newB);
-    this.rebuildInterior();
+    // ⚠ Captured BEFORE the identity swap. `roomContents` is keyed by NAME, and the swap exchanges the
+    // names — so reading the lists afterwards would move each room's furniture to the OTHER room.
+    const listA = this.roomContents.get(a) ?? [];
+    const listB = this.roomContents.get(b) ?? [];
+    if (!swapRoomIdentities(a, b)) return false;
+    const ca = { x: (ra.x0 + ra.x1) / 2, z: (ra.z0 + ra.z1) / 2 };
+    const cb = { x: (rb.x0 + rb.x1) / 2, z: (rb.z0 + rb.z1) / 2 };
+    this.translateContents(listA, cb.x - ca.x, cb.z - ca.z);
+    this.translateContents(listB, ca.x - cb.x, ca.z - cb.z);
+    this.relabelSigns();
+    this.repaintFloors();
     return true;
+  }
+
+  /** Move a list of scene objects by a world delta. */
+  private translateContents(list: THREE.Object3D[], dx: number, dz: number): void {
+    for (const o of list) o.position.set(o.position.x + dx, o.position.y, o.position.z + dz);
+  }
+
+  /**
+   * T78 — re-cut the SIGN TEXT without touching a single door.
+   *
+   * The plates are the only part of the doorway that names a room, and they are built from `roomAt()`
+   * sampled either side of the gap — so once the identities are exchanged, re-running the label pass
+   * against the SAME wall specs relabels every doorway in place. Positions, leaves and hinges are
+   * untouched: the doors are fixed, and that is the whole point.
+   */
+  private relabelSigns(): void {
+    for (const o of [...this.scene.children]) {
+      if (o.userData?.['roomSign']) this.scene.remove(o);
+    }
+    for (const w of this.wallSpecs) {
+      for (const c of w.doors) {
+        const id = `door:${w.axis}${w.plane}:${c}`;
+        const names: [string, string] =
+          w.axis === 'z'
+            ? [this.roomAt(c, w.plane - 1.5), this.roomAt(c, w.plane + 1.5)]
+            : [this.roomAt(w.plane - 1.5, c), this.roomAt(w.plane + 1.5, c)];
+        this.buildDoorSigns(id, w.axis, w.plane, c, names);
+      }
+    }
   }
 
   private rectOf(name: string) {
@@ -8987,6 +9067,39 @@ export class WarehouseRenderer {
     }
   }
 }
+/**
+ * T78 — exchange two rooms' IDENTITIES between fixed slots.
+ *
+ * ⚠ This is the whole of what "swap rooms" now means, and it exists because the alternative — moving
+ * the rects and deriving walls from them — moved the building. That re-cut doorways, put three doors on
+ * one wall and made rooms bleed into each other. The rects here never change; only the name each one
+ * carries does.
+ *
+ * ⚠ Written to BOTH tables. `ROOMS` is the renderer's copy, built by mapping over the engine's
+ * `ROOM_RECTS`, so they are separate objects: swapping in one only would leave the renderer calling a
+ * rect "Photo Room" while the engine called the same rect "Office", and the two layers would disagree
+ * about which room the player is standing in.
+ */
+export function swapRoomIdentities(a: string, b: string): boolean {
+  if (a === b) return false;
+  const ia = ROOMS.findIndex((r) => r.name === a);
+  const ib = ROOMS.findIndex((r) => r.name === b);
+  if (ia < 0 || ib < 0) return false;
+  const tmp = ROOMS[ia].name;
+  ROOMS[ia].name = ROOMS[ib].name;
+  ROOMS[ib].name = tmp;
+  for (const tbl of [ROOM_RECTS]) {
+    const ja = tbl.findIndex((r) => r.name === a);
+    const jb = tbl.findIndex((r) => r.name === b);
+    if (ja >= 0 && jb >= 0) {
+      const t = tbl[ja].name;
+      tbl[ja].name = tbl[jb].name;
+      tbl[jb].name = t;
+    }
+  }
+  return true;
+}
+
 /**
  * Debug/test probe: the live room rectangles.
  *

@@ -566,3 +566,76 @@ Measured: **20/20 Cleaning contents moved by +12 m, nothing stuck.**
 The engine anchors — `OUTGOING_ZONE`, `STAGE_*`, `DELIVERY_ZONE`, `LOGBOOK_POS` — are still module
 constants. Staged-gun SLOT positions and the interaction points do not move with their rooms, so the
 palette you now see in the new room is not yet where the game thinks the guns are.
+
+## 18. ⚠ USER RULING — THE ARCHITECTURE DOES NOT MOVE. Doors are FIXED.
+
+*"there are three doors on the same wall. rooms should swap with FIXED door positions (even if the
+labels change. this is causing rooms to bleed together. that is NOT the requirement."*
+
+**This overrules §11 through §13 outright.** Everything built under them — `swapRoomSlots` repartitioning
+the row, `deriveInteriorWalls` re-cutting doorways at the centre of each new overlap, `rebuildInterior`
+tearing walls and leaves down and building them again, and the row-span guard from §13 — is retired.
+They were solving a problem nobody asked for, created by moving the building.
+
+### 18.1 What a room is now
+
+**A room is an IDENTITY — a name, a floor colour, a set of contents — occupying one of a FIXED set of
+slots.** Swapping exchanges the identities between two rects that **never move**. Doors stay exactly
+where they were cut; the SIGN above a door changes, which is the disorientation the feature is for.
+
+`swapRoomIdentities(a, b)` exchanges the `name` each rect carries, and it writes to **both** tables —
+the renderer's `ROOMS` and the engine's `ROOM_RECTS`. They are separate objects (the renderer maps over
+the engine's), so swapping in one only would leave the renderer calling a rect "Photo Room" while the
+engine called the same rect "Office".
+
+`swapRooms` then: re-tags contents, moves the two lists between the fixed rects by the rect-to-rect
+delta, relabels the sign plates in place (`relabelSigns` — positions and leaves untouched), and
+repaints the floors. **No wall is torn down. No door is re-cut.**
+
+`canSwap` no longer snapshot-and-restores a repartition to test it (§15's dead buttons). With the
+building fixed there is nothing to survive; only the exempt room and a same-name pair are refused.
+
+### 18.2 ⚠ `NO_DOOR_EDGES` was keyed by NAME, and that was the three doors
+
+Rewriting `test-roomwalls` to assert the new ruling made it go **red**, and the red was a real bug the
+test found rather than a stale expectation: `deriveInteriorWalls` looked solid walls up by
+`[A.name, B.name].sort().join('|')`. Exchanging two rooms' identities changes which **name pair** sits
+on each edge — so an edge that had been solid acquired a doorway and one that had a doorway lost it.
+**The wall graph was supposed to be fixed and it was still moving.**
+
+*"Office and Photo Room share a solid wall"* is a fact about the **building**, not about who is living
+in it. `NO_DOOR_EDGES` is now keyed by **slot geometry** — `slotEdgeKey(axis, plane, a, b)` — which
+never changes under an identity exchange.
+
+`PERIMETER_HANDLES` **stays name-keyed, deliberately**: those two edges exist because the Main Work Room
+is exempt and never swaps, so their identities really are fixed. Different reason, different key — noted
+so nobody "fixes" it into consistency later.
+
+### 18.3 Measured
+
+| check | result |
+|---|---|
+| 8 forced presses | **8 ok, 0 fail** |
+| wall specs across all 8 | **byte-identical** (17 → 17) |
+| door ids across all 8 | **byte-identical** (6 → 6) |
+| door GROUP positions | **unchanged** |
+| sign plates | **24 → 24, text changed** |
+| Cleaning contents | **20/20 moved** by the rect delta |
+
+### 18.4 ⚠ The test that encoded the mechanism, for the THIRD time
+
+`test-roomwalls` has now been written three times and each time asserted the opposite of the ruling
+while green or red as appropriate:
+
+1. *"exchanging two rooms leaves the wall planes unchanged"* — true, and it described the bug.
+2. *"a swap has to MOVE the dividers"* — the repartition design (§11–13).
+3. **"a swap moves NOTHING in the building; only the names change."**
+
+It asserts the INTENT now, with a **positive control** that the names did change — and that control was
+itself wrong first time: it compared **sorted** name lists, and sorting erases a permutation by
+definition, so it could never have failed.
+
+### 18.5 Still open (§16.3, unchanged by this)
+
+Engine anchors — `OUTGOING_ZONE`, `STAGE_*`, `DELIVERY_ZONE`, `LOGBOOK_POS` — are still module
+constants, so staged-gun slots and interaction points do not follow their rooms.
