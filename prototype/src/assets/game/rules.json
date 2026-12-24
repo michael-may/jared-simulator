@@ -120,15 +120,29 @@
     "once": true
   },
   {
-    "id": "warehouse-intro-on-first-door",
-    "_comment_door": "⚠ RETARGETED IN T74 FROM `Main Work Room|Office` TO THE LOCKED ROOMS, and the array is ANY-OF (Rules.doorMatches). The office door was a convenience — it is the nearest doorway to spawn — but it is not where the building opens up, so the tutorial could land while the player had seen nothing but the work room. ⚠ STORAGE CAME BACK OFF THIS LIST IN T75 and it is now TWO rooms, not three. That is NOT the rat gate: `RAT_GATE_ROOMS` still holds all three and the rats still come out of Storage — the two were only ever coupled because the card and the pan shared a `doorOpened` trigger, and the pan now fires on its own when a door raises no card (GameEngine, `doorOpened`). Keys are `Room A|Room B` SORTED, built by WarehouseRenderer.doorKey from the wall table. ⚠ A doorway whose room is RENAMED silently stops firing this rule — the matcher compares strings and drops a non-match with no error.",
+    "id": "warehouse-intro-on-cleaning-door",
+    "_comment_door": "SPLIT OUT OF `warehouse-intro-on-first-door` IN T75. That rule was ONE ANY-OF rule over every card room, and it had to split because a rule's `once` is PER RULE, not per door: one rule meant the briefing played on the FIRST locked room the player opened and never again, so the second room's black bar stayed black for the whole run. One rule per room is what makes `once` mean 'the first time you open THIS room', which is the sentence the card is trying to say. Both halves share ONE card id on purpose - the prose is the briefing and only the un-redacted line differs, chosen by `state.modal.door`, which the `modal` effect now carries. Two copies of the card would be two briefings that drift apart. Keys are `Room A|Room B` SORTED, built by WarehouseRenderer.doorKey from the wall table. A doorway whose room is RENAMED silently stops firing this rule - the matcher compares strings and drops a non-match with no error.",
     "when": [
       {
         "trigger": "doorOpened",
-        "door": [
-          "Main Work Room|Photo Room",
-          "Cleaning / Mod|Main Work Room"
-        ]
+        "door": "Cleaning / Mod|Main Work Room"
+      }
+    ],
+    "then": [
+      {
+        "effect": "modal",
+        "id": "warehouse-intro"
+      }
+    ],
+    "once": true
+  },
+  {
+    "id": "warehouse-intro-on-photo-door",
+    "_comment_door": "The photo half of the pair above; see that comment for why there are two rules and not one. STORAGE IS IN NEITHER, and that is deliberate (T75): it came off the ladder, so it is not a locked room, and the briefing is keyed to locked rooms. It still releases the RATS - `RAT_GATE_ROOMS` in the engine is a different list again.",
+    "when": [
+      {
+        "trigger": "doorOpened",
+        "door": "Main Work Room|Photo Room"
       }
     ],
     "then": [

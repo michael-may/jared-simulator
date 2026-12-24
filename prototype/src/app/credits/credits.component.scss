@@ -1,65 +1,180 @@
+/**
+ * The Outside Place credits (T06), reworked for T76.
+ *
+ * ⚠ THIS SCREEN HAS A STANDING RULING IT HAS TO WORK INSIDE, and the first pass of the T76
+ * rework ignored it and produced nonsense. `dos-crt.scss` carries a block scoped to
+ * `app-credits.dos-crt` that restyles the end screens into amber-on-black text mode with
+ * `!important` on every colour, and its comment says why: gameover and credits use DEFAULT view
+ * encapsulation, so Angular compiles their rules to `.credits[_ngcontent-x] h1[_ngcontent-x]`
+ * — three class-level selectors — and the only way to beat that from outside is `!important`.
+ *
+ * The first pass here repainted the screen as daylight: a pale blue radial field, dark navy ink,
+ * white sunburst. Measured, it produced a 504 px blue rectangle floating in a black page. Two
+ * separate causes, both worth knowing:
+ *
+ *   1. **The host is already the centring flex container.** `app-credits.dos-crt` is
+ *      `display: flex; align-items: center; justify-content: center`, so `.credits` is a flex
+ *      ITEM in a column and shrinks to fit its content — 504 px wide, not the viewport. A
+ *      background painted on it paints that box and nothing else.
+ *   2. **Every colour here is overridden.** The `!important` block won on h1, tagline, flavor,
+ *      dt and dd, so the computed h1 colour was `rgb(255,255,85)` while this file said `#12303f`.
+ *
+ * So the ruling stands and the fanfare is expressed in its vocabulary: the tube stays black, the
+ * ink stays the DOS palette, and what's new is MOTION (the staged arrival), LIGHT (an amber
+ * sunburst over the black) and SOUND (the arpeggio in the component). Nothing below restates a
+ * colour the host block owns.
+ */
 .credits {
+  // Fill the host's content box rather than shrinking to the content, for cause 1 above.
+  width: 100%;
   height: 100%;
+  // The sunburst is deliberately larger than the frame, so it has to be clipped HERE or its rays
+  // paint across the page background and turn the tube's bezel into a striped wallpaper.
+  overflow: hidden;
+  position: relative;
+
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 14px;
   text-align: center;
-  background: radial-gradient(ellipse at center, #1d2a1d 0%, #0a0d0a 75%);
 
-  h1 {
-    font-size: 3rem;
-    letter-spacing: 0.2em;
-    color: #cfe8cf;
+  // A warm glow over the tube's own #050605 rather than a new field colour: the screen is still
+  // a dark monitor, it just has something bright on it. Amber, not blue — the palette's headings
+  // are #ffff55 and a cool glow under yellow ink reads as a different screen.
+  background: radial-gradient(ellipse at 50% 34%, #2b2410 0%, #12100a 46%, #050605 78%);
+}
+
+/**
+ * The rays. A conic gradient of alternating wedges, masked to a disc and turned very slowly —
+ * the cheapest thing that reads as triumph rather than as a gradient behind text.
+ *
+ * Amber at low alpha over near-black, which is the same relationship the tube already has
+ * between #ffff55 and #050605.
+ */
+.sunburst {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  width: 220vmax;
+  height: 220vmax;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 214, 102, 0.16) 0deg 5deg,
+    rgba(255, 214, 102, 0) 5deg 17deg
+  );
+  -webkit-mask-image: radial-gradient(circle, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0) 58%);
+  mask-image: radial-gradient(circle, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 0) 58%);
+  animation: sunspin 120s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+@keyframes sunspin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
   }
+}
 
-  .tagline {
-    font-size: 1.2rem;
-    color: #9fc9a0;
+/**
+ * The arrival. Every block starts invisible and slightly high, and lands on its own delay read
+ * from `--d`, which is why the template carries the delay inline: it is a property of WHERE the
+ * block sits in the sequence, not of what the block is, so it does not belong in this file.
+ *
+ * ⚠ `forwards`, and this is the trap worth writing down. Without it the element reverts to its
+ * base style — `opacity: 0` — the instant the animation ends, so the screen assembles itself and
+ * then blanks out about two seconds later with nothing having gone wrong. Same class of bug as
+ * the CRT collapse's `scaleY(0)` with `forwards` missing.
+ *
+ * ⚠ No colour here. The host's `!important` block owns the ink; anything written in this file
+ * loses to it and reads as a lie about what the screen looks like.
+ */
+.beat {
+  opacity: 0;
+  animation: beat-in 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+  // Above the sunburst, which is z-index 0 and absolutely positioned.
+  position: relative;
+  z-index: 1;
+  animation-delay: var(--d, 0s);
+}
+
+@keyframes beat-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
   }
-
-  .flavor {
-    color: #6f8a72;
-    line-height: 1.6;
+  to {
+    opacity: 1;
+    transform: none;
   }
+}
 
-  .stats {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(180px, 240px));
-    gap: 8px 24px;
-    margin-top: 10px;
+// The title gets one more thing than the rest: it lands hard and settles, rather than sliding in
+// with everything else. Written as a second rule on the same element rather than a second class,
+// because there is exactly one title. (0,1,1) beats `.beat`'s (0,1,0) on the name alone.
+h1.beat {
+  animation-name: title-slam;
+  animation-duration: 0.55s;
+}
 
-    div {
-      display: flex;
-      justify-content: space-between;
-      border-bottom: 1px solid #223322;
-      padding: 4px 2px;
-    }
+@keyframes title-slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.5);
+    letter-spacing: 0.6em;
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.97);
+    letter-spacing: 0.12em;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    letter-spacing: 0.14em;
+  }
+}
 
-    dt {
-      color: #6f8a72;
-    }
-    dd {
-      color: #cfe8cf;
-      font-variant-numeric: tabular-nums;
+// ⚠ The stats block, the dividers and every button are owned by the host's DOS rule. The only
+// thing added here is the one place the reversal needs to out-shout the menu, and it can do that
+// WITHOUT `!important`: `.primary[_ngcontent-x]` is (0,2,0) against the host's
+// `app-credits.dos-crt button` at (0,1,2), and class-level beats element-level. That is the one
+// override on this screen that does not need to reach into the host block.
+.actions {
+  .primary {
+    border-color: #ffff55;
+    color: #ffff55;
+    box-shadow: 0 0 12px rgba(255, 255, 85, 0.25);
+
+    &:hover {
+      background: #ffff55;
+      color: #000;
     }
   }
+}
 
-  .actions {
-    margin-top: 18px;
+/**
+ * ⚠ The sunburst turns forever and the whole screen animates on arrival, so this is not a
+ * refinement — a player who has asked for less motion would otherwise get a rotating ray field
+ * behind every run's ending. The arrival still happens, just without travel.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .sunburst {
+    animation: none;
+  }
+  .beat {
+    animation-name: beat-fade;
+    animation-duration: 0.3s;
+  }
+}
 
-    button {
-      background: #2c5d43;
-      color: #dde3ec;
-      border: 1px solid #3a7757;
-      border-radius: 4px;
-      padding: 8px 22px;
-      cursor: pointer;
-
-      &:hover {
-        background: #356e4f;
-      }
-    }
+@keyframes beat-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

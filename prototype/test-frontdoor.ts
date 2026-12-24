@@ -1,6 +1,14 @@
 /**
  * T74 — the "Outside Place" exit: close enough, and looking at it.
  *
+ * ⚠ T76 AMENDED the contract these assertions used to check. `exitOutside` no longer moves the phase
+ * to `credits`; it sets `exiting`, and a separate `enterCredits` command — which the walk-out
+ * cutscene dispatches when the fade finishes — makes the credits real. So "the door wins" is now
+ * `exiting === true` while the phase is still `warehouse`, and the two assertions that said
+ * `phase === 'credits'` right after the dispatch were red on a working build. They moved with the
+ * ruling rather than being deleted: §1/§2 now check the moment AND the consequence, and §8 covers
+ * the reversal, which had no coverage at all because it did not exist.
+ *
  * Run: npx esbuild test-frontdoor.ts --bundle --platform=node --outfile=/tmp/frontdoor.mjs \
  *        --loader:.json=json && node /tmp/frontdoor.mjs
  *
@@ -15,6 +23,7 @@
  * reported. §4 pins that separately.
  */
 import { FRONT_DOOR, GameEngine } from './src/engine/GameEngine';
+import { REENTRY_POS } from './src/engine/types';
 
 (globalThis as Record<string, unknown>).localStorage = {
   _d: new Map<string, string>(),
@@ -52,7 +61,14 @@ head('1. the positive control — at the door, it works');
   const e = at(FRONT_DOOR.x, FRONT_DOOR.z);
   const r = e.dispatch({ type: 'exitOutside' });
   ok('standing on the interaction point wins', r.ok, r.message);
-  ok('and rolls the credits', e.state.phase === 'credits', `phase=${e.state.phase}`);
+  ok('and opens the door — `exiting`, not yet credits', e.state.exiting === true,
+    `exiting=${e.state.exiting}`);
+  ok('the phase is still the warehouse (the cutscene owns the transition)',
+    e.state.phase === 'warehouse', `phase=${e.state.phase}`);
+  ok('enterCredits then makes it real', e.dispatch({ type: 'enterCredits' }).ok);
+  ok('the credits phase is reached', e.state.phase === 'credits', `phase=${e.state.phase}`);
+  ok('`exiting` is consumed', e.state.exiting === false);
+  ok('and `won` is a fact that outlives it', e.state.won === true);
 }
 
 head('2. one stride out is still close enough');
@@ -63,7 +79,25 @@ head('2. one stride out is still close enough');
   const e = at(FRONT_DOOR.x + 0.9, FRONT_DOOR.z);
   const r = e.dispatch({ type: 'exitOutside' });
   ok('0.9 m out (where the wall lets you stand) wins', r.ok, r.message);
-  ok('and rolls the credits', e.state.phase === 'credits');
+  ok('and opens the door', e.state.exiting === true, `exiting=${e.state.exiting}`);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+head('2b. ⚠ the door cannot be opened twice, and the credits cannot be reached twice');
+{
+  // A second `exitOutside` while the cutscene is playing would restart the walk from wherever the
+  // player had got to, and an `enterCredits` without an `exiting` would let any caller — a save,
+  // a debug command, a stale dispatch — land on the win screen having never been outside.
+  const e = at(FRONT_DOOR.x, FRONT_DOOR.z);
+  ok('first open wins', e.dispatch({ type: 'exitOutside' }).ok);
+  const again = e.dispatch({ type: 'exitOutside' });
+  ok('a second open is refused', !again.ok, again.message);
+  ok('`exiting` survives the refusal', e.state.exiting === true);
+
+  const fresh = at(FRONT_DOOR.x, FRONT_DOOR.z);
+  const noExit = fresh.dispatch({ type: 'enterCredits' });
+  ok('credits without exiting is refused', !noExit.ok, noExit.message);
+  ok('and does not fabricate a win', fresh.state.phase === 'warehouse' && fresh.state.won !== true);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -79,7 +113,10 @@ head('3. across the room, it is refused');
     const e = at(x, z);
     const r = e.dispatch({ type: 'exitOutside' });
     ok(`${label} is refused`, !r.ok, r.message);
-    ok(`${label} does NOT roll credits`, e.state.phase === 'warehouse', `phase=${e.state.phase}`);
+    // ⚠ `phase === 'warehouse'` alone is a WEAK negative now that `exitOutside` stops moving the
+    // phase at all — it would be true even if the door opened. `exiting` is the thing that must not
+    // be set, so that is what is asserted.
+    ok(`${label} does NOT open the door`, e.state.exiting !== true, `exiting=${e.state.exiting}`);
   }
 }
 
@@ -95,7 +132,7 @@ head('4. ⚠ just outside the range, and just inside — the boundary is real');
   const eOut = at(FRONT_DOOR.x - outside, FRONT_DOOR.z);
   const rOut = eOut.dispatch({ type: 'exitOutside' });
   ok(`outside the range (${outside.toFixed(2)} m) is refused`, !rOut.ok, rOut.message);
-  ok('and stays in the warehouse', eOut.state.phase === 'warehouse');
+  ok('and does not open the door', eOut.state.exiting !== true);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -107,7 +144,7 @@ head('5. ⚠ an unreported position REFUSES — it does not default to "at the d
   const e = at(undefined, undefined);
   const r = e.dispatch({ type: 'exitOutside' });
   ok('no position is refused', !r.ok, r.message);
-  ok('no position does NOT roll credits', e.state.phase === 'warehouse', `phase=${e.state.phase}`);
+  ok('no position does NOT open the door', e.state.exiting !== true, `exiting=${e.state.exiting}`);
 }
 
 head('6. the phase gate still comes first');
@@ -131,6 +168,45 @@ head('7. a refusal leaves the run intact');
   ok('phase unchanged', e.state.phase === before, `phase=${e.state.phase}`);
   ok('the message names the door', /front door/i.test(
     e.dispatch({ type: 'exitOutside' }).message ?? ''), 'message missing');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+head('8. ⚠ T76 — the reversal: the credits are not the end of the run');
+{
+  const e = at(FRONT_DOOR.x, FRONT_DOOR.z);
+  e.dispatch({ type: 'exitOutside' });
+  e.dispatch({ type: 'enterCredits' });
+  ok('precondition: at the credits screen', e.state.phase === 'credits');
+
+  const back = e.dispatch({ type: 'backToGrind' });
+  ok('going back in is accepted', back.ok, back.message);
+  ok('the player is back in the warehouse', e.state.phase === 'warehouse', `phase=${e.state.phase}`);
+  ok('standing just inside the front door',
+    e.state.playerX === REENTRY_POS[0] && e.state.playerZ === REENTRY_POS[1],
+    `pos=${e.state.playerX},${e.state.playerZ}`);
+  ok('`entering` is raised for the arrival animation', e.state.entering === true);
+  ok('⚠ and `won` is NOT cleared — the run was won, the door is not', e.state.won === true);
+
+  ok('ackEntering clears the one-shot', e.dispatch({ type: 'ackEntering' }).ok);
+  ok('`entering` is gone', e.state.entering === false);
+
+  // The whole point of the ticket: the player can go back OUT again, and win again.
+  const out2 = e.dispatch({ type: 'exitOutside' });
+  ok('the door opens a second time in the same run', out2.ok, out2.message);
+  ok('and the credits are reachable again',
+    e.dispatch({ type: 'enterCredits' }).ok && e.state.phase === 'credits');
+}
+
+head('8b. ⚠ `backToGrind` is gated on the credits screen, not on `won`');
+{
+  // `won` stays true for the rest of the run, so a command gated on it would be reachable from the
+  // warehouse forever — every dispatch of it would teleport a working player to the front door.
+  const e = at(FRONT_DOOR.x - 8, FRONT_DOOR.z);
+  e.state.won = true;
+  const r = e.dispatch({ type: 'backToGrind' });
+  ok('won but not at the credits: refused', !r.ok, r.message);
+  ok('the player is not teleported',
+    e.state.playerX === FRONT_DOOR.x - 8 && e.state.phase === 'warehouse');
 }
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'}  ${pass} passed, ${fail} failed`);

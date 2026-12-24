@@ -148,6 +148,28 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
   has to BE the declaration: a bare `filter: blur(1px)` beside it still paints the screen. To test a
   browser-gated rule you cannot run, **add the gating class by hand and read `getComputedStyle`** —
   `/tmp/blurspec.mjs` reproduces the whole Safari cascade in Chromium.
+- ⚠ **Both end screens have a standing stylesheet ruling, and the host is the layout container too.**
+  `dos-crt.scss` carries blocks scoped to `app-credits.dos-crt` and `app-gameover.dos-crt` that
+  restyle them into amber-on-black text mode with `!important` **on every colour**, and its comment
+  explains why: default view encapsulation compiles a component's rules to
+  `.credits[_ngcontent-x] h1[_ngcontent-x]`, so the only way in from outside is `!important`.
+  T76 repainted the win screen as daylight and got a **504 px pale rectangle floating in a black
+  page**, from two independent causes: every colour lost to the block (computed h1 was
+  `rgb(255,255,85)` while the SCSS said `#12303f`), **and** the host is already
+  `display: flex; align-items: center; justify-content: center`, so `.credits` is a flex *item* in a
+  column that **shrinks to its content** — a background painted on it paints that box, not the
+  viewport. **Read `dos-crt.scss` before restyling either end screen, and express the new look
+  inside the tube's vocabulary or revise the ruling on purpose.** Note the one override a component
+  CAN win without `!important`: `.primary[_ngcontent-x]` is (0,2,0) against the host's
+  `app-credits.dos-crt button` at (0,1,2) — class-level beats element-level.
+- ⚠ **A `Math.min(dt * rate, 1)` ease is an INVERSION, not a small error, when `dt` is negative.**
+  A probe measured `pos.y = -30.97` at warehouse start — the camera thrown 30 m underground in one
+  frame. `performance.now()` and the rAF timestamp disagreed by **13.3 s** when `start()` ran
+  (`this.last = 16466.4`, `t = 3189.7`), so `rawDt = -13.28` and `k ≈ -43`. **It is intermittent** —
+  it depends on how far apart the two clocks are when `start()` runs — which is why it survived this
+  long, and a probe that passes does not prove the clamp. `rawDt` in `WarehouseRenderer` is now
+  clamped at **both** ends: a frame that arrived early is a frame with no time in it, and nothing in
+  this loop has ever meant `dt < 0`.
 - **A failed `ng build` leaves `ng serve` serving the previous good bundle, which is
   indistinguishable from staleness.** Two edits to one file, the first committed to the served
   bundle and the second not, read exactly like the stale-server trap below — I restarted the dev

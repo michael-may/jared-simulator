@@ -1,35 +1,56 @@
 <div class="credits">
-  <h1>YOU WON</h1>
-  <p class="tagline">You walked into Outside Place.</p>
-  <p class="flavor">
+  <!-- T76 — a SUNBURST, not the old flat radial. Conic is used rather than a radial because the
+       rays have to be rays: a radial gradient gives a glow, and a glow behind "YOU WON" reads as
+       a screen saver. Amber over the tube's black — see the SCSS header for why this screen does
+       not get a daylight field of its own. -->
+  <div class="sunburst" aria-hidden="true"></div>
+
+  <!-- ⚠ Each block carries a `.beat` class and an inline `--d` delay, and the ANIMATION is
+       `forwards`. Without `forwards` the elements would snap back to their pre-animation state
+       (opacity 0) the instant the keyframe ended, and the whole screen would blank itself out a
+       second after it arrived — the same trap the CRT collapse documented. -->
+  <h1 class="beat" style="--d: 0.05s">YOU WON</h1>
+
+  <p class="tagline beat" style="--d: 0.45s">You walked into Outside Place.</p>
+
+  <p class="flavor beat" style="--d: 0.85s">
     No margin calls. No bills. No rust on anything.<br />
     The rat race didn't stand a chance.
   </p>
 
   <dl class="stats">
-    <div>
+    <div class="beat" style="--d: 1.25s">
       <dt>Hours on the job</dt>
       <dd>{{ gameHours() }}</dd>
     </div>
-    <div>
+    <div class="beat" style="--d: 1.40s">
       <dt>Guns sold</dt>
       <dd>{{ gunsSold() }}</dd>
     </div>
-    <div>
+    <div class="beat" style="--d: 1.55s">
       <dt>Broker sales</dt>
       <dd>{{ s().brokerEarned | money }}</dd>
     </div>
-    <div>
+    <div class="beat" style="--d: 1.70s">
       <dt>Cashed out (abandoned)</dt>
       <dd>{{ s().accounts.savings | money }}</dd>
     </div>
-    <div>
+    <div class="beat" style="--d: 1.85s">
       <dt>Bills paid</dt>
       <dd>{{ s().billsPaid }}</dd>
     </div>
   </dl>
 
-  <div class="actions">
+  <div class="actions beat" style="--d: 2.15s">
+    <!-- ⚠ THE REVERSAL IS THE PRIMARY BUTTON, and that is a ruling, not a layout accident. It
+         used to be the only button and it said MAIN MENU, which made leaving for good the default
+         reading of the screen. "GO BACK IN" is what most players will actually want, so it gets
+         the emphasis and the menu drops to a quiet second. -->
+    <button class="primary" (click)="backIn()">Go back in</button>
     <button (click)="toMenu()">Main Menu</button>
   </div>
+
+  <p class="aside beat" style="--d: 2.45s; font-size: 0.85em; opacity: 0.75">
+    Going back in is not undoing this. You won.
+  </p>
 </div>

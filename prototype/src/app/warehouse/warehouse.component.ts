@@ -388,6 +388,17 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.doorStateSink = (open) => this.engine.dispatch({ type: 'doorStates', open });
     this.renderer.applyDoorState(this.engine.engine.state.doors);
     this.room.set(this.renderer.room);
+    // ⚠ T76 — THE REVERSAL'S HALF-BEAT. Coming back in from the credits rebuilds this whole
+    // renderer, so there is no leaf left open: the door is shut because the world was rebuilt
+    // around the player. `playArrival()` starts it wide and swings it closed anyway, because the
+    // alternative is a door that is quietly shut with nobody having shut it.
+    //
+    // The one-shot is acknowledged here rather than derived, and it has to be: `won` stays true
+    // for the rest of the run, so anything keyed off it would replay the beat on every remount.
+    if (this.engine.engine.state.entering) {
+      this.renderer.playArrival();
+      this.engine.dispatch({ type: 'ackEntering' });
+    }
     this.renderer.start();
     // Drop in. Every route into the warehouse is a click or an ENTER on another screen, so
     // transient activation is usually still live and this is granted — the player walks in and
@@ -525,10 +536,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   protected modalCard(id: string): string {
-    // ⚠ The room comes from the door that let the rats in, which is the same doorway that raised
-    // this card. Read off state rather than passed in, because the template calls this with the
-    // modal ID only and the id says nothing about which door opened it.
-    const room = this.engine.engine.state.ratsOriginDoor;
+    // ⚠ The room is the DOORWAY THE RULES RAISED THIS FROM (T75), which rides on the modal itself.
+    // Read off state rather than passed in, because the template calls this with the modal ID only
+    // and the id says nothing about which door opened it.
+    //
+    // It used to come from `state.ratsOriginDoor` — the RAT gate's field. That was right only while
+    // every gated room was also a card room; Storage left the card's list, and the two then disagreed
+    // in the one case that matters: open Storage first (rats, no card), then Photo Room (card, no
+    // rats) and the card is raised with `ratsOriginDoor` still naming Storage, so no bar matches and
+    // the step for the room you are standing in stays black.
+    const room = this.engine.engine.state.modal?.door;
     const html = modalById(id, room, this.unredactStep(), this.logbookFound());
     if (html === undefined) {
       console.warn(`[jared-sim] modal "${id}" has no card; the rules raised something un drawn`);
@@ -546,7 +563,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    */
   private playUnredact(): void {
     const def = modalDef(this.engine.engine.state.modal?.id ?? '');
-    const room = this.engine.engine.state.ratsOriginDoor;
+    const room = this.engine.engine.state.modal?.door;
     // ⚠ Only play it when there is a bar to take off THIS run. Every other card in the catalog has
     // none, and running the timer anyway would mean a step cycle on every modal in the game for an
     // effect nobody can see — plus a live interval that `ngOnDestroy` has to remember to clear.
@@ -1411,6 +1428,41 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   /** Black out the viewport for the night. The HUD stays under it; the room does not. */
   private fade = signal(0);
 
+  /**
+   * T76 — white out the viewport for the walk-out. The OPPOSITE colour to `fade`, and that is the
+   * point: sleep goes to black because the night is a loss, and leaving the rat race goes to white
+   * because it is a win. Two signals rather than one with a colour parameter, because nothing else
+   * in the file wants a configurable blackout and a shared one would have to be reset twice.
+   */
+  private whiteout = signal(0);
+
+  /**
+   * T76 — open the front door, walk out onto the lawn, fade to white, and hand over to the
+   * credits.
+   *
+   * The renderer drives the motion (it owns the leaf and the camera); this owns the DISPATCH and
+   * the fade, which is the same division `sleepSequence()` uses. Nothing here awaits: the
+   * cinematic runs on the render loop's clock and calls back, so an `async` wrapper would only be
+   * a place for the function to stop.
+   */
+  private walkOutSequence(): void {
+    const r = this.renderer;
+    if (!r) return;
+    r.playWalkOut(
+      () => this.whiteout.set(1),
+      () => {
+        const res = this.engine.dispatch({ type: 'enterCredits' });
+        if (!res.ok) {
+          // The screen never changed, so the white-out has to come back down or the player is
+          // left staring at a blank page with no way back. Same reasoning as the sleep refusal.
+          this.whiteout.set(0);
+          this.say(res.message ?? 'Could not leave');
+          this.onState();
+        }
+      },
+    );
+  }
+
   private static clamp(v: number, lo: number, hi: number): number {
     return Math.min(hi, Math.max(lo, v));
   }
@@ -1523,7 +1575,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         break;
       case 'outside':
         // "Outside Place" — beat the game (T06 / DESIGN §4.6)
+        //
+        // ⚠ T76: the beat is PLAYED HERE, in the component that is leaving, and the dispatch that
+        // swaps the screen happens at the END of it (from the renderer's callback). `exitOutside`
+        // no longer changes phase — it raises `exiting` — so the warehouse is still mounted while
+        // the door opens and the player walks out. Checking `state.exiting` after the dispatch is
+        // how the refusal is honoured: a gate that fails leaves the flag down and no cinematic
+        // starts, rather than playing a walk-out for a player who was not at the door.
         this.run(() => this.engine.dispatch({ type: 'exitOutside' }));
+        if (this.engine.engine.state.exiting) void this.walkOutSequence();
         break;
       case 'cot':
         // Sleep is PLAYED, not cut (T07 stub; mechanics still TBD in DESIGN §4.8). See

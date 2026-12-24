@@ -125,7 +125,25 @@ const LIE_ROLL = 0.16;
 // Bench against the south wall of the cleaning/mod room, so the door at x=0 does not
 // open straight onto it and there is floor to work on in front of the bench.
 const BENCH_POS: [number, number] = [0, 18];
-const BENCH_INTERACT: [number, number] = [0, 17.2];
+/**
+ * Where the player STANDS to work the bench, and therefore the point `aimAtCleanSubject()`
+ * turns the head onto and the point `nearby()` measures the prompt from.
+ *
+ * ⚠ PULLED 0.3 m CLOSER (user, 2026-12-29: "bring the user in a bit closer to the cleaning
+ * bench"). It used to be 17.2, which is 0.4 m off the top's front edge — the top is 1.8 x 0.8
+ * centred at z 18, so it spans 17.6..18.4 — and a pistol cleaned from there reads small in frame
+ * with its lower half behind the station card (which starts at y 433 of 820 while the gun sits on
+ * the crosshair at 410).
+ *
+ * ⚠ THE CLEARANCE IS COSMETIC, NOT PHYSICAL, and that is worth knowing before moving it again.
+ * The bench has NO collider: `buildStations()` adds meshes only, and the only furniture blockers
+ * pushed into `wallBoxes` are the couch, coffee table, desk and tower. `PLAYER_R` is 0.4, so at
+ * 17.5 the body's edge is at 17.85 — inside the bench's footprint — and NOTHING pushes back. The
+ * player can already walk through the bench today. So this number is a framing decision with no
+ * collision floor under it; if it ever reads as a camera buried in the worktop, the fix is the
+ * number, not the physics.
+ */
+const BENCH_INTERACT: [number, number] = [0, 17.5];
 /**
  * The cleaning bench's SURFACE, and where the gun being cleaned rests on it.
  *
@@ -410,6 +428,65 @@ const DOOR_TIER_3 = 3;
 /** Distance at which the edge darkening is at full. Closer than tier 3, so the frame is still
  *  bright when the shaking starts and only closes in over the last step. */
 const DOOR_VIG_FULL = 0.6;
+/**
+ * T76 — how far the front door swings when the player walks out, in radians.
+ *
+ * ~110°, past square-on. A 90° leaf is flush with the wall and reads as a hinge problem; past
+ * square it is clearly OUT of the way, which is what a door you are walking through has to be.
+ */
+const FRONT_DOOR_SWING_MAX = 1.92;
+/**
+ * T76 — where the walk-out ends up, on the lawn beyond the front door.
+ *
+ * ⚠ MEASURED, NOT GUESSED, and the first guess was wrong in a way only a screenshot showed. The
+ * first version put the player at 20.5 facing EAST — away from the building, "so the last thing
+ * they see of it is behind them" — and that framed a WALL OF TREES. The grove is built out past
+ * the hedge and it is dense: standing at 20.5 looking east fills the frame with trunks and canopy
+ * boxes, which is an anticlimax for the one beat the whole game has been building to.
+ *
+ * So the player ends up looking BACK at the building instead: the warehouse they just left, with
+ * its front door standing open and the room's light still on behind the glass. That is the shot
+ * that says "I am outside and I am not going back in", and it is the only framing out here with
+ * the building in it at all.
+ *
+ * x 21.5 clears the hedge (a 1.1 x 0.75 x 9.0 box at x 18.9, so 18.35..19.45) with room to spare —
+ * anything under ~19.5 stands the camera inside foliage.
+ */
+const WALK_OUT_TO: [number, number] = [21.5, 4];
+/**
+ * T76 — the heading the walk-out ends on: WEST, back at the building.
+ *
+ * Forward is `(-sin yaw, -cos yaw)`, so +π/2 is -x. ⚠ It is reached on the SAME ease as the
+ * position, so the camera turns through 180° while it travels — an arc rather than a walk-then-turn.
+ * That reads as turning your head as you step onto the grass, which is the move; if it ever reads
+ * as a spin, the fix is a second settle for the turn, not a slower rate on this one.
+ */
+const WALK_OUT_YAW = Math.PI / 2;
+/**
+ * T76 — the walk-out's timeline, in seconds from the keypress. Tuning, not settled: the whole
+ * beat is ~4 s, which is long enough to read as a departure and short enough that a player who
+ * meant to look at the car park does not sit in it.
+ *
+ * ⚠ THE HOLD IS THE POINT, and the first pass did not have one. The fade used to start at 2.3 s,
+ * which is the instant the step-out settle finishes — so the player arrived on the lawn and the
+ * white-out landed on them the same frame, and the one shot the whole beat exists for (outside,
+ * looking back at the door you left open) was covered before it could be read. Screenshotted at
+ * 2.1 s and got a white frame.
+ *
+ * So the walk is faster and the fade is later: the destination is reached by ~2.0 s, the player
+ * stands on the grass looking back for a full second, and only then does the daylight take the
+ * frame.
+ */
+const WALK_OUT_WALK_AT = 0.55;
+const WALK_OUT_FADE_AT = 3.0;
+const WALK_OUT_DONE_AT = 4.0;
+/**
+ * The step-out's ease rate. `settleTo`'s exponential never quite arrives, so this is the number
+ * that decides where the player is when the fade starts: at 1.6 they were still 0.6 m short of
+ * the lawn and 8° off the heading when the white-out began, which is most of the way through the
+ * turn and reads as a camera caught mid-motion.
+ */
+const WALK_OUT_RATE = 2.0;
 /**
  * How dark the corners get at full strength, as a fraction of the frame. 0.78 leaves a corner
  * at 22% of its original brightness when the player is at the door.
@@ -1338,6 +1415,24 @@ export class WarehouseRenderer {
   private hemiBase = 1.0;
   /** Outside Place escalation state (T06) */
   private escalT = 0;
+  /** T76 — the front door's glazed leaf, hinged on its north post. Null until built. */
+  private frontLeaf: THREE.Group | null = null;
+  /**
+   * T76 — the walk-out cinematic, or null. Owns the front leaf's swing, the step onto the lawn and
+   * the handover to the credits; the frame loop advances it and `applyDoorEscalation` stands down
+   * while it runs.
+   *
+   * ⚠ `busy` reports it, so the keyboard is eaten for the duration. That is deliberate and it is
+   * the same argument `settleTo`'s deadline makes: a cutscene the player can steer out of is a
+   * cutscene that ends in the middle of a wall.
+   */
+  private walkOut: {
+    t: number;
+    walked: boolean;
+    faded: boolean;
+    onFade: () => void;
+    onDone: () => void;
+  } | null = null;
   private stabAcc = 0;
   private audioCtx: AudioContext | null = null;
   private droneGain: GainNode | null = null;
@@ -1661,7 +1756,25 @@ export class WarehouseRenderer {
   start(): void {
     this.last = performance.now();
     const loop = (t: number): void => {
-      const rawDt = Math.min((t - this.last) / 1000, 0.1);
+      // ⚠ CLAMPED AT BOTH ENDS, and the lower bound is the one that matters (T76).
+      //
+      // This used to be `Math.min((t - this.last) / 1000, 0.1)` — a ceiling with no floor — and a
+      // NEGATIVE `rawDt` sails straight through it. Measured on a real load: `this.last` came from
+      // `performance.now()` at 16466.4 ms while the rAF timestamp handed to the very next frame was
+      // 3189.7 ms, so the two clocks disagreed by 13.3 SECONDS and the first frame reported
+      // `dt = -13.28`.
+      //
+      // ⚠ A negative dt is not a small glitch here, it is an inversion. The eye ease is
+      // `pos.y += (targetEye - pos.y) * k` with `k = Math.min(dt * rate, 1)`, so k went to about
+      // **-43** and the camera was flung from 0.95 m down to **-31 m** in one frame — under the
+      // floor, under the void — and then spent four seconds easing back up. It read as "the
+      // warehouse loads with the camera 30 metres underground", and it is intermittent, because it
+      // depends on how far apart the two clocks happen to be when `start()` runs.
+      //
+      // `dt` has never meant anything below zero to anything in this loop: the eye, the door
+      // swings, the rat pan and the escalations all multiply by it. A frame that arrived early is a
+      // frame with no time in it, and the honest value for that is 0.
+      const rawDt = THREE.MathUtils.clamp((t - this.last) / 1000, 0, 0.1);
       // `last` tracks the wall clock even while paused, so the first frame after a resume
       // is a small step rather than the whole length of the pause.
       this.last = t;
@@ -1743,6 +1856,7 @@ export class WarehouseRenderer {
           this.pitch += (this.ratPanPitch - this.pitch) * kp;
         }
       }
+      this.advanceWalkOut(dt);
       if (this.planView) {
         // Plan view: whole footprint in one frame. Layout is checked from above, not by
         // walking every room and hoping nothing is welded to a wall.
@@ -2766,7 +2880,12 @@ export class WarehouseRenderer {
     // flat on their back at mattress height with the eye pinned to the pillow. Getting out of
     // 'sit' or 'lie' is standUp()/wake()'s job, so until one of those runs the rig is not the
     // player's to drive.
-    return this.settling || this.posture !== 'stand';
+    //
+    // ⚠ T76 adds the walk-out, and it belongs here rather than in a `moveLocked` write: this is
+    // the one query the COMPONENT already gates its keyboard on, so a cutscene that reports itself
+    // busy needs no new plumbing to become unsteerable. It also covers the leaf-swing beat, which
+    // runs before any settle exists.
+    return this.settling || this.posture !== 'stand' || this.walkOut !== null;
   }
 
   /** Send the whole rig at `goal`. Anything left unspecified keeps where it already is. */
@@ -3233,6 +3352,20 @@ export class WarehouseRenderer {
     // from state the way the boxes in front of it are.
     const pedestal = this.makeLogbookProp();
     pedestal.position.set(LOGBOOK_POS[0], 0, LOGBOOK_POS[1]);
+    // ⚠ TURNED A QUARTER TURN (user, 2026-12-29). The book's spine runs along LOCAL x and its ruled
+    // page opens toward local +z, so unrotated the ruled page faced SOUTH — into the box stack, away
+    // from the only side a player can stand on. The pedestal's north and west faces are the clear
+    // ones (see the box offsets in `makeHolsterBoxes`), so the turn puts the ruled page on the WEST,
+    // facing the approach.
+    //
+    // ⚠ MINUS a quarter turn, not plus. A rotation of θ about y sends local +z to (sin θ, cos θ) in
+    // (x, z), so +90° lands the ruled page EAST — straight into the stack, which is the side it was
+    // already facing. Measured in the viewport after getting this backwards the first time; the trig
+    // is two lines and worth the four characters of sign.
+    //
+    // The plinth itself is square in plan, so this turns the BOOK and nothing else; the collider
+    // below is a square AABB and does not need to move with it.
+    pedestal.rotation.y = -Math.PI / 2;
     this.scene.add(pedestal);
     // A collider, so the player cannot walk through it — and so the stack in front of it has
     // something to be against. Pushed into wallBoxes as a collision-only AABB, the same tool the
@@ -3645,29 +3778,66 @@ export class WarehouseRenderer {
     for (const pz of [gap0, gap1]) add(post, jamb, 16.85, (DOOR_H + 0.15) / 2, pz);
     add(new THREE.BoxGeometry(0.3, 0.2, DOOR_W + 0.3), jamb, 16.85, DOOR_H + 0.25, z);
 
-    // Leaf. Sits just inside the jamb so the frame reads as the frame and the leaf as the
-    // thing that moves, even though nothing about it moves.
+    // ⚠ LEAF. Sits just inside the jamb so the frame reads as the frame and the leaf as the
+    // thing that moves — and since T76 it is the thing that DOES move. It used to be added flat to
+    // the scene piece by piece (`even though nothing about it moves`, the old comment said), which
+    // left no object to swing. It is a GROUP now, hinged on the north post, and every piece below
+    // is positioned in LOCAL space relative to that hinge.
+    //
+    // ⚠ THE HINGE IS AT gap0, the NORTH post, and the swing is POSITIVE about y. A rotation of θ
+    // about y sends the leaf's free edge (local +z) to (sin θ, cos θ), so θ > 0 swings it EAST —
+    // outward, into the Outside Place. Getting that sign backwards would swing the door into the
+    // player's face, which is the one direction a door out of a building must not open.
     const lx = 16.84;
+    const leaf = new THREE.Group();
+    leaf.position.set(lx, 0, gap0);
+    this.frontLeaf = leaf;
+    this.scene.add(leaf);
+    // Local z runs from the hinge; the leaf's own far edge is at DOOR_W - 0.075.
     const inner = DOOR_W - 0.15; // clear glass width between the stiles
+    const mid = (DOOR_W - 0.075) / 2; // leaf centre, local to the hinge
+    // Local x is measured from the leaf's own plane; the old world x minus `lx`.
+    const at = (geo: THREE.BoxGeometry, mat: THREE.Material, x: number, y: number, lz: number): void => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x - lx, y, lz);
+      m.castShadow = true;
+      leaf.add(m);
+    };
     const stile = new THREE.BoxGeometry(0.055, DOOR_H, 0.075);
-    add(stile, alu, lx, DOOR_H / 2, gap0 + 0.0375);
-    add(stile, alu, lx, DOOR_H / 2, gap1 - 0.0375);
-    add(new THREE.BoxGeometry(0.055, 0.09, inner), alu, lx, DOOR_H - 0.045, z); // head rail
-    add(new THREE.BoxGeometry(0.055, 0.09, inner), alu, lx, 0.045, z); // bottom rail
+    at(stile, alu, lx, DOOR_H / 2, 0.0375);
+    at(stile, alu, lx, DOOR_H / 2, DOOR_W - 0.1125);
+    at(new THREE.BoxGeometry(0.055, 0.09, inner), alu, lx, DOOR_H - 0.045, mid); // head rail
+    at(new THREE.BoxGeometry(0.055, 0.09, inner), alu, lx, 0.045, mid); // bottom rail
 
-    add(new THREE.BoxGeometry(0.016, DOOR_H - 0.18, inner), glass, lx, DOOR_H / 2, z);
-    add(new THREE.BoxGeometry(0.019, 0.5, inner), frost, lx, 1.25, z); // manifestation band
+    at(new THREE.BoxGeometry(0.016, DOOR_H - 0.18, inner), glass, lx, DOOR_H / 2, mid);
+    at(new THREE.BoxGeometry(0.019, 0.5, inner), frost, lx, 1.25, mid); // manifestation band
 
     // Kick plate: stainless, proud of both faces. Hides shoe scuffs and gives the bottom of
     // the door a weight the glass alone does not have.
-    add(new THREE.BoxGeometry(0.032, 0.42, inner), steel, 16.855, 0.21, z);
+    at(new THREE.BoxGeometry(0.032, 0.42, inner), steel, 16.855, 0.21, mid);
 
     // Push bar — vertical, standing off the leaf on two standoffs.
-    const barZ = gap1 - 0.30;
-    add(new THREE.BoxGeometry(0.045, 1.15, 0.055), steel, 16.765, 1.40, barZ);
+    const barZ = DOOR_W - 0.30;
+    at(new THREE.BoxGeometry(0.045, 1.15, 0.055), steel, 16.765, 1.40, barZ);
     for (const sy of [0.95, 1.85]) {
-      add(new THREE.BoxGeometry(0.05, 0.05, 0.05), steel, 16.81, sy, barZ);
+      at(new THREE.BoxGeometry(0.05, 0.05, 0.05), steel, 16.81, sy, barZ);
     }
+  }
+
+  /**
+   * T76 — swing the front door's glazed leaf, in radians about its north-post hinge.
+   *
+   * Positive opens OUTWARD (see `buildFrontDoorFrame`). `FRONT_DOOR_SWING_MAX` is ~110°, past
+   * square-on, because a door you walk through has to be clear of your shoulder line and not
+   * merely ajar.
+   */
+  setFrontLeaf(t: number): void {
+    if (this.frontLeaf) this.frontLeaf.rotation.y = THREE.MathUtils.clamp(t, 0, 1) * FRONT_DOOR_SWING_MAX;
+  }
+
+  /** How far the front leaf is open right now, 0 shut to 1 wide. */
+  frontLeafT(): number {
+    return this.frontLeaf ? this.frontLeaf.rotation.y / FRONT_DOOR_SWING_MAX : 0;
   }
 
   /**
@@ -4910,8 +5080,144 @@ export class WarehouseRenderer {
     if (this.camBodyGlb) this.camBodyGlb.visible = !on && (this.photoTierProvider?.() ?? 1) < 3;
   }
 
+  /**
+   * T76 — the escalation, turned inside out for the walk-out.
+   *
+   * `applyDoorEscalation` spends three tiers making the front door awful: flicker, a sickly red
+   * fog, a vignette closing in, a drone, discordant stabs, a shaking camera. Every one of those is
+   * the right effect at the wrong moment for THIS beat — the player is not closing on a horror
+   * door, they are leaving, and the whole game frames that as winning. So the walk-out REPLACES
+   * the escalation rather than fighting it frame by frame: full fill, sky colour, no vignette,
+   * the bed faded out, no shake and no stabs.
+   *
+   * It writes the same fields the escalation writes, so `applyRoomLighting` (which runs after and
+   * scales `hemi.intensity` by `hemiBase`) keeps working untouched.
+   */
+  private applyWalkOutDaylight(): void {
+    this.hemiBase = 1.0;
+    const sky = new THREE.Color(0x93bcd8); // the sky sphere's own colour, so the frame matches it
+    this.renderer.setClearColor(sky, 1);
+    (this.scene.fog as THREE.Fog).color.copy(sky);
+    this.amb?.setFade(0);
+    this.musicFade = 0;
+    if (Math.abs(this.vignette) > 0.004) {
+      this.vignette = 0;
+      this.lensPass.uniforms['vignette'].value = 0;
+    }
+    if (this.droneGain && this.audioCtx) {
+      this.droneGain.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.2);
+    }
+    this.camera.rotation.z = this.roll;
+  }
+
+  /**
+   * T76 — the walk-out, as a timeline rather than a chain of awaits.
+   *
+   * ⚠ IT IS DRIVEN FROM THE FRAME LOOP AND NOT AN `async` FUNCTION WITH `wait()`s, which is the
+   * opposite of how `sleepSequence()` is written, and the reason is that the two are not the same
+   * kind of thing. Sleep is a sequence of POSTURE CHANGES with a blackout between them: nothing in
+   * the world has to keep moving for it to read, so a promise chain is enough. The walk-out is a
+   * CONTINUOUS move — a leaf swinging, a body crossing a threshold, a sky replacing a red fog — and
+   * a chain of sleeps would animate nothing between the sleeps. So this owns a clock and the loop
+   * calls it every frame, the same way `applyDoorEscalation` and the rat pan do.
+   *
+   * Three beats, overlapping:
+   *   0.00 s  the leaf swings out (0.9 s) and the push bar gets its clunk
+   *   0.55 s  the player steps onto the lawn, on the existing posture settle
+   *   2.30 s  the view fades to white — the component's overlay, not a render pass
+   *   3.30 s  hand over to the credits
+   *
+   * The fade is handed to the component because a white-out belongs with the DOM: the sleep
+   * blackout is already a CSS layer above the canvas, and adding a second fade mechanism inside
+   * the post chain for one beat would be two ways to do one thing.
+   */
+  private advanceWalkOut(dt: number): void {
+    const w = this.walkOut;
+    if (!w) return;
+    w.t += dt;
+
+    // Beat 1: the leaf. Eased on its own curve so it accelerates away from the stop rather than
+    // starting at full speed, which is what a hand pushing a bar does.
+    const swing = Math.min(1, w.t / 0.9);
+    this.setFrontLeaf(swing * swing * (3 - 2 * swing));
+
+    if (w.t >= WALK_OUT_WALK_AT && !w.walked) {
+      w.walked = true;
+      void this.settleTo('stand', WALK_OUT_RATE, {
+        x: WALK_OUT_TO[0],
+        y: this.goal.y,
+        z: WALK_OUT_TO[1],
+        // West — back at the door they came through. See `WALK_OUT_YAW`.
+        yaw: WALK_OUT_YAW,
+        // A touch UP. The beat is stepping out into daylight, and a level stare reads as staring
+        // at grass; a little sky in frame is the difference between leaving and standing outside.
+        pitch: 0.06,
+        roll: 0,
+      });
+    }
+
+    if (w.t >= WALK_OUT_FADE_AT && !w.faded) {
+      w.faded = true;
+      w.onFade();
+    }
+
+    if (w.t >= WALK_OUT_DONE_AT) {
+      const done = w.onDone;
+      this.walkOut = null;
+      done();
+    }
+  }
+
+  /**
+   * T76 — open the front door and walk out. `onFade` fires when the white-out should start and
+   * `onDone` when the run is over; the component dispatches `enterCredits` from the latter.
+   *
+   * ⚠ IT DOES NOT CHECK THE DOOR. `exitOutside` already refused anyone not standing on it and
+   * looking at it, and re-deriving that here would be a second opinion on a question the engine
+   * owns — the same split as everywhere else in this file.
+   */
+  playWalkOut(onFade: () => void, onDone: () => void): void {
+    if (this.walkOut) return;
+    this.walkOut = { t: 0, walked: false, faded: false, onFade, onDone };
+    this.playDoorSound(true);
+  }
+
+  /** Is the walk-out cinematic running? The component uses it to ignore late input. */
+  get walkingOut(): boolean {
+    return this.walkOut !== null;
+  }
+
+  /**
+   * T76 — the reversal's half-beat: the leaf swings SHUT behind the player who came back in.
+   *
+   * ⚠ It starts from wide open and eases to closed, which is the reverse of `playWalkOut`'s first
+   * beat and deliberately not a mirror of the whole thing: there is no walk to play, because the
+   * warehouse was torn down and rebuilt around the player while they were reading credits. All
+   * that is left to say is the door closed.
+   */
+  playArrival(): void {
+    if (!this.frontLeaf) return;
+    const from = this.frontLeafT();
+    const t0 = performance.now();
+    const step = (): void => {
+      const k = Math.min(1, (performance.now() - t0) / 900);
+      const e = k * k * (3 - 2 * k);
+      this.setFrontLeaf(from + (0 - from) * e);
+      if (k < 1) requestAnimationFrame(step);
+      else this.playDoorSound(false);
+    };
+    this.playDoorSound(true);
+    requestAnimationFrame(step);
+  }
+
   private applyDoorEscalation(dt: number): void {
     this.escalT += dt;
+    // ⚠ T76 — stands down entirely while the walk-out plays. Not blended: the two want opposite
+    // things from the same five fields, and a blend would put a red vignette on a sunny exit.
+    if (this.walkOut) {
+      this.applyWalkOutDaylight();
+      return;
+    }
     const d = this.distXZ(DOOR_POS[0], DOOR_POS[1]);
     const tier = d < DOOR_TIER_3 ? 3 : d < DOOR_TIER_2 ? 2 : d < DOOR_TIER_1 ? 1 : 0;
 
@@ -5405,6 +5711,16 @@ export class WarehouseRenderer {
    *
    * At the crosshair the hand is over the gun on the bench, which is where a hand cleaning a gun
    * belongs, and `aim` still carries the mouse's travel around that rest.
+   *
+   * ⚠ **THE REST IS DEAD ON THE CROSSHAIR, and the old +0.11 to the right was wrong (2026-12-29).**
+   * It was put there so a bottle would not hide the gun it was pointing at, on the theory that the
+   * crosshair belonged to the gun. Measured, both halves of that are off: `aimAtCleanSubject()` puts
+   * the gun on the crosshair EXACTLY (640, 410 of 1280×820, from the interact point — the aim is a
+   * snap, not an ease), and the +0.11 put the hand at 747 — **107 px beside the thing being cleaned**,
+   * while the mouse only ever moved it around a rest that was already wrong. And the hiding it was
+   * avoiding does not happen: at 0.55 m the prop is ~80 px across against a gun that spans ~400 px,
+   * so a centred bottle covers a fifth of it. The offset bought a misalignment and paid for it with
+   * the one thing the player is steering.
    */
   private placeCleanSupply(): void {
     const g = this.cleanSupply;
@@ -5412,9 +5728,7 @@ export class WarehouseRenderer {
     // A hand's distance out, and the aim mapped across roughly a third of the view — far enough
     // that the prop travels visibly without leaving the frame or covering the gun it is cleaning.
     const d = 0.55;
-    // A little right of centre rather than dead on it: the crosshair belongs to the gun, and a
-    // bottle parked exactly on it hides the thing it is pointing at.
-    g.position.set(this.cleanAim.x * 0.22 + 0.11, this.cleanAim.y * 0.16, -d);
+    g.position.set(this.cleanAim.x * 0.22, this.cleanAim.y * 0.16, -d);
   }
 
   clearCarriedTilt(): void {

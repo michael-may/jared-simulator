@@ -45,6 +45,22 @@ $vf-card-clear: calc(#{$vf-inset-v} + 1vh);
   opacity: 1;
 }
 
+/* T76 — the walk-out. White, not black, and a longer ease than the night's: the blackout is a
+   curtain dropped on a lost day, this is a door held open onto daylight, and a 0.7 s snap to
+   pure white reads as a camera flash rather than as leaving. */
+.day-fade {
+  position: absolute;
+  inset: 0;
+  background: #f4fbff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1s ease-in;
+  z-index: 41;
+}
+.day-fade.on {
+  opacity: 1;
+}
+
 .crosshair {
   position: absolute;
   top: 50%;

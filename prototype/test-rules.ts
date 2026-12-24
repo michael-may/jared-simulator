@@ -1405,28 +1405,51 @@ const UNGATED_DOOR = 'Main Work Room|Office';
     return fresh.state.modal === null;
   })());
 
-  // ⚠ A SECOND door the rule names must not raise it a second time. The rule is ANY-OF with
-  // `once: true`, and "once" is per RULE not per door — so the other door is silent. Without this,
-  // a future edit that split the array into two rules would show the tutorial twice and every other
-  // assertion here would still be green.
-  check('a second door the rule names does not re-raise it', (() => {
+  // ⚠ INVERTED IN T75, and the inversion IS the fix. This asserted the SECOND card room stayed
+  // silent, because `once` is per RULE and the briefing was one ANY-OF rule over every room — which
+  // meant the briefing played once and the second room's black bar never came off for the whole run.
+  // There is now one rule per room, so the second room DOES raise it, carrying its own door so the
+  // view can un-redact that room's line.
+  check('the other card room raises it again, with its OWN door', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
+    check('the first room carries its own door', e2.state.modal?.door === GATED_DOOR,
+      `got ${JSON.stringify(e2.state.modal)}`);
+    e2.dispatch({ type: 'closeModal' });
+    e2.dispatch({ type: 'doorOpened', door: OTHER_CARD_DOOR });
+    return e2.state.modal?.id === 'warehouse-intro' && e2.state.modal?.door === OTHER_CARD_DOOR;
+  })());
+
+  // `once` still means once PER ROOM: the same doorway a second time raises nothing.
+  check('the same doorway does not raise it twice', (() => {
     const e2 = new GameEngine();
     e2.dispatch({ type: 'newGame' });
     e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
     e2.dispatch({ type: 'closeModal' });
-    e2.dispatch({ type: 'doorOpened', door: OTHER_CARD_DOOR });
+    e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
     return e2.state.modal === null;
+  })());
+
+  // ⚠ A card raised by anything other than a doorway carries NO door, and the view has to read that
+  // as "no bar matches" rather than crash on `undefined.includes`. The log-book card is the case.
+  check('a card not raised by a doorway carries no door', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'raiseModal', id: 'warehouse-logbook' });
+    return e2.state.modal?.id === 'warehouse-logbook' && e2.state.modal?.door === undefined;
   })());
 
   // The content rule must actually name doorways the renderer builds. A typo here is silent:
   // the door opens, nothing happens, and nothing errors.
-  check('the shipped rule names a plausible door array', (() => {
-    const rule = loadRules(rulesJson).find((r) => r.id === 'warehouse-intro-on-first-door');
-    const door = rule?.when[0]?.door;
-    // ⚠ Array-shaped, not a string: the whole point of T74's change is that one rule covers
-    // several doors, and a regression to a single string would still "name a plausible doorway".
-    // The LENGTH is the T75 ruling — two rooms are still locked, Storage is not.
-    return Array.isArray(door) && door.length === 2 && !door.some((d: string) => d.includes('Storage'));
+  check('the shipped rules name a plausible pair of doorways', (() => {
+    const rules = loadRules(rulesJson).filter((r) => r.id.startsWith('warehouse-intro-on-'));
+    const doors = rules.map((r) => r.when[0]?.door);
+    // ⚠ TWO rules of ONE string each, not one rule of an array: `once` is per rule, so an any-of
+    // array can only ever fire for the first room the player opens (T75). And no Storage.
+    return rules.length === 2
+      && doors.every((d) => typeof d === 'string')
+      && !doors.some((d) => (d as string).includes('Storage'));
   })());
 }
 

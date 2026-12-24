@@ -28,6 +28,11 @@
        reading "[F] SLEEP AT ..." on top of it is a screen offering a key it will not take. -->
   <div class="night-fade" [class.on]="fade()" aria-hidden="true"></div>
 
+  <!-- T76 — the white-out at the end of the walk-out. AFTER `.night-fade` in the DOM for the same
+       reason the toast has to be: the terminal is opaque, so an overlay placed earlier is painted
+       over and disappears with no error. -->
+  <div class="day-fade" [class.on]="whiteout()" aria-hidden="true"></div>
+
   <!-- Character-cell HUD over the live 3D view. Each panel is its own buffer, positioned
          independently by CSS rather than by grid coordinates: one 80x25 grid is width-bound,
          so on a wide window the bottom bar and meters floated around the middle of the

@@ -150,8 +150,16 @@ export interface RuleHost {
   markFired(id: string): void;
   /** evaluate one condition */
   check(cond: ConditionSpec): boolean;
-  /** apply one effect */
-  apply(effect: EffectSpec): void;
+  /**
+   * apply one effect.
+   *
+   * ⚠ `raised` is the trigger that fired the rule, passed so an effect can be authored ONCE and
+   * still act on the thing that triggered it (T75). The warehouse briefing is the case: one card
+   * with a black bar per room, and which bar comes off depends on WHICH doorway raised it. Without
+   * this the effect has no way to know, and the engine was reading that fact off an unrelated
+   * field — which is how a room's step stayed black after that room opened.
+   */
+  apply(effect: EffectSpec, raised?: TriggerSpec): void;
 }
 
 /** A doorway selector against a raised door. Array = any-of; `undefined` raised matches only a bare selector. */
@@ -381,7 +389,7 @@ export class RuleDispatcher {
 
             if (rule.once) this.host.markFired(rule.id);
             firedCount++;
-            for (const effect of rule.then) this.host.apply(effect);
+            for (const effect of rule.then) this.host.apply(effect, raised);
 
             if (firedCount >= FIRE_BUDGET) {
               console.warn(

@@ -46,6 +46,7 @@ import {
   TxKind,
   TxStatus,
   DeliveryMode,
+  REENTRY_POS,
 } from './types';
 
 
@@ -1748,7 +1749,7 @@ export class GameEngine {
       else this.state.triggers.push({ id, fired: true });
     },
     check: cond => this.checkCondition(cond),
-    apply: effect => this.applyEffect(effect),
+    apply: (effect, raised) => this.applyEffect(effect, raised),
   });
 
   constructor() {
@@ -2405,7 +2406,7 @@ export class GameEngine {
    * means bad content yields a fallback rather than a crash mid-run — the loader is
    * what rejects nonsense, not this.
    */
-  private applyEffect(effect: EffectSpec): void {
+  private applyEffect(effect: EffectSpec, raised?: TriggerSpec): void {
     const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
     const num = (v: unknown, d = 0) => (typeof v === 'number' ? v : d);
     switch (effect.effect) {
@@ -2463,7 +2464,15 @@ export class GameEngine {
           console.warn('[jared-sim] rules: modal effect with no id');
           return;
         }
-        this.state.modal = { id };
+        // ⚠ The doorway that raised this rides along (T75), because a card authored once has to be
+        // able to act on it — see `GameState.modal.door`. Only a DOOR trigger carries one; every
+        // other trigger raises a card with no door and the view falls back to "no bar matches".
+        // `TriggerSpec.door` is `string | string[]` because the RULE side is an any-of list; a
+        // RAISED door is always the one leaf that swung (see `doorMatches`). The guard is for the
+        // type, not for a case that occurs — a raised array would mean a caller invented one.
+        const raisedDoor = raised?.trigger === 'doorOpened' ? raised.door : undefined;
+        const door = typeof raisedDoor === 'string' ? raisedDoor : undefined;
+        this.state.modal = { id, ...(door ? { door } : {}) };
         return;
       }
       case 'toast':
@@ -3267,7 +3276,46 @@ export class GameEngine {
         if (Math.hypot(dx, dz) >= FRONT_DOOR.range) {
           return fail('Not at the front door');
         }
+        // ⚠ T76 — THIS NO LONGER ENDS THE RUN. It used to set `phase = 'credits'` here, which cut
+        // straight from a doorway to a text screen. Now it raises the flag the walk-out cinematic
+        // watches, and `enterCredits` is what actually changes phase — dispatched by the warehouse
+        // component once the door has opened and the player is outside.
+        //
+        // The gates above are UNCHANGED and now matter more, not less: they are the only thing
+        // between a mis-aimed F and an animation the player cannot interrupt.
+        if (s.exiting) return fail('Already on your way out');
+        s.exiting = true;
+        return { ok: true };
+      }
+      case 'enterCredits': {
+        // The far end of the walk-out. `won` is a FACT about the run and `exiting` is a MOMENT,
+        // so they are set and cleared independently — see their doc comments in types.ts.
+        if (!s.exiting) return fail('Not walking out');
+        s.exiting = false;
+        s.won = true;
         s.phase = 'credits';
+        return { ok: true };
+      }
+      case 'backToGrind': {
+        // ⚠ T76 — THE REVERSAL. Walking out used to be the one command whose consequence the
+        // player could not undo, and the whole T74 proximity gate existed to protect it. It is
+        // reversible now, so that gate is protecting a door rather than a decision — but it stays,
+        // because a stray F should not put you in a cutscene either.
+        //
+        // `won` is deliberately left standing: going back to the desk is not an unwinning.
+        if (s.phase !== 'credits') return fail('Not at the credits');
+        s.phase = 'warehouse';
+        s.entering = true;
+        // Placed by the renderer on mount, which restores from these (the `posRestored` branch) —
+        // the engine cannot move a camera it does not own.
+        s.playerX = REENTRY_POS[0];
+        s.playerZ = REENTRY_POS[1];
+        return { ok: true };
+      }
+      case 'ackEntering': {
+        // The warehouse has played the door-shutting-behind-you beat; retire the one-shot so a
+        // later remount does not replay it.
+        s.entering = false;
         return { ok: true };
       }
       case 'goToWarehouse': {
@@ -3551,9 +3599,6 @@ export class GameEngine {
           // rats SOMEWHERE rather than throw.
           const room = RAT_GATE_ROOMS.find((r) => (cmd.door ?? '').includes(r));
           s.ratsOriginHome = room ? RAT_GATE_HOME[room] : undefined;
-          // Kept alongside the index so the briefing card can tell WHICH bars come off. The view
-          // must not re-derive a doorway key from a home index.
-          s.ratsOriginDoor = cmd.door;
           // The reveal is a camera pan, and a pan has to happen AFTER the card is read — so this
           // arms it rather than starting it. `warehouse.component.ts` drains the flag once the
           // modal is down; see `drainRatsReveal`.

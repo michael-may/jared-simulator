@@ -236,11 +236,20 @@ head('9. the rule names a SUBSET of the gated rooms, and the gap is deliberate')
   //
   // This compares the ENGINE'S OWN exported list against the JSON, not a copy kept here. A test
   // comparing two constants it owns would pass while the product disagreed with both.
-  const rule = (rulesJson as unknown as { id: string; when: { door?: string | string[] }[] }[])
-    .find((r) => r.id === 'warehouse-intro-on-first-door');
-  const doors = rule?.when[0]?.door;
-  ok('the rule names an array of doors', Array.isArray(doors), `got ${JSON.stringify(doors)}`);
-  const keys = Array.isArray(doors) ? doors : [];
+  // ⚠ T75 SPLIT THE ANY-OF RULE INTO ONE RULE PER ROOM, so the keys are collected across a SET of
+  // rules rather than read off one array. A rule's `once` is per rule, and the briefing has a black
+  // bar per room — one rule meant the second room's bar never came off for the whole run.
+  const allRules = rulesJson as unknown as { id: string; when: { door?: string | string[] }[] }[];
+  const keys = allRules
+    .filter((r) => r.id.startsWith('warehouse-intro-on-'))
+    .flatMap((r) => ([] as string[]).concat(r.when[0]?.door ?? []));
+  ok('the briefing is two rules, one per room',
+    allRules.filter((r) => r.id.startsWith('warehouse-intro-on-')).length === 2,
+    `got ${allRules.filter((r) => r.id.startsWith('warehouse-intro-on-')).length}`);
+  ok('each rule names ONE doorway, not a list',
+    allRules.filter((r) => r.id.startsWith('warehouse-intro-on-'))
+      .every((r) => typeof r.when[0]?.door === 'string'),
+    `got ${JSON.stringify(allRules.map((r) => r.when[0]?.door))}`);
 
   // A rule key naming a room the engine does not gate on raises a tutorial with nothing behind it.
   for (const key of keys) {
@@ -255,6 +264,11 @@ head('9. the rule names a SUBSET of the gated rooms, and the gap is deliberate')
   ok('the fixtures above use the real keys',
     RAT_GATE.every((k) => keys.includes(k) || k === NO_CARD_DOOR),
     `keys=${keys.join(', ')}`);
+  // And the two halves share ONE card id: two cards would be two briefings that drift apart.
+  ok('both rules raise the same card',
+    allRules.filter((r) => r.id.startsWith('warehouse-intro-on-'))
+      .every((r) => r.then[0]?.id === 'warehouse-intro'),
+    `got ${JSON.stringify(allRules.filter((r) => r.id.startsWith('warehouse-intro-on-')).map((r) => r.then[0]?.id))}`);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

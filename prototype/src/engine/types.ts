@@ -365,6 +365,16 @@ export interface Delirium {
 export type Phase = 'menu' | 'trading' | 'warehouse' | 'gameover' | 'credits';
 
 /**
+ * T76 — where the player is put when they come back in from the Outside Place.
+ *
+ * A step INSIDE the front door rather than on it: `FRONT_DOOR` is the point the exit prompt is
+ * measured from, so standing on it after the return would put `[F] EXIT TO THE OUTSIDE PLACE`
+ * under the crosshair on the very first frame, and the reversal would be one careless key from
+ * undoing itself.
+ */
+export const REENTRY_POS: readonly [number, number] = [14.8, 4];
+
+/**
  * Inbox message — the unified notification record (DESIGN.md §4.3.3).
  * Every system notification posts here; `from` is a required, defined field
  * (placeholder sender identities for the prototype).
@@ -601,15 +611,12 @@ export interface GameState {
    * batch is being created. An old save with no rats simply gets one on its next door opening.
    */
   ratsOriginHome?: number;
-  /**
-   * The doorway key that let the rats in (T74) — the same sorted `Room A|Room B` string the rules
-   * match on.
-   *
-   * ⚠ It exists so the briefing card knows WHICH bars to take off. The card carries a reveal per
-   * room, and the view needs to be told which room opened; the engine already computes that and
-   * throwing it away would mean the view re-deriving a doorway key from a home index.
-   */
-  ratsOriginDoor?: string;
+  // `ratsOriginDoor` is GONE (T75). It carried the doorway key so the briefing card could pick
+  // which bar to un-redact, but it is written by the RAT gate and the card is raised by a RULE —
+  // two lists that only agreed while every gated room was also a card room. Storage left the card's
+  // list and joined neither disagreement is visible: the door opens, the card comes up, and the bar
+  // for the room you are standing in stays black with no error anywhere. The key now rides on
+  // `state.modal.door`, written by the effect that raised the card, so it cannot outlive it.
   /**
    * Elapsed-ms at which the player FIRST opened the room the log book hides in (T75). Undefined
    * until then, and the ATF audit schedule stays DISARMED while it is -- see `syncAtfGate`.
@@ -679,7 +686,18 @@ export interface GameState {
    * component signal because it is *raised by content* and has to survive the tick that
    * raised it; the view owns only how an id is drawn. `null` when nothing is up.
    */
-  modal: { id: string } | null;
+  /**
+   * ⚠ `door` is the doorway key the rules raised this from, when a doorway raised it (T75). It is
+   * here because a card can be authored ONCE and still have to act on the door that brought it up:
+   * the warehouse briefing carries a black bar per room and only the bar for the room the player
+   * just walked into comes off. The id says nothing about which door did it, and the view draws the
+   * card from the id alone.
+   *
+   * It replaces `ratsOriginDoor`, which the card used to read — a field written by the RAT gate, on
+   * a different list of rooms, so the two disagreed the moment a room was gated for one and not the
+   * other, and the bar silently stayed black.
+   */
+  modal: { id: string; door?: string } | null;
   /**
    * Debug-only: a sustained trend armed over the market. The price model is a pure random
    * walk with no momentum, so there is no bull market to find — a debug tool has to create
@@ -796,6 +814,41 @@ export interface GameState {
    */
   playerX?: number;
   playerZ?: number;
+
+  /**
+   * T76 — the walk-out cinematic is playing (front door → Outside Place → credits).
+   *
+   * ⚠ THIS IS A FLAG AND NOT A PHASE, and that is the whole design. `Phase` drives the `@switch`
+   * in `app.html`, so a phase of `'exiting'` would be a *different* `@case` branch, which Angular
+   * builds as its own embedded view: the warehouse would unmount and rebuild the entire scene —
+   * every prop, every physics body — in the middle of the one animation that needs it to keep
+   * running. So the phase stays `'warehouse'` for the duration and the view watches this instead.
+   *
+   * Set by `exitOutside`, cleared by `enterCredits`. The renderer plays the door and the walk and
+   * the component dispatches, which is the same order `sleepSequence()` uses: an exit animation is
+   * played before the dispatch that leaves, never by an effect that runs after the swap.
+   */
+  exiting?: boolean;
+
+  /**
+   * T76 — the run has been won: the player walked out the front door.
+   *
+   * ⚠ It SURVIVES `backToGrind`, deliberately. Coming back in is not an undo of the exit — the
+   * credits screen is a record of something that happened, and a player who goes back to the grind
+   * has still won once. Keeping it separate from `exiting` is what lets the two mean different
+   * things: `exiting` is a moment, `won` is a fact.
+   */
+  won?: boolean;
+
+  /**
+   * T76 — the player has just come back IN through the front door, so the warehouse should play
+   * the leaf swinging shut behind them.
+   *
+   * Set by `backToGrind`, cleared by `ackEntering` on the first frame the new warehouse exists.
+   * A one-shot flag with an explicit acknowledgement rather than something derived from `won`,
+   * because the beat has to fire exactly once: `won` is still true for the rest of the run.
+   */
+  entering?: boolean;
 }
 
 export type Command =
@@ -820,7 +873,17 @@ export type Command =
   | { type: 'dropGun'; x: number; z: number }
   | { type: 'openPackage'; id: string; x: number; z: number }
   | { type: 'collectTrash'; id: string }
+  /**
+   * T76 — stands at the front door and raises `exiting`. It does NOT change phase any more: the
+   * walk-out is played in the warehouse and `enterCredits` is what swaps the screen.
+   */
   | { type: 'exitOutside' }
+  /** T76 — the walk-out has finished; show the credits. Requires `exiting`. */
+  | { type: 'enterCredits' }
+  /** T76 — the reversal: back to the grind, from the credits. Sets `entering` for the shut-beat. */
+  | { type: 'backToGrind' }
+  /** T76 — the warehouse has played the door-shut beat; retire the one-shot. */
+  | { type: 'ackEntering' }
   | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
   /**
