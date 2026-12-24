@@ -8843,3 +8843,13 @@ export class WarehouseRenderer {
     }
   }
 }
+/**
+ * Debug/test probe: the live room rectangles.
+ *
+ * ⚠ Added because the tiling check could not see them: `ROOMS` is module-private, so every probe had to
+ * infer room geometry by probing `roomAt()` on a grid, which is both slow and indirect. Exposing the
+ * array itself lets a test ask "does this still tile?" directly.
+ */
+export function liveRoomRects(): { name: string; x0: number; x1: number; z0: number; z1: number }[] {
+  return ROOMS.map((r) => ({ name: r.name, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 }));
+}

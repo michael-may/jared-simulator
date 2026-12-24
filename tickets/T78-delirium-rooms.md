@@ -412,3 +412,46 @@ Photo/Storage moved the divider −5 → −9 **and** the three guns travelled w
 
 To see contents move, drop guns into a swappable room (`debugDropGun`), or accept that the starting stock
 lives in the one room that cannot move.
+
+## 15. ⚠ WHY TWO PRESSES IN THREE DID NOTHING — and it is the SAME bug twice
+
+Reported as "still not working, and not swapping on every click." Measured over 20 forced presses:
+**7 succeeded, 13 failed with "No legal pair."**
+
+`pickRoomPair` chose using `roomsMayExchange`, which asks only whether two rooms **share a dimension** —
+so it considers Office↔Storage legal. The renderer refuses that pair, because they are not in the same
+row. §14 had installed the renderer's veto on the **apply** path, and that was half a fix: the engine still
+*chose* from six dimension-compatible pairs of which four cannot be performed, so the common case was
+picking one that would be thrown away.
+
+**The fix is to let the owner choose, not to veto afterwards.** `pickRoomPair` takes a legality predicate
+and the game passes the renderer's `canSwap`, so a press either moves something or says plainly that
+nothing can. **20/20 succeed now**, spread over four real pairs.
+
+**The lesson, twice in one feature: when two layers disagree about a rule, moving the disagreement to the
+boundary does not fix it — one layer has to own the rule.** First the veto (`§14`), then the choice
+(this). A veto leaves the chooser free to pick something unperformable; only ownership removes the gap.
+
+### 15.1 ⚠ And the positional argument it broke
+
+Inserting the predicate **before** `rng` silently reinterpreted every existing positional call —
+`pickRoomPair(names, fp, [], () => 0)` passed its seeded RNG as the predicate, `may()` returned `0`,
+every pair read illegal, and the chooser returned null. `test-roomlayout` caught it. **The predicate is now
+the LAST parameter.** A new optional parameter inserted mid-signature is a silent change to every caller.
+
+### 15.2 The tiling check, and what it proved
+
+Added `liveRoomRects()` (`ROOMS` was module-private, so probes had to infer room geometry by grid-probing
+`roomAt()` — indirect, which is how a seam stayed invisible). Six forced swaps:
+
+| check | result |
+|---|---|
+| total room area | **970, constant** |
+| sample points inside the building in ≠1 room | **0, constant** |
+| sample points outside the building (the Outside Place) | 84, constant — expected, not a gap |
+| walls / doors | oscillate 17→18 / 6→8, bounded (§14's table) |
+
+So the room set still tiles cleanly and nothing overlaps or opens up. **What does NOT travel** — by
+design, and it will look wrong to the eye: the **furniture and stations** (desk, couch, clean bench, photo
+station, log book, gaylord), the **room lights**, the **Outgoing floor patch**, and the **Outside Place**.
+Those are built once at hard-coded world positions. Moving them is the remaining work on this feature.

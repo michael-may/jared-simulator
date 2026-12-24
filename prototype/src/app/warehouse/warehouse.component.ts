@@ -11,7 +11,7 @@ import {
 } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
-import { WarehouseRenderer, NearbyTarget } from '../../render/WarehouseRenderer';
+import { WarehouseRenderer, NearbyTarget, liveRoomRects } from '../../render/WarehouseRenderer';
 import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
 import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
@@ -502,6 +502,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // can drive the prompt/crosshair paths without a real pointer-lock gesture (which
     // headless Chromium will not grant).
     (window as unknown as Record<string, unknown>)['__warehouseHud'] = this;
+    // The live room rects, for the tiling check. ⚠ `ROOMS` is module-private to the renderer, so a
+    // probe could only infer room geometry by probing `roomAt()` on a grid — indirect and slow, which
+    // is how a seam between two swapped rooms stayed invisible for a whole arc.
+    (window as unknown as Record<string, unknown>)['__roomRects'] = liveRoomRects;
   }
 
   ngOnDestroy(): void {

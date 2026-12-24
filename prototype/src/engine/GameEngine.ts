@@ -4023,11 +4023,17 @@ export class GameEngine {
         const names = ROOM_RECTS.map((r) => r.name);
         const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
         const inView = cmd.force ? [] : (this.roomVis ? names.filter((n) => this.roomVis!(n)) : names);
-        let pair = pickRoomPair(names, footprints, inView);
-        // ⚠ Same rule as the automatic path: if the geometry cannot carry it, say so rather than
-        // reporting a swap that the renderer will refuse. This is the bug that made every button look
-        // dead — the message said "34 guns moved" for a pair the renderer would not touch.
-        if (pair && this.roomCanSwap && !this.roomCanSwap(names[pair[0]], names[pair[1]])) pair = null;
+        // ⚠ The renderer's rule is the ONE rule, used to CHOOSE rather than to veto afterwards.
+        // It used to be a veto here, and that was the bug that made every button look dead:
+        // `roomsMayExchange` picks from six dimension-compatible pairs, four of which the geometry
+        // cannot carry, so two presses in three died on "No legal pair" while a swap sat among the
+        // candidates. Asking the owner which pairs exist makes every press that can move something
+        // move it.
+        const can = this.roomCanSwap;
+        const pair = pickRoomPair(
+          names, footprints, inView, Math.random,
+          can ? (i, j) => can(names[i], names[j]) : undefined,
+        );
         if (!pair) {
           return {
             ok: false,
@@ -6244,11 +6250,12 @@ export function rollRoomSwap(
   const names = ROOM_RECTS.map((r) => r.name);
   const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
   const inView = visible ? names.filter((n) => visible(n)) : names;
-  let pair = pickRoomPair(names, footprints, inView);
-  // ⚠ The renderer is the authority on whether the geometry can carry a swap. Its list of legal pairs is
-  // SMALLER than `pickRoomPair`'s, so anything it would refuse is dropped here rather than reported as
-  // done and then refused downstream.
-  if (canSwap && pair && !canSwap(names[pair[0]], names[pair[1]])) pair = null;
+  // ⚠ The renderer's rule is the ONE rule, and it CHOOSES rather than vetting: see the debug path for
+  // why a veto here left two presses in three doing nothing.
+  const pair = pickRoomPair(
+    names, footprints, inView, Math.random,
+    canSwap ? (i, j) => canSwap(names[i], names[j]) : undefined,
+  );
   if (!pair) { d.swapGapMs = DELIRIUM_SWAP_RETRY_MS; return null; }
   const moved = applyRoomSwap(s, names[pair[0]], names[pair[1]]);
   if (!moved) { d.swapGapMs = DELIRIUM_SWAP_RETRY_MS; return null; }
@@ -6320,11 +6327,32 @@ export function pickRoomPair(
   names: readonly string[],
   footprints: readonly RoomFootprint[],
   visible: readonly string[],
+  /**
+   * What makes a pair legal. Defaults to `roomsMayExchange`, which is the DIMENSION rule; the game
+   * passes the renderer's own `canSwap`, because it owns the geometry and is the only authority on
+   * what can actually move.
+   *
+   * ⚠ THIS EXISTS BECAUSE THE TWO RULES DISAGREED. `roomsMayExchange` asks only whether two rooms share
+   * a dimension, so it calls Office↔Storage legal — and the renderer refuses it, because they are not in
+   * the same row. Wiring only the renderer's veto on the APPLY path left the engine choosing pairs it
+   * could not perform, and **65% of presses returned "No legal pair"** while the one pair that always
+   * worked (the sale-floor annex) sat among six candidates. The fix is not a veto here: it is to ask the
+   * owner which pairs exist, so a press that CAN move something always does.
+   */
+  /** By INDEX, because the caller's rule usually wants the names. */
   rng: () => number = Math.random,
+  /**
+   * ⚠ LAST, not before `rng` — inserting it ahead of `rng` silently reinterpreted every existing
+   * positional call: `pickRoomPair(names, fp, [], () => 0)` passed the RNG as the predicate, so `may()`
+   * returned 0, every pair read illegal, and the chooser returned null. Caught by test-roomlayout, which
+   * was passing a seeded RNG in that slot.
+   */
+  legal?: (i: number, j: number) => boolean,
 ): [number, number] | null {
   if (names.length !== footprints.length) return null;
+  const may = legal ?? ((i: number, j: number) => roomsMayExchange(footprints[i], footprints[j]));
   const seen = new Set(visible);
-  const legal: [number, number][] = [];
+  const pairs: [number, number][] = [];
   for (let i = 0; i < names.length; i++) {
     // The exempt room is excluded from BOTH sides of every pair, and a room the player can see is
     // excluded the same way — a pair is only legal if neither half may move.
@@ -6333,10 +6361,10 @@ export function pickRoomPair(
     for (let j = i + 1; j < names.length; j++) {
       if (names[j] === IMMUTABLE_ROOM_NAME) continue;
       if (seen.has(names[j])) continue;
-      if (!roomsMayExchange(footprints[i], footprints[j])) continue;
-      legal.push([i, j]);
+      pairs.push([i, j]);
     }
   }
-  if (legal.length === 0) return null;
-  return legal[Math.floor(rng() * legal.length)];
+  const legalPairs = pairs.filter(([i, j]) => may(i, j));
+  if (legalPairs.length === 0) return null;
+  return legalPairs[Math.floor(rng() * legalPairs.length)];
 }
