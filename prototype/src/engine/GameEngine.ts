@@ -37,6 +37,7 @@ import {
   PendingMail,
   Phase,
   GunModel,
+  Delirium,
   Holster,
   LogBook,
   Package,
@@ -992,6 +993,20 @@ const HOLSTER_DELIRIUM_STEPS = 0.6;
 const stepFrac = (steps: number): number => steps / DELIRIUM_TIERS;
 
 /**
+ * How far the consumable band may travel from flat, in BAR units. Two steps either way.
+ *
+ * ⚠ It needs a bound because rats are unbounded and holsters are not: without one, a player who
+ * kills twenty rats pins the bar at 1 forever and every effect is permanently on, and one who
+ * collects every holster floors it at 0 forever. The band keeps the consumables what the design
+ * calls them -- a nudge you spend delirium on, and relief you buy -- rather than an override of
+ * the two terms that are actually about the night and the room.
+ *
+ * ⚠ PROVISIONAL TUNING (2026-12-31). Two steps was picked to match the size of the OLD, rejected
+ * "half a bar" reading rather than derived from anything.
+ */
+const DELIRIUM_SPEND_BAND = 0.5;
+
+/**
  * T68 req. 4 — the density at which the meter pegs. "We can pick whatever number we want to
  * display, even if it internally is more than the top level": the internal density is UNBOUNDED and
  * keeps feeding the delirium ramp, while the BAR stops here. This is a display threshold, not a
@@ -1226,7 +1241,7 @@ function freshState(slot: number): GameState {
     trash: [],
     // Delirium opens at zero. It is INERT until the player has been kicked into the warehouse
     // (`warehouseUnlocked`), and a fresh save has not been.
-    delirium: { level: 0, tier: 0, sinceSleepMs: 0, filthExp: 0 },
+    delirium: { level: 0, tier: 0, sinceSleepMs: 0, filthExp: 0, spend: 0 },
     lastDeliveryDay: '',
     brokerEarned: 0,
     billAmount: BILL_EVENT?.effect.amount ?? 0,
@@ -3385,11 +3400,8 @@ export class GameEngine {
         // are trash now and need [E], which is the point of the trade being two-step.
         const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const before = d.level;
-        d.level = Math.min(1, d.level + stepFrac(RAT_DELIRIUM_STEPS));
-        // The TIER is refreshed here through the ramp's own rule, so the cost is not a stale number
-        // for the frame between this dispatch and the next tick. `corrupt` is NOT touched: it is a
-        // curve on the level and only the ramp draws it.
-        d.tier = this.tierOf(d.level);
+        this.applySpend(d, RAT_DELIRIUM_STEPS);
+        // `corrupt` is NOT touched: it is a curve on the level and only the ramp draws it.
         this.toast(
           d.level > before
             ? `Gone. One less mess on the floor — and something worse in your head.`
@@ -3414,10 +3426,8 @@ export class GameEngine {
         // steps now, through `stepFrac`, so the unit cannot drift back.
         const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const before = d.level;
-        d.level = Math.max(0, d.level - stepFrac(HOLSTER_DELIRIUM_STEPS));
-        // No effect surgery. The tier is refreshed through the ramp's rule for the same reason the
-        // rat's is; the corruption follows on the next tick from the level, not from here.
-        d.tier = this.tierOf(d.level);
+        this.applySpend(d, -HOLSTER_DELIRIUM_STEPS);
+        // No effect surgery. The corruption follows on the next tick from the level, not from here.
         // ⚠ The toast quotes NO NUMBER. It said "Down half a bar", which was true of `- 0.5` and
         // would have been false of 0.6 of a step; a fraction of a step is not a thing a player can
         // see on the bar, so naming it would trade one wrong number for an unreadable one. The bar
@@ -3549,6 +3559,10 @@ export class GameEngine {
         // that visibly does nothing. The room is still filthy; the point of the cot is that you are
         // not carrying it. Same ruling as the level above: zeroed rather than eased.
         d.filthExp = 0;
+        // ⚠ And the consumable band, for the same reason: it feeds `level`, so leaving it standing
+        // would put a player who slept straight back up to wherever their rat kills had parked it,
+        // and the cot would read as doing nothing.
+        d.spend = 0;
         // The hour is quoted from the same definition the cot's prompt advertises, so the
         // morning the player is told about is the morning they were promised.
         this.toast(
@@ -5020,6 +5034,24 @@ export class GameEngine {
   }
 
   /**
+   * Move the consumable band and re-derive what it does to the level. Both consumables go through
+   * here, because the arithmetic they need is the arithmetic the ramp also needs.
+   *
+   * ⚠ They CANNOT write `d.level` and be done: `rampDelirium` owns that field and recomputes it
+   * every tick. Measured before this existed -- a holster took the bar 0.500 -> 0.350 and the next
+   * tick restored 0.000, so the relief was real for one frame and then gone. `spend` is the part
+   * the ramp reads, so it is the part that has to carry the effect.
+   */
+  private applySpend(d: Delirium, steps: number): void {
+    const delta = stepFrac(steps);
+    d.spend = Math.max(-DELIRIUM_SPEND_BAND, Math.min(DELIRIUM_SPEND_BAND, (d.spend ?? 0) + delta));
+    // The level moves immediately so the HUD is honest on THIS frame rather than one tick behind;
+    // the ramp re-derives the same figure from `spend` and that is the one that survives.
+    d.level = Math.min(1, Math.max(0, d.level + delta));
+    d.tier = this.tierOf(d.level);
+  }
+
+  /**
    * Level → tier, in ONE place. Four call sites used to carry this arithmetic
    * (`ceil(level * TIERS)` clamped to 0..4) and each one had to be right; the first version of the
    * ramp additionally clamped the floor to 1, which parked a tier-1 effect on a clean, well-rested
@@ -5111,7 +5143,13 @@ export class GameEngine {
       // One-pole with the exact step for a variable dt. Written as `1 - exp` rather than `dt / TAU`
       // because the latter overshoots on a long frame and a stalled tab can hand us seconds.
       d.filthExp = cur + (target - cur) * (1 - Math.exp(-dt / (DELIRIUM_FILTH_HALF_LIFE_MS / Math.LN2)));
-      d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * (d.filthExp ?? 0));
+      // ⚠ The consumable band is a THIRD term, and it has to be read here rather than written to
+      // `level` by the consumables themselves: this line runs every tick and would otherwise erase
+      // them. See `Delirium.spend`.
+      d.level = Math.min(1, Math.max(0,
+        DELIRIUM_WAKE_WEIGHT * wake
+          + DELIRIUM_FILTH_WEIGHT * (d.filthExp ?? 0)
+          + (d.spend ?? 0)));
     }
 
     const tier = this.tierOf(d.level);

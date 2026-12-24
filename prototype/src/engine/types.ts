@@ -333,6 +333,19 @@ export interface Delirium {
    */
   filthExp?: number;
   /**
+   * The CONSUMABLE band, in bar units: what the player has taken on (killing a rat) or bought back
+   * (a holster), accumulated. Positive costs, negative relieves.
+   *
+   * ⚠ It exists because `level` is not the player's to write. `rampDelirium` recomputes `level`
+   * from the awake term and the filth exposure every tick, so a consumable that wrote `level`
+   * directly was erased on the next frame — measured, a holster took the bar 0.500 -> 0.350 and the
+   * very next tick put it back to 0.000. The consumables therefore write HERE and the ramp reads
+   * this, which is the only way an effect can outlive the frame that caused it.
+   *
+   * Optional so an unmigrated save carries none, which is the correct start: nothing spent yet.
+   */
+  spend?: number;
+  /**
    * 0..1, the tier-1 effect made numeric: how far the music has come apart. Derived from `level`
    * every tick by `rampDelirium`, never written by anything else.
    *

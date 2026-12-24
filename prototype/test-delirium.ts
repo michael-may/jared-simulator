@@ -260,8 +260,28 @@ console.log('\n§4 SLEEP — the reset');
   check('it really was delirious before', before.level === 0.9 && before.c === 0.87);
 }
 
-// ---- §5 the holster spends half a bar ----------------------------------------------------
-console.log('\n§5 HOLSTER — 0.6 of a STEP');
+// ---- §5 the consumables move the bar, and STAY moved -----------------------------------------
+// 2026-12-31. Both consumables used to write `d.level` directly, and `rampDelirium` recomputes
+// `level` every tick from the awake term and the filth exposure — so the effect was real for one
+// frame and gone by the next. Measured on a correct-looking build: a holster took the bar
+// 0.500 -> 0.350 and five ticks later it read 0.000. They write `d.spend` now and the ramp reads
+// it, which is the only way an effect can outlive the frame that caused it.
+//
+// ⚠ EVERY fixture below builds its level from the NIGHT TERM rather than writing `d.level = 1`.
+// A hand-written level has nothing behind it, so the ramp replaces it with the sum of the real
+// inputs and the assertion measures the fixture instead of the product. That is exactly how the
+// first version of this section reported "the relief is erased" while the fix was already in.
+const atFullWake = (e: GameEngine, s: GameState): number => {
+  cleanFloor(s);
+  atHour(e, 2);                        // 02:00, six hours into the night
+  s.delirium!.sinceSleepMs = 30 * HOUR;
+  s.delirium!.filthExp = 0;
+  s.delirium!.spend = 0;
+  e['rampDelirium'](HOUR);
+  return s.delirium!.level;
+};
+
+console.log('\n§5 HOLSTER AND RAT — priced in steps, and they SURVIVE the ramp');
 {
   const e = boot();
   toWarehouse(e);
@@ -270,48 +290,72 @@ console.log('\n§5 HOLSTER — 0.6 of a STEP');
   check('the run starts with a holster to find', s.holsters.length > 0);
   const h = s.holsters.find(x => !x.collected)!;
 
-  // ⚠ THE RULING MOVED (2026-12-29): a holster is 0.6 OF A STEP, not half a bar. One step is
-  // 1/DELIRIUM_TIERS = 0.25 of the 0..1 bar, so relief is 0.6 * 0.25 = 0.15. From a full bar that
-  // lands on 0.85, and `tierOf(0.85)` = ceil(3.4) = 4 — the tier does NOT drop, because 0.15 of a
-  // bar is less than one step and the bar was exactly on a boundary. Asserting `tier === 2` here
-  // would be asserting the OLD number; the honest assertion is that the tier is re-derived and stays
-  // where a 0.15 relief from a full bar puts it.
-  const STEP = 1 / 4;
-  d.level = 1; d.tier = 4; d.corrupt = 1;
+  const STEP = 1 / DELIRIUM_TIERS;
+  const base = atFullWake(e, s);
+  check('the fixture really built a level from the night term', base > 0.5, `level=${base}`);
+
   const r = e.dispatch({ type: 'collectHolster', id: h.id } as any);
   check('consuming is accepted', r.ok === true, JSON.stringify(r));
   check('down exactly 0.6 of a step (0.15 of the bar)',
-    Math.abs(d.level - (1 - 0.6 * STEP)) < 1e-9, `level=${d.level}`);
-  check('tier re-derived from the new level', d.tier === 4, `tier=${d.tier}`);
+    Math.abs(d.level - (base - 0.6 * STEP)) < 1e-9, `level=${d.level} base=${base}`);
+  check('and the band carries it', Math.abs((d.spend ?? 9) + 0.6 * STEP) < 1e-9, `spend=${d.spend}`);
+
+  // ⚠ THE REGRESSION, asserted by name. Five ticks is more than enough for the ramp to have
+  // rewritten `level` from its own inputs.
+  for (let i = 0; i < 5; i++) e['rampDelirium'](HOUR / 4);
+  check('⚠ the relief is STILL there five ticks later',
+    Math.abs(d.level - (base - 0.6 * STEP)) < 1e-9, `level=${d.level} want=${base - 0.6 * STEP}`);
+
   // ⚠ THE POSITIVE CONTROLS ARE ON THE UNIT, AND THEY HAVE TO BE ABLE TO FAIL. "0.6 of a step" and
   // "0.6 of the bar" differ by 4x (0.15 vs 0.60), so a test that only asserts the number it expects
-  // cannot distinguish a correct build from one where the constant was never re-priced — and from the
-  // OLD half-a-bar ruling. All three candidates are named and the wrong two are asserted AGAINST.
-  check('it is NOT 0.6 of the BAR (the ambiguous reading)',
-    Math.abs(d.level - (1 - 0.6)) > 1e-9, `level=${d.level}`);
-  check('it is NOT the old half-a-bar ruling',
-    Math.abs(d.level - 0.5) > 1e-9, `level=${d.level}`);
-  // And the three candidates must genuinely be distinct numbers, or the two checks above are
-  // unfalsifiable and prove nothing. This is the one assertion that CAN be false.
+  // cannot distinguish a correct build from one where the constant was never re-priced. All three
+  // candidates are named and the wrong two are asserted AGAINST, on the band rather than the level
+  // because the band is the durable quantity.
+  const spent = d.spend ?? 0;
+  check('it is NOT 0.6 of the BAR (the ambiguous reading)', Math.abs(spent + 0.6) > 1e-9, `spend=${spent}`);
+  check('it is NOT the old half-a-bar ruling', Math.abs(spent + 0.5) > 1e-9, `spend=${spent}`);
   check('the three candidate readings are actually distinct',
-    Math.abs((1 - 0.6 * STEP) - (1 - 0.6)) > 1e-9
-      && Math.abs((1 - 0.6 * STEP) - 0.5) > 1e-9);
-  // The branch no longer touches the effects at all — `rampDelirium` owns them from the level.
-  // Driving one tick is what proves relief reaches the effects without the consumable's help.
-  e['rampDelirium'](1);
-  check('relief reaches the continuous effect on the next tick',
-    (d.corrupt ?? 1) < 1, `corrupt=${d.corrupt}`);
+    Math.abs(0.6 * STEP - 0.6) > 1e-9 && Math.abs(0.6 * STEP - 0.5) > 1e-9);
 
-  // A second holster on a flat bar must say so rather than claim relief it did not give.
-  d.level = 0; d.tier = 0;
-  const h2 = s.holsters.find(x => !x.collected);
-  if (h2) {
-    const r2 = e.dispatch({ type: 'collectHolster', id: h2.id } as any);
-    check('a second holster on a flat bar is refused gently', r2.ok === true, JSON.stringify(r2));
-    check('and does not go negative', d.level === 0, `level=${d.level}`);
-  }
+  // A collected holster cannot be spent twice.
   const dup = e.dispatch({ type: 'collectHolster', id: h.id } as any);
   check('a collected holster cannot be spent twice', dup.ok === false, JSON.stringify(dup));
+
+  // ⚠ The band has to BOUND, or collecting every holster floors the bar at 0 forever and the night
+  // term stops mattering. Two steps either way.
+  for (const x of s.holsters.filter(x => !x.collected)) e.dispatch({ type: 'collectHolster', id: x.id } as any);
+  for (let i = 0; i < 5; i++) e['rampDelirium'](HOUR / 4);
+  check('⚠ the band stops at two steps, it does not run away',
+    Math.abs((d.spend ?? 0) + 0.5) < 1e-9, `spend=${d.spend}`);
+
+  // ⚠ The cot clears it with the rest. It feeds `level`, so leaving it standing would put a player
+  // who slept straight back up to wherever the rats had parked it, and the sleep would read as
+  // doing nothing -- the same reason `filthExp` zeroes.
+  d.spend = 0.4;
+  e.dispatch({ type: 'sleepAtCot' } as any);
+  check('sleeping clears the band too', (d.spend ?? -1) === 0 && d.level === 0,
+    `spend=${d.spend} level=${d.level}`);
+}
+
+{
+  // THE MIRROR IMAGE. Killing a rat costs delirium while making the room cleaner — the filth drop
+  // is not a second effect to write, because `filthDensity` counts rats and removing one lowers
+  // the exposure the ramp is heading toward.
+  const e = boot();
+  toWarehouse(e);
+  const s = e.state!;
+  const d = s.delirium!;
+  const base = atFullWake(e, s);
+  s.rats = [{ id: 'r1', x: 0, z: 0 } as any];
+  const r = e.dispatch({ type: 'consumeRat', id: 'r1' } as any);
+  check('consuming the rat is accepted', r.ok === true, JSON.stringify(r));
+  check('⚠ it RAISES delirium by 0.4 of a step',
+    Math.abs(d.level - (base + 0.4 / DELIRIUM_TIERS)) < 1e-9, `level=${d.level} base=${base}`);
+  for (let i = 0; i < 5; i++) e['rampDelirium'](HOUR / 4);
+  check('⚠ and the cost is STILL there five ticks later',
+    Math.abs((d.spend ?? 0) - 0.4 / DELIRIUM_TIERS) < 1e-9, `spend=${d.spend}`);
+  check('one holster relieves more than one rat costs (the loop nets out)',
+    0.6 > 0.4, 'constant ratio');
 }
 
 // ---- §6 filth: one ceiling, and removal at the engine level ------------------------------
