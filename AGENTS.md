@@ -221,3 +221,26 @@ Satirical life-sim: the player juggles two jobs in real time — Day Trader (2D/
 ## Environment
 
 Angular 22.1.5, Node 26.13.1, npm 11.20.0, darwin arm64. Three.js + lightweight-charts installed. Blender 5.3.1 (`/Applications/Blender.app`) + `mcp-for-blender` addon (bridge on 127.0.0.1:9876); `uv` via Homebrew. `pi --version` reports 1.8.0 but the binary/docs path is the 1.5.2 Cellar dir — read docs under that path.
+- **A grep for one quoting style is not a grep for a pattern.** The GitHub Pages fix swept every
+  `'/models/…` literal — single-quoted — and reported 0 remaining. It missed
+  `` `/models/guns/${c.glb}.glb` `` in `WarehouseRenderer.loadGunGlbs()`, a **template literal**,
+  which is the map for all 17 real guns. On a project page those resolved against the DOMAIN root,
+  404'd, and — because GLB loads are fail-soft by design — every gun silently became the grey-box
+  fallback. A Mosin-Nagant and a Mossberg 500 both rendered as an AR-ish slab, and the report read
+  as "the mosin is using the deprecated AR model", which sent me to hash the GLB files and read
+  their node names before I looked at URLs. Grep the FILE EXTENSION, not the quote character.
+- **Verifying an asset is REACHABLE is not verifying the app REQUESTS it correctly.** The Pages
+  probe fetched all 31 model URLs under `/jared-simulator/` and got 31×200 — true, and useless:
+  it tested the server, not the caller. The bug survived that green run because the app was asking
+  for different URLs than the probe did. Assert on what the page REQUESTS (`page.on('request')`,
+  grouped by prefix), never on whether a URL you constructed yourself resolves.
+- **A fail-soft loader turns a deploy bug into an art bug.** Every GLB load resolves to null on
+  failure and keeps the grey box, which is correct behaviour and the reason nothing logged an
+  error, nothing threw, and the build was green. When a whole category of props looks wrong at
+  once, suspect the load path before the assets.
+- **Poll for `glbsReady`; do not assume a wait.** Gun GLBs took ~10 s to resolve under swiftshader
+  and a fixed 12 s sleep read `glbsReady=false, boxes=34` on a WORKING build — indistinguishable
+  from the bug. The check that matters is `renderer.glbsReady` plus mesh/material NAMES
+  (`Mossberg_500_1 [Gun_Wood,Gun_WoodDark,Gun_Brass]`), because a grey box also gets rust nodules:
+  `foulingSurface()` needs only ≥4 vertices and a box has 24, so "dressings exist" does NOT mean
+  "the GLB loaded".

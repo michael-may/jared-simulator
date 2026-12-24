@@ -8114,7 +8114,12 @@ export class WarehouseRenderer {
       ['pistol', 'models/guns/pistol_placeholder.glb'],
       ['shotgun', 'models/guns/shotgun_placeholder.glb'],
       ['rifle', 'models/guns/ar15_placeholder.glb'],
-      ...GUN_CONTENT.map(c => [c.glb, `/models/guns/${c.glb}.glb`] as [string, string]),
+      // RELATIVE, not '/models/...'. This is the map for every REAL gun (the catalog's 17),
+      // and it is built by template literal, so a sweep for the single-quoted '/models/' does
+      // not see it. On a project page (/repo/) an absolute path resolves against the DOMAIN
+      // root and 404s -- and because GLB loads are fail-soft, every gun silently became the
+      // grey-box fallback: a Mosin-Nagant and a Mossberg 500 that both looked like an AR.
+      ...GUN_CONTENT.map(c => [c.glb, `models/guns/${c.glb}.glb`] as [string, string]),
     ];
     let pending = files.length;
     const done = () => {
