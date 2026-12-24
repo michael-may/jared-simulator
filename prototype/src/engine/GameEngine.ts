@@ -4023,7 +4023,11 @@ export class GameEngine {
         const names = ROOM_RECTS.map((r) => r.name);
         const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
         const inView = cmd.force ? [] : (this.roomVis ? names.filter((n) => this.roomVis!(n)) : names);
-        const pair = pickRoomPair(names, footprints, inView);
+        let pair = pickRoomPair(names, footprints, inView);
+        // ⚠ Same rule as the automatic path: if the geometry cannot carry it, say so rather than
+        // reporting a swap that the renderer will refuse. This is the bug that made every button look
+        // dead — the message said "34 guns moved" for a pair the renderer would not touch.
+        if (pair && this.roomCanSwap && !this.roomCanSwap(names[pair[0]], names[pair[1]])) pair = null;
         if (!pair) {
           return {
             ok: false,
@@ -4774,6 +4778,17 @@ export class GameEngine {
    * unwired build simply never swaps rather than swapping blind.
    */
   roomVis: ((name: string) => boolean) | null = null;
+  /**
+   * T78 — "may these two rooms exchange places?", injected from the renderer.
+   *
+   * ⚠ Without this the engine and the renderer disagree about what is possible, and the engine reports
+   * success for swaps the geometry refuses. That disagreement WAS the "nothing happens" bug: the button
+   * said `Swapped Storage ↔ Loading Dock: 34 guns moved` and the renderer turned around and refused it.
+   *
+   * Absent means the engine falls back to its own geometric guess, which admits more pairs than the map
+   * can carry.
+   */
+  roomCanSwap: ((a: string, b: string) => boolean) | null = null;
 
   private tierOf(level: number): number {
     return level <= 0 ? 0 : Math.min(DELIRIUM_TIERS, Math.ceil(level * DELIRIUM_TIERS));
@@ -4888,7 +4903,7 @@ export class GameEngine {
     // once from `gun.x/gun.z` and is dynamic thereafter, so state is only ever a SEED. Moving the state
     // position without teleporting the body changed two numbers and nothing on screen — which is
     // exactly how this feature looked inert when it was first wired.
-    const swap = rollRoomSwap(s, dt, tier, this.roomVis ?? null);
+    const swap = rollRoomSwap(s, dt, tier, this.roomVis ?? null, this.roomCanSwap ?? null);
     if (swap) this.bus.emit({ type: 'deliriumRoomSwap', ids: swap.ids, rooms: swap.rooms });
   }
 
@@ -6217,6 +6232,7 @@ export function rollRoomSwap(
   dt: number,
   tier: number,
   visible: ((name: string) => boolean) | null,
+  canSwap: ((a: string, b: string) => boolean) | null = null,
 ): { ids: string[]; rooms: [string, string] } | null {
   const d = s.delirium;
   if (!d) return null;
@@ -6228,7 +6244,11 @@ export function rollRoomSwap(
   const names = ROOM_RECTS.map((r) => r.name);
   const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
   const inView = visible ? names.filter((n) => visible(n)) : names;
-  const pair = pickRoomPair(names, footprints, inView);
+  let pair = pickRoomPair(names, footprints, inView);
+  // ⚠ The renderer is the authority on whether the geometry can carry a swap. Its list of legal pairs is
+  // SMALLER than `pickRoomPair`'s, so anything it would refuse is dropped here rather than reported as
+  // done and then refused downstream.
+  if (canSwap && pair && !canSwap(names[pair[0]], names[pair[1]])) pair = null;
   if (!pair) { d.swapGapMs = DELIRIUM_SWAP_RETRY_MS; return null; }
   const moved = applyRoomSwap(s, names[pair[0]], names[pair[1]]);
   if (!moved) { d.swapGapMs = DELIRIUM_SWAP_RETRY_MS; return null; }

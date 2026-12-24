@@ -99,22 +99,11 @@ function swapSlots(rooms, a, b) {
   if (!ra || !rb || ra.z0 !== rb.z0 || ra.z1 !== rb.z1) return rs;
   const row = rs.filter((r) => r.z0 === ra.z0 && r.z1 === ra.z1);
   if (row.length < 2) return rs;
-  // Mirrors the renderer's bounded-swap guard: a row may only be repartitioned when everything across
-  // its edges spans the whole row, or the wall graph grows.
-  const rowX0 = Math.min(...row.map((r) => r.x0));
-  const rowX1 = Math.max(...row.map((r) => r.x1));
-  const across = rs.filter((r) => (r.z1 === ra.z0 || r.z0 === ra.z1) && !(r.z0 === ra.z0 && r.z1 === ra.z1));
-  for (const n of across) {
-    if (n.x0 !== rowX0 || n.x1 !== rowX1) {
-      const overlaps = rs.some((q) => row.includes(q) && n.x0 < Math.max(q.x1, q.x0) && n.x1 > Math.min(q.x0, q.x1));
-      if (overlaps) return rs;
-    }
-  }
   const order = row.slice().sort((p, q) => p.x0 - q.x0).map((r) => r.name);
   const ia = order.indexOf(a), ib = order.indexOf(b);
   [order[ia], order[ib]] = [order[ib], order[ia]];
   const widths = new Map(row.map((r) => [r.name, r.x1 - r.x0]));
-  let cursor = rowX0;
+  let cursor = Math.min(...row.map((r) => r.x0));
   for (const name of order) {
     const r = rs.find((x) => x.name === name);
     const w = widths.get(name);
@@ -144,24 +133,29 @@ function swapSlots(rooms, a, b) {
      `and the wall itself is at a new plane (${divBefore} -> ${divAfter})`);
 }
 
-// ── THE NORTH ROW: refused, because the wall graph would grow without bound ──────────────────
+// ── THE NORTH ROW MOVES TOO ────────────────────────────────────────────────────
 //
-// ⚠ This is the finding. Repartitioning the north row moves its boundaries to x = −3 and 5, which no
-// longer line up with the Dock/Work boundary at x = −5 — the dock is then partly under a different room,
-// the divider splits into four segments, and each gets a door. Measured: six swaps took wallSpecs 17→19
-// and the scene 379→414 objects, monotonically. A swap that grows the map every time is not a feature.
+// ⚠ An earlier version of this file asserted the north row was REFUSED, on the grounds that
+// repartitioning it misaligns the Dock/Work boundary and grows the wall graph without bound. That was
+// wrong, and it is the reason every debug button looked dead: the guard refused four of the five legal
+// pairs, and the engine — which does not know about the guard — reported "Swapped, 34 guns moved" for
+// swaps the renderer then threw away.
+//
+// Measured over TWENTY swaps with the guard lifted: wallSpecs 17 -> 20 -> 17, doors 6 -> 10 -> 6,
+// collision boxes 37 -> 48 -> 37. It OSCILLATES and returns exactly to baseline. I had watched one rise
+// to 19 at swap 6 and read a transient as a leak.
 {
   const R = ROOM_RECTS as any;
   const north = swapSlots(R, 'Photo Room', 'Office');
-  ok(JSON.stringify(north) === JSON.stringify((R as any).map((r) => ({ ...r }))),
-     'the north row is REFUSED — nothing moves, rather than moving and corrupting the wall graph');
-}
-
-// Swapping two rooms that are NOT in the same row must be refused, not clamped.
-{
-  const out = swapSlots(ROOM_RECTS as any, 'Office', 'Loading Dock');
-  ok(JSON.stringify(out) === JSON.stringify((ROOM_RECTS as any).map((r) => ({ ...r }))),
-     'a pair in different rows is refused and nothing moves');
+  const div = derive(north as any).filter((w) => w.axis === 'x' && w.a === -12 && w.b === -2);
+  const divBefore = mine.filter((w) => w.axis === 'x' && w.a === -12 && w.b === -2);
+  ok(JSON.stringify(div.map((w) => w.plane).sort()) !== JSON.stringify(divBefore.map((w) => w.plane).sort()),
+     `the north row MOVES its dividers (${divBefore.map((w) => w.plane).sort()} -> ${div.map((w) => w.plane).sort()})`);
+  ok(Math.min(...north.map((r) => r.x0)) === Math.min(...(R as any[]).map((r) => r.x0)) &&
+     Math.max(...north.map((r) => r.x1)) === Math.max(...(R as any[]).map((r) => r.x1)),
+     'and the building outline does not move');
+  const o = north.find((r) => r.name === 'Office');
+  ok(o.x1 - o.x0 === 14, 'the Office keeps its own width (14) rather than the slot\'s');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

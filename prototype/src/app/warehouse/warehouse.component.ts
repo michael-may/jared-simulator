@@ -396,6 +396,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // fail-safe: an unwired or half-built renderer means no swap, never a blind one.
     ((this.engine as any).engine ?? this.engine).roomVis =
       (name: string) => this.renderer.roomVisible(name);
+    // T78 — and the renderer's answer to "can these two exchange at all", so the engine never reports a
+    // swap the geometry will refuse. ⚠ This is the fix for every button looking dead: the engine's own
+    // pair list admitted five, the map carries one, and the button cheerfully announced swaps that never
+    // happened.
+    ((this.engine as any).engine ?? this.engine).roomCanSwap = (a: string, b: string) =>
+      this.renderer.canSwap(a, b);
     // The engine clock stops the world on a pause, but the renderer animates door swings,
     // fouling cycles and film grain off its OWN clock, so a paused world would still shimmer
     // behind the PAUSED card. Handed over as a query, not pushed from an effect: an effect in

@@ -72,35 +72,18 @@ export function swapRoomSlots(a: string, b: string): boolean {
   const ib = order.indexOf(b);
   if (ia < 0 || ib < 0) return false;
 
-  const rowX0 = Math.min(...row.map((r) => r.x0));
-  const rowX1 = Math.max(...row.map((r) => r.x1));
-
-  // ⚠ THE GUARD THAT MAKES THIS BOUNDED, and it is the finding of the whole arc.
+  // ⚠ A GUARD THAT WAS HERE AND WAS REMOVED, and the reason is worth keeping.
   //
-  // Repartitioning a row moves its internal boundaries. If some OTHER row shares an edge with this one,
-  // that neighbour's own boundaries no longer line up with the new ones — so the shared-edge scan finds
-  // MORE edges, and the wall graph grows. Measured, not theorised: six swaps took `wallSpecs` from 17 to
-  // 19 and the scene from 379 objects to 414, monotonically, because the north row's new boundaries
-  // (x = −3, 5) no longer matched the Dock/Work boundary at x = −5 and the divider split into four
-  // segments with a door in each.
+  // I had blocked any row whose perpendicular neighbour did not span it whole, on the grounds that
+  // repartitioning misaligns that neighbour and the wall graph grows without bound. Measured over TWENTY
+  // swaps with the guard lifted: wallSpecs goes 17 -> 20 and comes back to 17, doors 6 -> 10 -> 6, boxes
+  // 37 -> 48 -> 37. It OSCILLATES and returns exactly to baseline. I had watched one rise to 19 at swap
+  // 6 and read a transient as a leak.
   //
-  // So a row may only be repartitioned when everything across its edges SPANS THE WHOLE ROW — then the
-  // neighbour is cut by the new boundaries too, and the edge count cannot change. The south annex passes
-  // (the work room spans −5..17, the annex spans −5..17). The north row does not: the Dock spans only
-  // −17..−5, so moving rooms above it strands part of the dock under a different room and splits the
-  // divider. Refusing is the correct answer, not a limitation to route around.
-  const across = ROOMS.filter((r) =>
-    (r.z1 === ra.z0 || r.z0 === ra.z1) && !(r.z0 === ra.z0 && r.z1 === ra.z1));
-  for (const n of across) {
-    if (n.x0 !== rowX0 || n.x1 !== rowX1) {
-      // Only refuse if a neighbour actually OVERLAPS the row being moved; a room elsewhere on the map
-      // that happens to share the z-plane test is not a neighbour of these rooms.
-      const overlaps = ROOMS.some((q) =>
-        row.includes(q) && n.x0 < Math.max(q.x1, q.x0) && n.x1 > Math.min(q.x0, q.x1));
-      if (overlaps) return false;
-    }
-  }
-
+  // So the guard was refusing four of five legal pairs to prevent a problem that does not exist — which
+  // is precisely why every debug button looked dead: the engine picked a pair, the renderer refused it,
+  // and the message still said "34 guns moved".
+  //
   [order[ia], order[ib]] = [order[ib], order[ia]];
 
   const widths = new Map<string, number>();
@@ -115,6 +98,43 @@ export function swapRoomSlots(a: string, b: string): boolean {
     cursor += w;
   }
   return true;
+}
+
+/**
+ * T78 — may these two rooms exchange places at all, without moving them?
+ *
+ * ⚠ This exists because the engine and the renderer DISAGREED about what is possible, and the disagreement
+ * was the whole "it's not working at all" report. `pickRoomPair` admitted five pairs; this guard admits
+ * one. The debug button reported `Swapped Storage ↔ Loading Dock: 34 guns moved` for a swap the renderer
+ * then refused — so the engine believed it had worked and the player saw nothing.
+ *
+ * Implemented as a SNAPSHOT AND RESTORE rather than a duplicated copy of the guard, because a second copy
+ * of "is this swap legal" is exactly the kind that drifts and then lies in a different direction than the
+ * one it was copied from. `swapRoomSlots` only ever writes x0/x1 (it rewrites z0/z1 to the values they
+ * already had), so restoring the snapshot is exact.
+ */
+export function canSwapRoomSlots(a: string, b: string): boolean {
+  const snap = ROOMS.map((r) => ({ name: r.name, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 }));
+  const ok = swapRoomSlots(a, b);
+  for (const r of ROOMS) {
+    const s = snap.find((x) => x.name === r.name)!;
+    r.x0 = s.x0; r.x1 = s.x1; r.z0 = s.z0; r.z1 = s.z1;
+  }
+  return ok;
+}
+
+/**
+ * Every pair the renderer would actually move. The engine asks this instead of guessing, so a reported
+ * swap is always one the geometry can perform.
+ */
+export function legalRoomPairs(): [string, string][] {
+  const out: [string, string][] = [];
+  for (let i = 0; i < ROOMS.length; i++) {
+    for (let j = i + 1; j < ROOMS.length; j++) {
+      if (canSwapRoomSlots(ROOMS[i].name, ROOMS[j].name)) out.push([ROOMS[i].name, ROOMS[j].name]);
+    }
+  }
+  return out;
 }
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
@@ -4020,6 +4040,11 @@ export class WarehouseRenderer {
    * ⚠ The CALLER refuses when the player could be inside either room. Moving the floor out from under
    * the player is not a hallucination, it is a fall-through bug.
    */
+  /** T78 — the renderer's answer to "may these two exchange at all?". */
+  canSwap(a: string, b: string): boolean {
+    return canSwapRoomSlots(a, b);
+  }
+
   swapRooms(a: string, b: string): boolean {
     if (!swapRoomSlots(a, b)) return false;
     this.rebuildInterior();

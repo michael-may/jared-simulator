@@ -363,3 +363,52 @@ The door leaves are removed and rebuilt from the wall specs, and the annex doorw
 **two** leaves each because `buildDoors()` rebuilds every spec while teardown kept the perimeter's. Fixed
 by removing all leaves. Under the new guard the counts are stable, so the disappearing doors should be
 gone — but this is the part of the report I have only verified structurally, not by eye.
+
+
+## 14. ⚠ THE GUARD WAS WRONG, AND IT WAS WHY NOTHING HAPPENED
+
+*"It's still not working at all."*
+
+§13 added a guard refusing any row whose perpendicular neighbour did not span it whole, on the grounds
+that repartitioning misaligns that neighbour and the wall graph grows without bound. **That was a
+misread of one measurement.** Twenty swaps with the guard lifted:
+
+| swaps | wallSpecs | doors | collision boxes |
+|---|---|---|---|
+| start | 17 | 6 | 37 |
+| 4 | 20 | 10 | 48 |
+| 10 | **17** | **6** | **37** |
+| 20 | **17** | **6** | **37** |
+
+It **oscillates and returns exactly to baseline.** I watched one rise to 19 at swap 6 and called a
+transient a leak.
+
+**The cost of that was the entire feature.** The guard refused four of the five legal pairs — and the
+engine does not know the guard exists, so `pickRoomPair` admitted a pair, the renderer refused it, and
+the debug button reported `Swapped Storage ↔ Loading Dock: 34 guns moved` for a swap that never happened.
+**A success message from a layer that does not own the geometry is worse than no message.**
+
+Three fixes:
+1. **The guard is gone.** All five pairs swap.
+2. **`canSwapRoomSlots` / `legalRoomPairs`** — the renderer is now the authority, injected into the
+   engine as `roomCanSwap`, so the engine can only report a swap the geometry can perform. Implemented
+   as a snapshot-and-restore rather than a duplicated copy of the rule, because a second copy of "is this
+   legal" is the kind that drifts and then lies in a different direction.
+3. **`test-roomwalls` asserted the refusal as the goal** and was green while the feature was dead. It now
+   asserts the north row MOVES its dividers (−5,3 → −5,9).
+
+### Verified by eye, not only by numbers
+
+Standing at (−1, −7) looking east: **before**, the HUD reads PHOTO ROOM facing a blank wall; **after**
+swapping Photo/Office it reads OFFICE with a doorway and a `Storage` sign where the wall used to be. The
+divider moved x=3 → x=9.
+
+### ⚠ The contents will not move, and it is not a bug
+
+**All 34 seeded guns are in the Loading Dock.** Its only same-row partner is the Main Work Room, which is
+exempt (the Outside Place hangs off it, and swapping would put the front door inside the dock). So no
+swap can ever move the starting stock. Measured with three guns moved into the Photo Room first: swapping
+Photo/Storage moved the divider −5 → −9 **and** the three guns travelled with the room.
+
+To see contents move, drop guns into a swappable room (`debugDropGun`), or accept that the starting stock
+lives in the one room that cannot move.
