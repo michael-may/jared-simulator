@@ -5211,16 +5211,29 @@ export class GameEngine {
    * When the rent schedule first fires, given the elapsed-ms it was armed at.
    *
    * An INTERVAL schedule is arithmetic: `afterMs` later. A CALENDAR schedule is not — the next
-   * 1st could be tomorrow — so it goes through the scheduler, which owns the date math, with a
-   * floor a month out (`BILL_FIRST_GRACE_DAYS`). Both paths are here rather than in the
-   * scheduler because WHICH bill gets the grace is the engine's call, not the catalog's.
+   * 1st could be tomorrow — so it goes through the scheduler, which owns the date math. Both paths
+   * are here rather than in the scheduler because WHICH bill gets which rule is the engine's call,
+   * not the catalog's.
+   *
+   * ⚠ THE FIRST RENT IS THE NEXT 1ST, WITH NO GRACE (2026-12-30 ruling: "if the date is less than
+   * the 15th, just schedule it for the next first. it should show up immediately").
+   *
+   * This used to floor the first fire a month out (`BILL_FIRST_GRACE_DAYS = 30`) and THEN take the
+   * next 1st, which stacked: armed on 5 January, grace reached 4 February, the next 1st was 1 March —
+   * **55 game days**, about half a day of real play, before the landlord collected anything. The row
+   * could only ever have said "54D 21H", which is indistinguishable from not being scheduled.
+   *
+   * ⚠ The grace constant is KEPT and still governs the ATF audit (`armAtfSchedule`). That one has a
+   * reason rent does not: an audit is assessed on the log book, and a player who opens Storage on
+   * the 2nd should not be fined on the 3rd for two days of work. Rent is the economy starting to run,
+   * and a month of silence at the start is not grace, it is an absent landlord.
    */
   private armBillSchedule(armedAt: number): number {
     const sch = BILL_EVENT!.schedule;
     if (sch.cron) {
-      return this.scheduler.nextFire(BILL_EVENT!, armedAt, {
-        notBeforeMs: armedAt + BILL_FIRST_GRACE_DAYS * GAME_DAY_MS,
-      });
+      // No `notBeforeMs`: the scheduler's own cron answers "the next 1st at 09:00 after now",
+      // which is at most a month away and is the date the player can see on the calendar.
+      return this.scheduler.nextFire(BILL_EVENT!, armedAt);
     }
     return armedAt + (sch.afterMs ?? sch.everyMs ?? 0);
   }

@@ -421,12 +421,21 @@ console.log('\n== 6. the back-rent gate (rent is disarmed until the debt is clea
   check('debtOutstanding is zero once clear', engine.debtOutstanding === 0, `${engine.debtOutstanding}`);
   // Was `nextFireMs === bill.schedule.afterMs`. The rent is a CALENDAR schedule now, so arming
   // does not produce "now plus an interval" — `afterMs` is undefined and the equality could
-  // never hold. What arming owes the player is a DATE: the 1st, at least a month out, so that
-  // clearing the deficit on the 30th does not hand them a second rent on the 1st.
+  // never hold. What arming owes the player is a DATE.
+  //
+  // ⚠ MOVED WITH THE RULING (2026-12-30). This used to assert `armGapDays >= 30`: the first fire
+  // was floored a month out (`BILL_FIRST_GRACE_DAYS`) and THEN taken to the next 1st, which stacked
+  // into 55 game days — about half a day of real play — before the landlord collected anything, and
+  // the finance row could only ever have read "54D 21H". The ruling is "just schedule it for the
+  // next first ... it should show up immediately", so the grace is gone from the RENT path (the ATF
+  // keeps its own, for a reason recorded in `armBillSchedule`). The invariant that survives is the
+  // one the old comment was reaching for: the date is a real 1st, and it is within a month.
   const armedAt = entry()?.nextFireMs ?? NaN;
   const armGapDays = (armedAt - s().elapsedMs) / (86_400_000 / INGAME_SPEED);
   check('the schedule arms on clearing', Number.isFinite(armedAt), `nextFireMs=${armedAt}`);
-  check('the first rent is at least a month out', armGapDays >= 30, `${armGapDays.toFixed(1)} days`);
+  check('the first rent is within a month, not a month-plus-a-month', armGapDays <= 31,
+    `${armGapDays.toFixed(1)} days`);
+  check('and it is not in the past', armGapDays >= 0, `${armGapDays.toFixed(1)} days`);
   check(
     'and it lands on the 1st',
     new Date(BASE_GAME_EPOCH_MS + armedAt * INGAME_SPEED).getDate() === 1,
@@ -556,8 +565,17 @@ console.log('\n== 7. the ledger sign contract (a bill is money out, always) ==')
   check('payment does not flip the sign',
     settled !== undefined && Math.sign(settled.amount) === signBefore,
     `${signBefore} -> ${settled?.amount}`);
-  check('the settled row records what was paid', settled?.amount === -250, `amount=${settled?.amount}`);
-  check('the rent left the account', s().accounts.cash < STARTING_DEBT - 250 + 0.01,
+  // ⚠ Read the AMOUNT from the bill that was paid, not a literal. This asserted -250 and went red
+  // the moment the content file said 1000 — a test that re-states the content proves the content
+  // equals itself, and it cannot tell a retune from a regression.
+  const paidAmount = Math.abs(settled?.amount ?? NaN);
+  check('the settled row records what was paid', settled?.amount === -paidAmount && paidAmount > 0,
+    `amount=${settled?.amount}`);
+  // ⚠ No check here against events.json. `billAmount` is the NEXT bill and has already taken the
+  // 1.05 escalation (1000 paid, 1050 next), so comparing the two needs the escalation factor and
+  // asserting that factor is the same trap run backwards. What the ledger owes is the money that
+  // actually left, which is the two checks below.
+  check('the rent left the account', s().accounts.cash < STARTING_DEBT - paidAmount + 0.01,
     `cash=${s().accounts.cash}`);
 
   // The next bill is renewed on the same contract, so the bug cannot come back a

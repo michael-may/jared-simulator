@@ -247,7 +247,11 @@ console.log('\nBILL QUEUE');
 
   const dayMs = 86_400_000 / INGAME_SPEED;
   const gap = entry.nextFireMs - s.elapsedMs;
-  check('the first rent is at least a month out', gap >= 30 * dayMs,
+  // ⚠ MOVED WITH THE RULING (2026-12-30): the first rent is the NEXT 1st, no month-long grace
+  // stacked on top. It used to be floored 30 days out and then taken to the following 1st — 55 game
+  // days, which is indistinguishable from no schedule at all. The bound that survives is "within a
+  // month and not in the past", which is what "just schedule it for the next first" means.
+  check('the first rent is the next 1st, within a month', gap <= 31 * dayMs && gap >= 0,
     `${(gap / dayMs).toFixed(1)} game days`);
   const at = new Date(BASE_GAME_EPOCH_MS + entry.nextFireMs * INGAME_SPEED);
   check('and it lands on the 1st', at.getDate() === 1, at.toDateString());

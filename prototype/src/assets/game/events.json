@@ -14,7 +14,7 @@
   "leadMs": 60000,
   "label": "Rent & utilities",
   "effect": {
-   "amount": 250,
+   "amount": 1000,
    "escalation": 1.05
   },
   "text": "The landlord always collects."
