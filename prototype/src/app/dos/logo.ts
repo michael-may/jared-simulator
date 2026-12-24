@@ -87,9 +87,15 @@ export function drawWordmark(t: Term, x: number, y: number): number {
 }
 
 /**
- * The whole header: wordmark, the script half stacked under it the way WordArt did, and the
- * tagline beside that. `y` is the first row; the screen budget is what it is, so this returns
- * the row after everything it drew.
+ * The whole header: the wordmark and the script half stacked under it. `y` is the first row; the
+ * screen budget is what it is, so this returns the row after everything it drew.
+ *
+ * ⚠ There is deliberately NO tagline. The old banner carried "day trader · gun broker" under the
+ * title and it moved here rather than being dropped, so that the replacement would not also lose
+ * information. It has since been removed on request (2026-12-30): the two jobs are the game's
+ * premise and are stated by the credits and the boot sequence, and a third statement of them
+ * above the save slots was clutter. If it ever comes back, it belongs beside the wordmark, not on
+ * the row the script half occupies.
  */
 export function drawLogo(t: Term, y: number, width: number): number {
   const x = Math.max(0, Math.floor((width - (LOGO_W + 1)) / 2));
@@ -97,6 +103,5 @@ export function drawLogo(t: Term, y: number, width: number): number {
   // WordArt stacked its second half off to the right rather than centring it — that offset is
   // the only thing left of the original composition once the arch and the slant are gone.
   t.str(x + 18, below, 'simulator', { fg: C.lmagenta });
-  t.strRight(0, below, 'day trader · gun broker', width - 4, { fg: C.dgrey });
   return below + 1;
 }
