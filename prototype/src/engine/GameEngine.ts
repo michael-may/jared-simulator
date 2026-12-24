@@ -37,6 +37,7 @@ import {
   Phase,
   GunModel,
   Holster,
+  LogBook,
   Package,
   TrashItem,
   InvestableDef,
@@ -314,6 +315,21 @@ export interface WorldRect {
  * the wrong room with no error at all (T54).
  */
 export const SALE_FLOOR: WorldRect = { x0: 5, x1: 17, z0: 12, z1: 19 };
+
+/**
+ * The front door: where its interaction point sits, and how close the player must be to use it
+ * (T74). Exported because TWO layers need the same numbers and they cannot both be right by
+ * accident — `WarehouseRenderer.nearby()` decides whether to OFFER the exit, and `exitOutside`
+ * decides whether to honour it. The renderer owns the camera, so only it can check the look;
+ * the engine owns the consequence, so only it can refuse.
+ *
+ * ⚠ THE RANGE IS TIGHTER THAN THE SHARED INTERACT_RANGE (2.5 m) on purpose. This is the win
+ * condition: at 2.5 m the offer reaches back across a third of the work room, and a player
+ * walking a crate stack past the wall could end the run on an F pressed at something else.
+ * 1.6 m is arm's reach plus a stride and still clears the wall collider with room to spare (the
+ * player can stand at x≈16.5, which is 0.9 m out).
+ */
+export const FRONT_DOOR = { x: 15.6, z: 4, range: 1.6 };
 
 /**
  * The staging patch inside a sale-floor room. Insets are asymmetric on purpose — the west
@@ -799,14 +815,56 @@ const RAT_DROP_MS = 600_000;
 /** how far a rat keeps from a wall, so it never stands inside one */
 const RAT_ROAM_INSET = 0.7;
 /**
- * Metres per REAL second, not per game second. At `INGAME_SPEED` 60 one real frame is a whole
- * game second, so a speed denominated in game time would teleport a rat across the room in nine
- * frames. Rats move at the speed a rat moves in the room the player is standing in.
+ * Metres per second of the `dt` this is handed.
+ *
+ * ⚠ CORRECTED (T74): this used to claim "per REAL second, not per game second" and it was wrong.
+ * `wanderRats` is called with the dt that `tick` already multiplied by `timeScale`, so a rat runs
+ * at 20× speed on the debug time-scale and freezes while any modal holds the clock. That turned
+ * out to be the right behaviour and the wrong doc: a rat that kept scurrying behind a card the
+ * player is reading is a rat moving in a world that is stopped. The comment argued for something
+ * the code never did.
+ *
+ * ⚠ RAISED FROM 1.1 (T74). The complaint was "animating at a reduced rate", and 1.1 m/s over a
+ * 1.2 m dart is already a second of travel — then it sat still for up to 2.6 s. Rats are the
+ * liveliest thing in the building and they were the slowest.
  * ⚠ PROTOTYPE TUNING.
  */
-const RAT_SPEED_M_PER_S = 1.1;
-/** the pause between darts, in real ms — rats do not glide, they stop and go */
-const RAT_PAUSE_MS: [number, number] = [400, 2200];
+const RAT_SPEED_M_PER_S = 1.7;
+/**
+ * The pause between darts, in ms — rats do not glide, they stop and go.
+ *
+ * ⚠ PULLED BACK DOWN (T74). The jitter fix raised this to [900, 2600] on the theory that a longer
+ * pause would hide the twitch, and it did hide the twitch by making the rats look half asleep:
+ * a 1.2 m dart at 1.1 m/s is ~1 s of travel against up to 2.6 s of stillness, so a rat was idle
+ * two thirds of the time. That read as "animating at a reduced rate", which is the same complaint
+ * arriving from the other side.
+ *
+ * The anti-twitch work is `RAT_DART_MIN_M` now, and it is doing that job on its own: a dart is
+ * never short enough for the pause to dominate it, so the floor can go back down without the
+ * 2.5 Hz vibration coming back with it.
+ * ⚠ PROTOTYPE TUNING.
+ */
+const RAT_PAUSE_MS: [number, number] = [320, 1300];
+/**
+ * A dart is at least this long, metres. Targets closer than this are re-rolled (a few tries, then
+ * taken as-is rather than looping forever in a rect too small to satisfy it).
+ */
+const RAT_DART_MIN_M = 1.2;
+/**
+ * The speed a rat settles to over the last `RAT_DART_MIN_M` of a dart, as a fraction of full.
+ *
+ * ⚠ RAISED FROM 0.35 (T74). Easing off at the target is right — a rat that arrives at full speed
+ * and stops dead is half the jitter — but 0.35 made the last metre of every dart take three times
+ * as long as the first, which is most of the "reduced rate". Half speed still lands soft.
+ * ⚠ PROVISIONAL TUNING.
+ */
+const RAT_ARRIVE_FLOOR = 0.55;
+/**
+ * Acceleration, m/s². A rat reaches full speed in about a fifth of a second instead of instantly.
+ * This is the difference between "teleport, pause, teleport" and a scurry: the pause is still
+ * there and still deliberate, but nothing starts or stops on a single frame.
+ */
+const RAT_ACCEL_M_PER_S2 = 6.0;
 
 /** A point in `range`, uniform. */
 function inRange(range: [number, number]): number {
@@ -866,6 +924,92 @@ export const MARGIN_RATE_PER_TICK = 0.00025;
 const RUST_FULL_MS = 180_000; // 3 min of game time to full rust
 // delivery crates land somewhere inside the Loading Dock (T01 map: x -17..-5, z -2..12)
 const DELIVERY_ZONE = { x0: -15, x1: -7, z0: 0, z1: 10 };
+
+// ---------------------------------------------------------------------------
+// THE LOG BOOK (T75). ⚠ EVERY NUMBER IN THIS BLOCK IS INVENTED AND UNPLAYTESTED.
+// Nothing here has been watched by a human; they exist so the mechanic has a shape to judge.
+// See tickets/T75-the-logbook.md, which lists each guess and what would overrule it.
+// ---------------------------------------------------------------------------
+
+/**
+ * Where the pedestal stands: the NORTH-WEST corner of Storage (room x -17..-5, z -12..-2).
+ *
+ * ⚠ Storage, chosen for the COVER STORY rather than for reachability — the boxes hiding it are
+ * holster stock and holster stock already lives in this room (`makeHolsters`). The cost is that
+ * Storage is a GATED room, so the book is unreachable until savings clear that rung. What makes
+ * that safe rather than unfair is §3's split (track from the start, fine only after discovery).
+ * If playtesting says the mechanic never gets seen, moving it is THIS constant and nothing else.
+ */
+export const LOGBOOK_POS: [number, number] = [-15.7, -11.0];
+
+/**
+ * The room the ATF clock starts on: the first time the player OPENS it, they get a month of grace
+ * before the first audit lands (T75). Matched against the doorway key with `.includes`, the same
+ * way the rat gate matches -- three full keys would be a third copy of the room map.
+ *
+ * ⚠ Storage is the room the book HIDES IN, so it is also the room the deadline is anchored to. That
+ * coupling is deliberate and it is the one to revisit if playtesting says the two never coincide:
+ * if the pedestal ever moves to another room, this constant has to move with it or the grace period
+ * counts from a door that has nothing to do with the book.
+ */
+const LOGBOOK_ANCHOR_ROOM = 'Storage';
+
+/**
+ * How many holster boxes stand between the player and the book. Four, in a two-by-two against the
+ * corner, so the stack is tall enough to block the pedestal from the room's two open approaches
+ * without being a wall the player has to path around.
+ *
+ * ⚠ A box stack does NOT count toward filth, and neither does a holster — structurally rather than
+ * by rule: `filthDensity` counts trash, unstaged guns and rats. There is a test on that, because
+ * "free on the meter" is the reason the stack is allowed to sit on the floor at all.
+ */
+export const LOGBOOK_BOX_COUNT = 4;
+
+/**
+ * Dollars of fine per gun the ATF could not match to a line. Scaled by the gun count, so the fine
+ * grows with volume rather than being a flat slap: a month of 20 unlogged guns is a bigger problem
+ * than a month of 2.
+ *
+ * ⚠ FIRST GUESS. Against `gunValue` (~$150–600 a gun) this is a real bite without being fatal, but
+ * it has not been near a player.
+ */
+export const ATF_FINE_PER_GUN = 40;
+
+/**
+ * The share of every POSITIVE credit taken while `logbook.owed > 0`. A garnishment, not a bill:
+ * nothing is due on a date, and nothing is refused — money simply arrives smaller.
+ *
+ * ⚠ FIRST GUESS, and it is the number most likely to be wrong. At 0.15 a $600 auction night pays
+ * $90 to the ATF and the player feels it at the register rather than in a letter.
+ *
+ * ⚠ It takes from BROKER credits too, not only gun sales — the honest reading of "each positive
+ * transaction", and the consequence (a good trading month pays the ATF faster) is recorded in the
+ * ticket as open question 3 rather than settled here.
+ */
+export const ATF_GARNISH_RATE = 0.15;
+
+/**
+ * Real-ms between decoy re-rolls at the book. The page shuffles every 2.5 s, so "read it, then
+ * press it" is not the same act as "read it and press it" — which is the whole of what was asked
+ * for under Delirium ("jittering between correct and incorrect").
+ *
+ * ⚠ The roll is in the ENGINE on purpose. If the renderer chose it, a player could read `state`
+ * and always know the answer, and the jitter would be theatre.
+ */
+export const LOG_JITTER_MS = 2_500;
+
+/**
+ * The decoy name pool. Deliberately NOT gun names: a decoy that reads as a real catalogue entry is
+ * a bug the player cannot tell from the correct one, and "unlogged" is the state the ATF cares
+ * about. ⚠ PROVISIONAL COPY.
+ */
+export const LOG_DECOY_LABELS = [
+  'UNLOGGED — NO SOURCE',
+  'TRANSFER IN (ORAL)',
+  'CONSIGNMENT, PENDING',
+  'TRADE CREDIT — NO PAPER',
+  'RETURNED GOOD, UNMARKED',
+];
 // The market re-rolls once per in-game minute, on the clock's minute boundary — the same
 // clock the top bar reads, so the market and the clock share one timer and cannot drift
 // apart. (Was MARKET_TICK_MS = 2_000 of REAL ms: a second, independent timer that only
@@ -944,7 +1088,11 @@ function freshState(slot: number): GameState {
     // guns enter the world exclusively by opening crates (playtest-prep decision)
     guns: [],
     holsters: makeHolsters(),
-    packages: [],
+    // T75: the holster-box stack is part of the STARTING building, not a delivery. It is spawned
+    // here rather than trickled in because it has to already be standing when the player first
+    // walks into Storage — a stack that arrives on day 9 announces itself as an event.
+    logbook: makeLogBook(),
+    packages: makeHolsterBoxes(),
     trash: [],
     // Delirium opens at zero. It is INERT until the player has been kicked into the warehouse
     // (`warehouseUnlocked`), and a fresh save has not been.
@@ -1041,7 +1189,7 @@ export function loadInvestables(): Asset[] {
 }
 
 /** event types with a registered handler in the prototype */
-const SUPPORTED_EVENT_TYPES = new Set(['bill']);
+const SUPPORTED_EVENT_TYPES = new Set(['bill', 'atf']);
 
 /**
  * Calendar events are game content (events.json — DESIGN.md §4.3.2).
@@ -1078,6 +1226,7 @@ export function loadCalendarEvents(): CalendarEventDef[] {
 
 const EVENTS = loadCalendarEvents();
 const BILL_EVENT = EVENTS.find(e => e.type === 'bill') ?? null;
+const ATF_EVENT = EVENTS.find(e => e.type === 'atf') ?? null;
 
 /** The one line the game says when a run clears the back rent. A constant because two
  *  paths reach that moment (`cashOut`, and the debug level-up grant) and the beat must
@@ -1194,7 +1343,52 @@ const WORK_INNER = { x0: -4.3, x1: 16.3, z0: -1.3, z1: 11.3 };
  * The sale floor stays excluded, which is the constraint `RAT_SPAWN` was originally chosen for:
  * a rat is never standing on the one patch of floor that does not count as filth.
  */
-const RAT_HOMES = [DOCK_INNER, WORK_INNER];
+/**
+ * The three rooms whose FIRST OPENING lets the rats in (T74), inset the same 0.7 m as the two
+ * above. Typed for the same known-debt reason: the renderer's `ROOMS` says storage x -17..-5 /
+ * z -12..-2, photo x -5..3, cleaning x -5..5 / z 12..19, and the engine cannot import upward.
+ *
+ * ⚠ THESE EXIST BECAUSE THE RATS HAVE TO COME OUT OF THE ROOM THAT WAS OPENED. They used to spawn
+ * at random across the dock and the work room whatever door swung, so a player who opened the
+ * Storage door and had the camera pan down saw — correctly — an empty room. The gate named a room
+ * and the rats ignored it. `RAT_GATE_ROOMS` doc above says adding them here is "a one-line change
+ * to this array"; it turned out to be the whole feature, because the array is what the rats are
+ * actually spawned into.
+ */
+const STORAGE_INNER = { x0: -16.3, x1: -5.7, z0: -11.3, z1: -2.7 };
+const PHOTO_INNER = { x0: -4.3, x1: 2.3, z0: -11.3, z1: -2.7 };
+const CLEAN_INNER = { x0: -4.3, x1: 4.3, z0: 12.7, z1: 18.3 };
+
+const RAT_HOMES = [DOCK_INNER, WORK_INNER, STORAGE_INNER, PHOTO_INNER, CLEAN_INNER];
+
+/**
+ * Which home each gated room puts its rats in. Indexed into `RAT_HOMES`, so the three gated rooms
+ * are the LAST three entries — appending a home would silently re-point this map, which is why it
+ * is written out rather than derived from name order.
+ */
+const RAT_GATE_HOME: Record<string, number> = {
+  Storage: 2,
+  'Photo Room': 3,
+  'Cleaning / Mod': 4,
+};
+
+/**
+ * The rooms whose FIRST OPENING lets the rats in (T74, user ruling 2026-12-27): Storage, the
+ * Cleaning / Mod room, and the Photo Room. Whichever of the three the player opens first is the
+ * one that does it — it is not a sequence, and opening the second one later is not news.
+ *
+ * ⚠ These are ROOM NAMES, matched against a doorway's content key, and they are written out here
+ * rather than derived from `roomThresholds()`. The two lists happen to hold the same three rooms
+ * today, which is a coincidence of content and not a rule: the ladder's rungs are about savings and
+ * this is about where rats live. Deriving it would mean opening the ladder re-runged silently
+ * changed when the rats arrive.
+ *
+ * ⚠ Matching is on the doorway KEY (sorted room names joined by `|`, e.g. `Dock|Storage`), because
+ * that is what `doorOpened` carries — doors are not named objects, and the renderer's leaf Groups
+ * have no `.name`. A room with no doorway of its own would never fire this, which is correct: the
+ * beat is about the player opening a door.
+ */
+export const RAT_GATE_ROOMS = ['Storage', 'Photo Room', 'Cleaning / Mod'];
 
 function inRect(r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number): boolean {
   return x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
@@ -1350,13 +1544,63 @@ function spawnDelivery(s: GameState): Package {
 function makeHolsters(): Holster[] {
   // holsters live in the Storage room (T01 map: x -17..-5, z -12..-2 — the storage room
   // and the office traded places, so these are the old spots shifted -20 in x)
+  // ⚠ The first spot moved off (-14, -9) in T75. The log book's pedestal and its stack of holster
+  // boxes claim the north-west corner, and a holster 0.36 m from a box outranks it in `nearby()` —
+  // so the box could not be picked up from in front of the stack, and the reveal was unreachable.
   const spots: [number, number][] = [
-    [-14, -9],
+    [-9, -10.5],
     [-10, -5],
     [-6, -9],
     [-12, -4],
   ];
   return spots.map(([x, z], i) => ({ id: `holster-${i}`, x, z, collected: false }));
+}
+
+/**
+ * The stack of holster boxes hiding the log book (T75). Two-by-two against the Storage corner, so
+ * the pedestal behind it is occluded from both open approaches rather than merely overlooked.
+ *
+ * These are ordinary `Package`s with `holsters` instead of `count`. That is deliberate rather than
+ * convenient: a box the player can PICK UP is the reveal trigger, and `pickupPackage` already is
+ * that command — a bespoke "box" type would need its own carry, drop and refusal path, and would
+ * be the one box in the building that behaves differently.
+ *
+ * ⚠ They carry no loose holsters and pay nothing. Opening one is not a reward and is not wired to
+ * `s.holsters`; it is cover for a book. (If it handed out holster pickups it would read as the
+ * valuable thing, and the player would move the stack hunting for it rather than stumbling on the
+ * book behind it.)
+ */
+function makeHolsterBoxes(): Package[] {
+  const [px, pz] = LOGBOOK_POS;
+  // ⚠ Offsets are toward the room's interior (+x, +z from the corner), so the stack sits BETWEEN
+  // the pedestal and Storage's only doorway rather than behind it — but the pedestal keeps its
+  // NORTH and WEST faces clear. That is not decoration: `nearby()` ranks a loose holster above a
+  // package, and the first pass put a box 0.36 m from `holster-0`, so standing at the stack offered
+  // HOLSTER and the box could not be picked up from there at all. The reveal was unreachable.
+  const spots: [number, number][] = [
+    [px + 1.0, pz + 0.8],
+    [px + 2.0, pz + 0.8],
+    [px + 1.0, pz + 1.8],
+    [px + 2.0, pz + 1.8],
+  ];
+  const n = Math.min(LOGBOOK_BOX_COUNT, spots.length);
+  return spots.slice(0, n).map(([x, z], i) => ({
+    id: `holsterbox-${i}`,
+    x,
+    z,
+    opened: false,
+    carried: false,
+    count: 0,
+    holsters: 6,
+  }));
+}
+
+/**
+ * The book itself. `found` false and `foundAtMs` 0 is the whole pre-discovery state, and it is
+ * also what a save written before T75 reads as — no migration (T75 §3).
+ */
+function makeLogBook(): LogBook {
+  return { found: false, foundAtMs: 0, jitterMs: 0, page: 0, owed: 0, paid: 0, lastAssessed: 0 };
 }
 
 /**
@@ -1462,6 +1706,13 @@ export class GameEngine {
         this.spawnBill(def, this.state.elapsedMs);
         return true;
       }
+      // T75: the ATF audit. Same shape as the rent -- the scheduler says WHEN, the engine decides
+      // WHAT it costs -- except there is no bill object in between, because the claim is not a bill
+      // the player can pay off a queue. It lands straight in `logbook.owed` and garnishes.
+      if (def.type === 'atf') {
+        this.assessAtf(this.inGameDate(this.state.elapsedMs));
+        return true;
+      }
       console.warn(`[jared-sim] no handler for event type "${def.type}"`);
       return false;
     },
@@ -1488,6 +1739,14 @@ export class GameEngine {
   constructor() {
     this.clock.onTick = dt => this.tick(dt);
     this.scheduler.sync(EVENTS, this.state);
+    // ⚠ `sync()` ARMS EVERY def it adds, including the ATF audit, with the next 1st -- and the gate
+    // below only fills in an entry that is `!Number.isFinite`, so it would never re-arm. Left
+    // unsynced-disarmed here, a fresh engine holds a finite audit date until the first tick
+    // disarms it, and the arming branch is then unreachable: test-logbook §7 walked to a date 28
+    // days out instead of a month. The rent does not need this line because `syncBillGate` disarms
+    // on its very first call (savings starts negative); the audit has no such starting condition, so
+    // it has to be disarmed by hand once, here.
+    this.syncAtfGate();
   }
 
   // ---- command dispatch: the only write path ----
@@ -1586,7 +1845,9 @@ export class GameEngine {
       const rate = multLevel(m.level);
       const bonus = gain * (rate - 1);
       if (bonus > 0) {
-        s.accounts.cash += bonus;
+        // T75: through `credit()`, so the ATF garnishes the multiplier bonus too. It is money in,
+        // and "each positive transaction" is the whole rule.
+        this.credit('earnings', bonus, 'performance multiplier');
         s.realizedPnl += bonus;
       }
       // The RAW return, unscaled: 100% fills the bar outright and a +2% close is two percent of
@@ -2563,7 +2824,12 @@ export class GameEngine {
         // auto-repaid first (standard broker behavior, same bucket so no purity issue)
         const repay = Math.min(s.marginDebt, proceeds);
         s.marginDebt -= repay;
-        s.accounts.cash += proceeds - repay;
+        // ⚠ T75: the GARNISHMENT takes its share of the NET, after the margin repayment. Garnishing
+        // the gross would mean the ATF is paid out of money that was never the player's — it is
+        // already committed to the broker — and a garnishment that could push margin debt back up
+        // is a second mechanic nobody asked for. If the net is negative (an over-repaid short) it
+        // passes through untouched, which `credit()` handles.
+        this.credit('earnings', proceeds - repay, `${cmd.symbol} sale`);
         this.updateMargin();
         const r: CommandResult = { ok: true };
         if (clamped) r.filled = qty;
@@ -2725,7 +2991,38 @@ export class GameEngine {
         if (s.guns.some(g => g.carried)) return fail('Hands full — carrying a gun');
         if (s.packages.some(p => p.carried)) return fail('Already carrying a package');
         pkg.carried = true;
-        this.toast(`Picked up the crate (${pkg.count} guns inside) — open it anywhere to unpack`);
+        // T75: MOVING A BOX IS THE REVEAL. Not opening one, not looking at the pedestal — the brief
+        // is explicit that uncovering the book is what moving a stock box does, and it is the
+        // better trigger for a second reason: `pickupPackage` is a command the player already has,
+        // so the discovery needs no new key and no new prompt to learn.
+        //
+        // ⚠ Any box in the stack uncovers it, not only the ones at LOGBOOK_POS. Restricting the
+        // trigger to "a box near the pedestal" would mean a player who found the book by other
+        // means got no card, and would put a distance check in the one place that has no business
+        // knowing where the book is.
+        const book = (s.logbook ??= makeLogBook());
+        // ⚠ No `lastAssessed` baseline here any more (T75). It existed because the assessment was
+        // derived from a monthKey comparison in `tick()`, and without a baseline the FIRST TICK
+        // charged for the month still in progress. The audit is a scheduled event now, so the
+        // calendar is what stops a partial month being priced, and a baseline written here would
+        // actively HURT: it would make the next scheduled fire in that same month look already-done
+        // and skip the audit entirely for a player who found the book mid-month.
+        if (!book.found) {
+          book.found = true;
+          book.foundAtMs = s.elapsedMs;
+        }
+        this.toast(
+          pkg.holsters
+            ? `Picked up a box of holster stock — and something is sitting behind where it was.`
+            : `Picked up the crate (${pkg.count} guns inside) — open it anywhere to unpack`,
+        );
+        // The briefing gains its log-book step the moment the book is found, raised through the
+        // same channel every other card uses. Guarded on `phase` because a modal in the trading
+        // terminal would cover a screen that has no warehouse behind it.
+        if (book.found && s.phase === 'warehouse' && !s.modal) {
+          this.state.modal = { id: 'warehouse-logbook' };
+          this.bus?.emit({ type: 'logbookFound' });
+        }
         return { ok: true };
       }
       case 'dropPackage': {
@@ -2840,6 +3137,53 @@ export class GameEngine {
         );
         return { ok: true };
       }
+
+      // ------------------------------------------------------------------
+      // THE LOG BOOK (T75)
+      // ------------------------------------------------------------------
+      case 'logGun': {
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || gun.packed) return fail('Gun not available');
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        const book = s.logbook ??= makeLogBook();
+        if (!book.found) return fail('There is no book here');
+        if (gun.logged) return fail('Already logged in');
+
+        // ⚠ THE ENGINE DECIDES, NOT THE PAGE. The option list the player is looking at was drawn a
+        // frame ago and, under delirium, has re-rolled since. Validating `cmd.entry` against the
+        // list as it stands NOW is what makes "jittering between correct and incorrect" a mechanic
+        // rather than an animation: committing at the wrong moment logs the wrong line.
+        const opts = this.logOptions(gun);
+        const pick = opts[cmd.entry];
+        if (!pick) return fail('No such line in the book');
+        if (!pick.correct) {
+          // An incorrect line is still a LINE — the gun is checked in, just against the wrong
+          // entry. That is the failure the ATF prices as INCORRECT rather than MISSING, and the
+          // distinction is why `logged` and `loggedOut` are two fields (T75 §2).
+          gun.logged = true;
+          this.toast(`Logged in — against a line that does not match the gun.`);
+          return { ok: true };
+        }
+        gun.logged = true;
+        this.toast(`Logged in. ${gun.name} is in the book.`);
+        return { ok: true };
+      }
+
+      case 'unlogGun': {
+        const gun = s.guns.find(g => g.id === cmd.id);
+        if (!gun || gun.packed) return fail('Gun not available');
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        if (!gun.logged) return fail('Not logged in');
+        // ⚠ Checking out NEVER jitters, at any tier. The decoys are a property of READING the page
+        // — which line does this gun belong to — and leaving is not a reading. Making the exit
+        // jitter too would mean a player could be unable to clear a gun at all, which is a trap
+        // rather than a difficulty.
+        gun.logged = false;
+        gun.loggedOut = true;
+        this.toast(`${gun.name} signed out of the book.`);
+        return { ok: true };
+      }
+
       case 'returnToTrading': {
         // NO broker-goal gate. It used to refuse until `brokerEarned >= BROKER_GOAL`, which
         // made the desk a locked door early on and taught the player that the way out of the
@@ -2882,8 +3226,32 @@ export class GameEngine {
       }
       case 'exitOutside': {
         // "Outside Place" win route (DESIGN §4.6): walking out the front door
-        // rolls credits — quitting the rat race counts as winning. No gate.
+        // rolls credits — quitting the rat race counts as winning.
         if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+
+        // ⚠ THIS GATE IS NEW (T74) and it reverses the "No gate" this case used to advertise.
+        // The renderer stopped offering the exit at range and off-angle, but a prompt is
+        // presentation: a stale build, a probe, or a future caller that dispatches the command
+        // directly would still end the run from across the room, and this is the one command whose
+        // refusal the player cannot undo. So the CONSEQUENCE is checked here, not only offered
+        // there — the same distance the prompt uses, read from the one exported constant.
+        //
+        // ⚠ PROXIMITY ONLY. The look condition cannot be checked here: the engine holds no camera,
+        // and `yaw` lives in the renderer. That is the split — the renderer decides what to OFFER,
+        // the engine decides what to HONOUR, and only the half either of them can actually see is
+        // enforced in that half.
+        //
+        // ⚠ An unset position REFUSES rather than passing. `debugDropGun` above already made this
+        // call for the same reason; here the alternative is a command that ends the game whenever
+        // nobody has said where the player is.
+        if (s.playerX === undefined || s.playerZ === undefined) {
+          return fail('Not at the front door');
+        }
+        const dx = s.playerX - FRONT_DOOR.x;
+        const dz = s.playerZ - FRONT_DOOR.z;
+        if (Math.hypot(dx, dz) >= FRONT_DOOR.range) {
+          return fail('Not at the front door');
+        }
         s.phase = 'credits';
         return { ok: true };
       }
@@ -3106,11 +3474,86 @@ export class GameEngine {
       }
       // `debugUnlimitedSheets` is GONE with the suspension of the film budget — an override that
       // writes a flag the simulation never reads is a dead control. See PHOTO_SHEETS_ENABLED.
+
+      // ⚠ T74 debug triggers. The rat reveal is a one-shot beat behind a locked door the player
+      // has to walk to, open, and put a card down — and once `ratsUnleashed` latches it cannot be
+      // seen again on that run at all. That is the wrong amount of run to get through twice while
+      // tuning, so these two dispatch the REAL command rather than writing the fields beside it:
+      // a debug control that pokes state the door path does not touch is a control that tests
+      // nothing.
+      case 'debugRatReveal': {
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        const door = cmd.door ?? `${RAT_GATE_ROOMS[0]}|Main Work Room`;
+        // Goes through `doorOpened`, so the rule, the tutorial card, the origin room and the pan
+        // all fire exactly as they do for a real doorway. Writing `ratsUnleashed` here instead
+        // would skip the card and the camera — the two things being tested.
+        const res = this.dispatch({ type: 'doorOpened', door });
+        if (!res.ok) return res;
+        // ⚠ The reveal is released by `closeModal`, and the tutorial card is only up if the rule
+        // has not fired before. A player re-running this on a save that already saw the card gets
+        // no card and therefore no release — so release it here, which is what the dismissal would
+        // have done. Guarded on the flag so a real card on screen still gets its own dismissal.
+        if (s.ratsRevealPending && s.modal === null) {
+          s.ratsRevealPending = false;
+          this.bus.emit({ type: 'ratsReveal' });
+        }
+        return { ok: true, message: `RATS UNLEASHED AT ${door}` };
+      }
+      case 'debugRatGateReset': {
+        // Clears the latch AND the rats, because the origin room is only read while
+        // `rats.length < 2` — leaving the old rats in place would make the next reveal spawn
+        // nowhere and look like the trigger had stopped working.
+        s.ratsUnleashed = false;
+        s.ratsOriginHome = undefined;
+        s.ratsRevealPending = false;
+        s.rats = [];
+        return { ok: true, message: 'RAT GATE RESET' };
+      }
       case 'doorOpened': {
-        // Nothing to mutate: the fact *is* the event. Rules hang modals and unlocks off it,
-        // and `once: true` on the rule is what makes "first" work — the fire state is
-        // persisted, so a reload cannot re-raise a beat that already played.
+        // Rules hang modals and unlocks off this, and `once: true` on a rule is what makes
+        // "first" work — the fire state is persisted, so a reload cannot re-raise a beat that
+        // already played.
         this.rules.raise({ trigger: 'doorOpened', door: cmd.door });
+
+        // ⚠ THE ONE THING THIS CASE DOES MUTATE (T74). The rats' arrival is gated on the player
+        // having OPENED Storage / Photo Room / Cleaning / Mod, and that is a fact about the past —
+        // a door can be shut again, so no derivation over current state can recover it. Latched
+        // here, in the only place that knows a leaf swung, and read by `syncRats`.
+        //
+        // The rule below still fires independently off the `doorOpened` trigger; this is not that
+        // beat, it is the gate. Both hang off the same dispatch so the two can never disagree
+        // about WHICH door did it.
+        // `cmd.door` is optional on the command and a missing one must not throw here: the rules
+        // matcher treats a bare `doorOpened` as "any door", and a crash in the gate would take the
+        // whole dispatch down for a command the engine otherwise accepts. `?? ''` matches nothing,
+        // which is the right answer for a door nobody named.
+        if (!s.ratsUnleashed && RAT_GATE_ROOMS.some((room) => (cmd.door ?? '').includes(room))) {
+          s.ratsUnleashed = true;
+          // ⚠ WHICH room, not just that one did (T74). The rats are spawned INTO this room's rect
+          // so the reveal shows them coming out of the place the player just walked into.
+          // `RAT_GATE_HOME` is total over `RAT_GATE_ROOMS`, so the fallback is unreachable today —
+          // it is written anyway because a room added to one list and not the other should spawn
+          // rats SOMEWHERE rather than throw.
+          const room = RAT_GATE_ROOMS.find((r) => (cmd.door ?? '').includes(r));
+          s.ratsOriginHome = room ? RAT_GATE_HOME[room] : undefined;
+          // Kept alongside the index so the briefing card can tell WHICH bars come off. The view
+          // must not re-derive a doorway key from a home index.
+          s.ratsOriginDoor = cmd.door;
+          // The reveal is a camera pan, and a pan has to happen AFTER the card is read — so this
+          // arms it rather than starting it. `warehouse.component.ts` drains the flag once the
+          // modal is down; see `drainRatsReveal`.
+          s.ratsRevealPending = true;
+        }
+        // ⚠ THE ATF CLOCK'S ZERO (T75). The monthly audit is anchored on the first time the player
+        // opens STORAGE, because the log book is behind the holster boxes in Storage: that is the
+        // earliest moment they could have learned a book exists, and a deadline set before the
+        // player was told about the rule is not a deadline. Latched here for the same reason the
+        // rat gate is -- a door can be shut again, so nothing derived over current state recovers
+        // "has this ever been opened".
+        if (s.logbookAnchorMs === undefined && (cmd.door ?? '').includes(LOGBOOK_ANCHOR_ROOM)) {
+          s.logbookAnchorMs = s.elapsedMs;
+          this.syncAtfGate();
+        }
         return { ok: true };
       }
       case 'doorStates': {
@@ -3123,6 +3566,15 @@ export class GameEngine {
       }
       case 'closeModal': {
         this.state.modal = null;
+        // ⚠ The rats reveal is armed here and PLAYED here, in the sense that this is where the
+        // view is told to (T74). Putting the arming in `doorOpened` and the drain in
+        // `closeModal` means the ordering — card read, card down, then the pan — cannot be got
+        // wrong by a view that dismisses something else while the flag is up: only putting THIS
+        // card down releases it.
+        if (this.state.ratsRevealPending) {
+          this.state.ratsRevealPending = false;
+          this.bus.emit({ type: 'ratsReveal' });
+        }
         return { ok: true };
       }
       case 'raiseModal': {
@@ -3415,8 +3867,16 @@ export class GameEngine {
       gun.pickedUp = true;
       gun.staged = false;
       gun.carried = false;
-      s.accounts.cash += value;
+      // T75: the gun's exit timestamp, and the ONE place a gun leaves the building. The monthly
+      // ATF assessment is a window over these, so a gun with no stamp is a gun no window can see.
+      gun.soldAtMs = s.elapsedMs;
       s.brokerEarned += value;
+      // ⚠ Through `credit()`, NOT `s.accounts.cash += value`. The auction is the single largest
+      // positive transaction in the game and the ATF's garnishment lives at that chokepoint; a
+      // site that pays itself is a site the garnishment silently misses. `credit` returns the NET
+      // but the ledger row stays GROSS, so `total` below adds `value` and not `net` — the withheld
+      // share gets its own `atf` row rather than vanishing into a smaller earnings row.
+      this.credit('earnings', value, `auction sale`);
     }
     this.tx('earnings', total, `Auction settlement — ${staged.length} gun${staged.length > 1 ? 's' : ''}`);
     this.mail('auction-settlement', {
@@ -3460,8 +3920,10 @@ export class GameEngine {
       paid.push(p.symbol);
     }
     if (total <= 0) return;
-    s.accounts.cash += total;
     this.tx('earnings', total, `Dividend — ${paid.join(', ')}`);
+    // T75: ledger row first at GROSS, then the money through the chokepoint — same order and same
+    // split as `settleAuction`, so a garnished dividend reads as two reconciling rows.
+    this.credit('earnings', total, 'dividend');
     this.toast(`💵 Dividend paid — $${total.toFixed(2)} on ${paid.join(', ')}`);
   }
 
@@ -3520,7 +3982,17 @@ export class GameEngine {
 
   /** current in-game date/time (derived from elapsed game time — pausable, save-safe) */
   inGameNow(): Date {
-    return new Date(BASE_GAME_EPOCH_MS + this.state.elapsedMs * INGAME_SPEED);
+    return this.inGameDate(this.state.elapsedMs);
+  }
+
+  /**
+   * The calendar date at an arbitrary elapsed-ms. Split out of `inGameNow` because the scheduler
+   * host is handed an elapsed-ms it did not choose (a cron match is a DATE, not "now"), and the
+   * ATF audit fires against that date rather than against whatever the clock happens to read when
+   * the tick lands -- the two differ at a high time-scale.
+   */
+  private inGameDate(elapsedMs: number): Date {
+    return new Date(BASE_GAME_EPOCH_MS + elapsedMs * INGAME_SPEED);
   }
 
   /** current market session: regular / after-hours / closed */
@@ -3687,53 +4159,124 @@ export class GameEngine {
   private wanderRats(s: GameState, dt: number): void {
     const rats = s.rats ?? [];
     if (rats.length === 0) return;
-    const step = (RAT_SPEED_M_PER_S * dt) / 1000;
+    const secs = dt / 1000;
+    const maxStep = RAT_ACCEL_M_PER_S2 * secs; // speed change available this frame
     for (const r of rats) {
       const home = RAT_HOMES[r.home ?? 0] ?? RAT_HOMES[0];
       const x0 = home.x0 + RAT_ROAM_INSET;
       const x1 = home.x1 - RAT_ROAM_INSET;
       const z0 = home.z0 + RAT_ROAM_INSET;
       const z1 = home.z1 - RAT_ROAM_INSET;
+
+      // ⚠ A target is picked AWAY from the rat, at least `RAT_DART_MIN_M`. Picking uniformly was
+      // the twitch: a target 0.3 m off is a half-second dart followed by a pause, and at a 400 ms
+      // floor that is a 2.5 Hz vibration. Few tries and then accept whatever came up, because a
+      // rect smaller than the minimum distance has no legal target and a rejection loop would
+      // spin here forever.
       if (r.tx === undefined || r.tz === undefined) {
-        r.tx = x0 + Math.random() * Math.max(0.01, x1 - x0);
-        r.tz = z0 + Math.random() * Math.max(0.01, z1 - z0);
+        let bx = r.x;
+        let bz = r.z;
+        let bestD = -1;
+        for (let tries = 0; tries < 4; tries += 1) {
+          const cx = x0 + Math.random() * Math.max(0.01, x1 - x0);
+          const cz = z0 + Math.random() * Math.max(0.01, z1 - z0);
+          const cd = Math.hypot(cx - r.x, cz - r.z);
+          if (cd > bestD) {
+            bestD = cd;
+            bx = cx;
+            bz = cz;
+          }
+          if (cd >= RAT_DART_MIN_M) break;
+        }
+        r.tx = bx;
+        r.tz = bz;
         r.waitMs = inRange(RAT_PAUSE_MS);
       }
-      if ((r.waitMs ?? 0) > 0) {
+
+      const waiting = (r.waitMs ?? 0) > 0;
+      if (waiting) {
         r.waitMs = (r.waitMs ?? 0) - dt;
+        // ⚠ Braking, not freezing. A rat that stops instantly at the end of a dart and starts
+        // instantly at the next one is the whole "decimated" complaint; the pause is still a real
+        // pause, it is just decelerated into.
+        r.sp = Math.max(0, (r.sp ?? 0) - maxStep);
+        if ((r.sp ?? 0) > 0.001) {
+          // Keep gliding on the heading it already had, so the stop lands where the body is
+          // pointing rather than at a right angle to it.
+          const hd = r.hd ?? 0;
+          r.x += Math.cos(hd) * r.sp * secs;
+          r.z += -Math.sin(hd) * r.sp * secs;
+        }
         continue;
       }
+
       const dx = r.tx - r.x;
       const dz = r.tz - r.z;
       const d = Math.hypot(dx, dz);
+      if (d < 1e-4) {
+        // Arrived. Clear the target so the next frame picks a fresh one — a rat that kept it
+        // would stand here forever, and one that re-used it would oscillate between two points.
+        r.tx = undefined;
+        r.tz = undefined;
+        r.waitMs = inRange(RAT_PAUSE_MS);
+        continue;
+      }
+
+      // Heading, and whether this frame can reach the target. The turn itself is eased in the
+      // RENDERER (it owns the mesh); the engine only needs the direction to travel in.
+      const wantHd = Math.atan2(-dz, dx);
+      r.hd = wantHd;
+      const arrive = Math.min(1, d / RAT_DART_MIN_M); // ease off near the target
+      const wantSpeed = RAT_SPEED_M_PER_S * Math.max(RAT_ARRIVE_FLOOR, arrive);
+      r.sp = Math.min(wantSpeed, (r.sp ?? 0) + maxStep);
+
+      const step = r.sp * secs;
       if (d <= step) {
         r.x = r.tx;
         r.z = r.tz;
-        // Cleared so the next frame picks a fresh target: a rat that kept its old target would
-        // stand on it forever, and one that re-used it would oscillate between two points.
+        r.sp = 0;
         r.tx = undefined;
         r.tz = undefined;
         r.waitMs = inRange(RAT_PAUSE_MS);
       } else {
-        r.x += (dx / d) * step;
-        r.z += (dz / d) * step;
+        r.x += Math.cos(wantHd) * step;
+        r.z += -Math.sin(wantHd) * step;
       }
     }
   }
 
   private syncRats(s: GameState): void {
-    const doorsOpened =
-      Object.keys(GameEngine.roomThresholds()).length - this.lockedRooms().length;
-    if (doorsOpened < 1) return;
+    // ⚠ Gated on the player having OPENED one of the three rooms, not on a room being UNLOCKED
+    // (T74). This used to count `roomThresholds` against `lockedRooms()` and read "at least one
+    // door has opened" from that — but a room unlocks the moment savings crosses its rung, which
+    // happens at the desk while the player is looking at a chart. The rats could therefore already
+    // be running before the player had ever walked into a locked room, and the reveal the beat is
+    // built around had already happened off-screen.
+    //
+    // The latch is STORED rather than derived because a door can be shut again: `state.doors` is a
+    // mirror of what is open NOW, and "has this ever been opened" is a different question. It is
+    // set in the `doorOpened` case, which is the only path that knows a door swung.
+    if (!s.ratsUnleashed) return;
     const rats = (s.rats ??= []);
     const frac = this.filthFrac(s);
     // Two rats on a clean-ish building, up to six in a filthy one. Filth buys rats faster, not
     // more rats forever — the cap is what keeps the loop from ending the game.
     const want = Math.min(RAT_MAX, 2 + Math.floor(frac * (RAT_MAX - 2)));
+    // ⚠ THE FIRST BATCH COMES OUT OF THE ROOM WHOSE DOOR WAS OPENED (T74). Everything before this
+    // picked a home at random across the dock and the work room whatever door had swung, so a
+    // player who opened Storage and watched the camera pan down saw an empty room — the gate named
+    // a room and the rats ignored it.
+    //
+    // Only the FIRST batch. Beyond that the building is being lived in, and six rats all in one
+    // locked room would read as a set piece rather than an infestation; the spread across all five
+    // homes is the older behaviour and it is still right once the reveal is over.
+    const originHome = s.ratsOriginHome;
     while (rats.length < want) {
-      // Spread over the roam rects rather than bunched at one spot in the dock, which was the
-      // other half of the complaint: six rats in one corner read as one rat repeated.
-      const home = Math.floor(Math.random() * RAT_HOMES.length);
+      const revealing = rats.length < 2;
+      const home =
+        revealing && originHome !== undefined && RAT_HOMES[originHome]
+          ? originHome
+          : Math.floor(Math.random() * RAT_HOMES.length);
       const hr = RAT_HOMES[home];
       rats.push({
         id: `rat-${rats.length}-${Math.floor(Math.random() * 1e6)}`,
@@ -3787,6 +4330,153 @@ export class GameEngine {
    *
    * UNBOUNDED, as ruled — nothing here clamps. The clamp lives in `filthFrac`.
    */
+  /**
+   * The lines the book currently offers for `gun`, in display order. ONE entry at delirium tier 0,
+   * always the correct one; `1 + tier` above it, of which exactly one is correct.
+   *
+   * ⚠ ORDER IS PART OF THE ANSWER and is re-derived from a seed that changes on the jitter
+   * re-roll, so the correct line MOVES as well as being joined by decoys. A view that caches the
+   * list across frames will show a page that no longer matches `logGun`'s idea of it.
+   *
+   * Deterministic per (gun, re-roll) rather than random per call: the view draws this every frame
+   * and a fresh shuffle each frame would be unreadable noise instead of a page.
+   */
+  logOptions(gun: Gun): { entry: number; label: string; correct: boolean }[] {
+    const s = this.state;
+    const book = s.logbook;
+    const tier = s.delirium?.tier ?? 0;
+    const count = book?.found ? 1 + Math.max(0, tier) : 1;
+    // ⚠ Seeded off `page`, NOT off `jitterMs` — the sawtooth resets to 0 each re-roll, so anything
+    // derived from it recycles through the same arrangements, and read as an integer while it climbs
+    // it reshuffles the page every single frame.
+    const seed = (book?.page ?? 0) | 0;
+    // ⚠ Seeded off the jitter counter and the gun, NOT off `Math.random()`. The view draws this
+    // list every frame, so a fresh shuffle per call would be unreadable noise; and a constant seed
+    // would make the "jitter" a fixed permutation the player could simply learn. This gives the
+    // first and the second: one stable page per re-roll, a different page each re-roll.
+    let seedState = (seed ^ (gun.id.length * 2654435761)) >>> 0;
+    if (seedState === 0) seedState = 0x9e3779b9;
+    // ⚠ xorshift32, NOT an LCG. The first pass used `seed * 1103515245 + 12345` and its shuffle was
+    // measurably broken: over twelve generations the correct line visited only TWO of three
+    // positions, so a decoy sitting at the third could never become right and a player who learned
+    // that position was never wrong. An LCG's low bits are short-cycle and `& 0x7fffffff` truncates
+    // further; xorshift mixes all 32 bits per step.
+    //
+    // Declared AFTER its seed and BEFORE any call, so nothing reads it in its TDZ.
+    const pick = (n: number) => {
+      seedState ^= seedState << 13;
+      seedState ^= seedState >>> 17;
+      seedState ^= seedState << 5;
+      seedState >>>= 0;
+      return seedState % n;
+    };
+
+    const correctLabel = gun.name;
+    const decoys: string[] = [];
+    for (let i = 0; i < count - 1; i++) {
+      decoys.push(LOG_DECOY_LABELS[(pick(LOG_DECOY_LABELS.length) + i) % LOG_DECOY_LABELS.length]);
+    }
+    const all = [correctLabel, ...decoys];
+    // Fisher-Yates on the seeded generator: which line is correct is a function of the re-roll.
+    for (let i = all.length - 1; i > 0; i--) {
+      const j = pick(i + 1);
+      [all[i], all[j]] = [all[j], all[i]];
+    }
+    return all.map((label, entry) => ({ entry, label, correct: label === correctLabel }));
+  }
+
+  /**
+   * Non-compliance since `sinceMs`, split the way the fine is. `handled` counts every gun that
+   * has been through the building in the window; the other two are the failures.
+   *
+   * ⚠ A gun still sitting ON THE FLOOR is not handled — only one that has been sold or staged.
+   * Counting stock as missing would make the fine grow merely because the player is slow, which
+   * is the opposite of the incentive.
+   */
+  logCompliance(sinceMs: number): { handled: number; missing: number; incorrect: number; proper: number } {
+    const s = this.state;
+    let handled = 0;
+    let missing = 0;
+    let incorrect = 0;
+    let proper = 0;
+    for (const g of s.guns) {
+      if (!g.pickedUp) continue;
+      // ⚠ A gun with no `soldAtMs` is SKIPPED, not defaulted to 0. Defaulting would fold the
+      // entire pre-discovery run into every window, which is the exact unfairness T75 §3 rules out.
+      if (g.soldAtMs === undefined || g.soldAtMs < sinceMs) continue;
+      handled++;
+      if (g.loggedOut) proper++;
+      else if (g.logged) incorrect++;
+      else missing++;
+    }
+    return { handled, missing, incorrect, proper };
+  }
+
+  /**
+   * Non-compliance over the WHOLE run. ⚠ This is the figure the ATF CHARGES (T75 §7a, 2026-12-27);
+   * it used to be `logCompliance(logbook.foundAtMs)`, which excluded everything before discovery.
+   *
+   * It is kept as its own method rather than inlined because the two windows are still worth being
+   * able to measure apart, and a test holds both so nobody collapses them: the discovery window is
+   * the diagnostic that answers "is the player improving since they learned about the book", and a
+   * session-start fine alone cannot answer that. What changed is which one becomes a letter.
+   */
+  logComplianceAll(): { handled: number; missing: number; incorrect: number; proper: number } {
+    return this.logCompliance(Number.NEGATIVE_INFINITY);
+  }
+
+  /** `year * 12 + month` — a month identity with no Date arithmetic at the call site. */
+  private monthKey(d: Date): number {
+    return d.getFullYear() * 12 + d.getMonth();
+  }
+
+  /**
+   * DISARM the ATF audit until the player has opened Storage, then arm it a month out. This is
+   * `syncBillGate` with a different key, and it is the same trick for the same reason: a schedule
+   * that exists in the catalog starts ARMED, and an armed audit would fine a player who has never
+   * been told there is a book. Disarming rather than blocking at fire time matters here more than
+   * it does for the rent, because a blocked audit still consumes its occurrence.
+   *
+   * ⚠ Idempotent, and called every tick from `tick()` as well as from the door that sets the
+   * anchor: a loaded save can hold an anchor with the schedule still disarmed, and a guard that
+   * only runs on the writer's own path does not cover the load path.
+   */
+  private syncAtfGate(): void {
+    const event = ATF_EVENT;
+    if (!event) return;
+    const entry = this.state.scheduled.find(e => e.id === event.id);
+    if (!entry) return;
+    const anchor = this.state.logbookAnchorMs;
+    if (anchor === undefined) {
+      entry.nextFireMs = Infinity;
+      return;
+    }
+    // Once anything has fired the schedule is live and left alone, so this never resurrects a
+    // stopped audit -- the same condition the rent gate uses.
+    if (entry.occurrences === 0 && !Number.isFinite(entry.nextFireMs)) {
+      entry.nextFireMs = this.armAtfSchedule(anchor);
+    }
+  }
+
+  /**
+   * When the audit first fires, given the elapsed-ms Storage was opened at.
+   *
+   * A month of grace, then the first business day of a month after that -- the rent's rule with
+   * `businessDay` on top. Open Storage on 5 January and the first audit is 3 February (the 1st is a
+   * Saturday); open it on 20 January and it is 2 February; the grace floor is what stops a player
+   * who opens Storage on the 2nd from being audited on the 3rd for two days of work.
+   */
+  private armAtfSchedule(armedAt: number): number {
+    const event = ATF_EVENT!;
+    const sch = event.schedule;
+    if (sch.cron) {
+      return this.scheduler.nextFire(event, armedAt, {
+        notBeforeMs: armedAt + BILL_FIRST_GRACE_DAYS * GAME_DAY_MS,
+      });
+    }
+    return armedAt + (sch.afterMs ?? sch.everyMs ?? 0);
+  }
+
   filthDensity(s: GameState): number {
     let items = 0;
     for (const t of s.trash) if (!inRect(OUTGOING_ZONE, t.x, t.z)) items += 1;
@@ -4160,7 +4850,10 @@ export class GameEngine {
       const price = this.assetPrice(pos.symbol);
       // signed: longs collect proceeds, shorts pay buy-back cost
       s.realizedPnl += (price - pos.avgCost) * pos.qty;
-      s.accounts.cash += price * pos.qty;
+      // ⚠ SIGNED on purpose. A short's buy-back is a DEBIT and `credit()` passes debits straight
+      // through; routing it here rather than only at the positive sites is what keeps "every credit
+      // goes through one door" true instead of "every door someone remembered".
+      this.credit('earnings', price * pos.qty, 'forced liquidation');
     }
     // The notice the desk draws in place of the positions that just went away: what
     // happened, why, and what it cost. Recorded on state so a reload does not erase the
@@ -4237,9 +4930,29 @@ export class GameEngine {
     }
 
     // debug time scaling — everything downstream (rust, bills, market, autosave) runs faster/slower
+    // ⚠ THE LOG BOOK'S DECOY RE-ROLL (T75), and it is ABOVE the time-scale multiply on purpose: the
+    // jitter is a thing a HAND does. At the debug 20x a 2.5 s page turn would become 125 ms, which
+    // is not a page a player can read — so this runs on the same real-time clock as the multiplier
+    // bar's drain and the hold, and a time-scale change moves both rather than one of them.
+    {
+      const book = s.logbook;
+      if (book?.found) {
+        book.jitterMs += dt;
+        if (book.jitterMs >= LOG_JITTER_MS) {
+          book.jitterMs -= LOG_JITTER_MS;
+          // ⚠ THE RE-ROLL IS THE COUNTER, not the sawtooth. See LogBook.page.
+          book.page += 1;
+        }
+      }
+    }
+
     dt *= s.timeScale;
 
     s.elapsedMs += dt;
+
+    // The ATF audit gate is re-checked here rather than only at the door, because the anchor is a
+    // latch and a loaded save can arrive with one set and the schedule still disarmed.
+    this.syncAtfGate();
 
     // daily auction settlement (T03) — staged guns sell, payment lands here. SETTLEMENT_HOUR
     // is 20:00; it was 18:00 until 2026-12-22. Runs BEFORE the shipment gate below, so on the
@@ -4892,6 +5605,116 @@ export class GameEngine {
     const row: Transaction = { id, kind, status, amount, label, atMs, account, to, billId };
     s.transactions.push(row);
     return row;
+  }
+
+  /**
+   * THE GARNISHMENT CHOKEPOINT (T75). Every positive movement of money goes through here while the
+   * ATF is owed something, and `ATF_GARNISH_RATE` of it is taken before the account sees it.
+   *
+   * WHY A METHOD AND NOT A HOOK AT THE CALL SITES: there are five places that pay the player
+   * (auction settlement, broker close, multiplier bonus, dividend, trade proceeds) and a garnishment
+   * written at the call sites is a garnishment that is wrong at whichever site someone adds sixth.
+   * One method is the only shape where "each positive transaction" stays true.
+   *
+   * ⚠ It takes from BROKER credits as well as gun sales, which is the literal reading of the brief
+   * and is recorded as open question 3 in the ticket rather than settled: the consequence is that a
+   * good trading month pays the ATF faster, and the player feels a gun-store penalty at the desk.
+   *
+   * ⚠ It writes NO row for the income itself. The caller keeps writing its own ledger row at GROSS
+   * (see `settleAuction`), and this writes only the `atf` collection — so the ledger reconciles as
+   * `gross income row` + `atf row = net landed`, rather than an income row that silently is not the
+   * amount that arrived.
+   *
+   * ⚠ Negative amounts pass straight through untouched. A garnishment is a claim on money IN; taking
+   * a share of a bill would be a refund, and a "percentage taken from each transaction" that also
+   * reduced the player's debts is a different mechanic that nobody asked for.
+   */
+  private credit(kind: TxKind, gross: number, label: string, account: AccountName = 'cash'): number {
+    const s = this.state;
+    const book = s.logbook;
+    if (gross <= 0 || !book || book.owed <= 0) {
+      s.accounts[account] += gross;
+      return gross;
+    }
+    const take = Math.min(book.owed, gross * ATF_GARNISH_RATE);
+    const net = gross - take;
+    s.accounts[account] += net;
+    if (take > 0) {
+      book.owed = Math.max(0, book.owed - take);
+      book.paid += take;
+      this.tx('atf', -take, `ATF garnishment — ${label}`, s.elapsedMs, 'settled', account);
+    }
+    return net;
+  }
+
+  /**
+   * THE MONTHLY ATF ASSESSMENT (T75). Runs on the calendar's month boundary, over the guns that
+   * left the building since the book was found.
+   *
+   * The fine is priced on the PERCENTAGE of incorrect-or-missing logs, as asked, and scaled by the
+   * volume handled — so a careless month with 20 guns costs more than a careless month with 2, and
+   * a spotless month costs nothing at all.
+   *
+   * ⚠ Idempotent on `lastAssessed`. The clock can cross a month boundary inside a single tick, and
+   * at a high time-scale it can cross several; without the guard one month would be assessed once
+   * per tick it straddled, which at 20× is not a penalty but a confiscation.
+   */
+  private assessAtf(now: Date): void {
+    const s = this.state;
+    const book = s.logbook;
+    if (!book || !book.found) return;
+    const key = this.monthKey(now);
+    // ⚠ A DOUBLE-FIRE GUARD, NOT THE TRIGGER. The audit is a scheduled event (T75), so the calendar
+    // decides WHEN it runs and this line only stops the same month being charged twice -- which the
+    // scheduler's catch-up loop can do when a debug time-jump straddles two ticks of one month.
+    //
+    // It used to BE the trigger: a monthKey comparison inside `tick()`, which meant the assessment
+    // landed on whatever tick happened to cross the boundary, on any day of the month, including
+    // the 1st when the 1st was a Saturday. It also needed a `lastAssessed === 0` baseline branch to
+    // stop the first tick charging for the month still in progress -- a branch that only existed
+    // because there was no schedule to be late against, and which is GONE now that there is one.
+    // A fresh book holds 0, which matches no real month, so the first scheduled fire assesses.
+    if (book.lastAssessed === key) return;
+    book.lastAssessed = key;
+
+    // ⚠ THE WHOLE RUN, NOT SINCE DISCOVERY (2026-12-27, T75 §7a). This used to read
+    // `logCompliance(book.foundAtMs)`, on the argument that fining a player for a rule they were
+    // never told is unfair. That argument was about the LOCKED ROOM, not about ignorance: Storage sat
+    // at savings $0, so a player could burn game-days physically unable to reach the book and be fined
+    // for it. With Storage off the ladder there is no period of incapability left, so the window is
+    // the session -- which is what the brief asked for from the start ("track all guns NOT properly
+    // logged from the session start").
+    //
+    // ⚠ Still gated on `book.found` above. That gate is not about fairness any more, it is about the
+    // letter having something to say: assessing a run where the player never learned a book exists
+    // produces a fine and no way to act on it. See ticket §7a.
+    const c = this.logComplianceAll();
+    if (c.handled === 0) return;
+    const bad = c.missing + c.incorrect;
+    if (bad === 0) {
+      this.toast(`📋 ATF month closed — every consignment matched a line in the book.`);
+      return;
+    }
+    const frac = bad / c.handled;
+    const fine = frac * ATF_FINE_PER_GUN * c.handled;
+    book.owed += fine;
+    // ⚠ SETTLED, not pending. `pending` means "has a due date and can be missed", which is what a
+    // bill is; the finance panel filters the ledger to settled rows, so a pending assessment would
+    // be written and then be invisible forever. The claim is immediate — the outstanding part lives
+    // in `logbook.owed`, which the accounts strip reads, not in a row nobody can pay.
+    this.tx('atf', -fine, `ATF assessment — ${bad} of ${c.handled} consignments unmatched`,
+      s.elapsedMs, 'settled');
+    this.toast(
+      `🚨 ATF FINES — ${Math.round(frac * 100)}% of your consignments could not be matched. ` +
+      `$${fine.toFixed(2)} owed, ${Math.round(ATF_GARNISH_RATE * 100)}% garnished off everything you earn.`,
+      'atf',
+    );
+    this.mail('atf-fine', {
+      percent: Math.round(frac * 100),
+      unmatched: bad,
+      handled: c.handled,
+      amount: `$${fine.toFixed(2)}`,
+    });
   }
 
   /**

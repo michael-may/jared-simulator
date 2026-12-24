@@ -180,15 +180,20 @@ function engineAt(opts: { savings?: number } = {}) {
 {
   const e = engineAt();
   const s = e.state;
-  // No ladder room open yet → no rats. (lockedRooms derives from savings vs room thresholds.)
-  s.accounts.savings = -2000;
+  // ⚠ THE GATE IS A LATCHED FLAG, NOT A DERIVATION (T74), and this section was still driving the
+  // old one. It set `savings` and called `syncRats`, which used to derive arrival from
+  // `lockedRooms().length`; T74 replaced that with `state.ratsUnleashed`, set by the FIRST gated
+  // doorway. So savings alone now latches nothing, `syncRats` returns at its first line, and the
+  // next line read `s.rats.length` on undefined — a fixture that had gone stale rather than a
+  // product regression. `test-rats.ts` owns the gate itself (55 assertions); this section only needs
+  // rats to EXIST, so it drives the real command and does not re-test the rule.
   e['syncRats'](s);
-  eq('§7 no rats before the first door', (s.rats ?? []).length, 0);
+  eq('§7 no rats before any gated door', (s.rats ?? []).length, 0);
 
-  // Past the Storage rung → rats arrive.
-  s.accounts.savings = 500;
+  // The first gated doorway → rats arrive.
+  e.dispatch({ type: 'doorOpened', door: 'Loading Dock|Storage' });
   e['syncRats'](s);
-  ok('§7 rats arrive after the first door', (s.rats ?? []).length > 0);
+  ok('§7 rats arrive after the first gated door', (s.rats ?? []).length > 0);
   const n1 = s.rats!.length;
 
   // They PERSIST: a later beat removes none.
@@ -221,9 +226,11 @@ function engineAt(opts: { savings?: number } = {}) {
 {
   const e = engineAt();
   const s = e.state;
-  s.accounts.savings = 500;
   s.phase = 'warehouse';
   s.delirium = { level: 0.2, tier: 1, sinceSleepMs: 0, effects: [] };
+  // ⚠ Same stale derivation as §7 (T74): the gate is a latched flag set by the first GATED doorway,
+  // so savings alone breeds nothing. Driven through the real command, matching §7.
+  e.dispatch({ type: 'doorOpened', door: 'Loading Dock|Storage' });
   e['syncRats'](s);
   const rat = s.rats![0];
   const ratsBefore = s.rats!.length;

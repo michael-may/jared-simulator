@@ -34,7 +34,19 @@ type Station =
   // `wet` is how soaked the surface is, 0..1 — the fluid the bench's F key puts down. It is on the
   // station rather than a bare field because the CARD draws it, and the card reads the signal.
   | { kind: 'clean'; id: string; supply: string; floor: number; rust: number; wet: number }
-  | { kind: 'photo'; id: string; tier: number; focus: number; shutter: number; sway: number };
+  | { kind: 'photo'; id: string; tier: number; focus: number; shutter: number; sway: number }
+  /**
+   * THE LOG BOOK (T75). `cursor` is the line the player is on, `page` is the jitter generation the
+   * lines were read at — the two together are what lets the card show a page that has since
+   * re-rolled, which is the mechanic rather than a decoration.
+   *
+   * ⚠ `page` is NOT compared against anything here. It is carried so the card can DRAW the moment
+   * the page turned (a flicker on the row that moved), and because a stale cursor is the one real
+   * hazard: the page shuffles, so `cursor` can now be pointing at a different line than it was.
+   * That is not clamped away — clamping it would mean the book quietly follows the player's
+   * intention, and the whole point is that it does not.
+   */
+  | { kind: 'log'; id: string; cursor: number; page: number };
 
 /**
  * Where the focus ring starts, on the log dial. Mid-scale rather than on the subject: a station
@@ -286,6 +298,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     });
     this.unsub = this.engine.engine.bus.on((e) => {
       if (e.type === 'state') this.onState();
+      // ⚠ The rats reveal (T74). The engine armed it when a qualifying door opened and RELEASED it
+      // when the tutorial card went down, because the card covers the screen and holds the clock —
+      // panning at the doorway would spend the whole beat behind an opaque panel.
+      //
+      // It rides the bus rather than a signal because nothing about it is state the view polls:
+      // `ratsRevealPending` is cleared the instant it is consumed, so an effect would race the
+      // clear. One-shot moments go on the bus; the coords flag above is state and stays an effect.
+      if (e.type === 'ratsReveal' && this.renderer) {
+        this.renderer.lookAtRats();
+      }
     });
     // The coords painter follows the FLAG, not the key that happens to flip it. The debug
     // panel's checkbox sets `flags.coords` directly, and only the G key called syncCoords — so
@@ -406,6 +428,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     clearTimeout(this.gateGrace);
     clearInterval(this.clockTimer);
+    this.stopUnredact();
     this.mouse?.destroy();
     cancelAnimationFrame(this.photoRaf);
     window.removeEventListener('keydown', this.onKey);
@@ -482,13 +505,78 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   /** Card HTML for a modal id. Unknown ids still get a dismissable card — a modal the player
    *  cannot close is a soft lock, and a content typo should not be able to cause one. */
+  /**
+   * ⚠ The un-redaction step (T74). 0 is "still a black bar", `UNREDACT_STEPS` is "fully read".
+   * A signal because the card is an `innerHTML` binding in a zoneless app: a plain field would
+   * repaint only when something else did.
+   */
+  private readonly unredactStep = signal(UNREDACT_STEPS);
+  private unredactTimer: number | null = null;
+
+  /**
+   * Has the log book's pedestal been uncovered? (T75)
+   *
+   * A method rather than a field or a computed because the engine mutates state in place and the
+   * same reference survives: reading `state.logbook.found` off a cached object is how a bar stays
+   * black after the thing it hides is already in the player's hands (ARCHITECTURE §4.5).
+   */
+  private logbookFound(): boolean {
+    return this.engine.engine.state.logbook?.found === true;
+  }
+
   protected modalCard(id: string): string {
-    const html = modalById(id);
+    // ⚠ The room comes from the door that let the rats in, which is the same doorway that raised
+    // this card. Read off state rather than passed in, because the template calls this with the
+    // modal ID only and the id says nothing about which door opened it.
+    const room = this.engine.engine.state.ratsOriginDoor;
+    const html = modalById(id, room, this.unredactStep(), this.logbookFound());
     if (html === undefined) {
       console.warn(`[jared-sim] modal "${id}" has no card; the rules raised something un drawn`);
       return gateUnknown(id);
     }
     return html;
+  }
+
+  /**
+   * Play one un-redaction when a card with bars comes up (T74).
+   *
+   * ⚠ Driven off the modal ARRIVING, not off the door. The card can be raised by any rule and the
+   * reveal only makes sense on the one that names a room, so this no-ops for every other card in
+   * the catalog rather than special-casing an id in the template.
+   */
+  private playUnredact(): void {
+    const def = modalDef(this.engine.engine.state.modal?.id ?? '');
+    const room = this.engine.engine.state.ratsOriginDoor;
+    // ⚠ Only play it when there is a bar to take off THIS run. Every other card in the catalog has
+    // none, and running the timer anyway would mean a step cycle on every modal in the game for an
+    // effect nobody can see — plus a live interval that `ngOnDestroy` has to remember to clear.
+    // ⚠ Same two-shape rule as the draw: a `room` bar matches the doorway, a `found` bar matches
+    // the discovery. Testing only `reveal?.room === room` here would skip the timer for the one card
+    // whose bar is most worth watching come off, and the failure is silent — the bar just stays on.
+    const found = this.logbookFound();
+    const hasBar =
+      def?.lines.some((l) => {
+        const rev = l.redacted ? l.reveal : undefined;
+        if (!rev) return false;
+        return 'room' in rev ? rev.room === room : found;
+      }) ?? false;
+    if (!hasBar) return;
+    this.stopUnredact();
+    this.unredactStep.set(0);
+    let step = 0;
+    this.unredactTimer = window.setInterval(() => {
+      step += 1;
+      this.unredactStep.set(step);
+      if (step >= UNREDACT_STEPS) this.stopUnredact();
+    }, UNREDACT_STEP_MS);
+  }
+
+  private stopUnredact(): void {
+    if (this.unredactTimer !== null) {
+      window.clearInterval(this.unredactTimer);
+      this.unredactTimer = null;
+    }
+    this.unredactStep.set(UNREDACT_STEPS);
   }
 
   returnToTrading(): void {
@@ -514,6 +602,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
 
   private onState = (): void => {
     this.renderer.sync(this.engine.state);
+    // ⚠ The un-redaction plays when the card ARRIVES, not when the door opens (T74). Riding the
+    // state event is the only signal the view has: the engine mutates state in place and there is
+    // no per-field notification, and the door fires ~620 ms before the card is even dismissable.
+    if (this.engine.state.modal && this.unredactTimer === null) this.playUnredact();
     // Delirium corruption (T67 §3a tier 1, "progressive music corruption"). Pushed here rather
     // than from the constructor's effect() because the engine's state is mutated in place and
     // carries no signal to subscribe to.
@@ -600,7 +692,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    */
   private doorVerb(id: string, money: (v: number) => string): string {
     const lock = this.renderer.doorLock(id);
-    if (lock) return `LOCKED — LEVEL ${levelFor(lock.threshold)} · $${money(lock.missing)} TO GO`;
+    // ⚠ NO `$` HERE (T74). `money()` already carries the sign — it is the formatter the whole HUD
+    // uses, and a bare figure beside a `1,500.00` with no currency was the reason it does (see the
+    // comment above it). Prefixing it here rendered `$$51.72 TO GO`, which reads as a typo in the
+    // one string that is telling the player what they cannot afford.
+    if (lock) return `LOCKED — LEVEL ${levelFor(lock.threshold)} · ${money(lock.missing)} TO GO`;
     return this.renderer.doorOpen(id) ? 'CLOSE' : 'OPEN';
   }
 
@@ -962,7 +1058,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                               ? this.doorVerb(target.id, money)
                               : target.kind === 'outside'
                                 ? 'EXIT'
-                                : 'COLLECT';
+                                : // ⚠ T75: two verbs, and the difference is the mechanic. SIGNING IN
+                                  // can land on a decoy under delirium; signing OUT never can, so
+                                  // the prompt has to say which one F will do.
+                                  target.kind === 'loggun'
+                                    ? 'LOG IN'
+                                    : target.kind === 'unloggun'
+                                      ? 'LOG OUT'
+                                      : 'COLLECT';
       const line =
         held && eTarget
           ? ` [E] DROP ${(this.carrying()?.name ?? 'the crate').toUpperCase()} `
@@ -1011,10 +1114,60 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const st = this.station();
     if (!st) { this.paint(this.stationCard, null); return; }
     const gun = this.s().guns.find(g => g.id === st.id);
-    const t = st.kind === 'clean'
-      ? this.cleanCard(st, gun?.name ?? '')
-      : this.photoCard(st);
+    const t =
+      st.kind === 'clean'
+        ? this.cleanCard(st, gun?.name ?? '')
+        : st.kind === 'log'
+          ? this.logCard(st, gun?.name ?? '')
+          : this.photoCard(st);
     this.paint(this.stationCard, t);
+  }
+
+  /**
+   * THE LOG BOOK (T75). Every line the book will accept, the one the cursor is on, and the count of
+   * lines — which is the only honest way to show a page that re-rolls, because a list that grows
+   * from one line to five without a count reads as the book being broken rather than the player
+   * being drunk.
+   *
+   * ⚠ The card does NOT mark the correct line. It cannot: the correct line moves every
+   * `LOG_JITTER_MS`, and a card that showed which was right would delete the mechanic. What it
+   * shows is where the CURSOR is, which is a different fact and the only one the player needs.
+   */
+  private logCard(st: Extract<Station, { kind: 'log' }>, name: string): Term {
+    const W = 52;
+    const eng = this.engine.engine;
+    const gun = this.s().guns.find(g => g.id === st.id);
+    // ⚠ Resolved BEFORE the height, not inside it. A card whose row count depends on an expression
+    // buried in the `new Term(...)` call is a card that cannot be read without reading the call, and
+    // the gun can be gone by the time the rows are drawn (it sold, or it was dropped).
+    const opts = gun ? eng.logOptions(gun) : [];
+    const H = 6 + Math.max(1, opts.length);
+    const t = new Term(W, H);
+    panelField(t, W, H, ' ACQUISITION & DISPOSITION LOG ');
+    const dim = { fg: C.dgrey };
+    t.strFit(2, 1, gun?.name ?? name, W - 4, { fg: C.yellow });
+    const tier = this.s().delirium?.tier ?? 0;
+    t.strFit(
+      2,
+      2,
+      tier > 0 ? `the page will not hold still  (tier ${tier})` : 'one line, one gun',
+      W - 4,
+      dim,
+    );
+    for (let i = 0; i < opts.length; i++) {
+      const on = i === st.cursor;
+      // The cursor is a `>` and the line is drawn in the accent colour. Not a box: a box around a
+      // wrapped line needs the wrap, and a wrapped line inside a box reads as two lines.
+      t.strFit(2, 3 + i, `${on ? '>' : ' '} ${String(i + 1).padStart(2)}. ${opts[i].label}`,
+        W - 4, on ? { fg: C.lgreen } : dim);
+    }
+    // ⚠ H-2 and H-3, NOT H-1. `panelField` boxes the whole term, so row H-1 IS the bottom border
+    // and writing the key row there paints it over the corner: the first pass rendered
+    // `└─W/S LINE   ENTER SIGN   WALK AWAY TO LEAVE───────┘`, which reads as a card with no bottom
+    // edge. `cleanCard` has always put its keys on H-2; this is the same rule, learned the hard way.
+    t.strFit(2, H - 3, 'the book is keeping score', W - 4, dim);
+    t.strFit(2, H - 2, 'W/S LINE   ENTER SIGN   WALK AWAY TO LEAVE', W - 4, { fg: C.white });
+    return t;
   }
 
   /**
@@ -1339,6 +1492,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       case 'stage':
         this.run(() => this.engine.dispatch({ type: 'stageGun', id: target.id }));
         break;
+      // ⚠ T75. `loggun` opens the book as a STATION, because signing in is a choice among lines
+      // and a choice needs a page. `unloggun` does NOT — signing out is one act with one answer, so
+      // it dispatches straight away and never jitters. Opening a card for it would be the same key
+      // meaning two different things at two depths, which the rest of this view works hard not to do.
+      case 'loggun':
+        this.openLogbook(target.id);
+        break;
+      case 'unloggun':
+        this.run(() => this.engine.dispatch({ type: 'unlogGun', id: target.id }));
+        break;
       case 'rat':
         this.run(() => this.engine.dispatch({ type: 'consumeRat', id: target.id }));
         break;
@@ -1380,6 +1543,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
           const room = target.label.toUpperCase();
           this.engine.engine.bus.emit({
             type: 'toast',
+            // ⚠ One `$`, not two (T74). This one is NOT the double: it formats the figure inline
+            // rather than through `money()`, so the sign has to be written here. It is called out
+            // because the prompt above it had the same bug from the opposite direction, and the
+            // two together are why the fix is "one formatter" rather than "count the dollars".
             message: `${room} IS LOCKED — LEVEL ${levelFor(lock.threshold)} · $${lock.missing.toLocaleString(
               'en-US',
               { minimumFractionDigits: 2, maximumFractionDigits: 2 },
@@ -1915,6 +2082,33 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.closeStation();
   }
 
+  /**
+   * OPEN THE LOG BOOK (T75). A station like the bench and the camera — a mode over the live room,
+   * not a screen — because the alternative is a modal that covers the pedestal the player just
+   * walked up to, and the one thing this beat needs on screen is the book.
+   *
+   * ⚠ The cursor opens on line 0 and is NOT snapped to the correct line. Snapping it would make the
+   * delirium decoys unreachable at the moment they matter most: the first press.
+   */
+  private openLogbook(id: string): void {
+    const gun = this.s().guns.find(g => g.id === id);
+    if (!gun) return;
+    this.nearby.set(null);
+    this.station.set({ kind: 'log', id, cursor: 0, page: this.logPage() });
+  }
+
+  /**
+   * Which generation of the page is showing. Read off the engine's counter rather than tracked
+   * locally: the counter is the only thing that decides when the lines re-roll, and a local copy
+   * would be a second opinion that can disagree with the one that matters.
+   *
+   * ⚠ `logbook.page`, NOT `logbook.jitterMs`. The latter is a sawtooth that resets to 0 on every
+   * re-roll, so a page derived from it repeats the same arrangements forever and never advances.
+   */
+  private logPage(): number {
+    return this.engine.engine.state.logbook?.page ?? 0;
+  }
+
   // UX decision (DESIGN §4.2): E = pick up / put down (one toggle button),
   // F = interact (stations + targets). Key letters are prototype tuning.
   protected promptKey(kind: string): 'E' | 'F' {
@@ -1996,6 +2190,38 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         // warehouse with no answer, and `finishClean` became dead code the moment the auto-close
         // went. One key, one meaning — confirm — and the confirmation is words.
         if (enter) { this.finishClean(); return; }
+        return;
+      }
+      // ⚠ THE LOG BOOK (T75). W/S walk the cursor; ENTER signs the gun against the line it is on.
+      // Both arrows are bound as well, because W/S is the walk key everywhere else in this view and
+      // a player who has just walked up to a pedestal will reach for the key they came in on.
+      //
+      // ⚠ The page RE-ROLLS while this is open and the cursor does not follow it. That is not a bug
+      // to fix: the cursor is a line NUMBER, and the book reorders its lines. Clamping the cursor
+      // back onto the correct line would quietly remove the decoys at the one moment they matter.
+      if (st.kind === 'log') {
+        const gun = this.s().guns.find(g => g.id === st.id);
+        const n = gun ? this.engine.engine.logOptions(gun).length : 1;
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') {
+          st.cursor = (st.cursor - 1 + n) % n;
+          this.station.set({ ...st });
+          return;
+        }
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') {
+          st.cursor = (st.cursor + 1) % n;
+          this.station.set({ ...st });
+          return;
+        }
+        // ENTER SIGNS. ⚠ It dispatches with the cursor's line NUMBER and lets the ENGINE decide
+        // whether that line is still the right one — see `logGun`. Re-checking it here against
+        // `opts` would compare against a list drawn a frame ago and would make the jitter decorative.
+        if (enter) {
+          const id = st.id;
+          const entry = st.cursor;
+          this.leaveStation();
+          this.run(() => this.engine.dispatch({ type: 'logGun', id, entry }));
+          return;
+        }
         return;
       }
       // photo: wheel for focus, brackets for shutter speed, SPACE to shoot, ESC to leave.
@@ -2109,6 +2335,39 @@ const REDACT = '█';
 const REDACT_INK = { fg: C.black, bg: C.grey };
 
 /**
+ * The glyphs a line scrambles through on its way out of redaction (T74).
+ *
+ * ⚠ DETERMINISTIC, chosen by position rather than at random. A random scramble re-rolls every
+ * frame, so the same frame of the animation looks different every time and nothing can assert on
+ * it — and a card is drawn from a template binding, which means a re-roll would also fight
+ * change detection. Indexing a fixed set by column gives a scramble that is noisy to look at and
+ * identical to test.
+ *
+ * Block-weighted rather than letter-weighted on purpose: the eye reads the transition as "the bar
+ * is breaking up", not as "someone is typing", and a bar breaking up is what the black bars have
+ * been promising all along.
+ */
+const UNREDACT_GLYPHS = '░▒▓█#%@*';
+/** Steps in one un-redaction. ~14 at 60 ms is about 0.8 s — long enough to read as an effect. */
+const UNREDACT_STEPS = 14;
+const UNREDACT_STEP_MS = 60;
+
+/**
+ * One column of a line still breaking up: a glyph from the scramble set, or the real character
+ * once `step` has passed it.
+ *
+ * ⚠ THE RESOLUTION RUNS LEFT TO RIGHT AND THE BAR SHRINKS WITH IT. Resolving characters in place
+ * while the bar stays 24 wide would leave the line the same width the whole way through, which
+ * reads as a flicker rather than a reveal; the bar giving ground as the letters arrive is the
+ * thing the eye reads as "un-redacting".
+ */
+function unredactCell(text: string, i: number, step: number): string {
+  const settled = Math.floor((step / UNREDACT_STEPS) * text.length);
+  if (i < settled) return text[i];
+  return UNREDACT_GLYPHS[(i * 7 + step * 3) % UNREDACT_GLYPHS.length];
+}
+
+/**
  * Draw one card from the catalog. Steps 2 and 3 of the briefing are **redacted, not
  * omitted**: the player has not unlocked the clean room or the photo station, and T24 forbids
  * advertising a key the engine would refuse — but a briefing that quietly left two steps out
@@ -2116,14 +2375,39 @@ const REDACT_INK = { fg: C.black, bg: C.grey };
  * bars say *there is more here and you have not earned it yet*, which is the same promise the
  * locked desk slots make. When those rooms open, the copy to rewrite is in modals.json.
  */
-function modalCardHtml(def: ModalDef): string {
+function modalCardHtml(
+  def: ModalDef,
+  room?: string,
+  step = UNREDACT_STEPS,
+  logbookFound = false,
+): string {
   const W = 58;
   // title + body + prompt + bottom border
   const H = def.lines.length + 3;
   const { t, body: y } = card(W, H, def.title, def.prompt);
   def.lines.forEach((line, i) => {
-    if (line.redacted) {
+    // ⚠ A redacted line un-redacts ONLY for the room that opened it (T74). Every other bar on the
+    // card stays black: the card is a list of four steps and three of them are still locked, so a
+    // card that revealed all of them at once would advertise work the engine would refuse — the
+    // exact thing T24's redaction exists to avoid.
+    // ⚠ TWO KINDS OF REVEAL, and the discriminator is which key the line carries (T75). A `room`
+    // bar comes off when that doorway was opened; a `found` bar comes off when the thing it hides
+    // has been uncovered. Both were written as `line.reveal.room === room`, which for a `found`
+    // line compares undefined against a doorway key and is ALWAYS false — the log-book step would
+    // have stayed a black bar forever and read as an unfinished feature rather than a bug.
+    const rev = line.redacted ? line.reveal : undefined;
+    const revealing =
+      rev !== undefined &&
+      ('room' in rev ? rev.room === room : Boolean(logbookFound));
+    if (line.redacted && !revealing) {
       t.strFit(2, y + i, (line.indent ?? '') + REDACT.repeat(line.blocks ?? 0), W - 4, REDACT_INK);
+    } else if (revealing) {
+      const text = rev!.text;
+      const body =
+        step >= UNREDACT_STEPS
+          ? text
+          : Array.from({ length: text.length }, (_, k) => unredactCell(text, k, step)).join('');
+      t.strFit(2, y + i, (line.indent ?? '') + body, W - 4, GATE_INK);
     } else {
       t.strFit(2, y + i, line.text ?? '', W - 4, GATE_INK);
     }
@@ -2161,11 +2445,22 @@ function gateUnknown(id: string): string {
   return t.toHTML();
 }
 
-/** Modal id → card. The engine raises an id; this is the only place that knows what it is. */
+/**
+ * Modal id → card. The engine raises an id; this is the only place that knows what it is.
+ *
+ * ⚠ Takes the room and the un-redaction step because the warehouse briefing has bars that come
+ * off (T74). Both are optional and default to "nothing is revealing", so every other card in the
+ * catalog draws exactly as it did before.
+ */
 // No table here any more. The ids live in modals.json and a rule names one by key, so the
 // only thing this used to map is now the catalog itself — a second copy of the id list is
 // the copy that goes stale.
-function modalById(id: string): string | undefined {
+function modalById(
+  id: string,
+  room?: string,
+  step = UNREDACT_STEPS,
+  logbookFound = false,
+): string | undefined {
   const def = modalDef(id);
-  return def ? modalCardHtml(def) : undefined;
+  return def ? modalCardHtml(def, room, step, logbookFound) : undefined;
 }

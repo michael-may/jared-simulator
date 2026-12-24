@@ -30,6 +30,27 @@ export interface ModalLine {
   indent?: string;
   /** How many block glyphs. The glyph itself and its ink are the view's. */
   blocks?: number;
+  /**
+   * What this bar becomes when the room it belongs to is revealed (T74).
+   *
+   * ⚠ The line stays REDACTED until then. A reveal that simply swapped the text would make the
+   * bars decorative — the promise they make is "there is more here and you have not earned it",
+   * and a bar that was never hiding anything breaks that promise as surely as one that was
+   * omitted. So `reveal` rides ALONGSIDE `blocks`, and the view draws the bars until the room
+   * matches.
+   *
+   * ⚠ `room` is matched against the doorway KEY that opened the card, not a room id — the same
+   * string the rules match on, so one content file speaks one vocabulary. A redacted line with no
+   * `room` never un-redacts, which is right for a bar standing in for something still locked.
+   *
+   * ⚠ `room` and `found` are EXACTLY ONE, and T75 added the second because the two reveals are not
+   * the same fact. T74's bar un-redacts when a ROOM has been opened, which the engine already
+   * records as a doorway key. The log book's bar un-redacts when a PEDISTAL has been uncovered —
+   * a one-off discovery with no doorway, no room and no threshold. Forcing it through `room` would
+   * mean inventing a fake doorway key to match against, so the key name is the discriminator and
+   * the loader refuses a line that carries both or neither.
+   */
+  reveal?: { text: string; room: string; found?: never } | { text: string; found: 'logbook'; room?: never };
 }
 
 export interface ModalDef {
@@ -127,7 +148,37 @@ function normalise(key: string, line: RawLine, where: string): ModalLine {
         `[jared-sim] modal "${key}" ${where}: a redacted line needs a whole, non-negative "blocks"`,
       );
     }
-    return { redacted: true, blocks, indent: line.indent ?? '' };
+    // ⚠ The reveal is OPTIONAL and validated like everything else here: a `reveal` that is not an
+    // object, or carries no text, would render as an empty line the moment the room opened — and
+    // that moment is once per run, so it would never be seen in testing.
+    const rawReveal = (line as { reveal?: unknown })['reveal'];
+    let reveal: ModalLine['reveal'];
+    if (rawReveal !== undefined) {
+      const rv = rawReveal as { text?: unknown; room?: unknown; found?: unknown };
+      // ⚠ Only `text` is required of BOTH shapes. The old check demanded a `room` string here, which
+      // would have thrown on a `found` reveal before the discriminator below ever ran — i.e. it
+      // would have rejected the one new shape at load and reported it as the old shape's error.
+      if (typeof rv?.text !== 'string') {
+        throw new Error(
+          `[jared-sim] modal "${key}" ${where}: "reveal" needs a "text" string`,
+        );
+      }
+      // ⚠ EXACTLY ONE discriminator. A line carrying both is ambiguous and one carrying neither can
+      // never un-redact, which is indistinguishable from a typo in the key name — so both are
+      // rejected at load rather than resolved at the first read site that guesses.
+      // Narrowed rather than tested: `rv` is `unknown`-typed at both ends, so `typeof rv.room`
+      // gives a boolean that TypeScript will not carry into the object below — assigning it
+      // straight through is a TS2322 on `room: unknown`.
+      const room = typeof rv.room === 'string' ? rv.room : undefined;
+      const found = rv.found === 'logbook' ? ('logbook' as const) : undefined;
+      if (Boolean(room) === Boolean(found)) {
+        throw new Error(
+          `[jared-sim] modal "${key}" ${where}: "reveal" needs exactly one of "room" or "found"`,
+        );
+      }
+      reveal = room !== undefined ? { text: rv.text, room } : { text: rv.text, found: 'logbook' };
+    }
+    return { redacted: true, blocks, indent: line.indent ?? '', reveal };
   }
   // Not redacted, so it is prose. `text` is allowed alongside the flag-free form; anything
   // else on the line is a typo the author should hear about rather than have ignored.

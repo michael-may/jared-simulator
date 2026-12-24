@@ -50,6 +50,26 @@
       </button>
     </div>
 
+    <div class="row">
+      <span>🐀 Rats</span>
+      @for (d of ratDoors; track d.key) {
+        <button
+          (click)="ratReveal(d.key)"
+          title="Open this room's door as though you had just swung it: raises the tutorial card, spawns the first rats INTO that room, and pans the camera down to them once the card is put down. Goes through the real doorOpened command, so it tests the real beat."
+        >
+          {{ d.label }}
+        </button>
+      }
+    </div>
+    <div class="row">
+      <button
+        (click)="ratGateReset()"
+        title="Clear the gate so the reveal can be watched again on this run. Also clears the rats — the origin room is only read while fewer than two are alive, so leaving them would make the next reveal spawn nowhere and look like a broken button."
+      >
+        ♻ Reset rat gate
+      </button>
+    </div>
+
 
     <div class="row light-row">
       <label class="slider-row"

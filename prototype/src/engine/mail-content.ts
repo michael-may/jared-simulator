@@ -32,7 +32,17 @@ export interface MailDef {
 }
 
 /** Tokens the engine can fill. Anything else in a template is a typo, not a feature. */
-export const MAIL_TOKENS = ['count', 'amount', 'consignments'] as const;
+export const MAIL_TOKENS = [
+  'count',
+  'amount',
+  'consignments',
+  // T75 — the ATF notice. ⚠ The whitelist here is the real one; the `_tokens` map in mail.json is
+  // documentation and is NOT read. Adding a token to the JSON alone gets a load-time rejection
+  // naming the three tokens above, which reads as a bad letter rather than a missing declaration.
+  'unmatched',
+  'handled',
+  'percent',
+] as const;
 
 interface MailFile {
   mail: Array<Record<string, unknown>>;

@@ -183,6 +183,33 @@ export class DebugComponent {
   }
 
   /**
+   * The rat reveal, on demand (T74). Dispatches the real `doorOpened` for a chosen room, so the
+   * tutorial card, the origin room and the camera pan all fire the way they do in play — the panel
+   * is a shortcut to the doorway, not a bypass around it.
+   *
+   * ⚠ `door` is a doorway KEY (`Room A|Room B`, sorted), which is why this is a picker over the
+   * three gated rooms rather than a free-text field: a typo'd key raises nothing and errors
+   * nowhere, which is the failure mode this whole feature has already been bitten by once.
+   */
+  readonly ratDoors = [
+    { key: 'Loading Dock|Storage', label: 'Storage' },
+    { key: 'Main Work Room|Photo Room', label: 'Photo Room' },
+    { key: 'Cleaning / Mod|Main Work Room', label: 'Cleaning / Mod' },
+  ];
+
+  ratReveal(door: string): void {
+    const res = this.engine.dispatch({ type: 'debugRatReveal', door });
+    this.soundCheck.set(res.ok ? (res.message ?? 'RATS UNLEASHED.') : (res.message ?? 'REFUSED.'));
+  }
+
+  /** Lets the reveal be seen again on the same run. Clears the rats with the latch, or the next
+   *  reveal spawns nowhere and reads as a broken button. */
+  ratGateReset(): void {
+    const res = this.engine.dispatch({ type: 'debugRatGateReset' });
+    this.soundCheck.set(res.message ?? 'RAT GATE RESET.');
+  }
+
+  /**
    * Where the tier boundaries fall, as fractions of the 0..1 bar. Derived from `DELIRIUM_TIERS`
    * rather than typed: the pips mark the crossings where a new effect pool is drawn, so a pip at a
    * number the ramp no longer uses would be marking a tier that does not exist — the same reason

@@ -3177,6 +3177,16 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // them was a free transfer. `CASH` names what it is: money you can spend.
     const accts: [string, number][] = [['CASH', s.accounts.cash]];
     if (s.marginDebt > 0) accts.push(['MARGIN', s.marginDebt]);
+    // ⚠ ATF FINES (T75), and it is a BALANCE on the strip rather than a bill in the PENDING
+    // column, because it is not one: a bill has a date you can miss, and a garnishment has none —
+    // it takes a slice of whatever arrives. Putting it under PENDING would imply a key that pays
+    // it, and there is none.
+    //
+    // ⚠ Shown as a POSITIVE number under a red-tinted label even though it is money owed, because
+    // the strip's red means "negative balance". An ATF balance of $400 is not a negative balance;
+    // it is a claim. The word carries that, not the colour.
+    const atfOwed = s.logbook?.owed ?? 0;
+    if (atfOwed > 0) accts.push(['ATF FINES', atfOwed]);
     // SAVINGS rightmost: it is the one number the run is measured by (§4.6's cashed-out
     // score), and the others are working capital that exists to be spent.
     accts.push(['SAVINGS', s.accounts.savings]);

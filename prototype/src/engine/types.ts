@@ -123,6 +123,76 @@ export interface Gun {
   rot: number;
   /** settled/sold at auction (kept for run stats + save compat) */
   pickedUp: boolean;
+  /**
+   * LOG BOOK (T75). `logged` is CURRENT state — is this gun checked into the book right now?
+   * `loggedOut` is the historical fact that it was ever checked back out.
+   *
+   * Both optional, and a save written before T75 has neither, which reads as "never logged" —
+   * the same no-migration rule `delirium` and `rats` follow. `?? false` at every read.
+   *
+   * ⚠ They are written by NOTHING until the pedestal is found, which is the point: the brief asks
+   * to track non-compliance from the START of the session, before the mechanic is revealed. So a
+   * gun sold in the first hour is already MISSING from the book. The FINE, by contrast, only runs
+   * from `logbook.foundAtMs` — see the LogBook doc and T75 §3.
+   */
+  logged?: boolean;
+  loggedOut?: boolean;
+  /**
+   * Game-ms this gun left the building (T75). Optional; absent on every gun that has not sold.
+   *
+   * Needed because the monthly assessment is a WINDOW, not a total: without a timestamp on the gun
+   * itself, "non-compliance this month" can only mean "non-compliance ever", and the first
+   * assessment would price the whole run at once. ⚠ Set at the auction settlement, which is the
+   * only exit a gun has.
+   */
+  soldAtMs?: number;
+}
+
+/**
+ * THE LOG BOOK (T75). The ATF's copy of what came through the building, and the one place
+ * that knows whether the player has ever seen it.
+ *
+ * Optional on `GameState` for the usual reason; readers use `s.logbook`.
+ */
+export interface LogBook {
+  /** Has the pedestal been uncovered? Latched once, never unset — like `ratsUnleashed`. */
+  found: boolean;
+  /**
+   * Game-ms the pedestal was uncovered, or 0 if never. THE LINE between tracking and fining:
+   * non-compliance is counted from the start of the run, but only guns handled AFTER this are
+   * assessed, so a player cannot be fined for a rule they were never told (T75 §3).
+   */
+  foundAtMs: number;
+  /**
+   * Real-ms toward the next decoy re-roll — a SAWTOOTH, 0..LOG_JITTER_MS.
+   *
+   * ⚠ Do NOT seed anything off this. It resets to 0 on every re-roll, so a value derived from it
+   * repeats on the same schedule forever, and because it climbs every frame a value read as an
+   * integer reshuffles the page every FRAME. Use `page`.
+   */
+  jitterMs: number;
+  /**
+   * Monotonic count of decoy re-rolls (T75). THE PAGE IDENTITY.
+   *
+   * ⚠ Added because the first pass seeded `logOptions()` off `jitterMs` and got both failures at
+   * once: the view redraws the list every frame, so an integer read of a climbing sawtooth is a
+   * new shuffle per frame (unreadable noise), while the wrap back to 0 means the arrangement only
+   * ever recycles through the same handful. A counter fixes both: one stable page per generation,
+   * a different one each generation, forever.
+   */
+  page: number;
+  /**
+   * The ATF claim outstanding, in dollars. Garnished off every positive credit
+   * (`ATF_GARNISH_RATE`) until it reaches 0.
+   */
+  owed: number;
+  /** What has actually been collected against `owed` — the finance tab reconciles these two. */
+  paid: number;
+  /**
+   * The month boundary the last assessment covered, as `year*12 + month`. Stops one month being
+   * assessed twice if the clock crosses a boundary inside a single tick.
+   */
+  lastAssessed: number;
 }
 
 export interface Package {
@@ -134,6 +204,17 @@ export interface Package {
   carried: boolean;
   /** guns sealed inside — materialize at the opening spot */
   count: number;
+  /**
+   * Holster stock sealed inside, instead of guns (T75). Optional; a package with neither or with
+   * `count` only is a gun shipment, so a pre-T75 save needs no migration.
+   *
+   * ⚠ A holster box does NOT count toward filth, and neither does a holster — but that is already
+   * true structurally rather than by rule here: `filthDensity` counts `trash`, unstaged `guns` and
+   * `rats`, and a package is none of those. The box stack hiding the log book is therefore free on
+   * the meter, which is what lets it sit on the floor without making the place filthier. There is
+   * a test asserting it rather than a comment relying on it.
+   */
+  holsters?: number;
 }
 
 export interface TrashItem {
@@ -184,6 +265,18 @@ export interface Rat {
   tz?: number;
   /** real ms it will sit still before the next dart */
   waitMs?: number;
+  /**
+   * Current speed, m/s, EASED toward the dart speed rather than switched to it (T74).
+   *
+   * ⚠ This is the field the jitter was about. The rat GLB has **no animation clips** — 204
+   * triangles, zero animations — so everything the player reads as "animation" is this position
+   * stepping. A rat that went 0 → full speed → 0 in one frame each way is a teleport with a
+   * pause, which is what "decimated and jittery" was describing. `undefined` on a loaded save
+   * means "start at rest", which is the same thing the old code did on its first frame.
+   */
+  sp?: number;
+  /** The heading it is travelling on, radians. Eased in the RENDERER, which owns the mesh. */
+  hd?: number;
 }
 
 export interface Holster {
@@ -330,7 +423,19 @@ export interface PendingMail {
  * a gift, a rebate). Not `earnings` — the player did no work — and not `transfer`,
  * which only moves money between working accounts.
  */
-export type TxKind = 'bill' | 'earnings' | 'transfer' | 'grant' | 'expense';
+export type TxKind =
+  | 'bill'
+  | 'earnings'
+  | 'transfer'
+  | 'grant'
+  | 'expense'
+  /**
+   * ATF FINES (T75). Both halves of the claim are `atf` rows — the monthly assessment AND each
+   * garnishment collected off a credit — so the ledger reconciles without the view doing
+   * arithmetic. NOT a `bill`: a bill is a date you can miss, and a garnishment is a claim on
+   * money that has not arrived yet.
+   */
+  | 'atf';
 export type TxStatus = 'pending' | 'settled';
 
 /**
@@ -421,6 +526,14 @@ export interface GameState {
   multiplier: { level: number; bar: number; hold: number };
   guns: Gun[];
   holsters: Holster[];
+  /**
+   * THE LOG BOOK (T75). Absent on a pre-T75 save; readers use `s.logbook`.
+   *
+   * Deliberately a struct and not three loose fields: `found` / `foundAtMs` / `lastAssessed` are
+   * one fact about one object, and the month-boundary guard is the field most likely to be read
+   * without the rest, which is how a double assessment gets shipped.
+   */
+  logbook?: LogBook;
   /** daily shipments at the loading dock (T05) */
   packages: Package[];
   /** floor mess — feeds the dirtiness meter (infestation coupling is backlog) */
@@ -443,6 +556,59 @@ export interface GameState {
    * point. `F CONSUME RAT` is how the player gets rid of one, and it costs delirium to do it.
    */
   rats?: Rat[];
+  /**
+   * Has the player opened Storage, Photo Room or Cleaning / Mod for the first time? (T74)
+   *
+   * The gate on rats arriving, and STORED rather than derived — a door can be shut again, so
+   * `state.doors` (what is open NOW) cannot answer "has this ever been opened". Set once, in the
+   * `doorOpened` case, and never reset: the rats do not leave because a door closed.
+   *
+   * ⚠ Defaults to false on an old save, which means a loaded run starts with NO rats and gets them
+   * on its next room opening. That is the deliberate direction — the alternative is handing a
+   * returning player a building that is already infested before they have seen the reveal.
+   */
+  ratsUnleashed?: boolean;
+  /**
+   * Set with `ratsUnleashed`, and CLEARED by the view once the reveal has played (T74).
+   *
+   * A pending flag rather than an immediate pan because the beat is: open the door → read the card
+   * → put the card down → THEN watch the rats. A modal holds the clock and covers the screen, so
+   * panning at the same moment spends the reveal behind an opaque panel.
+   *
+   * ⚠ It is transient by design and does not need to survive a save. If the player reloads with
+   * this set it simply never plays, which is the correct outcome: `ratsUnleashed` is already true,
+   * so the rats are there and nothing is lost but an intro that already happened.
+   */
+  ratsRevealPending?: boolean;
+  /**
+   * Index into the engine's home rects: WHICH gated room let the rats in (T74).
+   *
+   * The gate says a room opened; this says which one, and the first batch of rats is spawned into
+   * that room so the reveal shows them coming out of it. Without it the gate named a room and the
+   * rats spawned in the dock whatever door swung — a player who opened Storage saw an empty room.
+   *
+   * ⚠ Optional and never cleared: it is only read while `rats.length < 2`, i.e. while the reveal
+   * batch is being created. An old save with no rats simply gets one on its next door opening.
+   */
+  ratsOriginHome?: number;
+  /**
+   * The doorway key that let the rats in (T74) — the same sorted `Room A|Room B` string the rules
+   * match on.
+   *
+   * ⚠ It exists so the briefing card knows WHICH bars to take off. The card carries a reveal per
+   * room, and the view needs to be told which room opened; the engine already computes that and
+   * throwing it away would mean the view re-deriving a doorway key from a home index.
+   */
+  ratsOriginDoor?: string;
+  /**
+   * Elapsed-ms at which the player FIRST opened the room the log book hides in (T75). Undefined
+   * until then, and the ATF audit schedule stays DISARMED while it is -- see `syncAtfGate`.
+   *
+   * ⚠ A latch, not a derivation, for the same reason `ratsUnleashed` is: a door can be shut again,
+   * so `state.doors` only ever answers "what is open now" and cannot recover "has this ever been
+   * opened". It is also what the month of grace is measured FROM, so it must survive a save.
+   */
+  logbookAnchorMs?: number;
   /**
    * Which doorway leaves the player has swung open (T68). Keyed by the renderer's door id —
    * `"door:z-2:-1"`, derived from the wall spec, NOT from the content key, so a rename in
@@ -647,6 +813,14 @@ export type Command =
   | { type: 'exitOutside' }
   | { type: 'sleepAtCot' }
   | { type: 'collectHolster'; id: string }
+  /**
+   * THE LOG BOOK (T75). `entry` is the index into the option list the book is currently showing,
+   * and it is validated against the CORRECT entry at dispatch time — not against the one that was
+   * on screen. That disagreement is the delirium mechanic, not a bug (T75 §4).
+   */
+  | { type: 'logGun'; id: string; entry: number }
+  /** Checking a logged-in gun back out. Never jitters: leaving is not a choice the page offers. */
+  | { type: 'unlogGun'; id: string }
   | { type: 'readEmail'; id: number }
   | { type: 'markAllRead' }
   /**
@@ -708,6 +882,21 @@ export type Command =
    *  ever creates guns by rolling or by opening a crate. */
   | { type: 'debugDropGun'; contentId: string; fouling?: number }
   | { type: 'debugUnlockWarehouse' }
+  /**
+   * Open the rat gate as though a specific room's door had just swung (T74).
+   *
+   * The reveal is a one-shot beat gated on a doorway the player has to walk to, lock and open —
+   * which is a lot of run to get through twice, and impossible at all on a save that already
+   * latched `ratsUnleashed`. This dispatches the same command the door does, so it exercises the
+   * real path rather than a shortcut beside it.
+   *
+   * ⚠ `door` defaults to the first gated room. Passing one that is NOT gated is allowed and does
+   * nothing but raise the trigger, which is the honest answer: the debug control should not be able
+   * to invent a fourth gated room.
+   */
+  | { type: 'debugRatReveal'; door?: string }
+  /** Clear the latch so the reveal can be seen again on the same run (T74). */
+  | { type: 'debugRatGateReset' }
   /**
    * Advance the performance bar by ONE segment without banking a level (T62). The bar and the
    * level are separate on purpose — a level is banked and only a loss or the calendar takes it
@@ -777,13 +966,18 @@ export interface CalendarEventDef {
   /**
    * Schedule mode (exactly one): interval { afterMs?, everyMs? },
    * one-shot { fixed: "YYYY-MM-DDTHH:mm" }, or recurring
-   * { cron: { dayOfMonth?, dayOfWeek?, time: "HH:MM" } } — v1 cron grammar.
+   * { cron: { dayOfMonth?, dayOfWeek?, businessDay?, time: "HH:MM" } } — v1 cron grammar.
+   *
+   * `businessDay: true` rolls the anchored date FORWARD to the next day the market is open, so
+   * `{ dayOfMonth: 1, businessDay: true }` means "the first business day of the month", not
+   * "the 1st, except in the months where it is a Saturday and the event silently does not happen".
+   * It is a roll, not a filter — see `CalendarScheduler.cronNext`.
    */
   schedule: {
     afterMs?: number;
     everyMs?: number;
     fixed?: string;
-    cron?: { dayOfMonth?: number; dayOfWeek?: number; time?: string };
+    cron?: { dayOfMonth?: number; dayOfWeek?: number; time?: string; businessDay?: boolean };
   };
   /** scheduling bound — event stops firing after this many consumed occurrences (null = unbounded) */
   maxOccurrences?: number | null;
@@ -935,4 +1129,20 @@ export type EngineEvent =
    * engine stays free of anything with an AudioContext in it — the same reason
    * `email` carries `delivery` rather than a boolean.
    */
-  | { type: 'sfx'; name: SfxName };
+  | { type: 'sfx'; name: SfxName }
+  /**
+   * The rats have just been put on screen and the view should take the camera down to look
+   * (T74). Emitted by `closeModal` when the reveal was armed by a qualifying door opening.
+   *
+   * The engine names the moment and the renderer owns the pan, for the same reason `sfx` carries a
+   * name and not a callback: the engine has no camera. ⚠ It is fired from the DISMISS rather than
+   * from the door opening, because a modal covers the screen and holds the clock — panning at the
+   * door spends the whole beat behind an opaque panel.
+   */
+  | { type: 'ratsReveal' }
+  /**
+   * The log book's pedestal has been uncovered (T75). Emitted at the same moment the briefing card
+   * is raised, so a view can react to the discovery without polling `state.logbook.found` — the
+   * same split `ratsReveal` uses.
+   */
+  | { type: 'logbookFound' };

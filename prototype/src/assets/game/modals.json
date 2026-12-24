@@ -18,18 +18,64 @@
         {
           "redacted": true,
           "indent": "  2.  ",
-          "blocks": 24
+          "blocks": 24,
+          "reveal": {
+            "text": "CLEAN AND MOD THE GUNS IN THE CLEAN ROOM",
+            "room": "Cleaning / Mod|Main Work Room"
+          }
         },
         {
           "redacted": true,
           "indent": "  3.  ",
-          "blocks": 15
+          "blocks": 15,
+          "reveal": {
+            "text": "PHOTOGRAPH THE GOOD ONES",
+            "room": "Main Work Room|Photo Room"
+          }
         },
         "  4.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION",
+        {
+          "redacted": true,
+          "indent": "  5.  ",
+          "blocks": 30,
+          "reveal": {
+            "text": "SIGN EVERY GUN IN — AND OUT — OF THE LOG BOOK",
+            "found": "logbook"
+          }
+        },
         "",
         "Everything staged sells at the close of business.",
         ""
-      ]
+      ],
+      "_comment_reveal": "⚠ PROVISIONAL TUNING / PROVISIONAL COPY (T74). Steps 2 and 3 now carry a `reveal`: the bar stands until THAT room's door has been opened, then un-redacts on the card. The two bars were always the clean room and the photo station, so the mapping follows the order they were written in. ⚠ STORAGE IS THE THIRD GATED ROOM AND HAS NO BAR — the briefing never mentioned it. Whether it should get a step of its own is an open question, not an omission, and answering it changes the card's line count. ⚠ The prose itself is a first draft: it has to fit inside width 58 less the 4-column indent, it has to read like steps 1 and 4, and it describes rooms the player has not seen yet. ⚠ STEP 5 IS A DIFFERENT KIND OF REVEAL (T75): its key is `found: \"logbook\"`, not a `room`, because a pedestal has no doorway to open. The loader accepts exactly one of the two and rejects a line carrying both or neither."
+    },
+    {
+      "key": "warehouse-logbook",
+      "title": " THE ACQUISITION AND DISPOSITION LOG ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
+        "",
+        "Somebody left this book here. It is not yours.",
+        "",
+        "It is a federal record. Every firearm that comes",
+        "through this building gets a line IN, and a line",
+        "OUT when it goes. Anything in between is your",
+        "business; the two lines are not.",
+        "",
+        "  [F] at the book, holding a gun, to sign it in.",
+        "  Sign it back out before it leaves the building.",
+        "",
+        "At the end of every month somebody counts. Whatever",
+        "percentage of your paperwork they cannot match comes",
+        "out of your earnings, a slice of each payment, until",
+        "the balance is cleared.",
+        "",
+        "You have been selling guns from this building for a",
+        "while. None of it is in here.",
+        ""
+      ],
+      "_comment": "⚠ PROVISIONAL COPY (T75). Raised by the engine when a holster box is picked up and the pedestal is uncovered — not by a rule, because the discovery is not a rule trigger. The last two lines are the mechanic's teeth and are the ones to cut first if the card reads as nagging."
     },
     {
       "key": "desk-seed",
@@ -188,19 +234,18 @@
         "Deposit funds before you lever up again, or keep",
         "every order inside what you actually hold."
       ]
-    }
-,
-  {
-    "key": "desk-debt-goal",
-    "title": " YOU CAN PAY THE LANDLORD BACK ",
-    "prompt": "ENTER  CONTINUE",
-    "width": 58,
-    "lines": [
+    },
+    {
+      "key": "desk-debt-goal",
+      "title": " YOU CAN PAY THE LANDLORD BACK ",
+      "prompt": "ENTER  CONTINUE",
+      "width": 58,
+      "lines": [
         "",
         "You have {cash} in cash. {owed} of the back rent",
         "stands, and the landlord has been waiting a while.",
         "",
-        "  F4  FINANCE  \u2014  CASH OUT {owed} to savings",
+        "  F4  FINANCE  —  CASH OUT {owed} to savings",
         "",
         "Banking it clears the debt for good. Nothing about",
         "the rent goes away, though: from here the landlord",
@@ -210,7 +255,7 @@
         "from, so this is the first rung of the next one.",
         "",
         "The clock is held while you read this."
-    ]
-  }
+      ]
+    }
   ]
 }

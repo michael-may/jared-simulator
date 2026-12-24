@@ -32,8 +32,15 @@ export interface TriggerSpec {
   id?: number;
   /** `raise` — the raised trigger name */
   name?: string;
-  /** `doorOpened` — the door's content key. Omitted, a bare `doorOpened` matches any door. */
-  door?: string;
+  /**
+   * `doorOpened` — the door's content key. Omitted, a bare `doorOpened` matches any door.
+   *
+   * ⚠ An ARRAY is ANY-OF, not "every one of". It exists because a doorway key is a sorted
+   * `Room A|Room B` string built from the renderer's wall table, so a rule that wants "any of these
+   * three doors" otherwise needs three near-identical `once: true` rules — and two of them firing
+   * is a tutorial card shown twice. One rule with three doors is one card, once.
+   */
+  door?: string | string[];
 }
 
 /** A read-only predicate. Failing one drops the rule silently — normal, not an error. */
@@ -147,6 +154,14 @@ export interface RuleHost {
   apply(effect: EffectSpec): void;
 }
 
+/** A doorway selector against a raised door. Array = any-of; `undefined` raised matches only a bare selector. */
+function doorMatches(want: string | string[], raised: string | string[] | undefined): boolean {
+  // A RAISED door is always one string — the key of the leaf that swung. The array is only ever
+  // on the rule side, so the any-of test runs one way.
+  if (Array.isArray(want)) return typeof raised === 'string' && want.includes(raised);
+  return want === raised;
+}
+
 function triggerMatches(sub: TriggerSpec, raised: TriggerSpec): boolean {
   if (sub.trigger !== raised.trigger) return false;
   // only compare fields the rule actually constrains
@@ -155,7 +170,7 @@ function triggerMatches(sub: TriggerSpec, raised: TriggerSpec): boolean {
   if (sub.name !== undefined && sub.name !== raised.name) return false;
   if (sub.tag !== undefined && sub.tag !== raised.tag) return false;
   if (sub.id !== undefined && sub.id !== raised.id) return false;
-  if (sub.door !== undefined && sub.door !== raised.door) return false;
+  if (sub.door !== undefined && !doorMatches(sub.door, raised.door)) return false;
   return true;
 }
 

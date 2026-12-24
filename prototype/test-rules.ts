@@ -1117,19 +1117,43 @@ console.log('\n== 14. ladder levels + save net worth ==');
   // checked at the opening balance and the open side rung by rung: a room key that no longer
   // matches ROOMS in the renderer reads as an ungoverned room, which UNLOCKES it silently
   // rather than failing — the one failure mode this file's comments have to guard.
-  check('all three locked rooms are shut on a fresh run',
+  //
+  // ⚠ STORAGE LEFT THE LADDER on 2026-12-27 (T75), and this assertion is the record of it. It used
+  // to demand all three shut on a fresh run; Storage sat at $0, the rung you reach by clearing the
+  // back rent, so a player could spend game-days unable to bank $2,000 and be fined by the ATF for
+  // the log book they were INCAPABLE of keeping. A room absent from `roomThresholds` is ungoverned
+  // and stays open — the mechanism Office / Main Work Room / Loading Dock / Outgoing have always
+  // used — so this is a content edit with no code behind it, and DESIGN.md §4.2 had already called
+  // Storage "the weakest of the three locks and may not need to be a lock at all".
+  //
+  // ⚠ The silent-unlock failure mode ABOVE now cuts the other way for Storage: being absent is the
+  // WANTED state, so no assertion here can tell "deliberately ungoverned" from "typo'd". What it
+  // can do is pin the two rooms that still ARE governed, so a stray edit that drops one of them is
+  // caught even though dropping Storage is not.
+  check('only Photo Room and Cleaning / Mod are still governed — Storage is open from frame one',
     JSON.stringify(engine.lockedRooms().sort()) ===
-    JSON.stringify(['Cleaning / Mod', 'Photo Room', 'Storage'].sort()),
+    JSON.stringify(['Cleaning / Mod', 'Photo Room'].sort()),
     engine.lockedRooms().join(' | '));
+  check('Storage is ungoverned at the opening balance, not merely reached',
+    engine.roomLock('Storage') === null);
   const opensAt = (savings: number): string[] => {
     s().accounts.savings = savings;
     return ['Storage', 'Photo Room', 'Cleaning / Mod'].filter(r => engine.roomLock(r) === null);
   };
-  check('Storage opens at LEVEL 1, Photo at LEVEL 2, Cleaning at LEVEL 3',
+  // Storage is in every list at every savings, including -$2,000: it was never gated.
+  check('Photo opens at LEVEL 2, Cleaning at LEVEL 3, and Storage is open throughout',
+    opensAt(-2000).join() === 'Storage' &&
     opensAt(0).join() === 'Storage' &&
     opensAt(500).join() === 'Storage,Photo Room' &&
     opensAt(1500).join() === 'Storage,Photo Room,Cleaning / Mod',
-    `${opensAt(0)} / ${opensAt(500)} / ${opensAt(1500)}`);
+    `${opensAt(-2000)} / ${opensAt(0)} / ${opensAt(500)} / ${opensAt(1500)}`);
+  // ⚠ The rung LIST is unchanged by Storage leaving, and that is worth an assertion of its own:
+  // $0 is still a rung via slotThresholds / marginThreshold / afterHoursThreshold, so no level
+  // number moved. If it HAD moved, every "LEVEL n" in the copy would be wrong at once.
+  check('and dropping Storage off the ladder moved no level number',
+    JSON.stringify(ladderRungs()) ===
+    JSON.stringify([-2000, 0, 500, 1500, 3000, 5000, 8000, 13000, 20000]),
+    ladderRungs().join(','));
   s().accounts.savings = -STARTING_DEBT;
 
   engine.save.save(1, s());
@@ -1297,6 +1321,13 @@ console.log('\n== 14. ladder levels + save net worth ==');
 // The shape the whole system rests on: the view says "this doorway was opened", content says
 // "raise that card", and "only the first time" is the rule's persisted fire state. If any of
 // those three is wrong the briefing either never appears or appears every session.
+//
+// ⚠ T74 RETARGETED THIS RULE from `Main Work Room|Office` to an ANY-OF array over the three
+// locked rooms, and the fixture below moved with it. The old fixture used `Loading Dock|Storage`
+// as its NEGATIVE control and `Main Work Room|Office` as its positive — both halves are now the
+// other way round, so the negative had to be re-picked rather than left to fail.
+const GATED_DOOR = 'Loading Dock|Storage';
+const UNGATED_DOOR = 'Main Work Room|Office';
 {
   console.log('\n-- doorOpened -> modal --');
   const engine = new GameEngine();
@@ -1305,13 +1336,15 @@ console.log('\n== 14. ladder levels + save net worth ==');
 
   check('no modal is up at run start', s().modal === null);
 
-  // A different door must NOT raise the briefing: the rule names one doorway, and the whole
-  // point of keying by room pair is that other doors do other things.
-  engine.dispatch({ type: 'doorOpened', door: 'Loading Dock|Storage' });
+  // A different door must NOT raise the briefing: the rule names doorways, and the whole
+  // point of keying by room pair is that other doors do other things. ⚠ The office door is the
+  // right negative now — it is the one that USED to raise this card, so it is the one that would
+  // keep passing if the retarget had silently not landed.
+  engine.dispatch({ type: 'doorOpened', door: UNGATED_DOOR });
   check('a door the rule does not name raises no modal', s().modal === null);
 
-  const office = engine.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
-  check('the office doorway is accepted', office.ok, office.message);
+  const gated = engine.dispatch({ type: 'doorOpened', door: GATED_DOOR });
+  check('a gated doorway is accepted', gated.ok, gated.message);
   check('the named doorway raises the warehouse-intro modal',
     s().modal?.id === 'warehouse-intro', `modal=${JSON.stringify(s().modal)}`);
 
@@ -1329,18 +1362,18 @@ console.log('\n== 14. ladder levels + save net worth ==');
   // on every reload, which is the exact failure the flag latch was a workaround for before.
   engine.dispatch({ type: 'closeModal' });
   check('closeModal takes the card down', s().modal === null);
-  engine.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+  engine.dispatch({ type: 'doorOpened', door: GATED_DOOR });
   check('a once-rule does not raise the same modal twice', s().modal === null);
 
   check('the fire state survives a save/load round trip', (() => {
     const e2 = new GameEngine();
     e2.dispatch({ type: 'newGame' });
-    e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+    e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
     e2.save.save(13, e2.state);
     const fresh = new GameEngine();
     fresh.dispatch({ type: 'loadSlot', slot: 13 });
     // the card itself is deliberately not restored, but the beat must not replay
-    fresh.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+    fresh.dispatch({ type: 'doorOpened', door: GATED_DOOR });
     return fresh.state.modal === null;
   })());
 
@@ -1349,17 +1382,34 @@ console.log('\n== 14. ladder levels + save net worth ==');
   check('a modal in flight is not restored by a load', (() => {
     const e2 = new GameEngine();
     e2.dispatch({ type: 'newGame' });
-    e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Office' });
+    e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
     e2.save.save(14, e2.state);
     const fresh = new GameEngine();
     fresh.dispatch({ type: 'loadSlot', slot: 14 });
     return fresh.state.modal === null;
   })());
 
-  // The content rule must actually name the pair the renderer builds. A typo here is silent:
+  // ⚠ A SECOND gated door must not raise it a second time. The rule is ANY-OF over three doors
+  // with `once: true`, and "once" is per RULE not per door — so the second and third doors are
+  // silent. Without this, a future edit that split the array into three rules would show the
+  // tutorial two or three times and every other assertion here would still be green.
+  check('a second gated door does not re-raise it', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
+    e2.dispatch({ type: 'closeModal' });
+    e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Photo Room' });
+    return e2.state.modal === null;
+  })());
+
+  // The content rule must actually name doorways the renderer builds. A typo here is silent:
   // the door opens, nothing happens, and nothing errors.
-  check('the shipped rule names a plausible office/main-workroom pair', (() => {
-    return loadRules(rulesJson).some((r) => r.id === 'warehouse-intro-on-first-door');
+  check('the shipped rule names a plausible door array', (() => {
+    const rule = loadRules(rulesJson).find((r) => r.id === 'warehouse-intro-on-first-door');
+    const door = rule?.when[0]?.door;
+    // ⚠ Array-shaped, not a string: the whole point of T74's change is that one rule covers three
+    // doors, and a regression to a single string would still "name a plausible doorway".
+    return Array.isArray(door) && door.length === 3;
   })());
 }
 

@@ -1,4 +1,5 @@
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './Env';
+import { isBusinessDay } from './MarketCalendar';
 import { CalendarEventDef, GameState } from './types';
 
 // calendar event scheduler — DESIGN.md §4.3.2
@@ -193,6 +194,19 @@ export class CalendarScheduler {
       day.setHours(h, m, 0, 0);
       if (cron.dayOfMonth != null && day.getDate() !== cron.dayOfMonth) continue;
       if (cron.dayOfWeek != null && day.getDay() !== cron.dayOfWeek) continue;
+      // ⚠ A ROLL, NOT A FILTER (T75). `businessDay` moves the anchored date forward to the next
+      // day the market is open; it does NOT skip the match. Filtering here would mean an event
+      // anchored on the 1st simply never fires in any month whose 1st is a weekend — the schedule
+      // goes quiet and the player is fined for a month the game never assessed, which reads as a
+      // bug and is one. Rolling keeps the anchor and answers "when is the first day anyone is at
+      // the office", which is the question a filing deadline actually asks.
+      //
+      // The roll can cross into the next month only after ~30 consecutive non-business days, which
+      // no holiday table produces, so a rolled date is always in the anchor's own month.
+      if (cron.businessDay) {
+        let guard = 0;
+        while (!isBusinessDay(day) && guard++ < 10) day.setDate(day.getDate() + 1);
+      }
       const elapsed = (day.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
       // exclusive rescheduling: strictly after the just-fired occurrence, so we
       // never re-match the same calendar moment we just fired at

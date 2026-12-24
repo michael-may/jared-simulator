@@ -13,8 +13,9 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { GameState, Gun, GunModel, Holster, Package, RoomLock, TrashItem } from '../engine/types';
 import {
-  OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT,
+  OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT, FRONT_DOOR,
   STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
+  LOGBOOK_POS,
 } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import { photoRoomLight, photoTubeFlicker } from '../engine/GameEngine';
@@ -65,6 +66,10 @@ export interface NearbyTarget {
     | 'trash'
     | 'outside'
     | 'cot'
+    /** THE LOG BOOK (T75). `loggun` signs a held gun in, `unloggun` signs a logged one out. */
+    | 'logbook'
+    | 'loggun'
+    | 'unloggun'
     | 'door';
   id: string;
   label: string;
@@ -394,7 +399,10 @@ const DOOR_H = 2.6;
 // here puts the exit at the far end of the floor from the dock, so a shift that
 // ends at the door is a walk across the building rather than a step.
 const DOOR_POS: [number, number] = [16.8, 4];
-const DOOR_INTERACT: [number, number] = [15.6, 4];
+// ⚠ The INTERACTION point is the engine's `FRONT_DOOR`, not a local copy (T74): the engine has to
+// check the same distance when it honours `exitOutside`, and two copies of a win-condition radius
+// is one edit away from a prompt that offers an exit the command then refuses.
+const DOOR_INTERACT: [number, number] = [FRONT_DOOR.x, FRONT_DOOR.z];
 // escalation tiers by distance to the door (prototype calibration)
 const DOOR_TIER_1 = 10;
 const DOOR_TIER_2 = 5.5;
@@ -449,8 +457,64 @@ const EYE_WAKE_RATE = 1.6;
     quit. Every key and every mouse movement is eaten while a settle runs, so without this
     a settle that never arrived would be a permanently dead player.
 */
+/**
+ * How fast a rat's mesh turns to follow its heading, as a FRACTION PER SECOND (T74).
+ *
+ * ⚠ It used to be "fraction per frame", which made the turn rate depend on the frame rate: half
+ * the speed on a 30 Hz machine, twice as fast on a 120 Hz one, and — the part that was reported —
+ * visibly laggy under a heavy scene. Expressed per second and multiplied by `dt`, the same 90°
+ * reversal takes the same wall-clock time everywhere.
+ *
+ * Module-level rather than a static: it is read from an instance method, where a static would have
+ * to be qualified, and it is tuning — the same shelf as RAT_PAN_RATE above.
+ */
+const RAT_HEADING_EASE = 14;
+
 const SETTLE_MAX_MS = 6000;
+/**
+ * How fast the rat-reveal pan turns (T74). ⚠ PROVISIONAL TUNING.
+ *
+ * SLOWER than every posture rate above (2.6–3.2) on purpose: those are a body settling, and a
+ * fast one reads as a hiccup. This is a head turning to watch something, and at 2.6 a 90° turn
+ * finishes before the player can follow it — the reveal would be over before it was seen, which
+ * is the whole beat. 1.4 lands a quarter turn in roughly half a second.
+ */
+const RAT_PAN_RATE = 1.4;
+/**
+ * How long the rat-reveal pan may keep turning the camera before it gives up (T74).
+ *
+ * ⚠ A DEADLINE, not a duration. The ease is exponential so it approaches the target forever without
+ * quite landing, and without this the camera would hold the player's aim for the life of the visit
+ * if they never moved. It is also the safety net under `cancelRatPan`: an input cancels the pan,
+ * but a player who never touches anything still gets their aim back.
+ */
+const RAT_PAN_MAX_MS = 2500;
+/**
+ * The keys that walk (T74) — used to end the rat-reveal pan, and nothing else.
+ *
+ * ⚠ It has to be a real set rather than a check inside `movePlayer`, because that method returns
+ * early on `busy`/`moveLocked` and the pan would survive the keypress that was supposed to cancel
+ * it. Sprint and crouch are NOT in here: they change how fast the player moves, not whether they
+ * are moving, and cancelling the reveal on a held Shift would be worse than not having it.
+ */
+const MOVE_KEYS = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+]);
 const INTERACT_RANGE = 2.5;
+
+/**
+ * What a package's prompt calls it (T75). ONE function, because the label is drawn at two sites —
+ * the carried crate and the crate on the floor — and the two copies are how "crate (0 guns inside)"
+ * survived a fix that only reached one of them.
+ *
+ * ⚠ A holster box holds no guns. `crate (0 guns inside)` reads as a bug report rather than as
+ * contents, so the label follows what is actually in the box.
+ */
+function packageLabel(pkg: Package): string {
+  return pkg.holsters
+    ? `box of holster stock (${pkg.holsters})`
+    : `crate (${pkg.count} guns inside)`;
+}
 /** Shortest signed turn from `from` to `to`, so easing a heading never takes the long way. */
 function angDelta(from: number, to: number): number {
   let d = (to - from) % (Math.PI * 2);
@@ -1658,6 +1722,27 @@ export class WarehouseRenderer {
         this.settleDone = null;
         done?.();
       }
+      // ⚠ THE RAT-REVEAL PAN (T74). Eased here, on YAW AND PITCH ONLY, and never near the `pos`
+      // block above: the first version of this pan rode the posture settle, and because the settle
+      // also walks the eye toward a stale `goal.x/z` the camera dragged the player through a wall
+      // to the computer desk. Two axes, two fields, no position.
+      //
+      // It is skipped entirely while a settle is running rather than added to it — the settle owns
+      // those two axes for its duration, and two eased writers on one axis is the hazard
+      // `aimAtPhotoSubject` documents.
+      if (this.ratPanning && !this.settling) {
+        if (performance.now() > this.ratPanUntil) {
+          this.ratPanning = false;
+        } else {
+          // ⚠ Its own rate, not the posture `k` above. That `k` is `dt * poseRate`, and `poseRate`
+          // is whatever the last posture change left behind — so borrowing it would make the reveal
+          // pan at the speed of sitting down, and a different speed depending on what the player
+          // did last. `RAT_PAN_RATE` is the number this beat is tuned with.
+          const kp = Math.min(dt * RAT_PAN_RATE, 1);
+          this.yaw += angDelta(this.yaw, this.ratPanYaw) * kp;
+          this.pitch += (this.ratPanPitch - this.pitch) * kp;
+        }
+      }
       if (this.planView) {
         // Plan view: whole footprint in one frame. Layout is checked from above, not by
         // walking every room and hoping nothing is welded to a wall.
@@ -1670,6 +1755,21 @@ export class WarehouseRenderer {
         // floor no matter how carefully it was held.
         this.camera.rotation.set(this.pitch, this.yaw, this.roll);
       }
+      // ⚠ THE RAT MESHES MOVE HERE, EVERY FRAME, and this is the actual fix for "decimated and
+      // very jittery" (T74) — the motion tuning that went with it was treating a symptom.
+      //
+      // `syncRatProps` lived in `sync()`, and `sync()` is only called from `onState()`, which is
+      // the bus's `state` handler. That handler rides `notify()`, which `tick()` throttles to
+      // **UI_NOTIFY_MS = 250 ms**. So the engine was simulating six rats at the display rate and
+      // the renderer was drawing them at **4 Hz**: a rat at 1.7 m/s jumped 0.42 m between draws.
+      // No easing, no acceleration curve and no heading smoothing can hide that — the position is
+      // genuinely wrong three quarters of a second at a time, and the fix has to be the call site.
+      //
+      // Reads `lastState`, which is the SAME live object the engine mutates (AGENTS.md: engine
+      // state is mutated in place), so no copy crosses the boundary. Rats carry no physics body —
+      // `syncRatProps` clones a mesh and sets a transform — so doing this per frame is safe where
+      // the rest of `sync()` would not be.
+      if (this.lastState && !this.paused) this.syncRatProps(this.lastState, dt);
       if (this.photoRefPending) {
         this.photoRefPending = false;
         // Refresh the matrices BY HAND: `matrixWorldInverse` is only written during a draw, and
@@ -2356,7 +2456,10 @@ export class WarehouseRenderer {
       }
     }
     this.syncStagingProps(state);
-    this.syncRatProps(state);
+    // ⚠ Rats are NOT synced from here any more. This runs on a `notify()`, which `tick()` throttles
+    // to 250 ms, so the meshes were drawn at 4 Hz while the engine simulated them at the display
+    // rate — the actual cause of the jitter. The frame loop calls `syncRatProps` every frame; this
+    // path would only double-write the same transforms. See the call site in the loop.
     this.syncTrash(state);
   }
 
@@ -2756,8 +2859,11 @@ export class WarehouseRenderer {
     // the doorway you were looking at.
     //
     // The exemptions below are the "not universally" half of the rule, and they are not
-    // arbitrary: the front door (T06), the cot, and everything keyed to a gun or crate you are
-    // CARRYING are not things you look at — they are things you are holding or standing in.
+    // arbitrary: the cot, and everything keyed to a gun or crate you are CARRYING, are not things
+    // you look at — they are things you are holding or standing in.
+    //
+    // ⚠ THE FRONT DOOR WAS ON THIS LIST AND CAME OFF IT (T74). It is the one exempted target that
+    // ENDS THE GAME, and "you are standing in it" is not enough for that — see the gate below.
     let bestRank = 0;
     // `d < INTERACT_RANGE` is the ABSOLUTE gate and must stay first. Without it a higher rank
     // outranks distance so completely that a target 25 m away and merely inside the view wedge
@@ -2777,9 +2883,23 @@ export class WarehouseRenderer {
       // TRADING only made the prompt longer.
         best = { kind: 'computer', id: 'desk', label: 'computer' };
     }
-    // the front door always wins when you're at it (T06)
+    // ⚠ THE FRONT DOOR IS NO LONGER AN EXEMPTION (T74), and that reverses a standing ruling — the
+    // block above listed it among "things you are holding or standing in" rather than things you
+    // look at. The ruling was right for a door that merely opened somewhere; it was wrong for the
+    // one that ENDS THE GAME. Two conditions now, and both are load-bearing:
+    //
+    //   1. VERY close — `FRONT_DOOR.range`, not the shared `INTERACT_RANGE` (see its doc).
+    //   2. LOOKED AT — `viewRank(...) === 2`, the inner wedge, not merely "in front of".
+    //
+    // Rank 1 (cos > 0, outside the wedge) is deliberately NOT enough. Standing at the door with
+    // the camera pointed a metre to the side would still offer to end the run, and the prompt is
+    // the only thing between a mis-aimed F and the credits.
+    //
+    // ⚠ It FALLS THROUGH rather than returning nothing when the gate fails, so the rest of the
+    // ranking still runs: a player at the door looking away gets whatever else is in reach instead
+    // of a dead prompt. The door itself is simply not a candidate.
     const doorD = this.distXZ(DOOR_INTERACT[0], DOOR_INTERACT[1]);
-    if (doorD < INTERACT_RANGE) {
+    if (doorD < FRONT_DOOR.range && this.viewRank(DOOR_INTERACT[0], DOOR_INTERACT[1]) === 2) {
       // Label reads as the tail of the prompt: verb EXIT + "TO THE OUTSIDE PLACE", so the
       // line is `[F] EXIT TO THE OUTSIDE PLACE`. Was COLLECT + "the door to Outside Place",
       // which promised to pick up a door.
@@ -2795,7 +2915,7 @@ export class WarehouseRenderer {
     // carrying a crate: opening wins over everything else (T05); Q drops it
     const carriedPkg = state.packages.find(p => p.carried);
     if (carriedPkg) {
-      return { kind: 'openpkg', id: carriedPkg.id, label: `crate (${carriedPkg.count} guns inside)` };
+      return { kind: 'openpkg', id: carriedPkg.id, label: packageLabel(carriedPkg) };
     }
     // pipeline stations only matter while carrying a gun (T03)
     const carried = state.guns.find(g => g.carried);
@@ -2806,6 +2926,24 @@ export class WarehouseRenderer {
       // way the player faced — the exact defect fixed for litter and doorways. It matters more
       // now than it did: both station minigames are ENTERED from these prompts, so the prompt
       // is the door into the mechanic, not just a label.
+      // ⚠ THE LOG BOOK (T75). Offered only once the pedestal has been uncovered — before that there
+      // is no book here, and an `[F] LOG GUN` prompt in front of an empty corner is the game
+      // advertising a key its handler would refuse.
+      //
+      // Two verbs, not one, because signing in and signing out are different acts with different
+      // consequences: signing IN can land on a decoy under delirium, signing OUT never can. The
+      // prompt has to say which one F will do, or the player cannot tell a trap from a formality.
+      if (state.logbook?.found) {
+        const ld = this.distXZ(LOGBOOK_POS[0], LOGBOOK_POS[1]);
+        const lRank = this.viewRank(LOGBOOK_POS[0], LOGBOOK_POS[1]);
+        if (wins(ld, lRank)) {
+          bestDist = ld;
+          bestRank = lRank;
+          best = carried.logged
+            ? { kind: 'unloggun', id: carried.id, label: carried.name }
+            : { kind: 'loggun', id: carried.id, label: carried.name };
+        }
+      }
       const bd = this.distXZ(BENCH_INTERACT[0], BENCH_INTERACT[1]);
       const bRank = this.viewRank(BENCH_INTERACT[0], BENCH_INTERACT[1]);
       if (wins(bd, bRank)) {
@@ -2881,7 +3019,7 @@ export class WarehouseRenderer {
       if (rank > 0 && wins(d, rank) && this.lineOfSight(px, pz)) {
         bestDist = d;
         bestRank = rank;
-        best = { kind: 'package', id: pkg.id, label: `crate (${pkg.count} guns inside)` };
+        best = { kind: 'package', id: pkg.id, label: packageLabel(pkg) };
       }
     }
     for (const item of state.trash) {
@@ -3089,6 +3227,22 @@ export class WarehouseRenderer {
       o.castShadow = true;
     });
     this.scene.add(table);
+
+    // THE LOG BOOK'S PEDESTAL (T75), standing at LOGBOOK_POS in the Storage corner behind the
+    // stack of holster boxes. Static: it is furniture, so it is built once here rather than synced
+    // from state the way the boxes in front of it are.
+    const pedestal = this.makeLogbookProp();
+    pedestal.position.set(LOGBOOK_POS[0], 0, LOGBOOK_POS[1]);
+    this.scene.add(pedestal);
+    // A collider, so the player cannot walk through it — and so the stack in front of it has
+    // something to be against. Pushed into wallBoxes as a collision-only AABB, the same tool the
+    // couch and coffee table above use.
+    this.wallBoxes.push({
+      x0: LOGBOOK_POS[0] - 0.4,
+      x1: LOGBOOK_POS[0] + 0.4,
+      z0: LOGBOOK_POS[1] - 0.4,
+      z1: LOGBOOK_POS[1] + 0.4,
+    });
 
     // Furniture blockers: collision-only AABBs pushed straight into wallBoxes.
     // (wallBox() would also render a visible wall-material slab — wrong tool here;
@@ -4485,6 +4639,117 @@ export class WarehouseRenderer {
     this.aimAtWorldPoint(BENCH_SUBJECT);
     this.resetCameraMotion();
   }
+
+  /**
+   * Put the camera down to watch the rats (T74).
+   *
+   * ⚠ THIS PANS RATHER THAN SNAPPING, and that is the difference between this and
+   * `aimAtWorldPoint()`. The other two aims are cuts — the hand lands on the gun or the subject
+   * while the player's attention is elsewhere, so a jump there costs nothing. Here they ARE
+   * looking: the point of the beat is watching the rats scurry out, and a cut shows them the floor
+   * and tells them nothing about where they came from.
+   *
+   * ⚠ IT DOES **NOT** RIDE THE POSTURE SETTLE, and the first version of this did — which was a
+   * bug the player found immediately: standing in the Photo Room, the camera "slowly transitioned
+   * the player to the computer desk, clipping through the wall". `settleTo()` eases **position**
+   * toward `goal.x/z` on every axis it is given, and this only passed yaw and pitch — so the eye
+   * walked to whatever stale point the last settle had left in `goal`, with no collision on the
+   * path. A settle that owns four axes cannot be borrowed for a two-axis job.
+   *
+   * The pan therefore drives `ratPanYaw`/`ratPanPitch` and the frame loop eases only those two,
+   * which is a second writer on yaw/pitch — the hazard `aimAtPhotoSubject` warns about — and it is
+   * safe here for the one reason that makes it safe: **it is cancelled by the first player input.**
+   * A settle fights the mouse because it runs to completion on a timer; this yields the instant the
+   * player moves, so there is no tug-of-war to lose.
+   *
+   * ⚠ IT ONLY TURNS TOWARD A RAT IT CAN ACTUALLY SEE. The rats live in the dock and the work room;
+   * the door that fires this reveal can be any of THREE rooms, and from the Photo Room doorway the
+   * nearest rat measured 6.6 m away with a wall between. Aiming at it anyway points the camera at
+   * drywall and the reveal reads as broken — which is what "it doesn't work from the photo room"
+   * was, after the wall-clipping bug behind it was fixed. `lineOfSight()` is the same occlusion
+   * test the interaction prompt uses, so "visible" means the same thing in both places.
+   *
+   * With nothing in sight the camera still goes DOWN, at the floor in front of the player — not at
+   * a fallback corner across the map. The reveal that works from every room is "look down, here is
+   * what is on your floor"; a fixed dock corner would be a wall again from two of the three doors.
+   *
+   * Public because the caller is the warehouse component, which owns the bus subscription; the
+   * engine cannot reach the camera (the same reason `sfx` carries a name rather than a callback).
+   */
+  lookAtRats(): void {
+    // ⚠ `this.pos`, NOT `this.camera.position`. The camera's transform is WRITTEN by the frame
+    // loop and nothing guarantees it is current when a command arrives — measured at y **-3.48**
+    // from a probe that fired the reveal, against an eye that should read ~1.7. That number went
+    // straight into the pitch trigonometry, hit the `max(0.3, …)` floor, and produced a target of
+    // -8.5° instead of -39°: the camera barely tilted, and "pan down to the rats" read as nothing
+    // happening. `aimAtWorldPoint` has always read `this.pos` for the same reason.
+    const eye = this.pos;
+    // ⚠ NEAREST rat in sight, not the first one in the map. "Where they went" is only the beat if
+    // it is the rat the player can follow with their eyes; the nearest one in state may be behind
+    // two walls while another is three metres away in the same room.
+    let tx: number | null = null;
+    let tz: number | null = null;
+    let bestD = Infinity;
+    for (const mesh of this.ratMeshes.values()) {
+      const d = Math.hypot(mesh.position.x - eye.x, mesh.position.z - eye.z);
+      if (d >= bestD) continue; // already have something closer; skip the occlusion test
+      if (!this.lineOfSight(mesh.position.x, mesh.position.z)) continue;
+      bestD = d;
+      tx = mesh.position.x;
+      tz = mesh.position.z;
+    }
+    // Nothing in sight: straight down and slightly forward, at the floor the player is standing on.
+    // A FIXED near point rather than "straight down", because pitch alone cannot say "in front of
+    // me" — yaw would still be wherever they happened to be looking, and a pan that only tilts is
+    // easy to miss entirely.
+    if (tx === null || tz === null) {
+      const fx = -Math.sin(this.yaw);
+      const fz = -Math.cos(this.yaw);
+      tx = eye.x + fx * 2;
+      tz = eye.z + fz * 2;
+    }
+    const dx = tx - eye.x;
+    const dz = tz - eye.z;
+    const yaw = Math.atan2(-dx, -dz);
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    // DOWN at the floor where they are, not level. A rat is ~15 cm tall; a horizontal gaze puts it
+    // at the very bottom edge of the frame or off it entirely.
+    const pitch = -Math.atan2(Math.max(0.3, eye.y - 0.05), Math.max(0.5, dist));
+    // The pitch is clamped the same way the snaps are, because a rat close under the player's feet
+    // would otherwise ask for straight down.
+    this.ratPanYaw = yaw;
+    this.ratPanPitch = THREE.MathUtils.clamp(pitch, -1.4, 1.4);
+    this.ratPanUntil = performance.now() + RAT_PAN_MAX_MS;
+    this.ratPanning = true;
+    // `resetCameraMotion` is deliberately NOT called: unlike the station snaps, this motion IS the
+    // beat, and zeroing the measured aim would tell the frame loop the camera had stopped moving
+    // in the middle of turning it.
+  }
+
+  /**
+   * ⚠ THE PAN YIELDS TO THE PLAYER. Called from every input path that writes yaw or pitch, and it
+   * is the whole reason borrowing the posture settle was wrong: a settle runs to completion on a
+   * timer and fights the mouse for the duration, which is how the desk once magnetised the player
+   * to the chair. This one gives up on the first move, so the player is never in a tug-of-war.
+   */
+  private cancelRatPan(): void {
+    this.ratPanning = false;
+  }
+
+  /** Forget the previous frame's aim, so the next measurement starts from a standstill. */
+  /**
+   * The rat-reveal pan (T74): where the camera is being turned to, and whether it still owns the
+   * two axes. Driven by `lookAtRats()`, eased in the frame loop, and **cancelled by any player
+   * input** — see `cancelRatPan` for why that last part is not optional.
+   *
+   * ⚠ Yaw and pitch ONLY. There is deliberately no position here: the first version of this pan
+   * rode the posture settle, which eases `pos` toward a stale `goal.x/z`, and it walked the player
+   * through a wall to the computer desk.
+   */
+  private ratPanYaw = 0;
+  private ratPanPitch = 0;
+  private ratPanning = false;
+  private ratPanUntil = 0;
 
   /** Forget the previous frame's aim, so the next measurement starts from a standstill. */
   private resetCameraMotion(): void {
@@ -6305,6 +6570,11 @@ export class WarehouseRenderer {
   /** delivery crate (T05) — plain box + lid + tape stripes */
   private makePackageProp(pkg: Package): THREE.Group {
     const group = new THREE.Group();
+    // T75: a HOLSTER box is dressed as stock rather than as a shipment — a pale shipping label on
+    // the side and no tape across the top. Deliberately NOT a canvas texture: swiftshader blanks
+    // the first ~10 procedural canvases in a build and returns alpha 0, so a label drawn on a canvas
+    // would read as a blank face in exactly the environment the probes run in (AGENTS.md).
+    if (pkg.holsters) return this.makeHolsterBoxProp();
     const cardboard = new THREE.MeshStandardMaterial({ color: 0x9a7b4f, roughness: 0.95 });
     const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.8), cardboard);
     box.position.y = 0.3;
@@ -6325,6 +6595,101 @@ export class WarehouseRenderer {
     return group;
   }
 
+
+  /**
+   * The stack hiding the log book (T75). Same body as a delivery crate so it behaves identically —
+   * pickable, physical, dropped by the same code — with two changes that make it read as STOCK:
+   * a white shipping label instead of tape, and a slightly paler board.
+   *
+   * ⚠ Built from boxes only. Cones are banned project-wide and there is no reason to reach for one.
+   */
+  private makeHolsterBoxProp(): THREE.Group {
+    const group = new THREE.Group();
+    const board = new THREE.MeshStandardMaterial({ color: 0xa98c5e, roughness: 0.95 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.6, 0.8), board);
+    box.position.y = 0.3;
+    box.castShadow = true;
+    group.add(box);
+    const lid = new THREE.Mesh(
+      new THREE.BoxGeometry(0.84, 0.08, 0.84),
+      new THREE.MeshStandardMaterial({ color: 0x8f7449, roughness: 0.95 })
+    );
+    lid.position.y = 0.62;
+    group.add(lid);
+    // The label: a pale plate on the +z face, with two darker rules across it standing in for
+    // handwriting. Rules rather than glyphs, because a glyph at 0.2 m reads as a smudge.
+    const label = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.26, 0.012),
+      new THREE.MeshStandardMaterial({ color: 0xe8e2d0, roughness: 0.7 })
+    );
+    label.position.set(0, 0.34, 0.406);
+    group.add(label);
+    const ruleMat = new THREE.MeshStandardMaterial({ color: 0x5c5648, roughness: 0.9 });
+    for (const dy of [0.06, -0.02, -0.08]) {
+      const rule = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.016, 0.014), ruleMat);
+      rule.position.set(0, 0.34 + dy, 0.412);
+      group.add(rule);
+    }
+    return group;
+  }
+
+  /**
+   * THE LOG BOOK'S PEDESTAL (T75): a plain column with an open, red-bound ledger on top.
+   *
+   * Built here rather than as a GLB because every piece is a box and the whole point of the prop is
+   * that it reads at a glance from three metres away — a red cover and a pale page block do that,
+   * and a loaded model would not improve it.
+   *
+   * ⚠ The book is drawn OPEN, with the page block splayed either side of a raised spine. A closed
+   * book on a pedestal is a monument; an open one is a desk somebody left mid-entry, which is what
+   * the card claims it is.
+   */
+  private makeLogbookProp(): THREE.Group {
+    const group = new THREE.Group();
+    const stone = new THREE.MeshStandardMaterial({ color: 0x6f6a62, roughness: 0.85 });
+    // Base, shaft, cap — three boxes, no taper, so it reads as a plinth rather than a lamp.
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.1, 0.72), stone);
+    base.position.y = 0.05;
+    group.add(base);
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.86, 0.44), stone);
+    shaft.position.y = 0.53;
+    group.add(shaft);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.08, 0.66), stone);
+    cap.position.y = 1.0;
+    group.add(cap);
+
+    const top = 1.04;
+    const leather = new THREE.MeshStandardMaterial({ color: 0x7d1c1c, roughness: 0.6 });
+    const page = new THREE.MeshStandardMaterial({ color: 0xe4dcc4, roughness: 0.9 });
+    // Covers, flat and splayed outward from the spine.
+    for (const dz of [-0.19, 0.19]) {
+      const cover = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.36), leather);
+      cover.position.set(0, top + 0.015, dz);
+      cover.rotation.x = dz < 0 ? 0.06 : -0.06;
+      group.add(cover);
+    }
+    // Page blocks, sitting on the covers.
+    for (const dz of [-0.17, 0.17]) {
+      const block = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.32), page);
+      block.position.set(0, top + 0.055, dz);
+      group.add(block);
+    }
+    // The spine, raised between them: the one piece that says "a book" and not "two red tiles".
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.09, 0.07), leather);
+    spine.position.set(0, top + 0.06, 0);
+    group.add(spine);
+    // Ruled lines on the near page, as slivers rather than a texture (see makeHolsterBoxProp).
+    const ruleMat = new THREE.MeshStandardMaterial({ color: 0x8a8272, roughness: 0.9 });
+    for (let i = 0; i < 5; i++) {
+      const rule = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.006, 0.008), ruleMat);
+      rule.position.set(0, top + 0.082, 0.08 + i * 0.05);
+      group.add(rule);
+    }
+    group.traverse(o => {
+      o.castShadow = true;
+    });
+    return group;
+  }
 
   /** Storage-room holster pickup (T37). The GLB is a tapered shell with a pistol grip
    *  poking out of the mouth — the grip is the part that reads at warehouse distance;
@@ -6456,7 +6821,16 @@ export class WarehouseRenderer {
    */
   private ratLastPos = new Map<string, { x: number; z: number }>();
 
-  private syncRatProps(state: GameState): void {
+
+
+  /**
+   * Place the rat meshes from live state. ⚠ Called from the FRAME LOOP, not from `sync()` — see
+   * the call site for why that distinction is the whole fix.
+   *
+   * `dt` is in seconds and drives the heading ease, so the turn takes the same wall-clock time at
+   * any frame rate.
+   */
+  private syncRatProps(state: GameState, dt: number): void {
     const rats = state.rats ?? [];
     for (const rat of rats) {
       if (this.ratMeshes.has(rat.id)) continue;
@@ -6476,14 +6850,27 @@ export class WarehouseRenderer {
       const prop = this.ratMeshes.get(rat.id);
       if (!prop) continue;
       prop.position.set(rat.x, 0, rat.z);
-      // Face the way it is going. The GLB's muzzle is its local +X, and a rotation of θ about Y
-      // sends local +X to (cos θ, 0, −sin θ), so matching that to the step gives atan2(−dz, dx).
-      // Below a hair of movement the heading is noise and is left alone, or a parked rat spins.
-      const prev = this.ratLastPos.get(rat.id);
-      if (prev) {
-        const dx = rat.x - prev.x;
-        const dz = rat.z - prev.z;
-        if (dx * dx + dz * dz > 1e-6) prop.rotation.y = Math.atan2(-dz, dx);
+      // Face the way it is going, EASED rather than snapped (T74).
+      //
+      // ⚠ The engine now carries a smoothed heading (`rat.hd`) and this reads that instead of
+      // deriving one from last frame's position. Deriving it here is what made the body flick:
+      // two positions a frame apart give a heading that is all noise when the rat is slow, and a
+      // reversal read as an instant 180° turn. The engine's heading is already continuous, so the
+      // mesh only has to follow it.
+      //
+      // ⚠ Still rotation ONLY. `consumeRat` is aimed through `nearby()`, which ranks a rat by its
+      // STATE position — a renderer-side position offset would put the prompt on an empty patch of
+      // floor. Rotating the mesh cannot do that, which is why the easing is safe to keep here.
+      if (rat.hd !== undefined) {
+        const cur = prop.rotation.y;
+        let diff = rat.hd - cur;
+        // Shortest way round, or a rat crossing ±π unwinds the long way and looks like a spin.
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        // ⚠ Scaled by `dt`, not a fixed fraction per frame — see the constant. Clamped at 1 so a
+        // long frame (the clock caps dt, but a tab restore can still deliver one) snaps rather
+        // than overshooting past the heading.
+        prop.rotation.y = cur + diff * Math.min(1, RAT_HEADING_EASE * dt);
       }
       this.ratLastPos.set(rat.id, { x: rat.x, z: rat.z });
     }
@@ -7010,12 +7397,20 @@ export class WarehouseRenderer {
     // player's. Left live it fought the ease on every axis it owns, which is also how a settle
     // could be pushed off its arrival for as long as the player kept moving the mouse.
     if (!this.locked || this.busy) return;
+    // ⚠ The pan yields to the mouse BEFORE it is applied, not after: easing toward a target the
+    // player is simultaneously moving away from is the tug-of-war `cancelRatPan` exists to avoid.
+    this.cancelRatPan();
     this.yaw -= e.movementX * 0.0022;
     this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * 0.0022, -1.4, 1.4);
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === 'Backquote') this.togglePerf();
+    // ⚠ WASD ends the reveal pan too. The camera turning down to watch rats while the player walks
+    // away from them is the same failure as the settle dragging them through a wall, arrived at
+    // from the other side: the pan owns the aim and the player owns the body, and the two should
+    // never be pulling in different directions.
+    if (MOVE_KEYS.has(e.code)) this.cancelRatPan();
     this.keys.add(e.code);
   };
   private onKeyUp = (e: KeyboardEvent): void => {

@@ -3,7 +3,10 @@
   "_tokens": {
     "count": "a whole number (guns, consignments)",
     "amount": "money, already formatted to 2dp without a currency symbol",
-    "consignments": "\"consignment\" or \"consignments\" — pluralised by the caller"
+    "consignments": "\"consignment\" or \"consignments\" — pluralised by the caller",
+    "unmatched": "a whole number — consignments the ATF could not match to a record (T75)",
+    "handled": "a whole number — consignments transferred in the assessed period (T75)",
+    "percent": "a whole number with no % sign — the unmatched share of documented transfers (T75)"
   },
   "mail": [
     {
@@ -41,6 +44,13 @@
       "from": "Auction House",
       "subject": "Settlement statement — +{amount}",
       "body": "Today's auction cleared {count} {consignments}. Proceeds of {amount} have been deposited to your account. Fees were not disclosed.",
+      "delivery": "normal"
+    },
+    {
+      "key": "atf-fine",
+      "from": "Bureau of Alcohol, Tobacco & Firearms",
+      "subject": "Notice of violation — {amount} assessed",
+      "body": "An inspection of your records found that {unmatched} of {handled} consignments transferred this period could not be matched to an acquisition or disposition record.\n\nA penalty of {amount} has been assessed — {percent}% of your documented transfers. This amount will be withheld from future transfers until satisfied.\n\nRecord every firearm on the acquisition and disposition log. Failure to maintain records is itself a violation.",
       "delivery": "normal"
     },
     {
