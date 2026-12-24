@@ -3420,12 +3420,23 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   }
 
   private dueString(ms: number = this.engine.engine.billDueInMs()): string {
-    // Mirrors trading.component.ts. Without this a disarmed schedule (back-rent grace,
-    // or a maxOccurrences stop) formats Infinity as "InfinityD" on screen.
+    // Without this a disarmed schedule (back-rent grace, or a maxOccurrences stop) formats
+    // Infinity as "InfinityD" on screen.
+    //
+    // ⚠ THE UNIT IS GAME TIME, NOT WALL TIME (2026-12-30). `state.elapsedMs` runs at
+    // INGAME_SPEED = 60: measured live, 60,000 elapsed ms is exactly ONE game hour, which is
+    // `DELIRIUM_GAME_HOUR_MS` in the engine. This divided by 3,600,000 — a wall-clock hour — so
+    // every countdown read 60× too small: the rent armed 54.9 GAME DAYS out printed "21H", which
+    // is not a slightly-off number, it is "due tonight" followed by a bill that never comes. That
+    // is most of why the schedule looked unscheduled rather than merely unlisted.
+    //
+    // (This used to say it mirrored trading.component.ts. That file is gone; there is one
+    // formatter and it was the one that was wrong.)
     if (!Number.isFinite(ms)) return '—';
-    const hrs = Math.floor(ms / 3_600_000);
+    const GAME_HOUR = 60_000;
+    const hrs = Math.floor(ms / GAME_HOUR);
     if (hrs >= 24) return `${Math.floor(hrs / 24)}D ${hrs % 24}H`;
-    return `${hrs}H ${Math.floor((ms % 3_600_000) / 60_000)}M`;
+    return `${hrs}H ${Math.floor((ms % GAME_HOUR) / 1000)}M`;
   }
 
   private deferCost(): number {
@@ -3617,10 +3628,27 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
         // describing a bill that does not exist. drawBarRows skips an empty state, so this
         // leaves a clean row rather than a row of spaces.
         state: (() => {
-          const bill = this.engine.engine.nearestBill();
-          return bill
-            ? `BILL ${money(this.engine.engine.owed(bill))} DUE ${this.dueString(this.engine.engine.billDueInMs())}`
-            : '';
+          const eng = this.engine.engine;
+          const bill = eng.nearestBill();
+          if (bill) {
+            return `BILL ${money(eng.owed(bill))} DUE ${this.dueString(eng.billDueInMs())}`;
+          }
+          // NO BILL IN THE QUEUE — and that is the normal state, not an error. A bill only enters
+          // the queue when the scheduler FIRES it, a month after it is armed, so for almost the whole
+          // run this branch is the one that runs. Returning '' here is why the tab looked like it had
+          // no schedule at all: the rent was armed and counting down and the row said nothing.
+          //
+          // The two empty reasons are different facts and the player is entitled to which one they
+          // are in. `billOnHold` is rent held by the back-rent deficit — T73 — and it is the state a
+          // NEW player is actually in, so it gets named rather than left blank.
+          if (eng.billOnHold) {
+            return `RENT ON HOLD — CLEAR THE ${money(eng.debtOutstanding)} BACK RENT`;
+          }
+          const spawn = eng.nextBillSpawnInMs();
+          if (!Number.isFinite(spawn)) return '';
+          // The amount is `billAmount`, the same scalar `spawnBill` stamps onto the bill it creates,
+          // so this cannot disagree with the figure the bill itself carries when it arrives.
+          return `NEXT RENT ${money(eng.state.billAmount)} IN ${this.dueString(spawn)}`;
         })(),
         // No navKeys() here. The menu bar already carries every app switch, and this row is
         // the finance row: it says what you can do ON the finance screen. F2 MAIL / F3 DESK

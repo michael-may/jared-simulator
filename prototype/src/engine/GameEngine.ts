@@ -609,10 +609,25 @@ const DELIRIUM_WAKE_FULL_H = 40;
  * at the same threshold the FILTH meter uses, so a filthy warehouse alone cannot delirium you —
  * it adds pressure to a night, it does not replace one.
  */
-const DELIRIUM_FILTH_WEIGHT = 0.45;
+export const DELIRIUM_FILTH_WEIGHT = 0.45;
 
 /** The wake half's share. The two shares sum to 1, so `level` stays 0..1 whatever the mix. */
 export const DELIRIUM_WAKE_WEIGHT = 1 - DELIRIUM_FILTH_WEIGHT;
+
+/**
+ * ⚠ PROVISIONAL TUNING (2026-12-30). Delirium's filth term maxes at this MULTIPLE of the mess that
+ * was already in the building on the player's first walk-in, not at the absolute "filthy" density.
+ *
+ * The opening stock is 94 items (60 `start-trash-*` + ~34 seeded guns) and `FILTH_BAD_DENSITY` is
+ * calibrated at 95 — the same number. So the absolute meter reads 0.985 before the player has done
+ * anything, and weighting it at 0.45 parked delirium at 0.443 = TIER 2 on arrival. Ruling: "that's
+ * too fast a ramp." Measuring the mess ABOVE the entry baseline turns the opening stock from a floor
+ * into a zero, and this multiple is how much further it has to go.
+ *
+ * 2 means "max out at roughly twice the opening mess" — about 94 further items, which is a full day
+ * of not shipping. It is a number to playtest, not a designed one.
+ */
+export const FILTH_DELIRIUM_MAX_MULT = 2;
 
 /**
  * One entry per delirium effect, in the order T67 §3a lists them.
@@ -1187,6 +1202,7 @@ function freshState(slot: number): GameState {
     scheduled: [],
     warehouseUnlocked: false,
     warehouseVisited: false,
+    filthBaseline: 0,
     lastSettledDay: '',
     lastDividendDay: '',
     timeScale: 1,
@@ -3501,6 +3517,10 @@ export class GameEngine {
         // warehouse is an accounting event that fires at the desk; this is the player standing in the
         // room. Delirium ignores filth until then — see `rampDelirium`.
         s.warehouseVisited = true;
+        // ⚠ The baseline is taken HERE, on the walk-in, not lazily on the first ramp tick. By then
+        // the player could have cleaned or made a mess, and a baseline captured after the fact would
+        // score the ramp against a room that no longer exists.
+        s.filthBaseline = this.filthDensity(s);
         return { ok: true };
       }
       case 'toMenu': {
@@ -4618,6 +4638,29 @@ export class GameEngine {
   }
 
   /**
+   * Filth AS DELIRIUM SEEES IT: the mess above the first-walk-in baseline, not the absolute.
+   *
+   * ⚠ Deliberately NOT `filthFrac`, and the two must not be merged. `filthFrac` is the HUD's number
+   * and it is honest about the building as it stands — a player who walks into the seeded stock and
+   * sees 98% is being told the truth about the room. Delirium is a different question ("how much
+   * mess have I made?"), and answering it with the same figure is what made the bar start at tier 2.
+   * One number cannot be both "how dirty is this" and "how dirty has it got".
+   *
+   * The baseline is captured on the first `goToWarehouse` rather than derived from the stock list, so
+   * retuning `START_TRASH_COUNT` or the seeded guns retunes this with it. A player who enters a
+   * warehouse that is already clean gets a baseline near 0 and the term behaves like the old one.
+   */
+  deliriumFilth(s: GameState): number {
+    const base = s.filthBaseline ?? 0;
+    const dens = this.filthDensity(s);
+    if (dens <= base) return 0;
+    // Twice the opening mess when there was an opening mess; otherwise the absolute density, which
+    // is the only scale available and the only one that means anything for a clean entry.
+    const span = base > 0 ? base * (FILTH_DELIRIUM_MAX_MULT - 1) : FILTH_BAD_DENSITY;
+    return Math.min(1, (dens - base) / span);
+  }
+
+  /**
    * T68 req. 4 (settled) — filth is a DENSITY over the whole map, not a count against a ceiling.
    *
    * What counts: every trash item, every gun, and every rat — EXCEPT anything on the sale floor
@@ -4874,7 +4917,7 @@ export class GameEngine {
       // TIER 2 — on the very tick the warehouse opened, which is what "I'm getting delirium immediately
       // after paying the bill" was. The filth term is a modifier for mess the player makes; on day one
       // there is no mess yet to speak of, so the ramp is the awake term alone and it starts at zero.
-      const filth = s.warehouseVisited ? this.filthFrac(s) : 0;
+      const filth = s.warehouseVisited ? this.deliriumFilth(s) : 0;
       d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
     }
 
