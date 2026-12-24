@@ -16,7 +16,7 @@ import {   OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT, FRONT_D
   STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
   LOGBOOK_POS,
   LOGBOOK_RANGE,
-  IMMUTABLE_ROOM_NAME } from '../engine/GameEngine';
+  IMMUTABLE_ROOM_NAME, roomIsExempt } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import type { FoulRegion } from '../engine/fouling';
 import { photoRoomLight, photoTubeFlicker, ROOM_RECTS, ROOM_COLORS } from '../engine/GameEngine';
@@ -4088,7 +4088,9 @@ export class WarehouseRenderer {
    */
   canSwap(a: string, b: string): boolean {
     if (a === b) return false;
-    if (a === IMMUTABLE_ROOM_NAME || b === IMMUTABLE_ROOM_NAME) return false;
+    // ⚠ The exempt SET, not just the main work room. The Loading Dock was moving, and it must not: it
+    // holds DELIVERY_ZONE and the whole seeded stock, and those anchors do not travel yet (§16.3).
+    if (roomIsExempt(a) || roomIsExempt(b)) return false;
     return ROOMS.some((r) => r.name === a) && ROOMS.some((r) => r.name === b);
   }
 

@@ -639,3 +639,38 @@ definition, so it could never have failed.
 
 Engine anchors — `OUTGOING_ZONE`, `STAGE_*`, `DELIVERY_ZONE`, `LOGBOOK_POS` — are still module
 constants, so staged-gun slots and interaction points do not follow their rooms.
+
+## 19. ⚠ The Loading Dock was moving, and it must not
+
+*"the loading dock is now moving which was supposed to be excluded."*
+
+It was excluded — **by the rule that no longer exists.** The dock was kept out by the dimension/row
+gating (§11–13), and §18 replaced that gate with "the renderer decides", which knew only about the Main
+Work Room. **Removing a rule removes every room it was accidentally protecting too.** The dock slipped
+through on the first press.
+
+### 19.1 Why the dock is exempt — a DIFFERENT reason from the work room's
+
+- **Main Work Room** — the Outside Place hangs off it; §4.8c rules the outside static.
+- **Loading Dock** — it holds `DELIVERY_ZONE` (−15..−7 × 0..10, inside the dock's −17..−5 × −2..12) and
+  the **entire seeded stock** (~34 guns on a fresh run). Those are engine anchors and world constants
+  that do **not** travel with a room (§16.3), so a swapped dock would leave the delivery crates and the
+  start stock behind in whatever room it became.
+
+So `IMMUTABLE_ROOM_NAMES` is a **set**, not a second constant: the two rooms are exempt for different
+reasons, and folding them into one name would hide which rule applies to the next exemption added.
+`roomIsExempt(name)` is the single question both layers ask. **When the anchors move (§16.3), this entry
+should be re-litigated rather than inherited.**
+
+### 19.2 Both layers, because they are two rules
+
+`applyRoomSwap` refuses a pair touching either room, and `pickRoomPair` never *chooses* one. The second
+matters independently: a chooser that keeps handing back a refused pair is the dead-button bug from §15
+wearing a different hat.
+
+Measured over 25 forced presses: **25 ok / 0 fail, dock touched 0 times, 34 guns still in the dock**,
+spread over **13 distinct pairs** among the five movable rooms.
+
+`test-roomswap` now covers it with a **positive control in the same fixture** (Office↔Photo still
+performs, so the block cannot pass by refusing everything) and **400 picks** asserting no exempt room is
+ever chosen — plus a control that the chooser still returns a pair 40+/50 times.

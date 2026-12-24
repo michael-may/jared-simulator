@@ -1,5 +1,5 @@
 export type { RoomFootprint } from '../../engine/GameEngine';
-export { roomsMayExchange, IMMUTABLE_ROOM_NAME, pickRoomPair } from '../../engine/GameEngine';
+export { roomsMayExchange, IMMUTABLE_ROOM_NAME, IMMUTABLE_ROOM_NAMES, roomIsExempt, pickRoomPair } from '../../engine/GameEngine';
 /**
  * The clean bench and the photo station (tickets/T69).
  *

@@ -6155,7 +6155,7 @@ export const ROOM_COLORS: readonly number[] = [
 export function applyRoomSwap(s: GameState, a: string, b: string): string[] | null {
   if (a === b) return null;
   // ⚠ `station-rigs` owns this constant and the engine cannot import app/, so it is spelled here.
-  if (a === 'Main Work Room' || b === 'Main Work Room') return null;
+  if (roomIsExempt(a) || roomIsExempt(b)) return null;
   const ra = ROOM_RECTS.find((r) => r.name === a);
   const rb = ROOM_RECTS.find((r) => r.name === b);
   if (!ra || !rb) return null;
@@ -6309,6 +6309,31 @@ export function roomsMayExchange(a: RoomFootprint, b: RoomFootprint): boolean {
 export const IMMUTABLE_ROOM_NAME = 'Main Work Room';
 
 /**
+ * Every room that may NEVER take part in a swap, on either side of a pair.
+ *
+ * ⚠ The Main Work Room, because the Outside Place hangs off it and §4.8c rules the outside stays static.
+ *
+ * ⚠ THE LOADING DOCK, for a different reason: it holds `DELIVERY_ZONE` (-15..-7 x 0..10, which sits
+ * inside the dock's -17..-5 x -2..12) and the entire seeded stock — a fresh run puts ~34 guns there.
+ * Those are engine anchors and world constants that do NOT move with a room (§16.3 of the ticket), so
+ * relocating the dock would leave the delivery crates and the start stock behind in the room the dock
+ * used to be. It is exempt until the anchors move, and when they do this entry should be re-litigated
+ * rather than inherited.
+ *
+ * A set and not two constants because the two rooms are exempt for DIFFERENT reasons, and folding them
+ * into one name would hide that — the next person to add an exemption would not know which rule applies.
+ */
+export const IMMUTABLE_ROOM_NAMES: ReadonlySet<string> = new Set<string>([
+  IMMUTABLE_ROOM_NAME,
+  'Loading Dock',
+]);
+
+/** May this room take part in a swap at all? */
+export function roomIsExempt(name: string): boolean {
+  return IMMUTABLE_ROOM_NAMES.has(name);
+}
+
+/**
  * Choose the pair to exchange, or null.
  *
  * Pure, and it refuses rather than guessing: every reason not to move is a return of null, because a
@@ -6356,10 +6381,10 @@ export function pickRoomPair(
   for (let i = 0; i < names.length; i++) {
     // The exempt room is excluded from BOTH sides of every pair, and a room the player can see is
     // excluded the same way — a pair is only legal if neither half may move.
-    if (names[i] === IMMUTABLE_ROOM_NAME) continue;
+    if (roomIsExempt(names[i])) continue;
     if (seen.has(names[i])) continue;
     for (let j = i + 1; j < names.length; j++) {
-      if (names[j] === IMMUTABLE_ROOM_NAME) continue;
+      if (roomIsExempt(names[j])) continue;
       if (seen.has(names[j])) continue;
       pairs.push([i, j]);
     }
