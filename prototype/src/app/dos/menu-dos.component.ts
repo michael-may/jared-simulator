@@ -14,48 +14,6 @@ import { drawLogo } from './logo';
 import { GAME_VERSION } from './version';
 import { DosMouse } from './dos-mouse';
 
-/** Bundled runtime libraries + their licenses (prototype: links stand in for the real
- *  license texts, which the proper build ships inline). Shared with the modern menu —
- *  one list, two renderings, so they cannot disagree about what is bundled. */
-export const LICENSES = [
-  {
-    name: 'lightweight-charts',
-    license: 'Apache License 2.0',
-    copyright: '© TradingView Team',
-    url: 'https://github.com/tradingview/lightweight-charts/blob/master/LICENSE',
-  },
-  {
-    name: '@dimforge/rapier3d-compat',
-    license: 'Apache License 2.0',
-    copyright: '© Dimforge',
-    url: 'https://github.com/dimforge/rapier.rs',
-  },
-  {
-    name: 'three',
-    license: 'MIT License',
-    copyright: '© 2010–2026 three.js authors',
-    url: 'https://github.com/mrdoob/three.js/blob/dev/LICENSE',
-  },
-  {
-    name: 'Angular',
-    license: 'MIT License',
-    copyright: '© Google',
-    url: 'https://github.com/angular/angular/blob/main/LICENSE',
-  },
-  {
-    name: 'rxjs',
-    license: 'MIT License',
-    copyright: '© Google',
-    url: 'https://github.com/reactivex/rxjs/blob/master/LICENSE.md',
-  },
-  {
-    name: 'tslib',
-    license: '0BSD',
-    copyright: '© Microsoft',
-    url: 'https://github.com/tslib/tslib/blob/main/LICENSE.txt',
-  },
-];
-
 /**
  * MS-DOS main menu (T13). The baseline presentation opens here, so the first screen a
  * player sees is the terminal — which is also the reason this is keyboard-only: the
@@ -79,8 +37,6 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
 
   private slots: (SaveMeta | null)[] = [];
   private sel = 0;
-  private showLicenses = false;
-  private licSel = 0;
   /** status line, DOS-style: the machine answers rather than staying silent */
   private note = '';
   /** Which slot is being asked about, or null when nothing is being asked.
@@ -133,18 +89,6 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
   @HostListener('window:keydown', ['$event'])
   onKey(e: KeyboardEvent): void {
     const k = e.key;
-    if (this.showLicenses) {
-      if (k === 'Escape' || k === 'Enter' || k.toLowerCase() === 'q') {
-        this.showLicenses = false;
-      } else if (k === 'ArrowDown' || k === 'Tab') {
-        this.licSel = (this.licSel + 1) % LICENSES.length;
-      } else if (k === 'ArrowUp') {
-        this.licSel = (this.licSel - 1 + LICENSES.length) % LICENSES.length;
-      }
-      e.preventDefault();
-      return;
-    }
-
     // The confirm owns every key while it is up. Not a guard inside each branch: an
     // early return here is the whole of the rule, so no new key can accidentally reach
     // the list underneath it without also having to pass through the modal.
@@ -170,7 +114,6 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     const n = this.slots.length;
     if (k === 'ArrowDown') this.sel = (this.sel + 1) % n;
     else if (k === 'ArrowUp') this.sel = (this.sel - 1 + n) % n;
-    else if (k.toLowerCase() === 'l') this.showLicenses = true;
     // ONE verb to start something, and it means whatever the slot is (T17). `Enter` on an
     // empty slot creates, on a full one it loads. `N` is gone rather than left as a second
     // key for the same thing: an unused binding that looks live is a lie in the legend.
@@ -332,9 +275,6 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     t.hline(4, 16, W - 8, '─', { fg: C.dgrey });
     t.str(4, 17, 'UP/DN SELECT   ENTER START/LOAD   X ERASE   ', { fg: C.dgrey });
     // The key legend doubles as the mouse legend: click the word, get the action.
-    t.str(47, 17, 'L LICENSES', { fg: C.cyan });
-    t.hit(47, 17, 11, 1, 'licenses');
-    this.mouse.on('licenses', () => (this.showLicenses = true));
 
     // The machine answers. A silent menu is indistinguishable from a broken one.
     if (this.note) t.strFit(4, 19, `> ${this.note}`, W - 8, { fg: C.lgreen });
@@ -347,7 +287,6 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     if (this.confirmErase !== null) this.drawConfirm(t);
     if (this.nameSlot !== null) this.drawName(t);
 
-    if (this.showLicenses) this.drawLicenses(t);
 
     const html = t.toHTML();
     if (html === this.lastHtml) return;
@@ -438,22 +377,5 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     })}`;
   }
 
-  private drawLicenses(t: Term): void {
-    const W = MenuDosComponent.W;
-    t.fill(6, 3, W - 12, 19, ' ', { fg: C.grey, bg: C.black });
-    t.box(6, 3, W - 12, 19, { fg: C.cyan }, ' THIRD-PARTY LICENSES ');
-    t.strFit(8, 4, 'Bundled libraries. URLs are printed, not linked —', W - 16, { fg: C.dgrey });
-    t.strFit(8, 5, 'there is no pointer device in this mode.', W - 16, { fg: C.dgrey });
-    LICENSES.forEach((l, i) => {
-      const y = 7 + i * 2;
-      const on = i === this.licSel;
-      const st = on ? { fg: C.black, bg: C.cyan } : { fg: C.white, bg: C.black };
-      t.strFit(8, y, l.name, W - 16, st);
-      t.strRight(0, y, l.license, W - 8, st);
-      t.hit(8, y, W - 16, 2, `lic-${i}`);
-      this.mouse.on(`lic-${i}`, () => (this.licSel = i));
-      t.strFit(10, y + 1, l.copyright, W - 20, { fg: C.dgrey });
-    });
-    t.strCenter(0, 20, 'ESC CLOSE', W - 12, { fg: C.yellow });
-  }
+
 }

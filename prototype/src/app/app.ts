@@ -131,9 +131,9 @@ export class App {
    * reaches the panel. Writing a second reclaim path would have two things deciding when the
    * mouse comes back, and the gate is the one that already knows about modals.
    *
-   * The release itself lives in the constructor's effect below, not here: the 🛠 button toggles
-   * the same signal through the panel's two-way binding, and a release wired to this handler
-   * would miss that route.
+   * The release itself lives in the constructor's effect below, not here: "the panel is open"
+   * is expressed ONCE, as a signal, and a release wired to this handler would miss any other
+   * route that sets it.
    */
 
   constructor(
@@ -162,8 +162,9 @@ export class App {
     }
 
     // Opening the debug panel releases the mouse (see onGlobalKey for why). An effect rather
-    // than a call in the key handler: the 🛠 button toggles the same signal through the panel's
-    // two-way binding. It re-runs only when the signal CHANGES, and exitPointerLock() is a
+    // than a call in the key handler, because the signal is the one expression of "the panel is
+    // open" and whichever route sets it, the release follows. It re-runs only when the signal
+    // CHANGES, and exitPointerLock() is a
     // no-op where nothing is locked, so this is inert at the desk and correct in the warehouse
     // without either view being special-cased. Reclaiming is the warehouse's own click-to-play
     // gate, which the release drops — no second path here.

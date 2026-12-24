@@ -19,9 +19,9 @@ const SPEEDS = [0.5, 1, 2, 5, 20];
   styleUrl: './debug.component.scss',
 })
 export class DebugComponent {
-  /** Two-way, and owned by `App`: the 🛠 button and the double-` shortcut are two
-   *  entry points to one panel. If each held its own flag, opening one would leave the
-   *  other showing a stale 🛠 that closes nothing. */
+  /** Two-way, and owned by `App`: the double-` shortcut opens it, and the panel CLOSES ITSELF
+   *  (leaving pointer lock, the save wipe). Two flags would mean the shortcut toggling a value
+   *  the panel was not reading. */
   readonly open = model(false);
   /** Coords overlay in the warehouse (the warehouse also toggles it with G). */
   readonly flags: DebugFlags;
@@ -92,10 +92,6 @@ export class DebugComponent {
   clearLocalData(): void {
     localStorage.clear();
     location.reload();
-  }
-
-  toggle(): void {
-    this.open.update((v) => !v);
   }
 
   setTimeScale(v: number): void {

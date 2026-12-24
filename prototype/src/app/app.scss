@@ -150,10 +150,10 @@ app-debug.dos-debug {
      STATUS box, which is the one thing a developer may want to look at WHILE the panel is
      open (the mult-bar tiers are set from here). Anchored left, it clears that column. */
   left: 16px;
-  /* The button's height, kept on the host even though the button has moved out of flow (see
-     below). The panel hangs off the host at `top: 110%`, so a host that collapsed to zero would
-     pull the panel up to y 10 — the button was supposed to move, not the panel. 32px is the
-     toggle's measured box; it is here to hold a position still, not to describe the button. */
+  /* The host is a bare anchor now — its 🛠 toggle button was removed and the panel is opened
+     with the double-backtick, so nothing in here has content. The min-height still matters: the
+     panel hangs off the host at `top: 110%`, so a host that collapsed to zero would pull the
+     panel up to y 10. It holds the panel where it has always been. */
   min-height: 32px;
   z-index: 60;
   /* The PANEL's anchor is NOT set here. A parent stylesheet cannot reach into a child
@@ -164,11 +164,10 @@ app-debug.dos-debug {
      had moved to the left edge, which hung 260px of panel off the side of the screen. */
 }
 
-/* ⚠ The BUTTON's own rule is NOT here. `.debug-toggle` lives in debug.component's template, so a
-   selector in this file compiles to `... .debug-toggle[_ngcontent-<app>]` and matches nothing —
-   the same trap the note above describes, walked into once already. It lives in
-   debug.component.scss as `:host(.dos-debug) .debug-toggle`. Only the HOST may be styled here,
-   because the host element is the one written in app.html. */
+/* ⚠ Only the HOST may be styled from this file. The host element is written in app.html, so a
+   selector here compiles with app's scope attribute; anything INSIDE debug.component's template
+   compiles to `... .thing[_ngcontent-<app>]` and matches nothing — silently, with a green build.
+   That trap was walked into once, over a rule that looked correct in the served CSS. */
 
 /*
   SYSTEM PAUSED keeps only the positioning and the dim. The CARD itself is drawn by
