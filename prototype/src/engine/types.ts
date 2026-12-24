@@ -743,6 +743,22 @@ export interface GameState {
   marketRegime: { kind: 'bull' | 'crash'; untilMs: number } | null;
   /** business account/UI revealed after the first warehouse kick */
   warehouseUnlocked: boolean;
+  /**
+   * Has the player ever stood IN the warehouse (2026-12-30, ruling: "ignore filth until the user
+   * enters the warehouse for the first time").
+   *
+   * ⚠ NOT the same question as `warehouseUnlocked`, and the two were being used as one. Unlocking is
+   * an accounting event — clearing the back rent, or the first regular session close — and it happens
+   * while the player is still at the DESK. Filth is a property of a room they have not seen. Counting
+   * it before that first walk-in put delirium at 0.44 (tier 2) on the tick the warehouse opened, with
+   * no ramp to watch: the opening stock is 94 items and "filthy" is 95, so the meter read 98.5% before
+   * the player had done anything at all.
+   *
+   * Set once, on the first `goToWarehouse`, and never cleared — a player who walks out and back in has
+   * still been in there. Not a flag-namespace entry: `state.flags` is for content conditions, and this
+   * is engine state with a type on it (the same distinction the delirium gate records).
+   */
+  warehouseVisited: boolean;
   /** in-game date string of the last auction settlement (one per business day, SETTLEMENT_HOUR) */
   lastSettledDay: string;
   /**

@@ -612,7 +612,7 @@ const DELIRIUM_WAKE_FULL_H = 40;
 const DELIRIUM_FILTH_WEIGHT = 0.45;
 
 /** The wake half's share. The two shares sum to 1, so `level` stays 0..1 whatever the mix. */
-const DELIRIUM_WAKE_WEIGHT = 1 - DELIRIUM_FILTH_WEIGHT;
+export const DELIRIUM_WAKE_WEIGHT = 1 - DELIRIUM_FILTH_WEIGHT;
 
 /**
  * One entry per delirium effect, in the order T67 §3a lists them.
@@ -1186,6 +1186,7 @@ function freshState(slot: number): GameState {
     bills: [],
     scheduled: [],
     warehouseUnlocked: false,
+    warehouseVisited: false,
     lastSettledDay: '',
     lastDividendDay: '',
     timeScale: 1,
@@ -3496,6 +3497,10 @@ export class GameEngine {
         // the gate applies to the warehouse→trading direction (returnToTrading)
         if (!s.warehouseUnlocked) return fail('Warehouse not unlocked');
         s.phase = 'warehouse';
+        // ⚠ THE FIRST WALK-IN IS WHAT MAKES FILTH MEAN anything (2026-12-30, ruling). Unlocking the
+        // warehouse is an accounting event that fires at the desk; this is the player standing in the
+        // room. Delirium ignores filth until then — see `rampDelirium`.
+        s.warehouseVisited = true;
         return { ok: true };
       }
       case 'toMenu': {
@@ -4859,7 +4864,17 @@ export class GameEngine {
       const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
       const nightH = Math.min(since8pm, hoursAwake);
       const wake = Math.min(1, Math.max(0, nightH / DELIRIUM_NIGHT_SPAN_H));
-      const filth = this.filthFrac(s);
+      // ⚠ FILTH IS IGNORED UNTIL THE PLAYER HAS ENTERED THE WAREHOUSE (2026-12-30, ruling: "just
+      // IGNORE filth until the user enters the warehouse for the first time").
+      //
+      // `warehouseUnlocked` is NOT "has been in the room": it is an accounting event — clearing the
+      // back rent, or the first regular session close — and it fires while the player is still at the
+      // desk. The opening stock is 94 items (34 guns + 60 `start-trash-*`) and "filthy" is 95, so the
+      // meter reads 98.5% before anything has been done. Weighting that in put delirium at 0.44 —
+      // TIER 2 — on the very tick the warehouse opened, which is what "I'm getting delirium immediately
+      // after paying the bill" was. The filth term is a modifier for mess the player makes; on day one
+      // there is no mess yet to speak of, so the ramp is the awake term alone and it starts at zero.
+      const filth = s.warehouseVisited ? this.filthFrac(s) : 0;
       d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
     }
 

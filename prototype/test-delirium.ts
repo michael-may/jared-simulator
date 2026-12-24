@@ -1,7 +1,7 @@
 // T67 targeted probe: the delirium gate, the ramp, sleep reset, holster spend,
 // the trash-removal bug at the ENGINE level, and the filth ceiling sharing one number.
 import { GameEngine } from './src/engine/GameEngine';
-import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_EFFECTS, DELIRIUM_PREVALENCE, FILTH_BAD_DENSITY, FILTH_AREA_M2 } from './src/engine/GameEngine';
+import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_EFFECTS, DELIRIUM_PREVALENCE, FILTH_BAD_DENSITY, FILTH_AREA_M2, DELIRIUM_WAKE_WEIGHT } from './src/engine/GameEngine';
 import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
 import { isBusinessDay } from './src/engine/MarketCalendar';
 
@@ -542,6 +542,61 @@ console.log('\n§12 CONSUMABLES — rat +0.4 step, holster -0.6 step, holsters r
   e.tick(1000);
   check('it does not re-fire on the same day',
     s.holsters.every(x => x.collected), 'restocked twice in one day');
+}
+
+// ---- §13 the first walk-in gate: filth is IGNORED until the player has been in the room -------
+// 2026-12-30 ruling: "just IGNORE filth until the user enters the warehouse for the first time."
+//
+// ⚠ The control here excludes exactly the condition under test. Filth alone tops out at
+// WAKE_WEIGHT-off * FILTH_WEIGHT = 0.443, and that number is the whole point: the opening stock is
+// 94 items and "filthy" is 95, so a ramp that counts filth before the first walk-in puts the player
+// at TIER 2 on the tick the warehouse unlocks — which is the bug this gate exists to remove. A test
+// that only checked "level is 0 before walking in" would also pass on a ramp that never ran at all,
+// so the same fixture has to show the level RISING once the flag flips.
+console.log('\n\u00a713 FIRST WALK-IN \u2014 filth does not count until the room has been entered');
+{
+  // ⚠ THE ASSERTION IS "FILTH CHANGES NOTHING", NOT "LEVEL IS ZERO". The awake term still runs
+  // before the walk-in — the ruling was to ignore FILTH, not the ramp — and at 30 h awake / 02:00
+  // it sits at WAKE_WEIGHT = 0.55 on its own. An earlier version of this section asserted level === 0
+  // and failed on a build that was behaving correctly.
+  //
+  // So the fixture runs the SAME clock twice, clean floor and filthy floor, and compares them. Before
+  // the walk-in the two must be identical; after it, the filthy one must be higher. That control
+  // excludes exactly the condition under test, and it cannot pass on a ramp that never ran.
+  const run = (filthy: boolean, walkedIn: boolean) => {
+    const e = boot();
+    e.dispatch({ type: 'debugUnlockWarehouse' } as any);   // the accounting event, at the desk
+    if (walkedIn) e.dispatch({ type: 'goToWarehouse' } as any);
+    const s = e.state!;
+    if (filthy) filthTo(s, 40); else cleanFloor(s);
+    s.delirium = { level: 0, tier: 0, sinceSleepMs: 30 * HOUR };
+    atHour(e, 2);
+    e['rampDelirium'](HOUR);
+    return { e, s, level: s.delirium!.level, tier: s.delirium!.tier, frac: e.filthFrac(s) };
+  };
+
+  const dirty = run(true, false);
+  const clean = run(false, false);
+  check('unlocked but never entered', dirty.s.warehouseUnlocked === true && dirty.s.warehouseVisited === false);
+  check('the floor really is filthy (input control)', dirty.frac > 0.9, `filthFrac=${dirty.frac}`);
+  check('the ramp really did run (not a frozen world)', dirty.level > 0, `level=${dirty.level}`);
+  check('⚠ filth is IGNORED before the first walk-in: filthy == clean',
+    dirty.level === clean.level, `filthy=${dirty.level} clean=${clean.level}`);
+  check('and so is the tier', dirty.tier === clean.tier, `filthy=${dirty.tier} clean=${clean.tier}`);
+  check('that shared level is the AWAKE term alone, not zero',
+    Math.abs(dirty.level - DELIRIUM_WAKE_WEIGHT) < 1e-9, `level=${dirty.level}`);
+
+  const dirtyIn = run(true, true);
+  const cleanIn = run(false, true);
+  check('walking in sets the flag', dirtyIn.s.warehouseVisited === true);
+  check('⚠ CONTROL: after walking in, the same filth now COUNTS',
+    dirtyIn.level > cleanIn.level + 0.4, `filthy=${dirtyIn.level} clean=${cleanIn.level}`);
+  check('and pins the top tier', dirtyIn.tier === DELIRIUM_TIERS, `tier=${dirtyIn.tier}`);
+
+  // A clean floor still ramps on the night alone — "ignore filth" must not have become "ignore the
+  // ramp", which is the other way this ruling could have been got wrong.
+  check('a clean floor still ramps on the night alone', cleanIn.level > 0.5,
+    `level=${cleanIn.level} filth=${cleanIn.frac}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

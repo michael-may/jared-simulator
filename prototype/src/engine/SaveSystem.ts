@@ -52,6 +52,15 @@ function migrate(state: GameState): GameState {
   // exists to teach a NEW player, and a save that predates the gate is not one. Anything
   // saved under the new code keeps whatever it stored, 0 included.
   if (state.deskTrades === undefined) state.deskTrades = 1;
+  // `warehouseVisited` (2026-12-30) gates the filth term out of delirium until the player's first
+  // walk-in. ⚠ Backfilled FALSE, which is the OPPOSITE default from `deskTrades` above, and the
+  // difference is which direction the unknown cuts. `deskTrades` gates a permission, so guessing
+  // "already earned" hands something over; this gates a PROTECTION, so guessing "already visited"
+  // would re-create the bug it exists to prevent — a migrating player who has not been in the room
+  // would take the opening stock's 98.5% filth straight into tier 2 delirium. False costs almost
+  // nothing and heals itself: the first `goToWarehouse` sets it, which any active player does at
+  // once. A save that never enters simply never pays for the guess.
+  if (state.warehouseVisited === undefined) state.warehouseVisited = false;
   // The multiplier is a whole object, so a save from before it has no value at all and every
   // read of `.level` would be a TypeError on the first render. Start it at 1x/empty rather
   // than guessing from realizedPnl: a returning player getting a fresh streak is a small
