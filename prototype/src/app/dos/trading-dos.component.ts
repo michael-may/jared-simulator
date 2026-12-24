@@ -19,7 +19,7 @@ import { EmailAction, EmailSegment, parseEmailBody } from '../../engine/Rules';
 import { emailText } from '../../engine/mail-content';
 import { DosMouse } from './dos-mouse';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from '../../engine/Env';
-import { C, DELIRIUM_RAMP, Style, TIER_RAMP, Term } from './term';
+import { C, DELIRIUM_RAMP, Style, rungCorrupt, TIER_RAMP, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
   DEFAULT_ORDER_QTY,
@@ -1607,9 +1607,10 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     // from its own frame; this one exists because the DOS view is the surface the player is on
     // most of the time and its own frame loop is the only one running then.
     //
-    // ⚠ THE RUNG, not `delirium.corrupt` — a player on T2 read this as T4 when it came off the bar.
-    // Same reason as the warehouse call site: the printed `T` and the effect must be one number.
-    Term.setCorrupt((s.delirium?.tier ?? 0) / DELIRIUM_TIERS);
+    // ⚠ ONE FUNCTION with the warehouse call site — `rungCorrupt` owns the mapping (and the reason
+    // it takes the RUNG rather than `delirium.corrupt`). Two views write this module value from
+    // their own frame loops, so the arithmetic lives in one place or it gets half-updated.
+    Term.setCorrupt(rungCorrupt(s.delirium?.tier ?? 0, DELIRIUM_TIERS));
     const t = new Term(TradingDosComponent.W, TradingDosComponent.H);
     t.clear();
     // Regions and handlers are rebuilt with the picture each frame, so a control and

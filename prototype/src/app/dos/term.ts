@@ -159,6 +159,27 @@ const CORRUPT_GLYPHS =
   '─│┌┐└┘┤├┬┴┼═║╔╗╚╝█▓▒░▄▀▌▐¤§¶†‡•◦°±«»×÷≡≈≤≥ⁿ¹²³';
 const DOUBLE = { tl: '╔', tr: '╗', bl: '╚', br: '╝', h: '═', v: '║' };
 
+/**
+ * The delirium RUNG as a 0..1 text-corruption level. **One function, because there are two views
+ * that set it** — the warehouse HUD and the DOS desk each write `Term.corrupt` from their own frame
+ * loop, and the same arithmetic copied into both is the arithmetic that gets half-updated.
+ *
+ * ⚠ `(tier - 1) / (TIERS - 1)`, so **T1 corrupts nothing** (2026-12-31). The old `tier / TIERS`
+ * put T1 at a quarter, and T1 is the rung a player now stands on within seconds of walking in —
+ * the filth exposure filter delivers it on the first ticks, so the whole page shimmered while the
+ * room still looked like a room. Measured: the substitution rate goes as `corrupt²`, so a quarter
+ * was 6% of the top rung, about one wrong character per 60-column line, never still. T67 §3a gives
+ * tier 1 **music** corruption and says nothing about text, so T1 clean is the designed reading.
+ * T2..T4 land at 0.33 / 0.67 / 1.0 against the old 0.5 / 0.75 / 1.0.
+ *
+ * ⚠ It takes the TIER, not `state.delirium.corrupt`, and that was a fix rather than a preference:
+ * `corrupt` is `(level - 0.25) / 0.75`, so a player on T2 read the screen as T4. Taking the rung
+ * makes the printed `T` and the effect the same number by construction.
+ */
+export function rungCorrupt(tier: number, tiers: number): number {
+  return Math.max(0, (tier ?? 0) - 1) / Math.max(1, tiers - 1);
+}
+
 export class Term {
   readonly w: number;
   readonly h: number;
@@ -186,7 +207,7 @@ export class Term {
   }
 
   /**
-   * 0..1, set from the delirium RUNG (`tier / DELIRIUM_TIERS`), not from the bar.
+   * 0..1, set from the delirium RUNG by `rungCorrupt`, never from the bar.
    *
    * ⚠ It was driven by `state.delirium.corrupt` and that was wrong: a player on **T2** reported the
    * screen reading like T4. Two reasons, both real. `corrupt` is `(level - 0.25) / 0.75`, so a

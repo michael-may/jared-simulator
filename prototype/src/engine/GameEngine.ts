@@ -636,6 +636,31 @@ export const DELIRIUM_FILTH_WEIGHT = 0.45;
 /** The wake half's share. The two shares sum to 1, so `level` stays 0..1 whatever the mix. */
 export const DELIRIUM_WAKE_WEIGHT = 1 - DELIRIUM_FILTH_WEIGHT;
 
+/**
+ * The HALF-LIFE of the filth exposure filter, in the same game ms as `sinceSleepMs` — so 60,000,
+ * one game hour, one real minute at the current clock. ⚠ PROVISIONAL TUNING: this is a number the
+ * player FEELS in play, not one that can be derived, and the first value is a guess at "about a
+ * game hour to reach half".
+ *
+ * WHY A FILTER AT ALL (2026-12-31 ruling: "the magnitude of the filth should drive the delirium
+ * speed generally, so it shouldn't matter where it starts"). The magnitude is the DESTINATION and
+ * this is how fast the room is allowed to talk you into it. Weighting `filthFrac` directly instead
+ * put delirium at 0.443 / TIER 2 on the tick the player stepped out of the Office, because the
+ * seeded stock already reads 0.985 on the meter — the pressure arrived rather than built. That is
+ * the same complaint the 2026-12-30 baseline was an attempt at, and a baseline could not fix it:
+ * subtracting a floor cannot make an instantaneous reading take time.
+ *
+ * It is a one-pole rather than a linear ramp so the approach decelerates into the room's reading
+ * instead of running off past it, and so it is stable under the variable `dt` a browser hands us
+ * (`1 - exp(-dt/TAU)` is exact for any step, where `dt/TAU` is not).
+ *
+ * MAGNITUDE STILL DRIVES THE SPEED, which is the ruling: the filter's rate is fixed but its
+ * destination is not, so a filthier room crosses any given tier sooner. At 0.985 a player reaches
+ * tier 1 in ~0.8 half-lives; at 0.5 filth alone never reaches tier 1 at all. A clean room reads 0
+ * and stays there — "where it starts" no longer matters because the filter always starts at 0.
+ */
+export const DELIRIUM_FILTH_HALF_LIFE_MS = 60_000;
+
 
 /**
  * One entry per delirium effect, in the order T67 §3a lists them.
@@ -1201,7 +1226,7 @@ function freshState(slot: number): GameState {
     trash: [],
     // Delirium opens at zero. It is INERT until the player has been kicked into the warehouse
     // (`warehouseUnlocked`), and a fresh save has not been.
-    delirium: { level: 0, tier: 0, sinceSleepMs: 0 },
+    delirium: { level: 0, tier: 0, sinceSleepMs: 0, filthExp: 0 },
     lastDeliveryDay: '',
     brokerEarned: 0,
     billAmount: BILL_EVENT?.effect.amount ?? 0,
@@ -3518,6 +3543,12 @@ export class GameEngine {
         d.tier = this.tierOf(0);
         d.sinceSleepMs = 0;
         d.corrupt = 0;
+        // ⚠ The exposure filter zeroes with the rest, and it has to: it is the term that CARRIES the
+        // filth into the level, so leaving it standing would put a player who slept in a filthy
+        // warehouse straight back up to `DELIRIUM_FILTH_WEIGHT * filthExp` on the next tick — a sleep
+        // that visibly does nothing. The room is still filthy; the point of the cot is that you are
+        // not carrying it. Same ruling as the level above: zeroed rather than eased.
+        d.filthExp = 0;
         // The hour is quoted from the same definition the cot's prompt advertises, so the
         // morning the player is told about is the morning they were promised.
         this.toast(
@@ -5061,21 +5092,26 @@ export class GameEngine {
       const hoursAwake = d.sinceSleepMs / DELIRIUM_GAME_HOUR_MS;
       const nightH = Math.min(since8pm, hoursAwake);
       const wake = Math.min(1, Math.max(0, nightH / DELIRIUM_NIGHT_SPAN_H));
-      // ⚠ FILTH IS IGNORED UNTIL THE PLAYER HAS ENTERED THE WAREHOUSE (2026-12-30, ruling: "just
-      // IGNORE filth until the user enters the warehouse for the first time"). That half SURVIVES the
-      // ruling below: `warehouseUnlocked` is an accounting event that fires at the desk, so this keeps
-      // the meter off the ramp before the player has ever stood in the room.
+      // ⚠ THE FILTH TERM IS THE EXPOSURE FILTER, NOT THE METER (2026-12-31 ruling: "the magnitude of
+      // the filth should drive the delirium speed generally, so it shouldn't matter where it starts").
+      // The room's absolute reading is the DESTINATION; `d.filthExp` travels toward it and delirium
+      // is weighted by where the travel has got to. Weighting the meter directly put the player at
+      // 0.443 / TIER 2 the tick they stepped out of the Office, because the seeded stock already
+      // reads 0.985 — the pressure arrived instead of building. See `DELIRIUM_FILTH_HALF_LIFE_MS`.
       //
-      // ⚠ WHAT THE TERM READS IS NOW THE ABSOLUTE METER (2026-12-31 ruling: "filth magnitude should
-      // drive delirium ... so it shouldn't matter where it starts"). It used to be the mess ABOVE a
-      // first-walk-in baseline, and that was unreachable: the run opens on the messiest warehouse the
-      // game ever builds (94 items, `FILTH_BAD_DENSITY` is calibrated at 95), so the baseline was
-      // captured at the ceiling and `deliriumFilth` needed 2x it -- 94 MORE items than the whole
-      // opening pile, which only deliveries and rats could supply. Measured: pinned at 0 forever while
-      // the player stood in a maximally filthy room. Magnitude, not delta, so this is `filthFrac` and
-      // the HUD's number and the ramp's number are the same number again.
-      const filth = s.warehouseVisited ? this.filthFrac(s) : 0;
-      d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * filth);
+      // ⚠ This is why `level` and the HUD's FILTH bar are NOT the same number, and they should not
+      // be. One says "how dirty is this room", the other says "how much of it has soaked in". An
+      // earlier pass made them the same figure on the argument that two readings of one fact could
+      // drift; that was solving the wrong problem, and the drift it feared is the whole point.
+      //
+      // ⚠ The gate SURVIVES: `warehouseUnlocked` is an accounting event that fires at the desk, so
+      // nothing counts before the player has ever stood in the room.
+      const target = s.warehouseVisited ? this.filthFrac(s) : 0;
+      const cur = d.filthExp ?? 0;
+      // One-pole with the exact step for a variable dt. Written as `1 - exp` rather than `dt / TAU`
+      // because the latter overshoots on a long frame and a stalled tab can hand us seconds.
+      d.filthExp = cur + (target - cur) * (1 - Math.exp(-dt / (DELIRIUM_FILTH_HALF_LIFE_MS / Math.LN2)));
+      d.level = Math.min(1, DELIRIUM_WAKE_WEIGHT * wake + DELIRIUM_FILTH_WEIGHT * (d.filthExp ?? 0));
     }
 
     const tier = this.tierOf(d.level);

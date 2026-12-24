@@ -12,7 +12,7 @@ import {
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
 import { WarehouseRenderer, NearbyTarget, liveRoomRects } from '../../render/WarehouseRenderer';
-import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
+import { C, DELIRIUM_RAMP, rungCorrupt, TIER_RAMP, Term } from '../dos/term';
 import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
@@ -803,11 +803,10 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // Delirium text corruption for the WHOLE PAGE. `Term.corrupt` is module state so this single
     // call reaches every Term drawn after it — this view's HUD and the DOS view's screen alike.
     //
-    // ⚠ THE RUNG, NOT `delirium.corrupt`, and that is a fix rather than a preference: driven by the
-    // bar a player on **T2** reported the text reading like T4, because `corrupt` starts at level
-    // 0.25 and the rate curve then front-loaded it. Passing `tier / DELIRIUM_TIERS` makes the
-    // effect and the `T2` printed two rows below the same number by construction.
-    Term.setCorrupt((st.delirium?.tier ?? 0) / DELIRIUM_TIERS);
+    // ⚠ The rung→level mapping and why T1 corrupts nothing live in `rungCorrupt` — the DOS desk
+    // writes this same module value from its own frame loop, so the arithmetic is kept in ONE place
+    // rather than copied here and half-updated there.
+    Term.setCorrupt(rungCorrupt(st.delirium?.tier ?? 0, DELIRIUM_TIERS));
 
     // Sign outside the dollar so a savings deficit reads as owed money, not a typo. The `$` is on
     // the figure: a bare `51.72` beside a `1,500.00` asks the player to remember which currency a

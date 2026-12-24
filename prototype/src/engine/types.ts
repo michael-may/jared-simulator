@@ -324,6 +324,15 @@ export interface Delirium {
   /** Game ms since the last cot sleep. Resets with the rest of the struct. */
   sinceSleepMs: number;
   /**
+   * The delirium system's own SLOW reading of the room, 0..1, approaching `filthFrac` with a
+   * one-pole filter (`rampDelirium`). The HUD's FILTH bar is the instant figure; this is the one
+   * delirium is weighted by, so standing in a filthy room builds rather than arriving.
+   *
+   * Optional so an unmigrated save carries none and starts at zero — which is the correct start,
+   * since the filter's whole job is to begin below the room and climb.
+   */
+  filthExp?: number;
+  /**
    * 0..1, the tier-1 effect made numeric: how far the music has come apart. Derived from `level`
    * every tick by `rampDelirium`, never written by anything else.
    *
