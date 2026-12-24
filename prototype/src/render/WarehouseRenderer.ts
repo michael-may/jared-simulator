@@ -19,6 +19,7 @@ import {
   LOGBOOK_RANGE,
 } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
+import type { FoulRegion } from '../engine/fouling';
 import { photoRoomLight, photoTubeFlicker } from '../engine/GameEngine';
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
@@ -5810,10 +5811,139 @@ export class WarehouseRenderer {
   private placeCleanSupply(): void {
     const g = this.cleanSupply;
     if (!g) return;
-    // A hand's distance out, and the aim mapped across roughly a third of the view — far enough
-    // that the prop travels visibly without leaving the frame or covering the gun it is cleaning.
+    // A hand's distance out, and the aim mapped across the SPAN OF THE GUN rather than a fixed world
+    // distance (T77) — see `measureCleanSpan` for why a constant could not serve both a pistol and a
+    // Mossberg, and for the sign rule that puts the rag on the end the player is pointing at.
     const d = 0.55;
-    g.position.set(this.cleanAim.x * 0.22, this.cleanAim.y * 0.16, -d);
+    const span = this.measureCleanSpan();
+    // ⚠ THE RAG TRACKS THE MOUSE; THE REGION TRACKS THE GUN. Those are the same line only when the
+    // muzzle happens to project to the right, and they are DIFFERENT lines otherwise: `lo`/`hi` are
+    // POSITIONS while the region's `t` is gun-relative with +1 always at the muzzle. Feeding `t` in
+    // here put the rag at the STOCK while the mouse was on the MUZZLE for every gun whose muzzle
+    // projects left — half the room, since screen-right is world −X for a camera looking north.
+    const nx = span ? span.lo + ((this.cleanAim.x + 1) / 2) * (span.hi - span.lo) : this.cleanAim.x;
+    const halfH = d * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    const halfW = halfH * this.camera.aspect;
+    g.position.set(nx * halfW, this.cleanAim.y * halfH * 0.5, -d);
+  }
+
+  /**
+   * The subject's fouling box, cached by gun id (T77).
+   *
+   * ⚠ THE BOX IS CACHED AND THE PROJECTION IS NOT. A gun lying on the bench does not move, so
+   * `setFromObject` — which walks every mesh and vertex in the group — runs once per subject. The
+   * CAMERA does move: the eye eases to its working height after the bench opens, and a span cached
+   * from mid-ease is wrong by a quarter of the frame. Measured, that left the rag a quarter-screen
+   * away from the part the card named, which is the one failure this whole feature cannot have.
+   */
+  private cleanBox: { id: string; box: THREE.Box3 } | null = null;
+
+  private subjectBox(id: string): THREE.Box3 | null {
+    if (this.cleanBox?.id === id) return this.cleanBox.box;
+    const group = this.gunMeshes.get(id);
+    if (!group || !group.visible) return null;
+    // ⚠ THE COLLIDER'S HALF-EXTENTS, NOT `setFromObject(group)` (T77). Measured on a Mossberg at the
+    // bench, the group's own box came back 1.97 x 1.20 x 0.10 m — nearly two metres long and, worse,
+    // OVER A METRE TALL for a gun lying flat. `makeGunProp` already measures the real GLB once and
+    // records it in `gunColliders`, and that measurement is of the gun alone; the group box is of
+    // whatever else has ridden into the group since, which the pose code warns about in as many words.
+    const half = this.gunColliders.get(id);
+    if (!half) return null;
+    const box = new THREE.Box3(
+      new THREE.Vector3(-half[0], -half[1], -half[2]),
+      new THREE.Vector3(half[0], half[1], half[2]),
+    );
+    this.cleanBox = { id, box };
+    return box;
+  }
+
+  /**
+   * Where the subject's two ends land across the view, in NDC x, and which end is the muzzle (T77).
+   *
+   * ⚠ A FIXED TRAVEL CANNOT SERVE EVERY GUN. The rag used to move ±0.22 world units whatever it was
+   * pointed at, and a gun is anything from a 0.12 m pistol to a 1.07 m Mossberg: the same number sent
+   * the rag clean off a pistol and left it barely past the middle of a shotgun. Per-region fouling
+   * needs the rag to REACH every third of the gun, so the travel is the gun's own projected span.
+   */
+  private measureCleanSpan(): { lo: number; hi: number; muzzleIsHi: boolean } | null {
+    const id = this.cleanSubjectId;
+    if (!id) return null;
+    const group = this.gunMeshes.get(id);
+    const box = this.subjectBox(id);
+    if (!group || !box) return null;
+    const e = group.matrixWorld.elements;
+    // Column-major: e[0..2] is the group's local X axis in world space. A gun's muzzle is its local
+    // +X and which way that points on screen depends on where the player stood, so it is READ rather
+    // than typed — screen-right is world −X for a camera looking north.
+    const xAxis = new THREE.Vector3(e[0], e[1], e[2]);
+    if (xAxis.lengthSq() < 1e-9) return null;
+    xAxis.normalize();
+    // ⚠ THE BOX'S OWN ENDS, NOT THE GROUP'S POSITION ± HALF ITS LENGTH. `makeGunProp` snaps every
+    // model so its bbox UNDERSIDE sits at the group origin, so the origin is not the middle of the
+    // gun: a Mossberg lying along +X has a box running 0..1.07 with the origin at 0, and
+    // `position ± half` invented ends at ∓0.535 — one off the back of the receiver, the other out
+    // past the muzzle. Measured, that reported the middle of the gun as its muzzle.
+    // ⚠ WHICH END IS THE MUZZLE COMES FROM THE AXIS, not from the box: whichever end the axis points
+    // toward is the muzzle. Reading it off `box.max` would swap the two on every gun whose muzzle
+    // points at −X.
+    const forward = xAxis.x >= 0;
+    const v = new THREE.Vector3();
+    const endNdc = (x: number): number => {
+      v.set(x, group.position.y, group.position.z).project(this.camera);
+      return v.x;
+    };
+    const muzzle = endNdc(forward ? box.max.x : box.min.x);
+    const stock = endNdc(forward ? box.min.x : box.max.x);
+    const lo = Math.min(muzzle, stock);
+    const hi = Math.max(muzzle, stock);
+    if (hi - lo < 1e-6) return null;
+    return { lo, hi, muzzleIsHi: muzzle > stock };
+  }
+
+  /**
+   * Which third of the gun the rag is over right now (T77).
+   *
+   * Front, middle, rear along the gun's length: the aim's −1..1 spans the whole subject, so the outer
+   * thirds are the ends. Null when there is no subject to place a rag against, which the caller has to
+   * treat as "nowhere" rather than as the middle.
+   */
+  cleanRegionAt(): FoulRegion | null {
+    const span = this.measureCleanSpan();
+    if (!span) return null;
+    const t = span.muzzleIsHi ? this.cleanAim.x : -this.cleanAim.x;
+    if (t > 1 / 3) return 'muzzle';
+    if (t < -1 / 3) return 'stock';
+    return 'action';
+  }
+
+  /**
+   * The bench's readout of where the subject's ends are and where the rag is (T77). Probe surface,
+   * for the reason `doorTarget()` exists: "the rag is on the wrong end" is otherwise untestable, since
+   * the claim is about a screen position and a region name agreeing.
+   */
+  debugCleanSpan(): Record<string, unknown> | null {
+    const span = this.measureCleanSpan();
+    const id = this.cleanSubjectId;
+    if (!span || !id) return null;
+    const group = this.gunMeshes.get(id);
+    const box = this.subjectBox(id);
+    if (!group || !box) return null;
+    const e = group.matrixWorld.elements;
+    const xAxis = new THREE.Vector3(e[0], e[1], e[2]).normalize();
+    const forward = xAxis.x >= 0;
+    const v = new THREE.Vector3(
+      forward ? box.max.x : box.min.x, group.position.y, group.position.z,
+    ).project(this.camera);
+    const halfW = 0.55 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) * this.camera.aspect;
+    return {
+      lo: span.lo, hi: span.hi, muzzleIsHi: span.muzzleIsHi, muzzleNdc: v.x,
+      ragNdc: this.cleanSupply ? this.cleanSupply.position.x / halfW : NaN,
+      region: this.cleanRegionAt(),
+      boxMin: [box.min.x, box.min.y, box.min.z],
+      boxMax: [box.max.x, box.max.y, box.max.z],
+      camPos: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      fov: this.camera.fov, aspect: this.camera.aspect,
+    };
   }
 
   clearCarriedTilt(): void {

@@ -15,6 +15,7 @@ import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
 import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
+import { FOUL_REGIONS, foulOf, type FoulMap, type FoulRegion } from '../../engine/fouling';
 import {
   FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS,
   TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX, defaultShutter, exposureStops, focalDistance,
@@ -33,7 +34,16 @@ import {
 type Station =
   // `wet` is how soaked the surface is, 0..1 — the fluid the bench's F key puts down. It is on the
   // station rather than a bare field because the CARD draws it, and the card reads the signal.
-  | { kind: 'clean'; id: string; supply: string; floor: number; rust: number; wet: number }
+  /**
+   * ⚠ `foul` IS THE PER-REGION MAP and `region` is the third under the rag (T77). The single `rust`
+   * stays because it is what the price reads and what the tier floor is compared against, but a
+   * player scrubbing a Mossberg needs to see WHICH end is still filthy — one averaged bar told them
+   * the gun was 60% done while the stock was untouched.
+   */
+  | {
+      kind: 'clean'; id: string; supply: string; floor: number; rust: number; wet: number;
+      foul: FoulMap; region: FoulRegion | null;
+    }
   | { kind: 'photo'; id: string; tier: number; focus: number; shutter: number; sway: number }
   /**
    * THE LOG BOOK (T75). `cursor` is the line the player is on, `page` is the jitter generation the
@@ -1202,27 +1212,52 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    */
   private cleanCard(st: Extract<Station, { kind: 'clean' }>, name: string): Term {
     const W = 52;
-    const t = new Term(W, 10);
-    panelField(t, W, 10, ' CLEAN BENCH ');
+    const H = 11;
+    const t = new Term(W, H);
+    panelField(t, W, H, ' CLEAN BENCH ');
     const dim = { fg: C.dgrey };
     t.strFit(2, 1, st.supply, W - 4, { fg: C.yellow });
     t.strFit(2, 2, name, W - 4, dim);
-    t.str(2, 4, 'FOULING', dim);
-    const bx = 11, bw = 26;
-    t.meter(bx, 4, bw, 1 - st.rust, { fg: C.lgreen });
-    // Where these supplies stop, marked ON the bar. A separate "stops at 25%" line below the
-    // number made the player map two different percentages onto one scale by hand.
-    t.px(bx + Math.round((1 - st.floor) * (bw - 1)), 4, '↑', { fg: C.white });
-    t.strRight(W - 2 - 8, 4, `${Math.round(st.rust * 100)}%`, 8, { fg: C.lgreen });
+    // ⚠ THREE BARS, NOT ONE AVERAGED BAR (T77). The single bar was the bug: it read the MEAN of the
+    // three regions, so a Mossberg with a clean receiver and a filthy stock reported "58%" and the
+    // player had no way to tell which end they were still rubbing. Each region now gets its own row,
+    // the rag's own row is marked, and the ones already at the floor dim out — the card answers the
+    // only question the minigame asks, which is WHERE am I still needed.
+    // ⚠ BAR AND NUMBER BOTH READ FOULING HERE. The old card put cleanliness on the bar and fouling
+    // beside it, which was defensible on one row and unreadable on three: as you work, the bars
+    // EMPTY and the numbers fall together.
+    const bx = 10, bw = 22;
+    FOUL_REGIONS.forEach((r, i) => {
+      const row = 3 + i;
+      const v = st.foul[r];
+      const done = v <= st.floor + 1e-6;
+      const here = st.region === r;
+      t.strFit(2, row, r.toUpperCase(), 8, {
+        fg: here ? C.yellow : done ? C.dgrey : C.grey,
+      });
+      t.meter(bx, row, bw, v, { fg: done ? C.dgrey : v > 0.5 ? C.lred : v > 0.15 ? C.yellow : C.lgreen });
+      // Where these supplies stop, marked ON the bar. A separate "stops at 25%" line below the
+      // number made the player map two different percentages onto one scale by hand.
+      t.px(bx + Math.round((1 - st.floor) * (bw - 1)), row, '↑', { fg: C.white });
+      t.strRight(W - 2 - 4, row, `${Math.round(v * 100)}%`, 4, {
+        fg: done ? C.dgrey : v > 0.5 ? C.lred : v > 0.15 ? C.yellow : C.lgreen,
+      });
+      // THE RAG, on the row it is on. Without this the three bars are a report and not a control:
+      // the player cannot see which one their rubbing is buying.
+      if (here) t.str(bx + bw + 2, row, done ? '◄ nothing left' : '◄ RAG', { fg: C.white });
+    });
     // THE FLUID, on the row that used to be blank. The dry penalty is a MULTIPLIER on the
     // player's own effort, which is the one kind of rule they cannot see without a readout — a rag
     // that cleans at a third rate for no stated reason reads as a stuck input. The bar is the same
     // `wet` the polish is scaled by, so the card cannot promise a rate the scrub does not have.
-    t.str(2, 5, 'FLUID', dim);
-    t.meter(bx, 5, bw, st.wet, { fg: st.wet > 0 ? C.lcyan : C.dgrey });
-    t.strRight(W - 2 - 8, 5, st.wet > 0.66 ? 'SOAKED' : st.wet > 0.05 ? 'DAMP' : 'DRY', 8,
+    t.str(2, 6, 'FLUID', dim);
+    t.meter(bx, 6, bw, st.wet, { fg: st.wet > 0 ? C.lcyan : C.dgrey });
+    t.strRight(W - 2 - 4, 6, st.wet > 0.66 ? 'SOAKED' : st.wet > 0.05 ? 'DAMP' : 'DRY', 4,
       { fg: st.wet > 0.66 ? C.lcyan : st.wet > 0.05 ? C.cyan : C.dgrey });
-    t.strFit(2, 6, `these supplies stop at ${Math.round(st.floor * 100)}% fouling`, W - 4, dim);
+    // ⚠ THE OVERALL NUMBER, NOW THAT THE BARS ARE PER REGION (T77). The mean is still what the price
+    // is computed from and what the tier floor is argued about, so dropping it would have left the
+    // card unable to say what the gun is actually worth.
+    t.strFit(2, 7, `stops at ${Math.round(st.floor * 100)}%  ·  ${Math.round(st.rust * 100)}% overall`, W - 4, dim);
     // A blank row above the keys, as on the photo card. The old markup had a rule there; the
     // desk's key row is separated by whitespace instead, so the whitespace is what it gets.
     // ENTER, not ESC: the browser eats the Escape that drops the pointer lock, so a card that
@@ -1232,7 +1267,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // FOR (T71). It read "WASD TURN GUN" once, and WASD turns nothing; then "HOLD LMB SPRAY MOUSE
     // POLISH", when one button did both jobs; now F is the bottle and LMB is the rag, and a row
     // that said otherwise would be advertising the spray on the key that only polishes.
-    t.strFit(2, 8, 'HOLD F SPRAY  HOLD LMB POLISH  ENTER STOP', W - 4, dim);
+    t.strFit(2, 9, 'HOLD F SPRAY  HOLD LMB POLISH  ENTER STOP', W - 4, dim);
     return t;
   }
 
@@ -1717,6 +1752,8 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       supply: CLEAN_SUPPLY_NAMES[this.engine.engine.cleanTier - 1],
       rust: gun.rust,
       wet: 0,
+      foul: { ...foulOf(gun) },
+      region: this.renderer.cleanRegionAt(),
     });
     const tick = (nowMs: number): void => {
       if (this.station()?.kind !== 'clean') { this.cleanTickMs = 0; return; }
@@ -1750,7 +1787,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // and ENTER is the way out. The mode ends when the player says it ends.
       void g.rust;
       const wet = this.cleanWet;
-      this.station.update(v => (v && v.kind === 'clean' ? { ...v, rust: g.rust, wet } : v));
+      // ⚠ READ THE RAG'S POSITION EVERY FRAME, NOT ONCE AT OPEN (T77). The aim is live mouse travel
+      // and the region is a function of it; a region captured at open would name the middle of the
+      // gun for the rest of the session.
+      const region = this.renderer.cleanRegionAt();
+      this.station.update(v =>
+        v && v.kind === 'clean'
+          ? { ...v, rust: g.rust, wet, foul: { ...foulOf(g) }, region }
+          : v,
+      );
       this.cleanRaf = requestAnimationFrame(tick);
     };
     this.cleanRaf = requestAnimationFrame(tick);
@@ -1871,10 +1916,18 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     for (let i = 0; i < want; i++) {
       // The engine's own tick, not a local subtraction: fouling has ONE owner and the bar,
       // the value readout and the refusal all read the engine's number.
+      // ⚠ THE REGION UNDER THE RAG, NOT THE GUN (T77). Fouling is per region now, so a tick has to
+      // say which third it is buying — omitting it is the old uniform clean and would let the stock
+      // of a long gun be finished by rubbing its middle.
+      // ⚠ NULL MEANS THE RAG IS OFF THE GUN ENTIRELY, and that buys NOTHING rather than falling
+      // back to the middle: "nowhere" defaulted to "the action" would clean a part the player is not
+      // pointing at, which is the exact confusion this whole change exists to remove.
+      const region = this.renderer.cleanRegionAt();
+      if (region === null) { this.scrubPx = 0; break; }
       const before = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
-      this.engine.dispatch({ type: 'cleanGun', id: st.id });
+      this.engine.dispatch({ type: 'cleanGun', id: st.id, region });
       const after = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
-      if (before === after) break; // refused — at the floor
+      if (before === after) break; // refused — that region is at the floor
     }
   };
 

@@ -87,6 +87,15 @@ export interface Gun {
    * so fouling scales the condition share only and never multiplies the photograph away.
    */
   rust: number;
+  /**
+   * Fouling by region (T77). **Absent = uniform, derived from `rust` on first read**, so a save
+   * written before the bench had a place to put the rag needs no migration — see `engine/fouling.ts`.
+   *
+   * ⚠ `rust` IS THE MEAN OF THIS MAP, NOT AN INDEPENDENT NUMBER. Write a region and the mean follows
+   * through `syncRust`; write `rust` directly and the map is stale until something calls `foulOf`.
+   * Nothing outside `engine/fouling.ts` should do either.
+   */
+  foul?: import('./fouling').FoulMap;
   /** photo quality 0..1 once photographed at the photo station; null = not yet */
   photo: number | null;
   /**
@@ -861,7 +870,16 @@ export type Command =
   // remaining route is a `cashOut`.
   | { type: 'cashOut'; amount: number }
   | { type: 'pickupGun'; id: string }
-  | { type: 'cleanGun'; id: string }
+  /**
+   * One scrub tick at the clean bench.
+   *
+   * ⚠ `region` IS THE PART UNDER THE RAG (T77), and omitting it means "the whole gun" — which is the
+   * pre-T77 clean and is what a caller that is not a pair of hands at a bench should send. The bench
+   * always sends it: a single filth number could not say where the rag was, so scrubbing the stock
+   * of a long gun cleaned its muzzle and the gun could be finished without the player ever looking
+   * at any part of it.
+   */
+  | { type: 'cleanGun'; id: string; region?: import('./fouling').FoulRegion }
   | { type: 'photographGun'; id: string; quality: number }
   | { type: 'stageGun'; id: string }
   // `unstageGun` is REMOVED (T68 req. 2): a gun loaded into the gaylord stays loaded until the

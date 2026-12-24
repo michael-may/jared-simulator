@@ -22,6 +22,7 @@ import {
 import { hourLabel } from './clock-text';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
+import { cleanAllRegions, foulOf, growFoul, setFoulRegion } from './fouling';
 import { ladderRungs, levelFor, levelOf, rungOfGear } from './ladder';
 import {
   AccountName,
@@ -2930,10 +2931,23 @@ export class GameEngine {
         const gun = s.guns.find(g => g.id === cmd.id);
         if (!gun || !gun.carried) return fail('Carry the gun to the bench first');
         const floor = this.cleanFloor;
+        // ⚠ THE REGION IS OPTIONAL AND MEANS "ALL OF IT" (T77). The bench knows which third of the
+        // gun is under the rag and says so; every other caller does not, and rust that grows evenly
+        // is not something a non-bench caller gets to invent a part for. Uniform cleaning is the
+        // pre-T77 behaviour, kept rather than re-expressed, so a caller that passes nothing gets
+        // exactly what it got before.
+        if (cmd.region !== undefined) {
+          const f = foulOf(gun);
+          if (f[cmd.region] <= floor) {
+            return fail(`These supplies can’t get it cleaner — LEVEL ${this.cleanTier} is the limit`);
+          }
+          setFoulRegion(gun, cmd.region, Math.max(floor, f[cmd.region] - CLEAN_STEP));
+          return { ok: true };
+        }
         if (gun.rust <= floor) {
           return fail(`These supplies can’t get it cleaner — LEVEL ${this.cleanTier} is the limit`);
         }
-        gun.rust = Math.max(floor, gun.rust - CLEAN_STEP);
+        cleanAllRegions(gun, CLEAN_STEP, floor);
         return { ok: true };
       }
       case 'photographGun': {
@@ -5137,9 +5151,7 @@ export class GameEngine {
     let rusted = false;
     for (const gun of s.guns) {
       if (gun.pickedUp || gun.carried || gun.staged || gun.packed) continue;
-      const before = gun.rust;
-      gun.rust = Math.min(1, gun.rust + dt / RUST_FULL_MS);
-      if (gun.rust !== before) rusted = true;
+      if (growFoul(gun, dt, RUST_FULL_MS)) rusted = true;
     }
 
     // Delirium ramps on the same continuous beat as rust (T67): it is a function of how long
