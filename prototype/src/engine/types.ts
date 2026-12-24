@@ -332,6 +332,28 @@ export interface Delirium {
    */
   corrupt?: number;
   /**
+   * Real ms left before another door may move on its own (delirium tier 1+).
+   *
+   * A COOLDOWN rather than a rate, and that is the design: "a door that swings by itself should
+   * never happen nonstop" is a statement about the minimum spacing, which a probability cannot
+   * guarantee. Counts down on real `dt` like `fx.leftMs`, for the same reason.
+   */
+  doorGapMs?: number;
+  /**
+   * The delirium room layout: `slot -> index into ROOMS` (T78). **ABSENT means the map is as
+   * built** — identity is not stored as an all-zeros array, so "nothing has moved" is a missing
+   * field rather than a comparison.
+   *
+   * ⚠ Indices, not names. The room names live in the renderer's `ROOMS` table because the geometry
+   * is theirs and the engine cannot import from `src/render/`; a layout spelled in names would be a
+   * second copy of eight strings that can only drift. T54 rules the layout is STATE and persists to
+   * the save, chosen to minimise bugs — which is also why it is optional: no save migration.
+   *
+   * Nothing writes it yet. The seam exists so the permutation lands somewhere durable instead of
+   * being re-derived in the renderer when T54 phase 3 gets built.
+   */
+  layout?: number[];
+  /**
    * One ACTIVE timed effect, counting DOWN. Present only while something is firing.
    *
    * A countdown rather than an end timestamp because the two clocks in this game do not agree:
@@ -1258,4 +1280,14 @@ export type EngineEvent =
    * is raised, so a view can react to the discovery without polling `state.logbook.found` — the
    * same split `ratsReveal` uses.
    */
-  | { type: 'logbookFound' };
+  | { type: 'logbookFound' }
+  /**
+   * A door has just moved on its own (delirium, tier 1+). The engine decides WHEN — it owns the
+   * ramp, the cooldown and the escalation — and the renderer decides WHICH and performs the swing,
+   * because it owns the hinge, the collider and the ladder lock. Same split as `ratsReveal` and
+   * `sfx`: the engine has no door leaves.
+   *
+   * The renderer reports the result back through `doorStates`, so the save mirrors the leaf rather
+   * than a guess about it.
+   */
+  | { type: 'deliriumDoor' };

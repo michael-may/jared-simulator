@@ -1,0 +1,169 @@
+# T78 — Rooms That Move (delirium's spatial half)
+
+**Status:** specced, NOT built. Depends on T54's phase 1.
+**Asked for:** 2026-12-29, as "the moving rooms", with the escalation rule below added in the same turn.
+
+> the room movement is the effect that actually relocates some of the rooms. it should be spec'd and
+> the groundwork should be partially in to enable it. […] the effect should happen at level 2 very
+> rarely (and just one pair of rooms) and should escalate.
+
+This ticket covers the **mechanic and its escalation**. The architecture it lands on is
+[tickets/T54-room-modularity.md](T54-room-modularity.md) option C (room modules + a slot graph), and
+T54's phasing is unchanged by anything here.
+
+---
+
+## 1. The escalation rule — SETTLED 2026-12-29
+
+| tier | what happens |
+|---|---|
+| 0 | nothing |
+| 1 | nothing spatial. Tier 1 is the door-swing and the phantom-ding end of the ladder |
+| **2** | **very rarely, and only ONE PAIR of rooms swaps** |
+| 3 | more often; still one pair, or a pair plus a reorientation |
+| 4 | the pair moves again, and may move a second time in the same visit |
+
+Three constraints in that table, each of which is a ruling rather than an implementation detail:
+
+### 1.1 It starts at TIER 2, not tier 1
+
+Tier 1 already has two effects (the music and the phantom ding). Adding a spatial one there would
+put the loudest effect in the ladder at its quietest rung, and — worse — a room that has moved while
+the player has no other reason to distrust the building reads as a **bug**, not a hallucination. The
+player needs to have seen something wrong before the building is wrong.
+
+### 1.2 ONE PAIR, not a permutation
+
+⚠ This is the constraint most likely to be quietly lost, because "rearrange the map" is the obvious
+reading of the ticket title and a full permutation is the easy implementation. **A full shuffle is
+not this effect.** Moving every room at once destroys the player's sense of direction completely,
+which is not confusion — it is a different game, and one where the savings-ladder room locks become
+unfindable rather than merely elsewhere.
+
+One pair keeps the building *recognisably itself*: three rooms are where they were, so the player
+concludes one of them moved, which is the intended reading.
+
+### 1.3 It escalates in FREQUENCY, not in scope
+
+T3 and T4 move the same kind of thing more often. "Bigger rearrangements at higher tiers" is the
+tempting escalation and it is rejected: it turns the effect into a different mechanic per tier, and
+each one needs its own playtest. Frequency is one number.
+
+## 2. What "a pair" means
+
+A pair is **two rooms exchanging slots**, not two rooms moving to empty space. Exchanging keeps the
+slot graph a permutation, so no slot is ever left double-occupied or empty, and the contents problem
+(§3) is the same shape at every tier.
+
+The pair must be chosen from rooms the player **cannot currently see into**, per T54's visibility
+oracle: back to the door, door shut, or the doorway out of view. That gate is continuous, not a
+doorway-crossing event.
+
+## 3. Contents never move between rooms
+
+T54 rules this and it is load-bearing here: *"a rearranged room keeps its guns, crates and props;
+slight positional drift is fine, loss is not."* Because a **pair exchanges**, contents travel with
+their room by construction — there is no step at which a gun could be dropped. That is the reason to
+prefer the exchange over "move room A into slot B", and it is worth more than the elegance.
+
+## 4. Phantoms and filth interact here, and it must be decided
+
+Filth is a **density over the whole map** (`filthDensity` counts trash, guns and rats outside the
+outgoing zone, divided by `FILTH_AREA_M2`). If a room moves, its contents move with it, so the
+density is unchanged — good, and nothing to do.
+
+⚠ But **phantom** contents must never contribute (T79 rules this independently). If a phantom is
+sitting in a room that then moves, the phantom moves too or vanishes; either is fine, but it must
+not be *counted* at any point. The two tickets share this one rule and must not each invent a
+reading of it.
+
+## 5. What is NOT in this ticket
+
+- **T54 phase 1 (room-local frames)** is the prerequisite and is not done. Converting
+  `PHOTO_POS`, `DESK_POS`, the light spots, the couch/table and the `buildCouch()` AABBs into
+  room-local coordinates is mechanical but wide, is invisible when correct, and is where the
+  hand-written AABBs have to be **derived rather than typed** (a trap logged twice in this repo).
+- **Doors becoming edges between rooms** (T54 phase 2). Unifies `WALLS` and the imperative perimeter
+  calls; fixes a documented two-sources fault regardless of delirium.
+- **The physics policy** (T54 phase 4).
+
+## 6. Groundwork that CAN land first
+
+The layout as **game state**, persisting to the save — T54 rules the layout is state, not
+presentation, chosen to minimise bugs. A `layout` field with an identity default is the seam the
+permutation will write, and it can be added and tested before any geometry moves.
+
+Also landable: the **visibility oracle** as a query (`canRoomMove(id): boolean`), which is testable
+against the existing door and lock state with nothing rearranged yet.
+
+## 7. Open questions
+
+1. Does a moved room's **door sign** change? §4.8c says sign text is derived from the map so it
+   "cannot drift" — but if the room behind a door changes, the sign must follow, and a sign that
+   follows is indistinguishable from the wrong-label effect at the bottom of the ladder. Those two
+   effects may be the same effect.
+2. What does the player **lose**? §4.8c: "route, not purpose". Is a rearranged map ever *worse* than
+   the original for reaching the log book or the bench, and should that be prevented?
+3. Does the layout **reset** on sleep, or persist? T54 says it persists to the save. Whether a night's
+   sleep should quietly restore the true map is unasked.
+
+---
+
+## 8. ⚠ TWO MEASURED FINDINGS that block the straightforward build (2026-12-29)
+
+Both were measured while attempting the build, and both change the shape of the work.
+
+### 8.1 There are SEVEN rooms, not eight
+
+§4.8c and T54 both say "Rooms are their own modules — **eight**, one per room". `ROOMS` in
+`WarehouseRenderer.ts` holds **seven**: Office, Photo Room, Storage, Loading Dock, Main Work Room,
+Cleaning / Mod, Outgoing (sale floor).
+
+Not a bug — the sale floor used to be a zone inside the work room rather than a room of its own, so
+the count moved when that changed. But **the module count in the spec is wrong and the ticket should
+not be built against eight.** Either a eighth room exists that is not in the table, or the number in
+§4.8c is stale. Decided: the table is the truth, the spec is wrong.
+
+### 8.2 ⚠ EVERY ROOM HAS A DIFFERENT FOOTPRINT, so a "slot" cannot be a place
+
+| room | footprint |
+|---|---|
+| Office | 14 × 10 |
+| Photo Room | 8 × 10 |
+| Storage | 12 × 10 |
+| Loading Dock | 12 × 14 |
+| Main Work Room | 22 × 14 |
+| Cleaning / Mod | 10 × 7 |
+| Outgoing (sale floor) | from `SALE_FLOOR` |
+
+T54 option C says "a layout assigns modules to **slots**". That assumes slots are places a module can
+be dropped into — but with seven distinct footprints, dropping the 14 × 10 Office into the 8 × 10
+Photo footprint **changes the building's outline**. There is no slot that fits every room.
+
+So the slot graph is under-determined and one of these has to be chosen before phase 3:
+
+- **(a) Uniform slots.** Redesign the floor plan so every room is the same size. Cheapest at
+  permutation time, and it throws away a floor plan that already works.
+- **(b) Size-compatible pairs only.** A room may only exchange with one whose footprint it could
+  occupy. Keeps the map, and the legal pairs are few — the current table yields almost none that are
+  strictly equal, so this needs a tolerance and a rule for what a tolerance means.
+- **(c) Move the CONTENTS and the identity, not the geometry.** The room keeps its footprint; what
+  relocates is what is in it and what its sign says. This is NOT "relocates some of the rooms" as
+  asked for, and it is listed only because it is the only option that needs no phase-1 work.
+
+⚠ **This is an open design question, not something to pick while implementing.** §4.8c settled that a
+room's identity is its function; it did not settle what a room is made of.
+
+## 9. What the build produced anyway
+
+The BRAIN, not the geometry — pure, tested, and unwired:
+
+- `swapRoomPair()` / `layoutIsIdentity()` — §6's seam. 14 assertions.
+- `pickRoomPair()` — the escalation rule, the visibility gate and the exclusions, as a pure function
+  over a layout. It refuses rather than guessing.
+- `delirium.layout` in state, absent by default.
+
+⚠ **Nothing writes `layout` and nothing reads it, deliberately.** A save that claimed a moved map
+while the renderer still built the original would be exactly the kind of contradiction this repo logs
+as worse than the missing feature. The seam lands before the geometry so the permutation has
+somewhere durable to go, and the geometry waits on §8.2.

@@ -61,7 +61,7 @@
           <pre class="hud-panel hud-shift" #hudShift></pre>
           <pre class="hud-panel hud-done" #hudDone></pre>
         </div>
-        <div class="hud-bar">#{{ keyLegend }}</div>
+        <div class="hud-bar">#{{ keyLegendDrawn() }}</div>
       </div>
     </div>
 
@@ -76,7 +76,10 @@
        into the camera's own aim now, so a second marker for it would be a readout of a number
        the player can already see the view do. -->
   @if (station(); as st) {
-    <div class="station">
+    <!-- `clean-low` drops the card to the floor. The shared `$vf-card-clear` is the PHOTO
+         viewfinder's mask inset, and the clean bench has no mask — carrying it cost 14vh of empty
+         space and pushed an 11-row card up over the gun it describes. -->
+    <div class="station" [class.clean-low]="st.kind === 'clean'">
       @if (st.kind === 'photo') {
         <div class="viewfinder" [class.shot]="shot()">
           <!-- THE VIEWFINDER HAS EXACTLY ONE THING IN IT, and `@if / @else` rather than two

@@ -28,53 +28,49 @@
         {
           "redacted": true,
           "indent": "  3.  ",
+          "blocks": 15,
+          "reveal": {
+            "text": "PHOTOGRAPH FOR AUCTION LISTING",
+            "room": "Main Work Room|Photo Room"
+          }
+        },
+        {
+          "redacted": true,
+          "indent": "  4.  ",
           "blocks": 24,
           "reveal": {
             "text": "CLEAN THE GUNS IN THE CLEAN ROOM",
             "room": "Cleaning / Mod|Main Work Room"
           }
         },
-        {
-          "redacted": true,
-          "indent": "  4.  ",
-          "blocks": 15,
-          "reveal": {
-            "text": "PHOTOGRAPH THE GOOD ONES",
-            "room": "Main Work Room|Photo Room"
-          }
-        },
         "  5.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION",
         "",
-        "Everything staged sells at the close of business.",
+        "Palettes on the sale floor are picked up at 8:00PM.",
         ""
       ],
-      "_comment_reveal": "⚠ PROVISIONAL TUNING / PROVISIONAL COPY (T74). The gated steps carry a `reveal`: the bar stands until that room's door has been opened, then un-redacts on the card. ⚠ ONE LINE IS A DIFFERENT KIND OF REVEAL (T75): its key is `found: \"logbook\"`, not a `room`, because a pedestal has no doorway to open. The loader accepts exactly one of the two and rejects a line carrying both or neither. ⚠ ORDER IS THE PIPELINE, NOT THE DISCOVERY (T76, playtest): the log book was listed last and it wraps every other step — the book's own card says it is required before a gun goes out, the Outgoing floor's says the same, and a player who sorted, cleaned and photographed without finding the pedestal did everything the card said and was blocked by the one thing it mentioned last. It is step 2 now. ⚠ THE LOG BOOK STEP IS `hidden`, ONE LEVEL BEYOND REDACTED (T76, playtest): a black bar still advertises that a step EXISTS, so the player who never finds the pedestal spends the run knowing they are missing something without knowing what. A hidden line prints NOTHING until its reveal fires, and the step numbers close up around it, so the briefing reads as a complete four-step job. Find the book before the card is ever raised — the pedestal can be uncovered before the clean-room door opens, and the card is raised by that door — and it prints as step 2 of five, already un-redacted. ⚠ A STEP USED TO PROMISE `MOD` AND THERE IS NO MOD MECHANIC: the ROOM is named \"Cleaning / Mod\" and the step quoted the room, but the clean room holds one bench and cleaning is the only thing on it. A step naming a mechanic the build does not have reads as a step the player is missing."
+      "_comment_reveal": "⚠ PROVISIONAL TUNING / PROVISIONAL COPY (T74). The gated steps carry a `reveal`: the bar stands until that room's door has been opened, then un-redacts on the card. ⚠ ONE LINE IS A DIFFERENT KIND OF REVEAL (T75): its key is `found: \"logbook\"`, not a `room`, because a pedestal has no doorway to open. The loader accepts exactly one of the two and rejects a line carrying both or neither. ⚠ ORDER IS THE PIPELINE, NOT THE DISCOVERY (T76, playtest): the log book was listed last and it wraps every other step — the book's own card says it is required before a gun goes out, the Outgoing floor's says the same, and a player who sorted, cleaned and photographed without finding the pedestal did everything the card said and was blocked by the one thing it mentioned last. It is step 2 now. ⚠ PHOTOGRAPH COMES BEFORE CLEAN (2026-12-29, playtest: 'photo and clean should be swapped'). The two were listed clean-then-photo, which put the camera in front of the polish; the auction listing is the step that turns a sorted gun into stock, so it now reads sort → log → photograph → clean → outgoing. Each redacted line's `blocks` travelled with its own text, and the step numbers are rewritten from position anyway (see `renumber`), so the swap is an order change and nothing else. ⚠ THE LOG BOOK STEP IS `hidden`, ONE LEVEL BEYOND REDACTED (T76, playtest): a black bar still advertises that a step EXISTS, so the player who never finds the pedestal spends the run knowing they are missing something without knowing what. A hidden line prints NOTHING until its reveal fires, and the step numbers close up around it, so the briefing reads as a complete four-step job. Find the book before the card is ever raised — the pedestal can be uncovered before the clean-room door opens, and the card is raised by that door — and it prints as step 2 of five, already un-redacted. ⚠ A STEP USED TO PROMISE `MOD` AND THERE IS NO MOD MECHANIC: the ROOM is named \"Cleaning / Mod\" and the step quoted the room, but the clean room holds one bench and cleaning is the only thing on it. A step naming a mechanic the build does not have reads as a step the player is missing."
     },
     {
       "key": "warehouse-logbook",
-      "title": " THE ACQUISITION AND DISPOSITION LOG ",
+      "title": " THE HOLY LOG BOOK",
       "prompt": "ENTER  CONTINUE",
       "width": 58,
       "lines": [
+        "How long has this been here?",
         "",
-        "Somebody left this book here. It is not yours.",
+        "You feel a spark of curiosity, ",
+        "followed by a wash of dread.",
         "",
-        "It is a federal record. Every firearm that comes",
-        "through this building gets a line IN, and a line",
-        "OUT when it goes. Anything in between is your",
-        "business; the two lines are not.",
+        "Pages and pages of guns logged in and back out.",
+        "None of your work is in here.",
         "",
-        "  [F] at the book, holding a gun, to sign it in.",
-        "  Sign it back out before it leaves the building.",
+        "This is a Federal Audit record and there are ",
+        "consequences for inaccuracy. ",
         "",
-        "At the end of every month somebody counts. Whatever",
-        "percentage of your paperwork they cannot match comes",
-        "out of your earnings, a slice of each payment, until",
-        "the balance is cleared.",
+        "  [F] at the book, holding a gun, to log it in.",
+        "  Log it out before you sell it.",
         "",
-        "You have been selling guns from this building for a",
-        "while. None of it is in here.",
-        ""
+        "Hopefully the next monthly check goes smoothly."
       ],
       "_comment": "⚠ PROVISIONAL COPY (T75). Raised by the engine when a holster box is picked up and the pedestal is uncovered — not by a rule, because the discovery is not a rule trigger. The last two lines are the mechanic's teeth and are the ones to cut first if the card reads as nagging."
     },
@@ -107,7 +103,7 @@
         "CASH",
         "  Your liquid balance.",
         "SAVINGS",
-        "  Your stored cash. Your high score.",
+        "  Your stored earnings. Your high score.",
         "  Higher values reach higher levels."
       ]
     },
@@ -118,8 +114,10 @@
       "width": 46,
       "lines": [
         "",
-        "Normal trading hours are over.",
-        "Come back tomorrow."
+        "You've been working hard.",
+        "",
+        "Maybe you should ESC for a bit.",
+        ""
       ]
     },
     {
@@ -145,7 +143,7 @@
         "",
         "You are betting the price goes DOWN.",
         "If it goes up you lose, and there is no ceiling",
-        "on how far up a price can go.",
+        "on how far up a price can go...",
         "",
         "Buy the same symbol back to close it.",
         "",
@@ -162,11 +160,10 @@
         "",
         "You asked to sell {asked}. You hold {held}.",
         "",
-        "{filled} sold. The rest was not sold — and was",
-        "NOT shorted: you are still long what you hold.",
+        "{filled} sold. In the future, selling more ",
+        "than you hold could be interesting.",
         "",
-        "Set the quantity with , and . before you sell,",
-        "or the desk will keep filling only what is there."
+        "Set the quantity with , and . before you sell."
       ]
     },
     {
@@ -243,19 +240,16 @@
       "width": 58,
       "lines": [
         "",
-        "You have {cash} in cash. {owed} of the back rent",
-        "stands, and the landlord has been waiting a while.",
+        "You have {cash} in cash. You owe Lucius {owed} ",
+        "for the back rent and he has been very patient.",
         "",
-        "  F4  FINANCE  —  CASH OUT {owed} to savings",
+        "Go to the FINANCE app to pay him back.",
         "",
-        "Banking it clears the debt for good. Nothing about",
-        "the rent goes away, though: from here the landlord",
-        "starts collecting in earnest, on a schedule.",
+        "  [F4]  FINANCE  —  PAY / CASH OUT {owed} to savings",
         "",
-        "Savings is also what your trading slots are earned",
-        "from, so this is the first rung of the next one.",
-        "",
-        "The clock is held while you read this."
+        "This will clear your debt and restart the rent ",
+        "clock, but you have a feeling that the more ",
+        "you SAVE the more special things you'll uncover."
       ]
     }
   ]

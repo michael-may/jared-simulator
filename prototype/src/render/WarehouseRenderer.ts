@@ -20,7 +20,26 @@ import {
 } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import type { FoulRegion } from '../engine/fouling';
-import { photoRoomLight, photoTubeFlicker } from '../engine/GameEngine';
+import { photoRoomLight, photoTubeFlicker, ROOM_RECTS, ROOM_COLORS } from '../engine/GameEngine';
+/**
+ * The room table, as built.
+ *
+ * ⚠ The rects and names live in the engine (`ROOM_RECTS`) so the delirium room swap can relocate
+ * contents between them; the renderer imports them and adds only its floor colours here. One copy
+ * of each room's geometry, which is the whole point of T78 §4.8b's "the building is a set of rooms".
+ */
+export interface Room {
+  name: string;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  color: number;
+}
+
+export const ROOMS: Room[] = ROOM_RECTS.map((r, i) => ({
+  name: r.name, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1, color: ROOM_COLORS[i],
+}));
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
   noduleColor, noduleSpots, noduleSpacing, NODULE_COUNT, NoduleCandidate, NoduleSpot,
@@ -182,18 +201,68 @@ const SHELF_BOARD_HIGH = 1.45;
  * rather than inside `setCleanSupply` because two things draw the supplies now: the prop in the
  * player's hand and the kit on the shelf beside the bench. A second copy of these hexes is a
  * shelf stocked with a different product to the one in your hand.
+ *
+ * ⚠ `body` BECAME `bottle`, AND `wipe` IS NEW — because the hand holds two objects and they are not
+ * the same colour. The old table had one product colour and the hand wore it as a bottle; when the
+ * wipe arrived it reused `spray`, which is the MIST colour, and tier 1's paper towel came out pale
+ * blue. A paper towel has to read as paper.
+ *
+ * ⚠ PROVISIONAL TUNING — the wipe hexes are invented, not sourced. They are chosen to be distinct
+ * from each other's bottle and from the mist, not matched to a real product.
  */
 const CLEAN_SUPPLY_LOOK = [
-  { body: 0xd8d4c8, spray: 0xbfd4e0, size: 0.012 }, // paper towels + water
-  { body: 0xc08a3e, spray: 0xe0c07a, size: 0.016 }, // brake cleaner + rags
-  { body: 0x4a5a6a, spray: 0x9fe0d0, size: 0.022 }, // solvents + patches
+  { bottle: 0x9fc4d8, wipe: 0xf2efe4, spray: 0xbfd4e0, size: 0.012 }, // paper towels + water
+  { bottle: 0xc08a3e, wipe: 0x8f8578, spray: 0xe0c07a, size: 0.016 }, // brake cleaner + rags
+  { bottle: 0x4a5a6a, wipe: 0x6f7f8f, spray: 0x9fe0d0, size: 0.022 }, // solvents + patches
 ] as const;
 
 const supplyLook = (tier: number): typeof CLEAN_SUPPLY_LOOK[number] =>
   CLEAN_SUPPLY_LOOK[Math.min(Math.max(tier, 1), 3) - 1];
 
+/**
+ * WHERE THE BOTTLE SITS IN THE HAND, and where the mist therefore leaves from.
+ *
+ * ⚠ THE HAND HOLDS TWO THINGS, AND THE WIPE IS THE ONE ON THE AIM. T71 §2 is titled "F is the
+ * bottle, LMB is the rag", and the shelf has always drawn that pair — `buildSupplyShelf` kits are
+ * "a bottle … and a pad beside it". The HAND never got the second object: it built a box body plus a
+ * nozzle cylinder and recoloured it per tier, so every rung of the ladder held only a spray bottle
+ * and the rag half of the minigame had nothing to show. Reported off a playtest as "no rag is
+ * rendered at all … all i see is the sprayer", which was exactly right.
+ *
+ * So the wipe sits at the group's origin — that is the point `placeCleanSupply` aims — and the
+ * bottle hangs off to the player's LEFT, clear of the wipe, and is shown only while F is down.
+ * `NOZZLE_TIP` is the bottle's nozzle in the HAND's frame, so the two offsets have to be added once
+ * here rather than left at the old origin: the mist used to leave from a point with no bottle at it.
+ */
+/** The middle of the screen, in the −1..1 NDC a raycaster wants. */
+const CROSSHAIR_NDC = new THREE.Vector2(0, 0);
+
+/**
+ * ⚠ SLACK AROUND THE SUBJECT, IN METRES (2026-12-29, "you can also make the effective radius bigger").
+ *
+ * The crosshair has to be ON the gun to clean it, and "on" an object the size of a pistol receiver is
+ * a demanding thing to ask of a mouse while the bench is also asking you to watch a wetness bar. So a
+ * miss inside this radius still counts, and counts as the region it is nearest to rather than being
+ * refused.
+ *
+ * It is a FALLBACK, not a replacement: the mesh raycast runs first and is exact, and this only fires
+ * when the crosshair is near the gun but not on it. That ordering matters — a box built from the
+ * collider's half-extents is centred on the group origin, which `makeGunProp` snaps to the bbox
+ * UNDERSIDE, so the box alone is offset from the geometry it describes.
+ *
+ * Owned HERE rather than in `station-rigs.ts` with the other scrub numbers because nothing in
+ * `src/render/` imports from `src/app/`, and a raycast tolerance in metres is a render-space number.
+ *
+ * ⚠ PROVISIONAL TUNING. 0.14 m is about a hand's width at the bench and roughly the gun's own depth,
+ * so the forgiving volume reads as "the gun and a bit of air" rather than as a region arbitrarily
+ * larger than the object.
+ */
+const CLEAN_AIM_RADIUS = 0.14;
+const CLEAN_BOTTLE_OFF = new THREE.Vector3(-0.1, -0.02, 0.02);
+/** The nozzle tip inside the BOTTLE's own frame (see `setCleanSupply`). */
+const CLEAN_NOZZLE_LOCAL = new THREE.Vector3(0, 0.03, -0.075);
 /** The mist leaves the bottle here, in the hand's own frame (see `sprayStep`). */
-const NOZZLE_TIP = new THREE.Vector3(0, 0.03, -0.09);
+const NOZZLE_TIP = CLEAN_BOTTLE_OFF.clone().add(CLEAN_NOZZLE_LOCAL);
 
 /** A door leaf in a wall gap. Doors are read off the walls as built rather than listed
  *  separately, so a doorway can't gain a sign and lose a door (or vice versa).
@@ -255,37 +324,10 @@ const PHOTO_INTERACT: [number, number] = [-1, -10];
 
 // ---- Map (T01, gray-box). Core footprint x -17..17, z -12..12, plus an annex
 // south of the work room at z 12..19 (x -5..17). ----
-export interface Room {
-  name: string;
-  x0: number;
-  x1: number;
-  z0: number;
-  z1: number;
-  color: number;
-}
+// ROOMS moved to the engine (GameEngine.ts) so the delirium room swap can relocate contents
+// between room rects. The renderer imports it like every other shared fact.
 
-export const ROOMS: Room[] = [
-  // Office and Storage swapped: the office now sits over the sale floor beside the front
-  // door, and the storage room sits over the loading dock — crates go dock → storage
-  // without crossing the work room.
-  { name: 'Office', x0: 3, x1: 17, z0: -12, z1: -2, color: 0x3d4654 },
-  { name: 'Photo Room', x0: -5, x1: 3, z0: -12, z1: -2, color: 0x3a4a44 },
-  { name: 'Storage', x0: -17, x1: -5, z0: -12, z1: -2, color: 0x4a4438 },
-  { name: 'Loading Dock', x0: -17, x1: -5, z0: -2, z1: 12, color: 0x453f38 },
-  { name: 'Main Work Room', x0: -5, x1: 17, z0: -2, z1: 12, color: 0x3a3f47 },
-  // Annex hung off the work room's south wall. Kept out of the core footprint so the
-  // dock keeps its whole west half and the work room keeps its sort floor.
-  //
-  // The sale floor is named exactly what roomAt() used to return for the old zone, and
-  // it is now a ROOMS entry rather than a special case: the stage-auction check in
-  // nearby() tests this string, so making it a real room is what turns "zone in the
-  // work room" into "dedicated room" without touching the interaction code.
-  { name: 'Cleaning / Mod', x0: -5, x1: 5, z0: 12, z1: 19, color: 0x3f4a3c },
-  // Spread from the engine's SALE_FLOOR, not typed: the staging patch and the 2D stage-slot
-  // grid both derive from that one rect, so a typed copy here is how the grid gets orphaned
-  // from its room (T54 — it has already happened once).
-  { name: 'Outgoing (sale floor)', ...SALE_FLOOR, color: 0x3d4a54 },
-];
+
 
 // The staging patch (the green floor) is engine-owned now: the engine's stage-slot
 // grid derives from it, and two typed copies is how the grid once drifted into the
@@ -372,10 +414,27 @@ const STINK_MOTE_M = 0.045;
  */
 const STINK_CLIMB_BASE = 0.12;
 const STINK_CLIMB_HEIGHT = 0.5;
-/** Holster pickups hang at hip height (T37). The GLB's origin sits 0.18 m above its
- *  toe, so this puts the shell roughly where a worn holster would be and the grip
- *  poking out above it — they are not on a rack, which is the gag (DESIGN §1.1). */
-const HOLSTER_Y = 0.9;
+/**
+ * Holster pickups sit ON THE FLOOR, in a heap (2026-12-29: "put them in a pile, don't have them
+ * float in the air").
+ *
+ * ⚠ They used to hang at `HOLSTER_Y = 0.9` and that was DELIBERATE — the T37 comment read "they are
+ * not on a rack, which is the gag (DESIGN §1.1)". The gag survived; only the HEIGHT did. A holster
+ * floating at hip height in an empty room reads as a missing floor rather than as a joke, and the
+ * fix for "this prop has no explanation" is a surface under it, not a higher one.
+ *
+ * 0.18 is the GLB's own origin offset — the model's origin sits 0.18 m above its toe — so this is the
+ * value that puts the toe ON the floor rather than guessing a visual height. Same trick
+ * `makeGunProp` uses when it snaps a model's bbox underside to the group origin.
+ */
+const HOLSTER_Y = 0.18;
+/**
+ * A yaw per holster, so the heap is four objects thrown down rather than four copies of one object.
+ * The index comes from the holster's own id (`holster-<n>`), which is stable across a restock.
+ * ⚠ YAW ONLY, NO TILT. Tipping one onto its side moves its lowest point off the toe that `HOLSTER_Y`
+ * is calibrated against, and a tilted prop is a floating prop with extra steps.
+ */
+const HOLSTER_YAWS = [0.4, -1.15, 2.2, 0.95];
 /** Drop-ceiling height — 3.0m (10ft) commercial standard; 2.75m read cramped at eye height. */
 const CEIL_H = 3.0;
 
@@ -2671,8 +2730,82 @@ export class WarehouseRenderer {
     //
     // Reset on the way OUT, or a gun that was staged and is back on the floor would still be
     // standing on its grip. This owns the transform whenever a body does not.
-    if (gun.staged) group.rotation.set(0, gun.rot ?? 0, Math.PI / 2);
-    else group.rotation.set(0, gun.rot ?? 0, 0);
+    if (gun.staged) {
+      group.rotation.set(0, gun.rot ?? 0, Math.PI / 2);
+      // Stand it ON the palette floor, not about the point the lying pose snapped to.
+      //
+      // `rotation.z = PI/2` maps local +x onto world +y, so the gun's length becomes its height and
+      // its LOCAL MINIMUM x becomes the bottom. The origin sits at the bbox underside for a gun lying
+      // down; standing it up about that origin buried every long gun to half its length. A Mosin
+      // measured 0.99 m below the gaylord floor at GUN_SCALE 1.6 — about half the gun, out of sight.
+      //
+      // The lift is the distance from the local min x back to zero, in world units.
+      const local = this.gunLocalX.get(gun.id);
+      group.position.y += local ? -local.minX * GUN_SCALE : 0;
+      // ⚠ THE HORIZONTAL CLAMP — "maybe don't place guns right at the edges of the box?" (2026-12-29,
+      // the second gaylord clipping report).
+      //
+      // `stageSlot()` puts a gun's CENTRE 0.17 m in from the inside face, and that was tuned for the
+      // gun's CENTRE. It is not a face. Standing a gun up maps local X (its length) onto world Y, so
+      // the muzzle over the rim is expected — but it ALSO maps local Y onto world X, and the gun's
+      // local Y is its profile in the flat pose: 0.21 m for a Mossberg, 0.496 m for an MP5. Measured
+      // across all 17 catalog models, the worst horizontal reach is 0.535 m, so an MP5 placed at the
+      // ring inset was reaching ~0.33 m through a 0.025 m wall — thirteen wall thicknesses.
+      //
+      // So the placement is clamped to the gun's OWN measured footprint rather than raising
+      // `ringInset` to the worst case: a single inset big enough for an MP5 (0.55 m) would leave a
+      // ring 0.09 m wide in a 0.96 m-deep box, i.e. no ring at all. Per-gun, a pistol keeps its
+      // corner and an MP5 is pulled to the middle.
+      //
+      // ⚠ THE TRANSFORM IS THREE'S OWN, NOT A HAND-ROLLED ONE. The first cut of this clamp composed
+      // Rz(PI/2) then Ry(rot) by hand, on the reading that XYZ applies Z first. Measured against the
+      // real props it was wrong: a Mosin at yaw ~0 came back with a 1.39 m world X span, which no
+      // local-Y footprint of 0.222 m can produce, and the clamp moved almost nothing. **Re-deriving
+      // a library's Euler convention by hand is how you get a clamp that runs, looks reasonable, and
+      // grades the wrong box.** `makeRotationFromEuler` IS the convention, so ask it.
+      if (local) {
+        const s = GUN_SCALE;
+        const m = new THREE.Matrix4().makeRotationFromEuler(
+          new THREE.Euler(0, gun.rot ?? 0, Math.PI / 2, 'XYZ'),
+        );
+        const v = new THREE.Vector3();
+        let ax = Infinity, bx = -Infinity, az = Infinity, bz = -Infinity;
+        for (const lx of [local.minX, local.maxX]) {
+          for (const ly of [local.minY, local.maxY]) {
+            for (const lz of [local.minZ, local.maxZ]) {
+              v.set(lx * s, ly * s, lz * s).applyMatrix4(m);
+              if (v.x < ax) ax = v.x;
+              if (v.x > bx) bx = v.x;
+              if (v.z < az) az = v.z;
+              if (v.z > bz) bz = v.z;
+            }
+          }
+        }
+        const innerW = (GAYLORD_DIMS.w - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+        const innerD = (GAYLORD_DIMS.d - 2 * GAYLORD_DIMS.wall) * STAGING_SCALE;
+        // Which gaylord? `gun.x` already carries the box centre, so the nearest centre IS the box.
+        let cx = stagingCenterX(0), best = Infinity;
+        for (let i = 0; i < STAGING_SLOTS; i++) {
+          const c = stagingCenterX(i);
+          const d = Math.abs(gun.x - c);
+          if (d < best) { best = d; cx = c; }
+        }
+        const fit = (p: number, lo: number, hi: number, a: number, b: number): number => {
+          const span = b - a;
+          // Wider than the box: centre it. It still clips, but symmetrically and as little as
+          // possible, which reads as "a big gun in a small box" instead of "a gun through a wall".
+          if (span >= hi - lo) return (lo + hi) / 2 - (a + b) / 2;
+          let q = p;
+          if (q + a < lo) q += lo - (q + a);
+          if (q + b > hi) q -= (q + b) - hi;
+          return q;
+        };
+        group.position.x = fit(gun.x, cx - innerW / 2, cx + innerW / 2, ax, bx);
+        group.position.z = fit(STAGING_ROW_Z, STAGING_ROW_Z - innerD / 2, STAGING_ROW_Z + innerD / 2, az, bz);
+      }
+    } else {
+      group.rotation.set(0, gun.rot ?? 0, 0);
+    }
   }
 
   /**
@@ -3265,6 +3398,41 @@ export class WarehouseRenderer {
    *  leaf does. */
   doorOpen(id: string): boolean {
     return this.doors.find((d) => d.id === id)?.open ?? false;
+  }
+
+  /**
+   * Swing a door the PLAYER did not touch (delirium). The engine says when; this says which and
+   * performs it, because the hinge, the collider and the ladder lock are all here.
+   *
+   * ⚠ TWO EXCLUSIONS, each for a reason that is not obvious from the code:
+   *
+   * 1. **A locked door never moves.** `toggleDoor()` already refuses those, and so does this — a
+   *    locked room swinging open would teach the player that the lock is decorative.
+   * 2. **Never the door the player is standing at.** `doorTarget()` is what `F` would act on. Moving
+   *    the door under the player's own hand reads as the input having failed, which is the one thing
+   *    a hallucination must not do — it corrupts the world, never the controls.
+   *
+   * THE FRONT DOOR NEEDS NO EXCLUSION, and the reason is structural rather than a check: it is not a
+   * `DoorLeaf` at all. Every east run in `PERIMETER_WALLS` carries `doors: []`, so the glazed
+   * "Outside Place" door is built on its own path and never enters `this.doors`. That is a stronger
+   * guarantee than a predicate would be — the win route cannot be picked because it is not in the
+   * pool — and it also means the Outside Place stays static, which §4.8c rules on independently.
+   *
+   * Returns the id it moved, or null when nothing was eligible — the caller logs nothing either way,
+   * because an effect the player cannot see should not announce itself.
+   */
+  deliriumDoor(): string | null {
+    const at = this.doorTarget()?.door.id;
+    const pool = this.doors.filter((d) => d.id !== at && !this.lockOf(d));
+    if (pool.length === 0) return null;
+    const leaf = pool[Math.floor(Math.random() * pool.length)];
+    leaf.open = !leaf.open;
+    if (leaf.open) leaf.dir = this.swingAwayFrom(leaf);
+    // Same sounds as a hand-swung door. A silent door is a bug report; the hinge is what sells it.
+    this.playDoorSound(leaf.open);
+    this.playHingeSqueak(leaf.open);
+    this.noteDoors();
+    return leaf.id;
   }
 
   // ---- map construction ----
@@ -5555,7 +5723,12 @@ export class WarehouseRenderer {
    * 0.5 m from the camera into a black smear.
    */
   private cleanSupply: THREE.Group | null = null;
-  private cleanAim = { x: 0, y: 0 };
+  /** Scratch for `crosshairOnSubject` — a raycast runs every frame the bench is open. */
+  private cleanRaycaster = new THREE.Raycaster();
+  private cleanInvMat = new THREE.Matrix4();
+  private cleanRay = new THREE.Ray();
+  private cleanHitPoint = new THREE.Vector3();
+  private cleanAimBox = new THREE.Box3();
   /** pooled spray motes; recycled rather than allocated, because this runs every scrub frame */
   private sprayPool: THREE.Mesh[] = [];
   private sprayLive: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
@@ -5574,36 +5747,99 @@ export class WarehouseRenderer {
       for (const p of this.sprayLive) p.mesh.visible = false;
       for (const m of this.sprayPool) m.visible = false;
       this.sprayLive.length = 0;
+      // ⚠ THE BOTTLE TOO. It is a CHILD of the group this hides, so hiding the group is enough while
+      // the bench is up — but `visible` is what the next `setCleanSupply(true)` would inherit, and a
+      // bottle left `false` here means the next bench opens with no bottle until F is pressed. The
+      // WIPE gets the mirror-image reset for the same reason in reverse: leaving the bench mid-spray
+      // would otherwise hand the next bench a hand holding nothing at all.
+      if (this.cleanBottle) this.cleanBottle.visible = false;
+      if (this.cleanWipe) this.cleanWipe.visible = true;
       return;
     }
     if (!this.cleanSupply) {
       const g = new THREE.Group();
-      // The body: a short box, held like a bottle or a folded wad.
+      // ---- THE WIPE. At the group's origin, because the origin is what `placeCleanSupply` aims at
+      // the gun. A FOLDED sheet rather than one slab: two boxes, the top one smaller and lifted, so
+      // it reads as paper with an edge instead of a brick. Tilted toward the gun so the face the
+      // player sees is the face doing the work.
+      const wipeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
+      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.016, 0.11), wipeMat);
+      sheet.position.set(0, 0, 0);
+      const fold = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.013, 0.082), wipeMat);
+      fold.position.set(0.008, 0.014, -0.006);
+      fold.rotation.z = -0.06;
+      const wipe = new THREE.Group();
+      wipe.add(sheet, fold);
+      wipe.rotation.x = -0.35;
+      g.add(wipe);
+      // ---- THE BOTTLE, off to the left and HIDDEN until F goes down. Box body plus CYLINDER
+      // nozzle — cones are banned project-wide, and the shelf kit uses the same pair.
+      const bottle = new THREE.Group();
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(0.07, 0.1, 0.05),
         new THREE.MeshStandardMaterial({ color: 0xd8d4c8, roughness: 0.7 }),
       );
-      body.position.set(0, 0, 0);
-      // The nozzle: a CYLINDER, lying along +Z so it points away from the hand at the gun.
       const nozzle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.012, 0.016, 0.05, 8),
         new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.5, metalness: 0.3 }),
       );
       nozzle.rotation.x = Math.PI / 2;
       nozzle.position.set(0, 0.03, -0.05);
-      g.add(body, nozzle);
+      bottle.add(body, nozzle);
+      bottle.position.copy(CLEAN_BOTTLE_OFF);
+      bottle.visible = false;
+      g.add(bottle);
       g.layers.set(LAYER_OVERLAY);
       g.traverse(o => o.layers.set(LAYER_OVERLAY));
       this.camera.add(g);
       this.cleanSupply = g;
+      // Kept by REFERENCE, not by `children[0]`: the old code did
+      // `const [bodyMat] = this.cleanSupply.children as THREE.Mesh[]` and took the first child as the
+      // bottle, which silently recoloured the WIPE the moment a child was prepended above it.
+      this.cleanWipeMat = wipeMat;
+      this.cleanBottleMat = body.material as THREE.MeshStandardMaterial;
+      this.cleanBottle = bottle;
+      this.cleanWipe = wipe;
     }
     const look = supplyLook(tier);
-    const [bodyMat] = this.cleanSupply.children as THREE.Mesh[];
-    (bodyMat.material as THREE.MeshStandardMaterial).color.setHex(look.body);
+    // Same split the shelf kit uses: `body` is the bottle, `spray` is the pad/wipe. One table, so the
+    // kit on the shelf cannot stock a different product to the one in the hand.
+    // ⚠ Read back through locals rather than off `this` directly: the fields are assigned inside the
+    // build block above, so TS cannot narrow them here, and a `!` would be a promise that the block
+    // ran — which it only does on the first call.
+    const wipeMat = this.cleanWipeMat;
+    const bottleMat = this.cleanBottleMat;
+    if (wipeMat && bottleMat) {
+      wipeMat.color.setHex(look.wipe);
+      bottleMat.color.setHex(look.bottle);
+    }
     this.cleanSprayColor = look.spray;
     this.cleanSpraySize = look.size;
     this.cleanSupply.visible = true;
   }
+
+  /**
+   * WHICH HAND IS SHOWING ITS TOOL. "switch between the papertowel and the sprayer model based on
+   * what is active (F or LMB)" — the hand used to hold both at once, which read as a hand that had
+   * picked up two things and could not decide. Now the model follows the key: F is down and the
+   * sprayer is what you see, everything else and the wipe is. LMB needs no case of its own because
+   * the wipe IS the idle model, so "neither key" and "polishing" are the same picture.
+   *
+   * Driven from the bench's frame tick rather than from the key handlers, because `sprayHeld` has a
+   * third writer — the reset on bench close — and a swap wired only to keydown/keyup would strand the
+   * hand holding whichever tool was up when the mode ended.
+   */
+  setCleanHand(spraying: boolean): void {
+    if (this.cleanWipe) this.cleanWipe.visible = !spraying;
+    if (this.cleanBottle) this.cleanBottle.visible = spraying;
+  }
+
+  /** The bottle in the hand, shown only while F is down. Null until `setCleanSupply(true, …)`. */
+  private cleanBottle: THREE.Group | null = null;
+  /** The wipe, hidden while F is down — see `setCleanHand`. */
+  private cleanWipe: THREE.Group | null = null;
+  private cleanWipeMat: THREE.MeshStandardMaterial | null = null;
+  private cleanBottleMat: THREE.MeshStandardMaterial | null = null;
 
   private cleanSprayColor = 0xbfd4e0;
   private cleanSpraySize = 0.012;
@@ -5661,7 +5897,7 @@ export class WarehouseRenderer {
       const kit = new THREE.Group();
       const bottle = new THREE.Mesh(
         new THREE.BoxGeometry(0.09, 0.17, 0.07),
-        new THREE.MeshStandardMaterial({ color: look.body, roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ color: look.bottle, roughness: 0.6 }),
       );
       bottle.position.set(-0.16, 0.11, 0);
       const cap = new THREE.Mesh(
@@ -5669,9 +5905,11 @@ export class WarehouseRenderer {
         new THREE.MeshStandardMaterial({ color: 0x8a8f94, roughness: 0.5, metalness: 0.3 }),
       );
       cap.position.set(-0.16, 0.22, 0);
+      // The pad takes the WIPE colour, not the mist's: the shelf is showing the same two products the
+      // hand holds, and a shelf of blue pads next to a hand of white towels is two products.
       const pad = new THREE.Mesh(
         new THREE.BoxGeometry(0.16, 0.04, 0.12),
-        new THREE.MeshStandardMaterial({ color: look.spray, roughness: 0.9 }),
+        new THREE.MeshStandardMaterial({ color: look.wipe, roughness: 0.9 }),
       );
       pad.position.set(0.12, 0.045, 0);
       kit.add(bottle, cap, pad);
@@ -5684,15 +5922,13 @@ export class WarehouseRenderer {
   }
 
   /**
-   * Where the supply is, in NDC-ish halves: −1..1 across the view, +1 at the top. The component
-   * owns the mouse and the renderer owns what that means in camera space, so the mapping cannot
-   * drift between the prompt and the prop.
+   * `setCleanAim` IS GONE, and its removal is the point rather than housekeeping. It took a −1..1
+   * pair the component integrated from mouse deltas and mapped onto the gun's projected span, which
+   * made the rag a SECOND pointer beside the crosshair: one mousemove turned the camera AND moved
+   * the hand, so the gun slid one way while the rag went the other and the region under the rag
+   * stopped agreeing with the part of the gun under the crosshair. The crosshair is the pointer now;
+   * there is no aim number left to drift.
    */
-  setCleanAim(x: number, y: number): void {
-    this.cleanAim.x = Math.max(-1, Math.min(1, x));
-    this.cleanAim.y = Math.max(-1, Math.min(1, y));
-  }
-
   /**
    * Advance the mist, and put down more of it while `emitting`.
    *
@@ -5729,6 +5965,11 @@ export class WarehouseRenderer {
       const mat = p.mesh.material as THREE.MeshBasicMaterial;
       mat.opacity = Math.max(0, p.life / SPRAY_LIFE);
     }
+    // THE BOTTLE APPEARS WITH THE MIST AND GOES WITH IT. The wipe stays out either way — it is the
+    // object on the gun — while the bottle is the other hand's, raised only to dispense. The motes
+    // already in the air keep falling after F is up (that is the point of calling this every frame),
+    // so hiding the bottle a frame early costs nothing and reads as the hand dropping.
+    if (this.cleanBottle) this.cleanBottle.visible = emitting;
     if (!emitting) { this.placeCleanSupply(); return; }
     // ⚠ WHERE THE MIST COMES FROM IS A WORLD POINT, and that changed with the gun. The motes used
     // to be children of the CAMERA at a fixed camera-space offset, which was right while the whole
@@ -5811,20 +6052,21 @@ export class WarehouseRenderer {
   private placeCleanSupply(): void {
     const g = this.cleanSupply;
     if (!g) return;
-    // A hand's distance out, and the aim mapped across the SPAN OF THE GUN rather than a fixed world
-    // distance (T77) — see `measureCleanSpan` for why a constant could not serve both a pistol and a
-    // Mossberg, and for the sign rule that puts the rag on the end the player is pointing at.
+    // ⚠ THE RAG IS PARKED ON THE CROSSHAIR AND DOES NOT TRACK ANYTHING (2026-12-29). It used to be
+    // mapped across the gun's projected span from a separate `cleanAim` that the component integrated
+    // out of mouse deltas — a second pointer next to the real one. The crosshair is the pointer now
+    // (see `crosshairOnSubject` and `SCRUB_TICKS_PER_SEC`), so the hand sits where the view points and
+    // the only thing that moves it is the player's head. `CLEAN_BOTTLE_OFF` hangs the bottle off this
+    // same frame, so both hands travel together.
+    //
+    // The small down-and-right nudge is NOT the old +0.11 misalignment: that one moved the hand 107 px
+    // off the subject while the aim was still mouse-driven. This is a few pixels of camera space so
+    // the `+` stays readable on top of the towel instead of being lost in it — the DOM crosshair
+    // paints over the canvas, but a `+` centred on a white sheet has no contrast against it.
     const d = 0.55;
-    const span = this.measureCleanSpan();
-    // ⚠ THE RAG TRACKS THE MOUSE; THE REGION TRACKS THE GUN. Those are the same line only when the
-    // muzzle happens to project to the right, and they are DIFFERENT lines otherwise: `lo`/`hi` are
-    // POSITIONS while the region's `t` is gun-relative with +1 always at the muzzle. Feeding `t` in
-    // here put the rag at the STOCK while the mouse was on the MUZZLE for every gun whose muzzle
-    // projects left — half the room, since screen-right is world −X for a camera looking north.
-    const nx = span ? span.lo + ((this.cleanAim.x + 1) / 2) * (span.hi - span.lo) : this.cleanAim.x;
     const halfH = d * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
     const halfW = halfH * this.camera.aspect;
-    g.position.set(nx * halfW, this.cleanAim.y * halfH * 0.5, -d);
+    g.position.set(0.06 * halfW, -0.1 * halfH, -d);
   }
 
   /**
@@ -5908,12 +6150,76 @@ export class WarehouseRenderer {
    * treat as "nowhere" rather than as the middle.
    */
   cleanRegionAt(): FoulRegion | null {
-    const span = this.measureCleanSpan();
-    if (!span) return null;
-    const t = span.muzzleIsHi ? this.cleanAim.x : -this.cleanAim.x;
-    if (t > 1 / 3) return 'muzzle';
-    if (t < -1 / 3) return 'stock';
-    return 'action';
+    const hit = this.crosshairOnSubject();
+    return hit ? hit.region : null;
+  }
+
+  /**
+   * Which third of the subject the CROSSHAIR is over, and where on it — or null when the crosshair is
+   * not on the subject at all.
+   *
+   * ⚠ THE HIT IS AGAINST THE MESHES, NOT AGAINST `subjectBox()` — and that first attempt was measurably
+   * wrong. `subjectBox` builds a box of the collider's half-extents CENTRED ON THE ORIGIN, but
+   * `makeGunProp` snaps every model so its bbox UNDERSIDE sits at the group origin (the same fact that
+   * buried the staged guns a metre under the palette floor). So that box is offset from the gun it is
+   * meant to describe: a crosshair ray aimed dead at the middle of the receiver missed it, and the
+   * sweep read `null` at yaw 0, ±0.15 and ±0.3 and only found the gun at ±0.5 — the two extremes, where
+   * the offset box happened to overlap. A box built from half-extents cannot describe geometry that
+   * does not straddle its origin.
+   *
+   * So: raycast the group's real meshes, then read the hit's LOCAL x against `gunLocalX`, which is the
+   * GLB's own measured extent (minX/MaxX, recorded before the group is rotated or scaled) rather than
+   * a centred guess. A gun's muzzle is its local +X, so `t` near 1 is the muzzle and no sign rule or
+   * `muzzleIsHi` flag is needed — the old path projected the gun's two ends to NDC and mapped a
+   * separate `cleanAim` number onto them, which is how the rag ended up driven by a coordinate the
+   * crosshair knows nothing about (see `SCRUB_TICKS_PER_SEC`).
+   *
+   * Null is a real answer and the caller must treat it as "nowhere": the crosshair off the gun buys
+   * nothing rather than falling back to the middle.
+   */
+  crosshairOnSubject(): { region: FoulRegion; point: THREE.Vector3 } | null {
+    const id = this.cleanSubjectId;
+    if (!id) return null;
+    const group = this.gunMeshes.get(id);
+    if (!group || !group.visible) return null;
+    group.updateWorldMatrix(true, false);
+    this.cleanRaycaster.setFromCamera(CROSSHAIR_NDC, this.camera);
+    const hits = this.cleanRaycaster.intersectObject(group, true);
+    const ext = this.gunLocalX.get(id);
+    const lo = ext?.minX ?? -0.02;
+    const hi = ext?.maxX ?? 0.02;
+    let lx: number;
+    let world: THREE.Vector3;
+    if (hits.length) {
+      // On the gun: exact. Local x of the first thing the crosshair actually touched.
+      const inv = this.cleanInvMat.copy(group.matrixWorld).invert();
+      lx = this.cleanHitPoint.copy(hits[0].point).applyMatrix4(inv).x;
+      world = hits[0].point;
+    } else {
+      // ⚠ NEAR, NOT ON — `CLEAN_AIM_RADIUS` of slack, or nothing. The gun's own measured x extent
+      // inflated by the radius, and y/z from the collider's half-extents inflated by the same. The ray
+      // is pushed into the gun's frame so the volume follows the gun's orientation instead of being an
+      // axis-aligned world box that would read as generous on one side and strict on the other.
+      // `applyMatrix4` for the origin (it carries translation), `transformDirection` for the direction
+      // (it drops translation and re-normalises) — `applyMatrix4` on a direction would bend it.
+      const half = this.gunColliders.get(id);
+      const hy = (half?.[1] ?? 0.02) + CLEAN_AIM_RADIUS;
+      const hz = (half?.[2] ?? 0.02) + CLEAN_AIM_RADIUS;
+      const inv = this.cleanInvMat.copy(group.matrixWorld).invert();
+      this.cleanRay.origin.copy(this.cleanRaycaster.ray.origin).applyMatrix4(inv);
+      this.cleanRay.direction.copy(this.cleanRaycaster.ray.direction).transformDirection(inv);
+      this.cleanAimBox.min.set(lo - CLEAN_AIM_RADIUS, -hy, -hz);
+      this.cleanAimBox.max.set(hi + CLEAN_AIM_RADIUS, hy, hz);
+      const hit = this.cleanRay.intersectBox(this.cleanAimBox, this.cleanHitPoint);
+      if (!hit) return null; // outside the slack too — the button does nothing
+      lx = hit.x;
+      world = this.cleanHitPoint.clone().applyMatrix4(group.matrixWorld);
+    }
+    // 0 at the stock end, 1 at the muzzle end — the gun's own length, not a centred box. Clamped, so a
+    // hit inside the slack past an end still reads as that end rather than falling off the scale.
+    const t = Math.min(1, Math.max(0, (lx - lo) / Math.max(1e-6, hi - lo)));
+    const region: FoulRegion = t > 2 / 3 ? 'muzzle' : t < 1 / 3 ? 'stock' : 'action';
+    return { region, point: world.clone() };
   }
 
   /**
@@ -5921,6 +6227,101 @@ export class WarehouseRenderer {
    * for the reason `doorTarget()` exists: "the rag is on the wrong end" is otherwise untestable, since
    * the claim is about a screen position and a region name agreeing.
    */
+  /**
+   * Every staged gun's world AABB against the gaylord it is supposed to be inside (T77).
+   *
+   * ⚠ A clipping check needs three things this does on purpose, because each one has been got wrong
+   * before. **(1) It grades EVERY solid, not a hand-picked list** — a check over the obstacles you
+   * remembered grades only those. **(2) It reports a SIGNED overrun per axis rather than a boolean**,
+   * so a gun that pokes 2 cm through a wall reads differently from one that is 2 m out, and the
+   * first failure of a pass is diagnosable instead of just red. **(3) The top is EXCLUDED from the
+   * side test on purpose:** a staged gun stands with its muzzle at +Y and leaning over the rim is the
+   * designed look ("a loaded box reads as loaded from across the room"), so a check that graded Y
+   * against the rim would report the intended design as a bug.
+   */
+  debugStaging(): Record<string, unknown> | null {
+    const innerHalfW = (GAYLORD_DIMS.w / 2 - GAYLORD_DIMS.wall) * STAGING_SCALE;
+    const innerHalfD = (GAYLORD_DIMS.d / 2 - GAYLORD_DIMS.wall) * STAGING_SCALE;
+    const floorY = PALLET_DIMS.h * STAGING_SCALE;
+    const rimY = (PALLET_DIMS.h + GAYLORD_DIMS.h - GAYLORD_DIMS.wall) * STAGING_SCALE;
+    const want = Math.min(STAGING_SLOTS, palettesEarned(this.lastState?.accounts.savings ?? 0));
+    const boxes = [];
+    for (let i = 0; i < want; i++) {
+      const cx = stagingCenterX(i);
+      boxes.push({ i, cx, x0: cx - innerHalfW, x1: cx + innerHalfW,
+        z0: STAGING_ROW_Z - innerHalfD, z1: STAGING_ROW_Z + innerHalfD, floorY, rimY });
+    }
+    const guns = [];
+    for (const g of this.lastState?.guns ?? []) {
+      if (!g.staged) continue;
+      const group = this.gunMeshes.get(g.id);
+      if (!group) continue;
+      // ⚠ UNION THE VISIBLE CHILDREN'S BOXES, NOT `setFromObject(group)` (T77). Two wrong
+      // measurements in a row, and the second was worse than the first because it looked plausible.
+      //
+      // `setFromObject(group)` swallowed an INVISIBLE mesh-free child and reported every staged gun
+      // as through a wall — 30 of 30 — which is an artefact, not a scene defect, and would have sent
+      // someone hunting a bug that is never rendered.
+      //
+      // Walking the meshes by hand and unioning `geometry.boundingBox` applied to `matrixWorld` was
+      // ALSO wrong: a 0.16 m pistol measured 2.74 m, with an identical y range on every gun in the
+      // box. Per-child `setFromObject` — the only form checked against a known model — puts that same
+      // pistol at 0.18 × 0.25 × 0.19 m, which is what it is. So the group is unioned one visible
+      // child at a time, and nothing else.
+      const box = new THREE.Box3();
+      for (const c of group.children) {
+        if (!c.visible) continue;
+        const cb = new THREE.Box3().setFromObject(c);
+        if (!cb.isEmpty()) box.union(cb);
+      }
+      if (box.isEmpty()) continue;
+      // Which box it is in, by centre — the same arithmetic `stageGun` used to pick the slot.
+      let bi = 0, best = Infinity;
+      for (const b of boxes) { const d = Math.abs(g.x - b.cx); if (d < best) { best = d; bi = b.i; } }
+      const b = boxes[bi];
+      if (!b) continue;
+      // ⚠ Signed, in the direction that matters: how far the gun reaches PAST a wall. `lo - v0`
+      // is positive only when the gun's low side is BELOW the low wall. The first version wrote
+      // `v0 - lo`, which is positive when the gun is comfortably INSIDE — so every gun in the box
+      // read as clipped by roughly the box's own half-width, 30 of 30, and the negative control
+      // "passed" by moving a gun further out of a number that was already wrong. Same family as the
+      // NaN-burial probe: a comparison that cannot be false proves nothing.
+      const over = (lo: number, hi: number, v0: number, v1: number): number =>
+        Math.max(lo - v0, v1 - hi, 0);
+      guns.push({
+        id: g.id, contentId: g.contentId, box: bi,
+        // The group's own transform, so a reading that disagrees with `g.x` is diagnosable rather
+        // than mysterious. A clipping probe that cannot say WHERE the thing it measured is cannot
+        // tell a clip from a stale frame.
+        grp: [group.position.x, group.position.y, group.position.z],
+        gunXyz: [g.x, g.y ?? 0, g.z],
+        rot: [group.rotation.x, group.rotation.y, group.rotation.z],
+        kids: group.children.map(c => {
+          const kb = new THREE.Box3().setFromObject(c);
+          return {
+            name: c.name || '(unnamed)', type: c.type, visible: c.visible,
+            local: [c.position.x, c.position.y, c.position.z],
+            world: kb.isEmpty() ? null : [kb.min.x, kb.min.y, kb.min.z, kb.max.x, kb.max.y, kb.max.z],
+            meshes: (() => { let n = 0; c.traverse(o => { if ((o as THREE.Mesh).isMesh) n++; }); return n; })(),
+          };
+        }),
+        aabb: [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z],
+        collider: this.gunColliders.get(g.id) ?? null,
+        // SIGNED overrun: positive = outside that wall, 0 = inside it.
+        clipX: over(b.x0, b.x1, box.min.x, box.max.x),
+        clipZ: over(b.z0, b.z1, box.min.z, box.max.z),
+        // ⚠ Written straight, not through `over()`. The first version routed this through
+        // `over(-Infinity, floorY, min.y, min.y)`, which is `max(+Infinity, …, 0)` and so is ALWAYS
+        // Infinity — the `=== 0` test beside it was therefore always false and the field was a
+        // permanent 0. It reported "below the box floor: 0" while every long gun in the box sank
+        // half its length into the palette. A guard that cannot fail is not a guard.
+        clipFloor: box.min.y < b.floorY ? b.floorY - box.min.y : 0,
+        pokeTop: box.max.y - b.rimY,
+      });
+    }
+    return { palettes: want, boxes, guns };
+  }
+
   debugCleanSpan(): Record<string, unknown> | null {
     const span = this.measureCleanSpan();
     const id = this.cleanSubjectId;
@@ -5975,6 +6376,19 @@ export class WarehouseRenderer {
   private gunGlbs = new Map<string, THREE.Group>();
   /** Per-gun physics half-extents, measured from the resolved GLB (T38). */
   private gunColliders = new Map<string, [number, number, number]>();
+  /**
+   * Per-gun LOCAL x extent, measured before any rotation or scale. The upright pose inside a palette
+   * needs it; nothing else does.
+   *
+   * `makeGunProp` snaps a gun so its origin sits at the bbox UNDERSIDE, because that is where a gun
+   * LYING on the floor meets it. Standing one up with `rotation.z = PI/2` then swings the whole
+   * length about that origin — local +x becomes world +y — so half the gun ends up BELOW the origin.
+   */
+  private gunLocalX = new Map<string, {
+    minX: number; maxX: number;
+    minY: number; maxY: number;
+    minZ: number; maxZ: number;
+  }>();
   /** Per-gun fouling presentation state: base colours, and the stage last applied. */
   private foulingStageOf = new Map<string, number>();
   /** T47 rust nodules + stink layer, per gun. See `ensureDressing`. */
@@ -6570,6 +6984,21 @@ export class WarehouseRenderer {
       // physics half-extents measured from the real model, not a 3-entry table
       const size = bb.getSize(new THREE.Vector3());
       this.gunColliders.set(gun.id, [Math.max(size.x / 2, 0.02), Math.max(size.y / 2, 0.02), Math.max(size.z / 2, 0.02)]);
+      // The x extent too, because the UPRIGHT pose in a palette needs it: see the lift in
+      // syncGunPose. Measured here, before the group is rotated or scaled, so it is local and needs
+      // no inverse transform applied to it later.
+      // ⚠ THE WHOLE LOCAL BOX, NOT JUST X (2026-12-29). Standing a gun up maps local X onto world Y,
+      // so the LIFT only ever needed X — but the pose also maps local **Y** onto world **X**, which
+      // makes the gun's local Y extent its horizontal footprint. Measured, that is 0.21 m for a
+      // Mossberg and **0.496 m for an MP5**, against a gaylord interior 1.19 x 0.96 m and a ring inset
+      // of 0.17 m: the MP5 was reaching 0.33 m THROUGH the wall. `gunColliders` already carries the
+      // Y/Z sizes but only as HALF-EXTENTS, and a half-extent cannot tell you where the origin sits
+      // inside the box — which is exactly what a clamp needs. Hence the full box here.
+      this.gunLocalX.set(gun.id, {
+        minX: bb.min.x, maxX: bb.max.x,
+        minY: bb.min.y, maxY: bb.max.y,
+        minZ: bb.min.z, maxZ: bb.max.z,
+      });
       group.add(clone);
     } else {
       // placeholder box until the GLBs finish loading (or if a file is missing)
@@ -7236,6 +7665,13 @@ export class WarehouseRenderer {
           })
         );
     prop.position.set(holster.x, HOLSTER_Y, holster.z);
+    // Seated and turned, so the heap is four thrown-down objects. ⚠ THE ID ENDS IN A DIGIT, so the
+    // pattern has to MATCH the trailing digits — the first cut used `/\D+$/`, which strips trailing
+    // NON-digits, matches nothing on `holster-0`, and handed `Number.parseInt` the whole string. That
+    // is NaN, the fallback took it, and all four holsters came out with the SAME yaw: a heap of four
+    // identical copies, which is the exact thing the table exists to avoid. Measured, not assumed.
+    const n = Number.parseInt(holster.id.match(/\d+$/)?.[0] ?? '', 10);
+    prop.rotation.y = HOLSTER_YAWS[Number.isFinite(n) ? Math.abs(n) % HOLSTER_YAWS.length : 0];
     prop.traverse(obj => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) mesh.castShadow = true;

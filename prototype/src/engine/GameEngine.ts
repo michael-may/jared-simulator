@@ -679,7 +679,24 @@ export const DELIRIUM_EFFECTS: readonly DeliriumEffectDef[] = [
   // on and forgotten, which is a bug report, not an effect; §3a's "short" and "mid-to-long"
   // describe how long the whole episode lasts, and an episode that strobes for 20 seconds reads
   // very differently from one that sits there for 20.
-  { id: 'cga', tier: 3, kind: 'event', rate: 0.25, dur: [10_000, 30_000], flicker: true },
+  // ⚠ RATE 0.5, NOT 0.25, and the reason is a MEASUREMENT of the old number rather than a guess.
+  // At 0.25 a T4 player got a burst roughly every 2 minutes at ~22% duty in one harness and every
+  // 7.7 minutes at 6.8% in another — the spread is the point. The effect was wired correctly the
+  // whole time (verified end to end: `cgaActive` false -> true, exposure 1 -> 2) and simply never
+  // arrived, because **the rate is priced in GAME HOURS while the player's warehouse visit is a few
+  // minutes**. A rung the player cannot see is not a rung.
+  //
+  // The sweep below is T4, 6000 s per row, same harness back to back:
+  //
+  //   rate 0.25 -> one every 125 s, 22.2% duty      rate 0.50 -> one every  97 s, 32.8% duty
+  //   rate 0.40 -> one every 109 s, 26.5% duty      rate 0.60 -> one every  76 s, 37.6% duty
+  //
+  // 0.5 is the pick: a burst about every minute and a half, on for ~30 s, so a five-minute visit
+  // sees two or three without the palette swap becoming the default look. ⚠ It SATURATES above ~0.6
+  // — 0.8 and 1.0 only reached 68 s and 65 s — because `p` is capped at 0.5 per tick and a burst
+  // already up blocks the next roll (`|| d.fx`), so past that point the cadence is set by `dur`,
+  // not by the rate. Turn `dur` first if it reads as heavy.
+  { id: 'cga', tier: 3, kind: 'event', rate: 0.5, dur: [10_000, 30_000], flicker: true },
 ];
 
 /**
@@ -720,6 +737,26 @@ function cgaPhaseMs(on: boolean): number {
  * Roughly 1× to 2× across the whole ladder — "slightly", not "mostly". Prototype numbers.
  */
 export const DELIRIUM_PREVALENCE: readonly number[] = [1, 1.25, 1.6, 2];
+
+/**
+ * DOORS THAT MOVE ON THEIR OWN — delirium from tier 1, escalating SLIGHTLY.
+ *
+ * ⚠ "Slightly" is the whole design constraint and it is a FLOOR ON THE GAP, not a small rate. A door
+ * that swings by itself is the most legible hallucination in the game — it is the one effect that
+ * changes the building rather than the player's senses — so the failure mode is not "too subtle",
+ * it is **nonstop**, which stops being a hallucination and becomes the game's weather. The gap is
+ * therefore expressed as a minimum number of real seconds between two door events, and the tier only
+ * moves it from one end of a narrow band to the other.
+ *
+ *   tier 1 -> one every ~150 s     tier 4 -> one every ~75 s
+ *
+ * A two-to-one spread across the whole ladder, against the CGA's eight-to-one. Both numbers are
+ * PROTOTYPE TUNING and unplaytested.
+ */
+const DELIRIUM_DOOR_GAP_MS: readonly number[] = [0, 150_000, 130_000, 100_000, 75_000];
+// Indexed by tier, so index 0 is the unused tier 0. The shape is chosen rather than derived: tiers
+// 2 and 3 sit close to tier 1, which is what "slight" means — the escalation is mostly "it starts
+// happening more than once a session", not "it becomes a mechanism".
 
 /**
  * The filth ceiling, and ONE place says it. The warehouse FILTH meter and the delirium ramp both
@@ -872,8 +909,27 @@ const RAT_ACCEL_M_PER_S2 = 6.0;
 function inRange(range: [number, number]): number {
   return range[0] + Math.random() * (range[1] - range[0]);
 }
-/** How much delirium eating a rat costs, as a fraction of the 0..1 bar. ⚠ Prototype tuning. */
-const RAT_DELIRIUM_COST = 0.15;
+/**
+ * ⚠ THE CONSUMABLES ARE PRICED IN STEPS, NOT IN BARS (2026-12-29: "60% of a bar … 40%", amended
+ * to "percent of a delrium step"). `d.level` is the 0..1 bar and `tierOf` divides it into
+ * `DELIRIUM_TIERS` (4) steps, so ONE STEP IS 0.25 OF THE BAR. A number written as a fraction of the
+ * bar and a number written as a fraction of a step differ by 4x, and the difference is invisible in
+ * a code review — `0.6` reads as "most of the bar" either way. Both consumables therefore go
+ * through `stepFrac()` so the unit is in the arithmetic rather than in a comment.
+ *
+ *   holster  -0.6 step = -0.150 of the bar   (was -0.5, a FULL HALF BAR — two steps)
+ *   rat      +0.4 step = +0.100 of the bar   (was +0.15, 0.6 of a step)
+ *
+ * The ratio is the point: one holster relieves one and a half rats' worth of cost, so the loop
+ * "rats make it worse, holsters make it better" nets out rather than cancelling. ⚠ PROTOTYPE TUNING
+ * — both are playtest numbers and neither is sourced.
+ */
+/** How much of a STEP killing a rat adds. 0.4 of a step, see above. */
+const RAT_DELIRIUM_STEPS = 0.4;
+/** How much of a STEP a holster takes off. 0.6 of a step, see above. */
+const HOLSTER_DELIRIUM_STEPS = 0.6;
+/** Steps -> bar. `DELIRIUM_TIERS` steps make one whole bar, so one step is its reciprocal. */
+const stepFrac = (steps: number): number => steps / DELIRIUM_TIERS;
 
 /**
  * T68 req. 4 — the density at which the meter pegs. "We can pick whatever number we want to
@@ -1538,10 +1594,34 @@ function startingStockLeft(s: GameState): boolean {
   return s.guns.some(g => g.id.startsWith('start-'));
 }
 
+/**
+ * ⚠ THE CRATE IS SIZED AGAINST THE BOX, NOT PICKED (2026-12-29: "we just need to make sure we
+ * deliver enough for the loop to continue").
+ *
+ * It used to be `2 + floor(random*2)` — a flat 2–3 guns — against a gaylord that holds
+ * `PALETTE_CAPACITY` = **10** and settles **daily**. So the loop could not continue: the player can
+ * stage and sell ten a day and is handed three, and the shortfall compounds — the box empties, the
+ * desk has nothing to list, and the trickle gate (`startingStockLeft`) makes the opening phase worse
+ * at 2–3 guns every `TRICKLE_DAYS` (4).
+ *
+ * Sizing it to the capacity the player has EARNED keeps the two ends of the loop on the same number
+ * instead of two constants that drift. `DELIVERY_FILL` is a fraction, not all of it, because the
+ * delivery is the pressure and the settlement is the release (T46): a crate that refills the box
+ * exactly removes the reason to stage anything.
+ *
+ * ⚠ PROVISIONAL TUNING — 0.6 of capacity, unsourced and unplaytested. What would overrule it is a
+ * playtest in which the desk goes quiet through no fault of the player's (too little), or the box is
+ * permanently full and the settlement stops mattering (too much).
+ */
+const DELIVERY_FILL = 0.6;
 /** one daily shipment: a crate at the loading dock + its sealed guns (T05) */
 function spawnDelivery(s: GameState): Package {
   const idx = s.packages.length;
-  const count = 2 + Math.floor(Math.random() * 2); // 2–3 guns per crate
+  const cap = palettesEarned(s.accounts.savings) * PALETTE_CAPACITY;
+  // ±20% around the fill, so two days of deliveries are not identical, and never fewer than 2 —
+  // a one-gun crate reads as a bug rather than as a bad day.
+  const base = Math.max(2, Math.round(cap * DELIVERY_FILL));
+  const count = base + Math.floor(Math.random() * 3) - 1;
   const pkg: Package = {
     id: `pkg-${idx}`,
     x: DELIVERY_ZONE.x0 + Math.random() * (DELIVERY_ZONE.x1 - DELIVERY_ZONE.x0),
@@ -1561,11 +1641,23 @@ function makeHolsters(): Holster[] {
   // ⚠ The first spot moved off (-14, -9) in T75. The log book's pedestal and its stack of holster
   // boxes claim the north-west corner, and a holster 0.36 m from a box outranks it in `nearby()` —
   // so the box could not be picked up from in front of the stack, and the reveal was unreachable.
+  // ⚠ A HEAP, NOT FOUR SPOTS ACROSS THE ROOM (2026-12-29: "put them in a pile"). They used to sit
+  // at (-9,-10.5), (-10,-5), (-6,-9) and (-12,-4) — one per corner, which read as four separate
+  // pickups scattered by a level designer rather than as stock. They are clustered now, ~0.5 m apart
+  // around (-9.2,-10.2).
+  // ⚠ THE CLUSTER IS CENTRED ON A SPOT THAT WAS ALREADY PROVEN WALKABLE, NOT ON A NEW COORDINATE.
+  // (-9,-10.5) is an original spot, so the heap sits in space the game has never complained about;
+  // inventing four fresh points in the Storage room would mean re-checking them against every solid
+  // by hand. Distances kept ~0.45-0.55 m so the props cluster without interpenetrating.
+  // ⚠ CLEAR OF THE TWO TRAPS THAT HAVE BIT HERE. The log book's pedestal and its box stack are at
+  // LOGBOOK_POS (-15.7,-11.0), 6.5 m west — and `nearby()` ranks a LOOSE HOLSTER above a package, so
+  // a heap dropped near that corner would make the stack unpickupable again (T75). The Storage|Dock
+  // doorway is at z=-2, 8 m north, so this is not the delivery-zone-over-a-doorway trap either.
   const spots: [number, number][] = [
-    [-9, -10.5],
-    [-10, -5],
-    [-6, -9],
-    [-12, -4],
+    [-9.2, -10.2],
+    [-9.65, -10.5],
+    [-8.75, -10.45],
+    [-9.25, -9.75],
   ];
   return spots.map(([x, z], i) => ({ id: `holster-${i}`, x, z, collected: false }));
 }
@@ -3150,7 +3242,7 @@ export class GameEngine {
         // are trash now and need [E], which is the point of the trade being two-step.
         const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const before = d.level;
-        d.level = Math.min(1, d.level + RAT_DELIRIUM_COST);
+        d.level = Math.min(1, d.level + stepFrac(RAT_DELIRIUM_STEPS));
         // The TIER is refreshed here through the ramp's own rule, so the cost is not a stale number
         // for the frame between this dispatch and the next tick. `corrupt` is NOT touched: it is a
         // curve on the level and only the ramp draws it.
@@ -3172,17 +3264,24 @@ export class GameEngine {
         // silently does nothing reads as a broken game, not an unfinished one.
         // T67: THE PAYOFF. The toast that used to promise this said "their payoff needs the
         // delirium system", which was true and is now past tense — the system is here, so the
-        // holster is the thing that spends it. Half a BAR, literally half of the 0..1 level, not
-        // a fixed number of effects: the bar is the mechanic's one visible quantity.
+        // holster is the thing that spends it.
+        // ⚠ 0.6 OF A STEP, NOT HALF A BAR (2026-12-29). It used to be `- 0.5` — half the whole
+        // 0..1 bar, two of the four steps — and the toast said "Down half a bar", so the number and
+        // the words agreed with each other and both were wrong about the intended size. Priced in
+        // steps now, through `stepFrac`, so the unit cannot drift back.
         const d = (s.delirium ??= { level: 0, tier: 0, sinceSleepMs: 0 });
         const before = d.level;
-        d.level = Math.max(0, d.level - 0.5);
+        d.level = Math.max(0, d.level - stepFrac(HOLSTER_DELIRIUM_STEPS));
         // No effect surgery. The tier is refreshed through the ramp's rule for the same reason the
         // rat's is; the corruption follows on the next tick from the level, not from here.
         d.tier = this.tierOf(d.level);
+        // ⚠ The toast quotes NO NUMBER. It said "Down half a bar", which was true of `- 0.5` and
+        // would have been false of 0.6 of a step; a fraction of a step is not a thing a player can
+        // see on the bar, so naming it would trade one wrong number for an unreadable one. The bar
+        // and the tier readout are the quantity; the words just say it worked.
         this.toast(
           d.level < before
-            ? `Down half a bar. The room holds still for a minute.`
+            ? `The room holds still for a minute.`
             : `Nothing to come down from — the bar was already flat.`,
         );
         return { ok: true };
@@ -4736,6 +4835,43 @@ export class GameEngine {
         this.bus.emit({ type: 'sfx', name: 'ding' });
       }
     }
+
+    this.rollDeliriumDoor(s, dt, tier);
+  }
+
+  /**
+   * A door swinging on its own. Deliberately NOT in `DELIRIUM_EFFECTS`.
+   *
+   * That table is a pool you draw from when crossing a tier, with one shared `d.fx` slot and a
+   * Poisson rate per game hour. This effect wants the opposite of all three: it must be able to fire
+   * repeatedly in a session, it must not compete with the CGA for the single slot, and its cadence is
+   * a real-time gap because the thing being protected is "the player's attention", not a rate per
+   * game hour. Folding it in would mean widening `fx` to a set and re-deriving a rate that the gap
+   * already states.
+   *
+   * ⚠ **The gap is a floor, not a probability, and that is the point.** A rate can cluster — two
+   * doors in four seconds reads as the building falling down. A cooldown cannot, so "it shouldn't
+   * ever happen nonstop" is structural here rather than a number somebody has to keep checking.
+   *
+   * It does NOT take the `d.fx` slot, so a door can move during a CGA burst. That is intended: two
+   * channels of the same hallucination overlapping is more convincing than either alone.
+   */
+  private rollDeliriumDoor(s: GameState, dt: number, tier: number): void {
+    if (tier < 1) return;
+    const d = s.delirium!;
+    const gap = DELIRIUM_DOOR_GAP_MS[Math.min(tier, DELIRIUM_DOOR_GAP_MS.length - 1)];
+    d.doorGapMs = Math.max(0, (d.doorGapMs ?? gap) - dt);
+    if (d.doorGapMs > 0) return;
+    // ⚠ JITTERED, and the first version was not. Re-arming to exactly `gap` made every interval
+    // identical — a door on a metronome, every 150.000 s forever — which is the predictability the
+    // text corruption had to be fixed for, arriving in a new place. The test caught it by reading
+    // the gaps rather than counting them: eight bursts, every gap exactly 150000 ms.
+    //
+    // The floor survives the jitter: 0.75× is the shortest possible interval, so "never nonstop"
+    // is still structural rather than probable. 0.75–1.5× keeps the mean near `gap` while making
+    // the next one unguessable.
+    d.doorGapMs = gap * (0.75 + Math.random() * 0.75);
+    this.bus.emit({ type: 'deliriumDoor' });
   }
 
   private syncFinanceGate(): void {
@@ -5128,22 +5264,49 @@ export class GameEngine {
     // auction on whatever was staged, so a gun worked today sells tonight.
     const dueNow =
       isBusinessDay(now) && now.getHours() >= DELIVERY_HOUR && s.lastDeliveryDay !== dayKey;
-    if (dueNow && !stockLeft) {
-      const pkg = spawnDelivery(s);
-      this.toast(`📦 Delivery arrived at the loading dock — ${pkg.count} guns in one crate`);
-      // silent: the toast already announces it; the inbox keeps the record
-      this.mail('delivery-full', { count: pkg.count });
-      // …and the dock gets a sound of its own. The mail chime is the mailbox
-      // talking; a crate arriving should be audible without looking at anything,
-      // which is the one thing a toast cannot do.
-      this.bus.emit({ type: 'sfx', name: 'ding' });
+    // ⚠ NO TOAST (2026-12-29, playtest: "remove the package delivery notification from the '>'
+    // status bar in dos"). The crate is announced by the MAIL tab and nothing else. Two reasons it was
+    // wrong here and not merely redundant: the status bar is the one channel the player reads while
+    // WORKING, so a notification about a room they are not in interrupts the job it is interrupting
+    // for; and the toast fires on the game clock, which runs in every phase, so it lands while the
+    // player is at the desk and cannot be actioned — it is news with no possible response until
+    // they walk back to the warehouse, by which point the line has scrolled.
+    // The MAIL tab is the right home for it: it is a record you consult, and `email` mail is what
+    // chimes the mailbox. The dock keeps its own `ding` — audible without looking at anything, which
+    // is the one thing an inbox entry cannot do.
+    // ⚠ THE HOLSTERS RESTOCK ON THE SAME BEAT AS THE CRATE (2026-12-29: "make sure the holsters are
+    // similarly replenished"). They are the only relief valve on the delirium bar, so a run that
+    // spent them all had no way back down except the cot — and the cot is in the warehouse, which
+    // makes "sleep to clear delirium" and "collect holsters to clear delirium" the same errand.
+    // Restored wholesale rather than trickled: there are four, they are found in a heap, and a
+    // half-restocked heap reads as a bug. `collected` is the ONLY field that changes, so a holster
+    // the player never touched keeps its identity and its position.
+    // ⚠ THE DAY KEY IS STAMPED ONCE, FOR THE WHOLE BEAT, AND THE CRATE BRANCHES NEST INSIDE IT.
+    // The first cut of the holster restock was a separate `if (dueNow)` above the two crate branches,
+    // each of which stamped `lastDeliveryDay` itself — and there is a state where dueNow is true and
+    // NEITHER crate branch fires (opening stock still on the floor on a non-trickle day), so the
+    // holsters restocked, the key was never written, and the restock fired again on the NEXT TICK.
+    // A once-a-day rule that lives outside the stamp that makes it once-a-day is not once a day.
+    // Caught by the same-day negative control in test-delirium §12, not by the happy path.
+    if (dueNow) {
+      // ⚠ THE HOLSTERS RESTOCK ON THE SAME BEAT AS THE CRATE (2026-12-29: "make sure the holsters are
+      // similarly replenished"). They are the only relief valve on the delirium bar, so a run that
+      // spent them all had no way back down except the cot — and the cot is in the warehouse, which
+      // makes "sleep to clear delirium" and "collect holsters to clear delirium" the same errand.
+      // Restored wholesale rather than trickled: there are four, they are found in a heap, and a
+      // half-restocked heap reads as a bug. `collected` is the ONLY field that changes, so a holster
+      // the player never touched keeps its identity and its position.
+      for (const h of s.holsters) h.collected = false;
       s.lastDeliveryDay = dayKey;
-    } else if (dueNow && stockLeft && dayIndex(now) % TRICKLE_DAYS === 0) {
-      const pkg = spawnDelivery(s);
-      this.toast(`📦 One crate left at the dock — you have enough problem already`);
-      this.mail('delivery-partial', { count: pkg.count });
-      this.bus.emit({ type: 'sfx', name: 'ding' });
-      s.lastDeliveryDay = dayKey;
+      if (!stockLeft) {
+        const pkg = spawnDelivery(s);
+        this.mail('delivery-full', { count: pkg.count });
+        this.bus.emit({ type: 'sfx', name: 'ding' });
+      } else if (dayIndex(now) % TRICKLE_DAYS === 0) {
+        const pkg = spawnDelivery(s);
+        this.mail('delivery-partial', { count: pkg.count });
+        this.bus.emit({ type: 'sfx', name: 'ding' });
+      }
     }
 
     // rust ticks everywhere, in every phase — time keeps running;
@@ -5875,3 +6038,92 @@ function fail(message: string, code?: string): CommandResult {
 
 // re-exported for convenience
 export type { Position };
+
+/**
+ * The building's rooms, as RECTS AND NAMES ONLY.
+ *
+ * ⚠ Moved here from the renderer so the delirium room swap (T78) can relocate contents between two
+ * rooms — which needs the rects, and the engine cannot reach into `src/render/`. The renderer imports
+ * this table like every other shared fact it uses (`FRONT_DOOR`, `SALE_FLOOR`), so there is still one
+ * copy.
+ *
+ * `color` stays with the renderer: it is a rendering concern and the engine has no materials.
+ */
+export const ROOM_RECTS: readonly { name: string; x0: number; x1: number; z0: number; z1: number }[] = [
+  { name: 'Office', x0: 3, x1: 17, z0: -12, z1: -2 },
+  { name: 'Photo Room', x0: -5, x1: 3, z0: -12, z1: -2 },
+  { name: 'Storage', x0: -17, x1: -5, z0: -12, z1: -2 },
+  { name: 'Loading Dock', x0: -17, x1: -5, z0: -2, z1: 12 },
+  { name: 'Main Work Room', x0: -5, x1: 17, z0: -2, z1: 12 },
+  { name: 'Cleaning / Mod', x0: -5, x1: 5, z0: 12, z1: 19 },
+  { name: 'Outgoing (sale floor)', x0: SALE_FLOOR.x0, x1: SALE_FLOOR.x1, z0: SALE_FLOOR.z0, z1: SALE_FLOOR.z1 },
+];
+
+/** The renderer's floor colours, index-aligned with `ROOM_RECTS`. */
+export const ROOM_COLORS: readonly number[] = [
+  0x3d4654, 0x3a4a44, 0x4a4438, 0x453f38, 0x3a3f47, 0x3f4a3c, 0x3d4a54,
+];
+
+/**
+ * T78 — swap the CONTENTS of two rooms, and record the swap so it survives a save.
+ *
+ * ⚠ This moves what is IN the rooms; it does not move the walls. The building's outline is unchanged
+ * (both rooms are on the same row — see §8.2), but the dividers still stand where they were built, so
+ * a swap relocates the guns and the filth and leaves the walls for the phase that rebuilds them.
+ * Shipping the half is honest; it is observable (the crates are somewhere else) and it is the
+ * irreversible half — geometry can be rebuilt from the layout, contents cannot be recovered once
+ * they are in the wrong place twice.
+ *
+ * Positions are MAPPED, not shuffled: a thing at 40% across room A lands at 40% across room B, on the
+ * same depth. That keeps the two rooms' contents looking placed rather than scattered, and it is
+ * orientation-free — a gun does not come out rotated.
+ */
+export function applyRoomSwap(s: GameState, a: string, b: string): boolean {
+  if (a === b) return false;
+  // ⚠ `station-rigs` owns this constant and the engine cannot import app/, so it is spelled here.
+  if (a === 'Main Work Room' || b === 'Main Work Room') return false;
+  const ra = ROOM_RECTS.find((r) => r.name === a);
+  const rb = ROOM_RECTS.find((r) => r.name === b);
+  if (!ra || !rb) return false;
+
+  const map = (x: number, z: number, from: typeof ra, to: typeof ra): [number, number] => {
+    const fx = (x - from.x0) / (from.x1 - from.x0);
+    const fz = (z - from.z0) / (from.z1 - from.z0);
+    return [
+      Math.max(to.x0 + 0.6, Math.min(to.x1 - 0.6, to.x0 + fx * (to.x1 - to.x0))),
+      Math.max(to.z0 + 0.6, Math.min(to.z1 - 0.6, to.z0 + fz * (to.z1 - to.z0))),
+    ];
+  };
+
+  // ⚠ `as any` is the projection the rest of this file already uses to reach the render-side props.
+  const props = (s as any).props as Record<string, { x: number; z: number }> | undefined;
+
+  for (const g of s.guns) {
+    const inA = inRect(ra, g.x, g.z);
+    const inB = inRect(rb, g.x, g.z);
+    if (inA) { const [x, z] = map(g.x, g.z, ra, rb); g.x = x; g.z = z; }
+    else if (inB) { const [x, z] = map(g.x, g.z, rb, ra); g.x = x; g.z = z; }
+    if (props?.[`gun:${g.id}`]) {
+      const pr = props[`gun:${g.id}`];
+      const [x, z] = inA ? map(pr.x, pr.z, ra, rb) : inB ? map(pr.x, pr.z, rb, ra) : [pr.x, pr.z];
+      pr.x = x; pr.z = z;
+    }
+  }
+  for (const t of s.trash) {
+    const inA = inRect(ra, t.x, t.z);
+    const inB = inRect(rb, t.x, t.z);
+    if (inA) { const [x, z] = map(t.x, t.z, ra, rb); t.x = x; t.z = z; }
+    else if (inB) { const [x, z] = map(t.x, t.z, rb, ra); t.x = x; t.z = z; }
+  }
+  for (const r of s.rats ?? []) {
+    const inA = inRect(ra, r.x, r.z);
+    const inB = inRect(rb, r.x, r.z);
+    if (inA) { const [x, z] = map(r.x, r.z, ra, rb); r.x = x; r.z = z; }
+    else if (inB) { const [x, z] = map(r.x, r.z, rb, ra); r.x = x; r.z = z; }
+  }
+
+  // ⚠ Deliberately does NOT write `delirium.layout`: the caller owns the permutation (it is the thing
+  // `pickRoomPair` decided), and writing an identity here would overwrite it with a lie.
+  return true;
+}
+

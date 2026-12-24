@@ -68,6 +68,30 @@ The second is the half that stops the backstop from becoming a second announceme
 `state.flags['warehouseUnlocked']` was tried and removed: it is not a real invariant (see above),
 and a test that depends on it depends on the wrong half of the pair.
 
+## 4. The card does NOT follow the early route — tried, and reversed (2026-12-28)
+
+The second-job card was keyed on `firstRegularClose` alone, so a player who cleared the rent at noon
+got an open warehouse and only a toast. Raising the card on that route was built and tested: the
+gate went to `if (!closed && !warehouseUnlocked)`, and it worked — the card came up at 12:00 with
+`firstRegularClose` still false.
+
+**Reversed the same day.** The card lands on top of the debt-repaid toast, so the one announcement
+that explains what just happened is the one the player never reads. Trading a clear sentence for a
+card that covers it is a bad trade, and the early route did not need the card anyway:
+
+- **The toast is the announcement.** "Back rent cleared — the landlord will start collecting in
+  earnest now. The warehouse is open…"
+- **`ESC` is the affordance, and it already worked.** `canLeaveTerminal()` reads
+  `warehouseUnlocked`, so the key starts working and the footer starts offering `ESC EXIT` at the
+  same instant the rent is paid. Verified: ESC after repayment lands in `phase: 'warehouse'`.
+
+So the gate is back to `if (!closed)`, and `syncCloseNote()` now carries a ⚠ ruling comment saying
+so, because the early route is a real gap that someone will notice and try to close again.
+
+What survives of the attempt: the card body rewrite ("You've been working hard.") stands on its own
+merits, and the title problem below **disappears with the revert** — on route 1 the day genuinely is
+done, so `TRADING DAY DONE` is accurate again.
+
 ## Still open
 
 - **The trigger is still `firstRegularClose` in the normal case**, so a player who reaches 16:00
@@ -75,3 +99,19 @@ and a test that depends on it depends on the wrong half of the pair.
   warehouse-flavoured rent toast. Two announcements for one event is fine; two for the same
   announcement is not, and the ternary is what keeps it that way. If a third route appears, it
   should go through `unlock()` too rather than writing the field.
+## 5. RULING — ESC on this card is a hint, not a refusal (2026-12-28)
+
+I flagged the rewritten body ("Maybe you should ESC for a bit") against `onKey`, which routes
+`trading-day-done` to `clockIn()` before the Enter/Escape test, and called it a contradiction.
+
+**User ruling: it is fine as written.** ESC is a hint to press the key; pressing it dismisses the
+card and brings the player to the warehouse, **where the cot offers `SLEEP UNTIL`**. Rest is a
+destination the card points at, not something the card declines to give.
+
+What survives of my objection, stated precisely so it is not re-litigated: the handler's comment
+"the card offers no staying" is **still true** — what the card offers is no staying *at the desk*.
+ESC still clocks in; nothing about the key changes. The wrong part was my reading of the body as
+promising rest in place. The DOS footer's `ESC EXIT` is consistent with this too, since ESC does
+exit — the terminal.
+
+⚠ So do not "fix" the body to match the handler, or the handler to match the body. The pair works.

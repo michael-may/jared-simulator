@@ -23,6 +23,7 @@ import { C, DELIRIUM_RAMP, Style, TIER_RAMP, Term } from './term';
 import {
   AFTER_HOURS_MAX_NOTIONAL,
   DEFAULT_ORDER_QTY,
+  DELIRIUM_TIERS,
   STARTING_DEBT,
   multLevel,
 } from '../../engine/GameEngine';
@@ -781,6 +782,15 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * flag (rules.json `onboarding-warehouse-open`), so ENTER is an honest trip rather
    * than a suggestion to walk into a locked door.
    *
+   * ⚠ RULING (2026-12-28), do not re-attempt: the gate is `firstRegularClose` ALONE, and it
+   * stays that way even though the warehouse can open EARLIER — `creditSavings` unlocks it the
+   * moment savings crosses out of debt (GameEngine.ts:2265), which a good day does at noon.
+   * Raising the card on that route was built, tested and REVERSED: the card lands on top of the
+   * debt-repaid toast, so the one announcement that actually explains what just happened is the
+   * one the player never reads. On the early route the toast IS the announcement, and `ESC` is
+   * the affordance — `canLeaveTerminal()` reads `warehouseUnlocked`, so the key starts working
+   * and the footer starts offering `ESC EXIT` at the same instant. See tickets/T73 §4.
+   *
    * Known gap, accepted for the prototype: if the player is in the warehouse phase
    * when 16:00 lands, this component is unmounted (app.html @switch on phase) and the
    * note is missed — the unlock toast carries the news instead. The first-frame adoption
@@ -858,6 +868,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // Escape does NOT mean "stay" here — the card offers no staying, and a key that
       // quietly declined the trip would be the note lying about itself. Both exits are
       // the same trip, which is why they share one branch.
+      //
+      // ⚠ RULING (2026-12-28), because the card's body reads like it disagrees: it says
+      // "Maybe you should ESC for a bit", and that is NOT a promise of rest in place. ESC
+      // clocks the player into the warehouse, where the cot offers SLEEP UNTIL — rest is a
+      // DESTINATION the card points at, not something it declines to give. "The card offers
+      // no staying" above therefore still holds: no staying AT THE DESK. Do not reconcile the
+      // two by changing the body or the handler; the pair is deliberate (tickets/T73 §5).
       if (note === 'trading-day-done') {
         this.clockIn();
         e.preventDefault();
@@ -1586,6 +1603,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
   private draw(): void {
     const s = this.state;
     this.syncCloses(s);
+    // Delirium text corruption for the whole page. The warehouse HUD sets the same module value
+    // from its own frame; this one exists because the DOS view is the surface the player is on
+    // most of the time and its own frame loop is the only one running then.
+    //
+    // ⚠ THE RUNG, not `delirium.corrupt` — a player on T2 read this as T4 when it came off the bar.
+    // Same reason as the warehouse call site: the printed `T` and the effect must be one number.
+    Term.setCorrupt((s.delirium?.tier ?? 0) / DELIRIUM_TIERS);
     const t = new Term(TradingDosComponent.W, TradingDosComponent.H);
     t.clear();
     // Regions and handlers are rebuilt with the picture each frame, so a control and

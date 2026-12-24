@@ -2,7 +2,8 @@
 // the trash-removal bug at the ENGINE level, and the filth ceiling sharing one number.
 import { GameEngine } from './src/engine/GameEngine';
 import { FILTH_MAX, DELIRIUM_TIERS, DELIRIUM_EFFECTS, DELIRIUM_PREVALENCE, FILTH_BAD_DENSITY, FILTH_AREA_M2 } from './src/engine/GameEngine';
-import { INGAME_SPEED } from './src/engine/Env';
+import { INGAME_SPEED, BASE_GAME_EPOCH_MS } from './src/engine/Env';
+import { isBusinessDay } from './src/engine/MarketCalendar';
 
 (globalThis as any).localStorage = {
   _m: new Map<string, string>(),
@@ -242,7 +243,7 @@ console.log('\n§4 SLEEP — the reset');
 }
 
 // ---- §5 the holster spends half a bar ----------------------------------------------------
-console.log('\n§5 HOLSTER — half a bar');
+console.log('\n§5 HOLSTER — 0.6 of a STEP');
 {
   const e = boot();
   toWarehouse(e);
@@ -251,11 +252,32 @@ console.log('\n§5 HOLSTER — half a bar');
   check('the run starts with a holster to find', s.holsters.length > 0);
   const h = s.holsters.find(x => !x.collected)!;
 
+  // ⚠ THE RULING MOVED (2026-12-29): a holster is 0.6 OF A STEP, not half a bar. One step is
+  // 1/DELIRIUM_TIERS = 0.25 of the 0..1 bar, so relief is 0.6 * 0.25 = 0.15. From a full bar that
+  // lands on 0.85, and `tierOf(0.85)` = ceil(3.4) = 4 — the tier does NOT drop, because 0.15 of a
+  // bar is less than one step and the bar was exactly on a boundary. Asserting `tier === 2` here
+  // would be asserting the OLD number; the honest assertion is that the tier is re-derived and stays
+  // where a 0.15 relief from a full bar puts it.
+  const STEP = 1 / 4;
   d.level = 1; d.tier = 4; d.corrupt = 1;
   const r = e.dispatch({ type: 'collectHolster', id: h.id } as any);
   check('consuming is accepted', r.ok === true, JSON.stringify(r));
-  check('down exactly half a bar', Math.abs(d.level - 0.5) < 1e-9, `level=${d.level}`);
-  check('tier re-derived from the new level', d.tier === 2, `tier=${d.tier}`);
+  check('down exactly 0.6 of a step (0.15 of the bar)',
+    Math.abs(d.level - (1 - 0.6 * STEP)) < 1e-9, `level=${d.level}`);
+  check('tier re-derived from the new level', d.tier === 4, `tier=${d.tier}`);
+  // ⚠ THE POSITIVE CONTROLS ARE ON THE UNIT, AND THEY HAVE TO BE ABLE TO FAIL. "0.6 of a step" and
+  // "0.6 of the bar" differ by 4x (0.15 vs 0.60), so a test that only asserts the number it expects
+  // cannot distinguish a correct build from one where the constant was never re-priced — and from the
+  // OLD half-a-bar ruling. All three candidates are named and the wrong two are asserted AGAINST.
+  check('it is NOT 0.6 of the BAR (the ambiguous reading)',
+    Math.abs(d.level - (1 - 0.6)) > 1e-9, `level=${d.level}`);
+  check('it is NOT the old half-a-bar ruling',
+    Math.abs(d.level - 0.5) > 1e-9, `level=${d.level}`);
+  // And the three candidates must genuinely be distinct numbers, or the two checks above are
+  // unfalsifiable and prove nothing. This is the one assertion that CAN be false.
+  check('the three candidate readings are actually distinct',
+    Math.abs((1 - 0.6 * STEP) - (1 - 0.6)) > 1e-9
+      && Math.abs((1 - 0.6 * STEP) - 0.5) > 1e-9);
   // The branch no longer touches the effects at all — `rampDelirium` owns them from the level.
   // Driving one tick is what proves relief reaches the effects without the consumable's help.
   e['rampDelirium'](1);
@@ -443,6 +465,83 @@ console.log('\n§11 STROBE — the CGA burst flashes rather than holding');
   for (let i = 0; i < 40; i++) e['rampDelirium'](16);
   check('the strobe ends with the burst', d.fx === undefined, JSON.stringify(d.fx));
   d.hold = undefined;
+}
+
+// ---- §12 the consumables are priced in STEPS, and the holsters come back --------------------
+console.log('\n§12 CONSUMABLES — rat +0.4 step, holster -0.6 step, holsters restock daily');
+{
+  const STEP = 1 / DELIRIUM_TIERS; // 0.25 of the bar
+  const e = boot();
+  toWarehouse(e);
+  const s = e.state!;
+  const d = s.delirium!;
+
+  // ---- the rat. ⚠ A rat has to EXIST to be killed, and `killRat` reads `s.rats` by id, so the
+  // fixture spawns one rather than assuming the starting world has any.
+  (s.rats ??= []).push({ id: 'probe-rat', x: 0, z: 0 } as any);
+  d.level = 0; d.tier = 0;
+  const rr = e.dispatch({ type: 'consumeRat', id: 'probe-rat' } as any);
+  check('killing a rat is accepted', rr.ok === true, JSON.stringify(rr));
+  check('a rat adds 0.4 of a step (0.10 of the bar)',
+    Math.abs(d.level - 0.4 * STEP) < 1e-9, `level=${d.level}`);
+  // ⚠ The control: 0.4 OF THE BAR would be 0.40, four times bigger, and 0.4 of a step is 0.10.
+  // Asserting only the new number cannot tell those apart.
+  check('it is NOT 0.4 of the BAR', Math.abs(d.level - 0.4) > 1e-9, `level=${d.level}`);
+  check('the rat is gone from the world', !(s.rats ?? []).some(r => r.id === 'probe-rat'));
+
+  // ---- the two directions are mirror images, which is the whole design of the pair. A rat makes
+  // it WORSE and a holster makes it BETTER; if either sign flipped the pair would read as a bug.
+  const h = s.holsters.find(x => !x.collected);
+  check('there is a holster to spend', !!h);
+  if (h) {
+    d.level = 0.5; d.tier = 2;
+    e.dispatch({ type: 'collectHolster', id: h.id } as any);
+    check('the holster moves the bar DOWN', Math.abs(d.level - (0.5 - 0.6 * STEP)) < 1e-9,
+      `level=${d.level}`);
+    check('and the rat moved it UP by a different amount',
+      Math.abs(0.6 * STEP - 0.4 * STEP) > 1e-9);
+  }
+
+  // ---- the restock. ⚠ Driven through the real delivery beat, not by calling a restock function,
+  // because the beat is what gates on `lastDeliveryDay` AND on the hour AND on the business day.
+  // A test that reset `collected` by hand would pass on a build with no restock at all.
+  const spent = s.holsters.map(x => x.id);
+  for (const x of s.holsters) x.collected = true;
+  check('every holster starts spent', s.holsters.every(x => x.collected));
+  // ⚠ `deskLive`, OR THE CLOCK NEVER MOVES AND THIS MEASURES A FROZEN WORLD. `tick()` returns at the
+  // onboarding gate until the desk is live, and `deskLive` needs BOTH `deskOpen` and a listed slot
+  // (the same trap AGENTS.md records for smoke-t03). A restock assertion written against a frozen
+  // clock would be green on a build with no restock at all, because nothing would have moved either way.
+  s.flags['seedClaimed'] = true;
+  s.deskOpen = true;
+  s.slots[0] = { symbol: 'MOD', qty: 0, avgCost: 0 } as any;
+  // A business day at 09:00 — past DELIVERY_HOUR (08:00) — with the day key cleared so `dueNow` fires.
+  // ⚠ THE DAY IS ADVANCED BEFORE THE HOUR IS SET, NOT AFTER. `BASE_GAME_EPOCH_MS` is NOON (see
+  // `atHour` above), so `new Date(epoch).setHours(9,0,0,0)` lands three hours BEFORE the epoch and
+  // hands `tick()` a negative `elapsedMs` — a clock running backwards, which made the first run of
+  // this section report `elapsedMs=-179000` and fail its own positive control. Advancing a day first
+  // puts 09:00 safely on the far side of the epoch.
+  const day = new Date(BASE_GAME_EPOCH_MS);
+  day.setDate(day.getDate() + 1);
+  day.setHours(9, 0, 0, 0);
+  while (!isBusinessDay(day)) day.setDate(day.getDate() + 1);
+  s.lastDeliveryDay = '';
+  s.elapsedMs = (day.getTime() - BASE_GAME_EPOCH_MS) / INGAME_SPEED;
+  s.modal = null;
+  e.tick(1000);
+  check('the desk was live, so the clock actually ran', s.elapsedMs > 0, `elapsedMs=${s.elapsedMs}`);
+  check('the daily beat restocks the holsters',
+    s.holsters.length === spent.length && s.holsters.every(x => !x.collected),
+    `holsters=${s.holsters.length}`);
+  check('and the day key is stamped so it fires once',
+    s.lastDeliveryDay !== '', `lastDeliveryDay=${JSON.stringify(s.lastDeliveryDay)}`);
+  // ⚠ A NEGATIVE CONTROL THAT EXCLUDES EXACTLY THE BEAT UNDER TEST. Same day key, tick again: the
+  // restock must not re-fire, or it would fire every tick rather than once a day.
+  for (const x of s.holsters) x.collected = true;
+  s.modal = null;
+  e.tick(1000);
+  check('it does not re-fire on the same day',
+    s.holsters.every(x => x.collected), 'restocked twice in one day');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

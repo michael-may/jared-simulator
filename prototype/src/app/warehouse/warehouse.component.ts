@@ -6,7 +6,8 @@ import { SharedAudio } from '../shared-audio';
 import { GameState, Gun, Package } from '../../engine/types';
 import { modalDef, ModalDef } from '../../engine/modal-content';
 import {
-  BROKER_GOAL, CLEAN_SUPPLY_NAMES, MULT_LEVELS, PHOTO_SHOTS_TIER1, PHOTO_SHEETS_ENABLED, multLevel,
+  BROKER_GOAL, CLEAN_SUPPLY_NAMES, DELIRIUM_TIERS, MULT_LEVELS, PHOTO_SHOTS_TIER1,
+  PHOTO_SHEETS_ENABLED, multLevel,
 } from '../../engine/GameEngine';
 import { wakeLabel } from '../../engine/Env';
 import { levelFor } from '../../engine/ladder';
@@ -15,9 +16,9 @@ import { C, DELIRIUM_RAMP, TIER_RAMP, Term } from '../dos/term';
 import { GATE_EDGE, GATE_INK, GATE_PROMPT, pauseCard } from '../dos/system-card';
 import { DosMouse } from '../dos/dos-mouse';
 import { clockText } from '../clock-text';
-import { FOUL_REGIONS, foulOf, type FoulMap, type FoulRegion } from '../../engine/fouling';
+import { foulOf, type FoulMap, type FoulRegion } from '../../engine/fouling';
 import {
-  FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_PX_PER_TICK, SHUTTERS, SHUTTER_LABELS,
+  FOCUS_WHEEL_PER_NOTCH, METER_STOPS, SCRUB_TICKS_PER_SEC, SHUTTERS, SHUTTER_LABELS,
   TILT_PITCH_MAX, TILT_RATE, TILT_YAW_MAX, defaultShutter, exposureStops, focalDistance,
   focusBand, focusError, gradeShot, handTremor, offFaceFromYaw, photoAttrs, photoRig,
   scrubFactor, wetFactor, stepWet, NOTE_FLOOR, type PhotoAttr, type FramingInput,
@@ -138,6 +139,21 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
    *  double `` ` `` opens the debug panel, which now has the Coords overlay switch in it. */
   protected readonly keyLegend =
     ' WASD MOVE   SHIFT SPRINT   C CROUCH   E GRAB   F USE   MOUSE LOOK ';
+
+  /**
+   * The legend as it is actually DRAWN, i.e. possibly corrupted.
+   *
+   * ⚠ The bar used to be a plain `#{{ keyLegend }}` interpolation, which meant delirium could not
+   * reach it: corruption lives in `Term.px()`, and a template interpolation never goes through a
+   * Term. It was the one piece of chrome the effect missed, and the bottom bar is the most-read
+   * line on the screen.
+   *
+   * A signal rather than a per-frame repaint because the bar has no hit regions and no layout to
+   * preserve — `Term.glitch` on the same string is the whole job. It rides `onState`, which fires
+   * on the engine's 250 ms notify beat, so the bar re-rolls on roughly the corruption's own period
+   * rather than sixty times a second.
+   */
+  protected readonly keyLegendDrawn = signal(Term.glitch(''));
 
   @ViewChild('hudStatus') private hudStatus?: ElementRef<HTMLElement>;
   @ViewChild('hudAccts') private hudAccts?: ElementRef<HTMLElement>;
@@ -318,6 +334,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (e.type === 'ratsReveal' && this.renderer) {
         this.renderer.lookAtRats();
       }
+      // A door swinging on its own (delirium tier 1+). The engine owns WHEN — the ramp, the
+      // cooldown, the escalation — and the renderer owns WHICH and performs the swing, because the
+      // hinge, the collider and the ladder lock all live there. Same split as `ratsReveal`.
+      //
+      // ⚠ The renderer reports the outcome back through `doorStates`, which lands in
+      // `state.doors` — so the save mirrors the leaf that actually moved rather than a guess that
+      // one did. A locked room or an empty pool returns null and nothing is recorded.
+      if (e.type === 'deliriumDoor' && this.renderer) {
+        this.renderer.deliriumDoor();
+      }
     });
     // The coords painter follows the FLAG, not the key that happens to flip it. The debug
     // panel's checkbox sets `flags.coords` directly, and only the G key called syncCoords — so
@@ -429,7 +455,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // mousemove handler and the rest of the player's life in the warehouse.
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('wheel', this.onWheel, { passive: false });
-    window.addEventListener('mousemove', this.onScrubMove);
     window.addEventListener('mousedown', this.onScrubDown);
     window.addEventListener('mouseup', this.onScrubUp);
     // The DOS font size is `min(1.9vw, 3.3vh)`, so a resize changes how many columns the
@@ -455,7 +480,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('wheel', this.onWheel);
-    window.removeEventListener('mousemove', this.onScrubMove);
     window.removeEventListener('mousedown', this.onScrubDown);
     window.removeEventListener('mouseup', this.onScrubUp);
     this.closeStation();
@@ -656,6 +680,9 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     const fx = this.engine.state.delirium?.fx;
     this.flags.setDeliriumCga(fx?.id === 'cga' && fx.on !== false);
 
+    // The bottom blue key-legend bar, re-rolled through the same corruption as every Term.
+    this.keyLegendDrawn.set(Term.glitch(this.keyLegend));
+
     const corrupt = this.engine.state.delirium?.corrupt ?? 0;
     this.renderer.setMusicCorruption(Math.max(corrupt, this.flags.musicCorrupt()));
 
@@ -736,6 +763,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     if (!this.renderer) return;
     const st = this.engine.state;
     this.mouse.beginFrame();
+    // Delirium text corruption for the WHOLE PAGE. `Term.corrupt` is module state so this single
+    // call reaches every Term drawn after it — this view's HUD and the DOS view's screen alike.
+    //
+    // ⚠ THE RUNG, NOT `delirium.corrupt`, and that is a fix rather than a preference: driven by the
+    // bar a player on **T2** reported the text reading like T4, because `corrupt` starts at level
+    // 0.25 and the rate curve then front-loaded it. Passing `tier / DELIRIUM_TIERS` makes the
+    // effect and the `T2` printed two rows below the same number by construction.
+    Term.setCorrupt((st.delirium?.tier ?? 0) / DELIRIUM_TIERS);
 
     // Sign outside the dollar so a savings deficit reads as owed money, not a typo. The `$` is on
     // the figure: a bare `51.72` beside a `1,500.00` asks the player to remember which currency a
@@ -1005,6 +1040,20 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     if (st.warehouseUnlocked === true && del) {
       const tier = Math.min(del.tier, DELIRIUM_RAMP.length - 1);
       s.str(2, 2, 'DEL', label);
+      // ⚠ THE TIER IS SHOWN AS A NUMBER, which REVERSES the "a fraction, no number" ruling that
+      // used to sit above this row ("an exact figure beside a felt condition turns it into a
+      // quota"). Raised because a player reported delirium not visibly rising: the ramp is
+      // `0.55*wake + 0.45*filth`, so a clean warehouse with no sleep debt sits near the bottom and
+      // the fill moves a few cells — with no readout there is nothing to tell a working ramp from a
+      // dead one.
+      //
+      // WHAT SURVIVES of the old ruling: this is the RUNG, not a percentage. The `x4` idiom from
+      // PROD below is the precedent — it prints which rung you are ON rather than how far along the
+      // bar you are, so it names the state without handing the player a quota to fill. `T`-not-`x`
+      // because `x` means a multiplier here and delirium is not one.
+      s.strRight(LVL_X, 2, `T${tier}`, LVL_W, {
+        fg: tier > 0 ? DELIRIUM_RAMP[tier] : C.dgrey,
+      });
       // FILLS AS YOU COME UNGLOUED, and this took a player looking at it to get right. It shipped
       // as the complement (`1 - level`, "how much of you is left") on the reasoning that every
       // other meter here fills as its subject goes up — which reads as a BROKEN meter, because a
@@ -1075,7 +1124,11 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                     ? 'USE'
                     : target.kind === 'stage'
                       ? 'STAGE'
-                      : target.kind === 'rat'
+                      // A rat and a holster share a verb on purpose: both are spent, not kept.
+                      // "COLLECT HOLSTER" promised a thing you carry away, and the holster pays
+                      // nothing and is gone the instant it is taken (T37, T67) — it is a safety
+                      // valve, consumed. Same word as the rat, because that is the same action.
+                      : target.kind === 'rat' || target.kind === 'holster'
                         ? 'CONSUME'
                         : target.kind === 'trash'
                           ? 'CLEAN UP'
@@ -1206,58 +1259,75 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Clean bench. The bar reads CLEANLINESS (it fills as you work) while the number beside it and
-   * the tier floor read FOULING (that is the field the price is computed from) — two directions in
-   * one card, so the floor marker is drawn on the BAR row rather than compared against the number.
+   * Clean bench. ONE bar, reading the gun's overall fouling, and it stops at the current supply's
+   * floor — the `↑` on the bar row is that limit, marked where the fill actually stops.
+   *
+   * ⚠ THIS REVERSES THE T77 THREE-BAR RULE, on the user's playtest (2026-12-29). T77 split the card
+   * into MUZZLE/ACTION/STOCK because one averaged bar could not say WHICH end was still filthy. That
+   * reasoning was sound and is overruled here by a worse problem the split caused: three bars made
+   * the card 11 rows tall, and an 11-row card at the bottom of the frame COVERED THE GUN — measured
+   * at the bench the gun projected to y 433..570 inside a card spanning y 406..705, so the player
+   * could not see the gun, the rag, or the crosshair at all. A card that hides its own subject makes
+   * every readout on it unreadable, including the three bars that existed to be read.
+   *
+   * What SURVIVES of T77: the per-region fouling is untouched in the engine and still discriminates
+   * value, and each region still floors independently — so scrubbing one spot stalls the bar once
+   * that region is at the floor, and the player has to move. That stall is now signposted only by
+   * the `RAG ON …` line below, which is the part of T77's answer worth keeping for one row.
    */
   private cleanCard(st: Extract<Station, { kind: 'clean' }>, name: string): Term {
     const W = 52;
-    const H = 11;
+    // ⚠ 7 ROWS, NOT 9. The card shed the three-bar rows down to 9, and the `RAG ON <region>` line is
+    // gone as well — "it's not necessary anymore", which is true of the crosshair pointer: the region
+    // is read off where the player is AIMING, so printing it back at them describes the thing their
+    // own crosshair already says. Height follows the content rather than padding it.
+    const H = 7;
     const t = new Term(W, H);
     panelField(t, W, H, ' CLEAN BENCH ');
     const dim = { fg: C.dgrey };
     t.strFit(2, 1, st.supply, W - 4, { fg: C.yellow });
     t.strFit(2, 2, name, W - 4, dim);
-    // ⚠ THREE BARS, NOT ONE AVERAGED BAR (T77). The single bar was the bug: it read the MEAN of the
-    // three regions, so a Mossberg with a clean receiver and a filthy stock reported "58%" and the
-    // player had no way to tell which end they were still rubbing. Each region now gets its own row,
-    // the rag's own row is marked, and the ones already at the floor dim out — the card answers the
-    // only question the minigame asks, which is WHERE am I still needed.
-    // ⚠ BAR AND NUMBER BOTH READ FOULING HERE. The old card put cleanliness on the bar and fouling
-    // beside it, which was defensible on one row and unreadable on three: as you work, the bars
-    // EMPTY and the numbers fall together.
-    const bx = 10, bw = 22;
-    FOUL_REGIONS.forEach((r, i) => {
-      const row = 3 + i;
-      const v = st.foul[r];
-      const done = v <= st.floor + 1e-6;
-      const here = st.region === r;
-      t.strFit(2, row, r.toUpperCase(), 8, {
-        fg: here ? C.yellow : done ? C.dgrey : C.grey,
-      });
-      t.meter(bx, row, bw, v, { fg: done ? C.dgrey : v > 0.5 ? C.lred : v > 0.15 ? C.yellow : C.lgreen });
-      // Where these supplies stop, marked ON the bar. A separate "stops at 25%" line below the
-      // number made the player map two different percentages onto one scale by hand.
-      t.px(bx + Math.round((1 - st.floor) * (bw - 1)), row, '↑', { fg: C.white });
-      t.strRight(W - 2 - 4, row, `${Math.round(v * 100)}%`, 4, {
-        fg: done ? C.dgrey : v > 0.5 ? C.lred : v > 0.15 ? C.yellow : C.lgreen,
-      });
-      // THE RAG, on the row it is on. Without this the three bars are a report and not a control:
-      // the player cannot see which one their rubbing is buying.
-      if (here) t.str(bx + bw + 2, row, done ? '◄ nothing left' : '◄ RAG', { fg: C.white });
-    });
-    // THE FLUID, on the row that used to be blank. The dry penalty is a MULTIPLIER on the
-    // player's own effort, which is the one kind of rule they cannot see without a readout — a rag
-    // that cleans at a third rate for no stated reason reads as a stuck input. The bar is the same
-    // `wet` the polish is scaled by, so the card cannot promise a rate the scrub does not have.
-    t.str(2, 6, 'FLUID', dim);
-    t.meter(bx, 6, bw, st.wet, { fg: st.wet > 0 ? C.lcyan : C.dgrey });
-    t.strRight(W - 2 - 4, 6, st.wet > 0.66 ? 'SOAKED' : st.wet > 0.05 ? 'DAMP' : 'DRY', 4,
+    // ⚠ THE BAR READS CLEANLINESS AND FILLS AS YOU WORK (2026-12-29, "invert the bar"), and the
+    // number beside it reads the SAME field. That agreement is the whole of T77's lesson: the
+    // original card put cleanliness on the bar and fouling beside it, two directions in one row, and
+    // it was unreadable. `st.rust` is the MEAN of the three regions and is what the price is computed
+    // from, so cleanliness is `1 - st.rust` and the bar and the price still cannot drift apart.
+    const bx = 15, bw = 24;
+    const clean = 1 - st.rust;
+    // Where THIS supply stops: the floor is the fouling it cannot reach, so the most clean the bar
+    // can ever get to is `1 - floor`. Past that marker the fill has nowhere left to go.
+    const maxClean = 1 - st.floor;
+    const done = clean >= maxClean - 1e-6;
+    const barFg = done ? C.lgreen : clean > 0.5 ? C.lgreen : clean > 0.15 ? C.yellow : C.lred;
+    t.strFit(2, 3, 'CLEANLINESS', 11, { fg: done ? C.lgreen : C.grey });
+    t.meter(bx, 3, bw, clean, { fg: barFg });
+    // ⚠ THE TOOL-MAX MARKER GOES AT `maxClean`, THE SAME CONVENTION AS THE BAR. The three-bar card
+    // drew its marker at `(1 - floor)` on a bar reading FOULING that EMPTIED as you work, so the `↑`
+    // sat two cells past where the fill actually stopped. A marker that names a limit has to be drawn
+    // where the thing it limits actually ends — and since the bar now FILLS toward the max, the marker
+    // is the right edge of the reachable fill, which is `maxClean`.
+    t.px(bx + Math.min(bw - 1, Math.round(maxClean * bw)), 3, '↑', { fg: C.white });
+    // ⚠ THE STATUS COLUMN IS 6 WIDE, NOT 4, AND THE ROWS SHARE IT. `Term.strRight` truncates with
+    // `text.slice(text.length - w)` — it keeps the LAST w characters — so a 4-wide field handed "SOAKED"
+    // printed "AKED". Reported off a playtest, and it is the quiet kind of bug: DAMP and DRY fit in 4
+    // and looked right, so only the one state that means the spray is WORKING was ever mangled.
+    const sx = W - 2 - 6;
+    t.strRight(sx, 3, `${Math.round(clean * 100)}%`, 6, { fg: barFg });
+    // ⚠ THE RAG ROW IS GONE (2026-12-29, playtest: "remove the RAG ON <component> part, it's not
+    // necessary anymore"). It printed `RAG ON <region>` / `RAG OFF THE GUN` and carried the one line
+    // that told the player to move when the bar stopped rising. The crosshair IS the readout now —
+    // the region comes from where the player aims — so the row restated their own crosshair back at
+    // them. `MAX` takes the status column on the bar's row instead: the ceiling is the one moment a
+    // limit needs prose, and putting it beside the `↑` it explains is better than a whole row.
+    if (done) t.strRight(sx, 3, 'MAX', 6, { fg: C.lgreen });
+    // THE FLUID. The dry penalty is a MULTIPLIER on the player's own effort, which is the one kind of
+    // rule they cannot see without a readout — a rag that cleans at a third rate for no stated reason
+    // reads as a stuck input. The bar is the same `wet` the polish is scaled by, so the card cannot
+    // promise a rate the scrub does not have.
+    t.strFit(2, 4, 'FLUID', 12, dim);
+    t.meter(bx, 4, bw, st.wet, { fg: st.wet > 0 ? C.lcyan : C.dgrey });
+    t.strRight(sx, 4, st.wet > 0.66 ? 'SOAKED' : st.wet > 0.05 ? 'DAMP' : 'DRY', 6,
       { fg: st.wet > 0.66 ? C.lcyan : st.wet > 0.05 ? C.cyan : C.dgrey });
-    // ⚠ THE OVERALL NUMBER, NOW THAT THE BARS ARE PER REGION (T77). The mean is still what the price
-    // is computed from and what the tier floor is argued about, so dropping it would have left the
-    // card unable to say what the gun is actually worth.
-    t.strFit(2, 7, `stops at ${Math.round(st.floor * 100)}%  ·  ${Math.round(st.rust * 100)}% overall`, W - 4, dim);
     // A blank row above the keys, as on the photo card. The old markup had a rule there; the
     // desk's key row is separated by whitespace instead, so the whitespace is what it gets.
     // ENTER, not ESC: the browser eats the Escape that drops the pointer lock, so a card that
@@ -1267,7 +1337,7 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     // FOR (T71). It read "WASD TURN GUN" once, and WASD turns nothing; then "HOLD LMB SPRAY MOUSE
     // POLISH", when one button did both jobs; now F is the bottle and LMB is the rag, and a row
     // that said otherwise would be advertising the spray on the key that only polishes.
-    t.strFit(2, 9, 'HOLD F SPRAY  HOLD LMB POLISH  ENTER STOP', W - 4, dim);
+    t.strFit(2, H - 2, 'HOLD F SPRAY  HOLD LMB POLISH  ENTER STOP', W - 4, dim);
     return t;
   }
 
@@ -1742,7 +1812,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.renderer.moveLocked = true;
     this.renderer.setCleanSubject(id);
     this.renderer.aimAtCleanSubject();
-    this.renderer.setCleanAim(0, 0);
     this.renderer.setCleanSupply(true, this.engine.engine.cleanTier);
     this.nearby.set(null);
     this.station.set({
@@ -1779,6 +1848,16 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // bench until the next spray pushes it along.
       this.renderer.sprayStep(dt, this.sprayHeld);
       this.cleanWet = stepWet(this.cleanWet, this.sprayHeld, dt);
+      // WHICH TOOL THE HAND IS SHOWING, on the frame clock rather than on the key events: `sprayHeld`
+      // has a third writer (the reset on bench close), and a swap wired only to keydown/keyup would
+      // strand the hand holding whichever tool was up when the mode ended.
+      this.renderer.setCleanHand(this.sprayHeld);
+      // ⚠ THE SCRUB RUNS HERE, ON THE FRAME CLOCK, not on mouse movement. Holding LMB with the
+      // crosshair on the gun is the whole input, so it cannot live in a mousemove handler: a player
+      // holding still on the muzzle would clean nothing. dt-scaled for the same reason everything
+      // else here is — and it reads the crosshair's region EVERY frame, so turning the head to the
+      // stock moves the work with it.
+      this.scrubTick(dt, { id: st.id });
       // ⚠ REACHING THE FLOOR DOES NOT CLOSE THE BENCH. This used to call `finishClean()` the
       // instant the last bit of grime came off, so the card vanished mid-gesture and the player
       // was dropped back into the warehouse without ever reading what they had — and with the
@@ -1813,13 +1892,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   // they are pure functions — but nothing in the view calls them any more.
 
   /**
-   * Mouse travel buys fouling ticks. Called from a `mousemove` listener registered only while
-   * the bench is open, so the rest of the warehouse never pays for it.
+   * WASD is held, not tapped: the gun keeps turning while the key is down.
    *
-   * Off-face scrubbing is a MULTIPLIER (T69 Q4), measured from how far the gun is turned from
-   * square: a face turned away still cleans, slower. Hard-gating it would read as a stuck input.
+   * ⚠ This used to carry two orphaned doc blocks — `onScrubMove`'s, and the off-face-multiplier note
+   * that belonged to the aim it fed. Both described a `mousemove` listener that no longer exists:
+   * the scrub is the crosshair hold now (`scrubTick`), so a comment promising "mouse travel buys
+   * fouling ticks" above a keyup handler was a comment arguing for behaviour the code has not had.
    */
-  /** WASD is held, not tapped: the gun keeps turning while the key is down. */
   private onKeyUp = (ev: KeyboardEvent): void => {
     this.held.delete(ev.code);
     // F is held too, at the bench: released, the spray stops. Nothing else in the warehouse holds
@@ -1840,8 +1919,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private sprayHeld = false;
   /** 0..1, how wet the surface is. Owned by the rAF loop via `stepWet`; the card reads it back. */
   private cleanWet = 0;
-  private cleanAimX = 0;
-  private cleanAimY = 0;
 
   private onScrubDown = (): void => {
     if (this.station()?.kind !== 'clean') return;
@@ -1883,53 +1960,41 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.nudgeRig('focus', notches, notches * FOCUS_WHEEL_PER_NOTCH);
   };
 
-  private onScrubMove = (ev: MouseEvent): void => {
-    const st = this.station();
-    if (st?.kind !== 'clean') return;
-    // ⚠ POINTER LOCK, so there is no cursor position to read — `clientX/Y` sits wherever the
-    // lock took it and never moves. The hand therefore follows the mouse by INTEGRATING the
-    // deltas, clamped to a small travel around its rest so it cannot be driven off-screen. That
-    // is also what "the mouse follows their movement to polish" means here: the supply is in the
-    // player's hand and the hand is the deltas.
-    //
-    // This runs whether or not the button is down. The HAND tracks the mouse; the POLISH is what
-    // the button gates (below), and a hand that froze whenever the rag was lifted would read as a
-    // dropped input rather than as a paused scrub.
-    this.cleanAimX = WarehouseComponent.clamp(this.cleanAimX + ev.movementX / 420, -1, 1);
-    this.cleanAimY = WarehouseComponent.clamp(this.cleanAimY - ev.movementY / 420, -1, 1);
-    this.renderer.setCleanAim(this.cleanAimX, this.cleanAimY);
-    // ⚠ THE BUTTON HAS TO BE DOWN. Polishing is a rubbing motion UNDER a held rag, not something
-    // the mouse does to the gun by existing: with the trigger on travel alone, sweeping the mouse
-    // across the room cleaned the bench from across it, and a minigame with no input has no player
-    // in it. `sprayHeld` is F, deliberately not this button — see `polishHeld`.
+  /**
+   * ⚠ THE SCRUB IS NOISY ON MOUSE MOVEMENT — it lives in the frame loop (`cleanTick`), and holding
+   * LMB with the crosshair on the gun is the entire input.
+   *
+   * "let's just say the user is scrubbing if the crosshair is over the gun while they hold lmb."
+   *
+   * The old handler integrated mouse deltas into a private `cleanAim` and bought a tick per 600 px of
+   * travel. That was a second pointer beside the crosshair: the same `mousemove` turned the camera in
+   * `WarehouseRenderer.onMouseMove` AND moved the hand, so over 500 px the gun slid 271 px one way and
+   * the rag 70 px the other — 201 px of separation — and a full rag sweep turned the camera 106°.
+   * Travel is gone; `scrubPx` with it.
+   */
+  private scrubTick(dt: number, st: { id: string }): void {
     if (!this.polishHeld) return;
-    // ⚠ DRY RESISTS. Scaled here, before the tick conversion, so the engine's `cleanGun` keeps its
-    // single owner and the penalty is simply fewer ticks bought per pixel of travel.
-    const travel = (Math.abs(ev.movementX) + Math.abs(ev.movementY)) * wetFactor(this.cleanWet);
-    // Travel buys fouling ticks. The off-face multiplier that used to scale it went with the key
-    // tilt: with the gun fixed there is no facing to be wrong about, and a multiplier with no
-    // subject is just a slower minigame.
-    this.scrubPx += travel;
-    const want = Math.floor(this.scrubPx / SCRUB_PX_PER_TICK);
+    // ⚠ THE REGION UNDER THE CROSSHAIR, and null buys NOTHING rather than falling back to the
+    // middle. "Nowhere" defaulting to "the action" would clean a part the player is not pointing at,
+    // which is the exact confusion this change exists to remove. Off the gun, the button does nothing
+    // — which is also what makes aiming at the gun part of the minigame instead of decoration.
+    const region = this.renderer.cleanRegionAt();
+    if (region === null) return;
+    // ⚠ DRY RESISTS, as a multiplier on the RATE rather than on travel. The engine's `cleanGun`
+    // keeps its single owner and the penalty is simply fewer ticks bought per second.
+    this.scrubPx += dt * SCRUB_TICKS_PER_SEC * wetFactor(this.cleanWet);
+    const want = Math.floor(this.scrubPx);
     if (want <= 0) return;
-    this.scrubPx -= want * SCRUB_PX_PER_TICK;
+    this.scrubPx -= want;
     for (let i = 0; i < want; i++) {
       // The engine's own tick, not a local subtraction: fouling has ONE owner and the bar,
       // the value readout and the refusal all read the engine's number.
-      // ⚠ THE REGION UNDER THE RAG, NOT THE GUN (T77). Fouling is per region now, so a tick has to
-      // say which third it is buying — omitting it is the old uniform clean and would let the stock
-      // of a long gun be finished by rubbing its middle.
-      // ⚠ NULL MEANS THE RAG IS OFF THE GUN ENTIRELY, and that buys NOTHING rather than falling
-      // back to the middle: "nowhere" defaulted to "the action" would clean a part the player is not
-      // pointing at, which is the exact confusion this whole change exists to remove.
-      const region = this.renderer.cleanRegionAt();
-      if (region === null) { this.scrubPx = 0; break; }
       const before = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
       this.engine.dispatch({ type: 'cleanGun', id: st.id, region });
       const after = this.s().guns.find(g => g.id === st.id)?.rust ?? 0;
-      if (before === after) break; // refused — that region is at the floor
+      if (before === after) { this.scrubPx = 0; break; } // refused — that region is at the floor
     }
-  };
+  }
 
   private finishClean(): void {
     const st = this.station();
@@ -1952,7 +2017,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   private closeStation(): void {
     cancelAnimationFrame(this.cleanRaf);
     cancelAnimationFrame(this.photoRaf);
-    window.removeEventListener('mousemove', this.onScrubMove);
     this.renderer.clearCarriedTilt();
     // T70: the bench put the supplies in the player's hand and stopped their feet. Both have to
     // come back off here or the NEXT station opens with a spray bottle in frame and a player who
@@ -1967,8 +2031,6 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
     this.polishHeld = false;
     this.sprayHeld = false;
     this.cleanWet = 0;
-    this.cleanAimX = 0;
-    this.cleanAimY = 0;
     this.held.clear();
     this.shot.set(null);
     this.station.set(null);

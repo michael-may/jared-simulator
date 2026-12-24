@@ -26,12 +26,53 @@
  * and 17 × 26 = **442 pixels** — under half a screen width, less than one brisk swipe. "It's
  * cleaned basically immediately" was the report, and the number agreed with it exactly.
  *
- * 600 puts a full clean at 17 × 600 = **10,200 px**, about nine screen widths of rubbing —
- * ten to twenty seconds of deliberate back-and-forth, which is a chore the 65/35 split says is
- * worth doing rather than a formality. ⚠ PROTOTYPE TUNING, and it wants a hand on it: this is
- * the whole difficulty of the minigame and no headless measurement can say how it feels.
+ * ⚠ **THOSE ARITHMETICS ARE PRE-T77 AND NO LONGER DESCRIBE THE BUILD.** "17 ticks" was the count
+ * for a gun cleaned UNIFORMLY. T77 made `CLEAN_STEP` PER REGION, and the counts are now measured,
+ * not derived (`measure-scrub.ts`, driving the real `cleanGun`): **30 ticks at tier 1, 39 at tier
+ * 2, 51 at tier 3** — 10/13/17 per region. So "17 × 600 = 10,200 px, ten to twenty seconds" is
+ * wrong twice over: the tick count tripled, and the wetness economy below was never re-balanced
+ * for it. At a brisk hand rate a tier-1 clean is ~16 s and a tier-3 clean ~35 s, with 44% and 67%
+ * of the ticks landing DRY at 2.86× the cost. ⚠ That is the measured shape of the current
+ * complaint — "it doesn't feel like it's working at all after the water step" — and it is why this
+ * number is under review rather than settled.
  */
 export const SCRUB_PX_PER_TICK = 600;
+
+/**
+ * ⚠ THE SCRUB IS NOW A HOLD, NOT A TRAVEL (2026-12-29, user ruling).
+ *
+ * "let's just say the user is scrubbing if the crosshair is over the gun while they hold lmb."
+ *
+ * Travel bought ticks; the mouse's motion WAS the work. That is what made the bench unreadable, and
+ * not because the arithmetic was wrong — because ONE mousemove fed two systems at once:
+ * `WarehouseRenderer.onMouseMove` turned the camera (`yaw -= movementX * 0.0022`) while the
+ * component integrated the same delta into `cleanAim` (`movementX / 420`) to move the rag. Measured
+ * over 500 px: the camera turned 0.88 rad and the gun slid 271 px left while the rag moved 70 px the
+ * OTHER way, so the gun and the rag separated by 201 px and the region under the rag had nothing to
+ * do with the part of the gun under the crosshair. A full rag sweep needs 840 px, which turns the
+ * camera 106 degrees — the gun leaves the frame mid-scrub.
+ *
+ * So the crosshair is the pointer, the gun stays where `aimAtCleanSubject` put it, and holding the
+ * button while the crosshair is ON the subject is the whole input. The spray already worked this
+ * way — `sprayStep` throws the mist along the camera's forward — so this makes the two hands agree
+ * instead of giving one of them a private coordinate system.
+ *
+ * ⚠ 8, NOT 3 — "this is supposed to be pretty quick for the player" (2026-12-29). 3 was chosen to
+ * reproduce the old brisk hand rate, which was the wrong thing to optimise for: the old rate was
+ * never felt as brisk, it was felt as fiddly, because half of it went into keeping a rag on a part
+ * you could not see. Measured off the first build of the hold: 2.5 s of holding DRY bought ONE tick,
+ * which is 0.02 off the mean — the wet multiplier and the low rate compounded. At 8 ticks/s a tier-1
+ * clean (30 ticks) is ~4 s soaked and ~11 s dry, and a tier-3 (51) ~6 s and ~18 s.
+ *
+ * ⚠ `SCRUB_PX_PER_TICK` ABOVE IS NOW DEAD FOR THE BENCH. It is kept because `measure-scrub.ts` and
+ * the T71 ticket arithmetic still quote it, and deleting it would orphan both — but no live code path
+ * converts pixels to ticks any more.
+ */
+export const SCRUB_TICKS_PER_SEC = 8;
+
+/* ⚠ `CLEAN_AIM_RADIUS` IS NOT HERE. It was drafted here and moved to `WarehouseRenderer`: nothing in
+   `src/render/` imports from `src/app/`, and a raycast tolerance in metres is a render-space number.
+   A one-way dependency is worth more than a tidy constants file. */
 
 /** Radians per second of held WASD at the bench, and how far the gun may turn. */
 export const TILT_RATE = 2.1;
@@ -713,4 +754,147 @@ export function gradeNote(g: PhotoGrade): string {
   // player to turn a control that cannot help. It outranks the exposure term and nothing else.
   if (g.lightFailed && g.exposureErr > 0.2) return 'THE LIGHT FAILED — WAIT FOR IT';
   return g.blown ? 'BLOWN OUT — FASTER SHUTTER' : 'TOO DARK — SLOWER SHUTTER';
+}
+// ---------------------------------------------------------------------------
+// T78 — the delirium room layout. PURE, and nothing reads it yet.
+// ---------------------------------------------------------------------------
+
+/**
+ * The room layout as a PERMUTATION: `slot -> index into ROOMS`.
+ *
+ * ⚠ INDICES, NOT NAMES, and that is deliberate. The room names live in the renderer's `ROOMS` table
+ * because the geometry is theirs, and the engine cannot import from `src/render/` — so a layout
+ * spelled in names would be a second copy of eight strings that can only drift. A permutation of
+ * indices cannot drift, because there is nothing to copy.
+ *
+ * Identity is represented by `undefined`, not by an all-zeros array: an absent layout means "the map
+ * is as built", and writing the identity permutation would make a save indistinguishable from a
+ * moved one only by comparing contents rather than by asking whether anything happened at all.
+ */
+export type RoomLayout = number[] | undefined;
+
+/**
+ * Exchange two rooms' slots. An EXCHANGE, not a move — T78 §3 rules that contents never move between
+ * rooms, and an exchange makes that true by construction: nothing is ever dropped, because no room
+ * is ever placed into a slot that already holds one.
+ *
+ * Returns a NEW array. The engine's state is mutated in place everywhere else, but a layout is the
+ * one thing a future undo or a "sleep restores the true map" would need the old value of, and
+ * handing back a fresh array is what makes that possible without a clone at the call site.
+ *
+ * Out-of-range indices are refused rather than clamped: a layout built against a smaller `ROOMS`
+ * should fail loudly here rather than silently swap the wrong two rooms.
+ */
+export function swapRoomPair(
+  layout: RoomLayout,
+  roomCount: number,
+  a: number,
+  b: number,
+): number[] {
+  if (!Number.isInteger(a) || !Number.isInteger(b)) throw new RangeError('room slots must be integers');
+  if (a === b) throw new RangeError('a pair needs two different rooms');
+  if (a < 0 || b < 0 || a >= roomCount || b >= roomCount) {
+    throw new RangeError(`room slot out of range: ${a}, ${b} of ${roomCount}`);
+  }
+  const out = layout ? layout.slice() : Array.from({ length: roomCount }, (_, i) => i);
+  const t = out[a];
+  out[a] = out[b];
+  out[b] = t;
+  return out;
+}
+
+/**
+ * Is this layout the identity, i.e. has anything actually moved?
+ *
+ * Used by anything that asks "did the map change" — a save check, a test, or the day-one question of
+ * whether a delirious player's warehouse is still where they left it.
+ */
+export function layoutIsIdentity(layout: RoomLayout, roomCount: number): boolean {
+  if (!layout) return true;
+  if (layout.length !== roomCount) return false;
+  for (let i = 0; i < roomCount; i++) if (layout[i] !== i) return false;
+  return true;
+}
+
+/**
+ * A room's footprint, as far as the pairing rule needs it.
+ *
+ * Deliberately structural (`width`/`depth` only, no coordinates) so this stays pure math and the
+ * renderer's `ROOMS` rects are the only thing that knows where anything is.
+ */
+export interface RoomFootprint {
+  width: number;
+  depth: number;
+}
+
+/**
+ * Which room pairs may legally exchange (T78 §8.2).
+ *
+ * ⚠ THE SEVEN ROOMS HAVE SEVEN DIFFERENT FOOTPRINTS, so "a slot" is not a place: dropping the
+ * 14×10 Office into the 8×10 Photo footprint changes the building's OUTLINE. T54's option C assumes
+ * slots modules can be dropped into and the current floor plan does not have them.
+ *
+ * The rule here is therefore conservative and honest about it: two rooms may exchange only if they
+ * share a dimension, so the exchange keeps one axis of the building intact and the outline cannot
+ * change. That is the strictest reading that still leaves any pairs at all — with the table as it
+ * stands it admits Storage↔Loading Dock (both 12 wide) and Office↔Photo (both 10 deep), and nothing
+ * else.
+ *
+ * ⚠ It is written as a RULE, not a hard-coded pair list, because the pair list is a property of the
+ * floor plan and would go stale the moment a wall moves. When T78 §8.2 is settled — uniform slots,
+ * tolerance, or contents-only — this function is the one that changes.
+ */
+export function roomsMayExchange(a: RoomFootprint, b: RoomFootprint): boolean {
+  const sameWidth = Math.abs(a.width - b.width) < 1e-6;
+  const sameDepth = Math.abs(a.depth - b.depth) < 1e-6;
+  return sameWidth || sameDepth;
+}
+
+/**
+ * The index of the room that must NEVER move.
+ *
+ * The main work room, because the Outside Place hangs off it and §4.8c rules the outside stays static
+ * — a room may change the DOOR, never the map location it is anchored to. Passing -1 means "no room
+ * is exempt", which is what a test wants, not what the game does.
+ */
+export const IMMUTABLE_ROOM_NAME = 'Main Work Room';
+
+/**
+ * Choose the pair to exchange, or null.
+ *
+ * Pure, and it refuses rather than guessing: every reason not to move is a return of null, because a
+ * hallucination that relocates the wrong two rooms is worse than one that does not happen.
+ *
+ * `visible` is a set of room names the player can currently see into. T54 rules a room may only
+ * change when the player cannot see inside or outside it, and that gate is CONTINUOUS rather than a
+ * doorway crossing — so the caller supplies it and this only honours it. ⚠ It is a parameter and not
+ * a computation here because visibility is the renderer's knowledge (camera, walls, leaves) and this
+ * is app-layer pure math.
+ *
+ * @param names room names, index-aligned with the layout
+ * @param footprints index-aligned with `names`
+ */
+export function pickRoomPair(
+  names: readonly string[],
+  footprints: readonly RoomFootprint[],
+  visible: readonly string[],
+  rng: () => number = Math.random,
+): [number, number] | null {
+  if (names.length !== footprints.length) return null;
+  const seen = new Set(visible);
+  const legal: [number, number][] = [];
+  for (let i = 0; i < names.length; i++) {
+    // The exempt room is excluded from BOTH sides of every pair, and a room the player can see is
+    // excluded the same way — a pair is only legal if neither half may move.
+    if (names[i] === IMMUTABLE_ROOM_NAME) continue;
+    if (seen.has(names[i])) continue;
+    for (let j = i + 1; j < names.length; j++) {
+      if (names[j] === IMMUTABLE_ROOM_NAME) continue;
+      if (seen.has(names[j])) continue;
+      if (!roomsMayExchange(footprints[i], footprints[j])) continue;
+      legal.push([i, j]);
+    }
+  }
+  if (legal.length === 0) return null;
+  return legal[Math.floor(rng() * legal.length)];
 }

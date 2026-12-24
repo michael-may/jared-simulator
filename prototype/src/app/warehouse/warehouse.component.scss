@@ -611,6 +611,20 @@ $vf-card-clear: calc(#{$vf-inset-v} + 1vh);
      inset plus a hair, from the variable above, so the two cannot drift apart again. */
   padding-bottom: $vf-card-clear;
 
+  /* ⚠ THE CLEAN BENCH DOES NOT CARRY THE VIEWFINDER'S CLEARANCE. `$vf-card-clear` is
+     `13vh + 1vh` — it exists so the PHOTO card sits inside the viewfinder mask's own inset, and the
+     clean bench has no mask. Paying it anyway left 14vh (115px at 820) of empty room under the card
+     while the card's top edge climbed to y 406 and covered the gun, which projects to y 433..570.
+     Measured, not reasoned: `/tmp/cover2.mjs` reports the gun rect, the card rect and the rag's
+     point in the same run. `.hud-bottom` is `display: none` while a station is up (see
+     `.warehouse.station-on`) and the `bottom: 18%` `.prompt` rule is dead CSS no element uses, so
+     nothing occupies the floor to collide with.
+     The PHOTO station keeps `$vf-card-clear` untouched — this is an override for one kind, not a
+     change to the shared value. */
+  &.clean-low {
+    padding-bottom: 2vh;
+  }
+
   /* Same cells as .hud-panel. Scoped rather than inherited because the card sits OUTSIDE
      `.dos-hud`, which is where that font-family is declared. */
   .station-card {
