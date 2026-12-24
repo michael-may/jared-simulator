@@ -121,12 +121,11 @@
   },
   {
     "id": "warehouse-intro-on-first-door",
-    "_comment_door": "⚠ RETARGETED IN T74 FROM `Main Work Room|Office` TO THE THREE LOCKED ROOMS, and the array is ANY-OF (Rules.doorMatches). The office door was a convenience — it is the nearest doorway to spawn — but it is not where the building opens up, so the tutorial could land while the player had seen nothing but the work room. The three rooms here are also exactly the three that let the rats in, which is the second half of the same beat: card read, card down, camera to the floor. Keys are `Room A|Room B` SORTED, built by WarehouseRenderer.doorKey from the wall table. ⚠ A doorway whose room is RENAMED silently stops firing this rule — the matcher compares strings and drops a non-match with no error.",
+    "_comment_door": "⚠ RETARGETED IN T74 FROM `Main Work Room|Office` TO THE LOCKED ROOMS, and the array is ANY-OF (Rules.doorMatches). The office door was a convenience — it is the nearest doorway to spawn — but it is not where the building opens up, so the tutorial could land while the player had seen nothing but the work room. ⚠ STORAGE CAME BACK OFF THIS LIST IN T75 and it is now TWO rooms, not three. That is NOT the rat gate: `RAT_GATE_ROOMS` still holds all three and the rats still come out of Storage — the two were only ever coupled because the card and the pan shared a `doorOpened` trigger, and the pan now fires on its own when a door raises no card (GameEngine, `doorOpened`). Keys are `Room A|Room B` SORTED, built by WarehouseRenderer.doorKey from the wall table. ⚠ A doorway whose room is RENAMED silently stops firing this rule — the matcher compares strings and drops a non-match with no error.",
     "when": [
       {
         "trigger": "doorOpened",
         "door": [
-          "Loading Dock|Storage",
           "Main Work Room|Photo Room",
           "Cleaning / Mod|Main Work Room"
         ]

@@ -199,6 +199,16 @@ export interface Package {
   id: string;
   x: number;
   z: number;
+  /**
+   * Body height off the floor, T75. Absent means the floor — every crate in the delivery zone, and
+   * any save written before this — so there is no migration.
+   *
+   * ⚠ The physics body spawns at this height, not at the mesh's. A crate that rides on another has
+   * to be placed there by its AUTHOR (`makeHolsterBoxes`): the renderer puts every package body on
+   * the floor and lets Rapier sort it out, which is the wrong sort for a pile that has to stand up
+   * on load rather than after a second of settling.
+   */
+  y?: number;
   opened: boolean;
   /** being carried by the player (exclusive with carrying a gun) */
   carried: boolean;

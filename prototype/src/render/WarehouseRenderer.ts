@@ -2452,7 +2452,7 @@ export class WarehouseRenderer {
       } else {
         this.removeBody(pkg.id);
         group.visible = !pkg.opened && !pkg.carried;
-        group.position.set(pkg.x, 0, pkg.z);
+        group.position.set(pkg.x, pkg.y ?? 0, pkg.z);
       }
     }
     this.syncStagingProps(state);
@@ -7061,7 +7061,10 @@ export class WarehouseRenderer {
   private spawnPackageBody(pkg: Package): void {
     if (!this.physWorld) return;
     const body = this.physWorld.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().setTranslation(pkg.x, 0.05, pkg.z)
+      // ⚠ `pkg.y` is the author's placement, not a hint: the T75 holster pile is two crates deep
+      // and a body dropped on the floor cannot climb onto its neighbour. 0.05 is the floor case
+      // (the collider hangs +0.33 below the body, so y=0.05 puts its base on the slab).
+      RAPIER.RigidBodyDesc.dynamic().setTranslation(pkg.x, (pkg.y ?? 0) + 0.05, pkg.z)
         // crates felt weightless at default density (~0.4 kg) and skated when
         // bumped; ~10 kg + strong damping + high friction reads as packed freight
         .setLinearDamping(1.5).setAngularDamping(2.5)

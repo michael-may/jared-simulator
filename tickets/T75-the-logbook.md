@@ -209,13 +209,65 @@ session-start fine alone cannot tell you that. What changed is which one becomes
 
 ---
 
+## 7b. Two follow-ups on the same room (2026-12-27, user)
+
+Both came out of the same screenshot: the red ledger was standing **above** the box stack, visible
+from the doorway, so a room that was supposed to hide a tutorial prop was teasing one.
+
+### The pile is two crates deep
+
+One layer of holster stock does not hide a book on a 1.04 m pedestal. A crate's collider spans
+`y 0.05 .. 0.71` and the book sits at **1.16**, so from the doorway the player looked straight over
+four boxes at a red ledger. The pile is now six: the same 2×2 grid on the floor plus **two more on
+top of the column nearest the book**, which tops out at 1.37 and clears the sightline.
+
+⚠ **A stack that has to stand up on load is placed by its AUTHOR, not dropped on the floor.**
+`spawnPackageBody` puts every package body at floor level and lets Rapier sort the rest, which is the
+right sort for the delivery zone and the wrong one for a pile the player is meant to walk up to
+already stacked. So `Package.y` exists and the renderer spawns the body at `(pkg.y ?? 0) + 0.05`;
+the two upper crates carry `y: 0.715`. Absent means the floor, so no migration.
+
+⚠ The offsets are unchanged in kind: every box is still on the room's **+x/+z side** of the pedestal,
+so its north and west faces stay clear. That is still load-bearing — `nearby()` ranks a loose holster
+above a package, and a box placed 0.36 m from `holster-0` made the reveal unreachable. Verified after
+the change: `[F] LOG IN` is live at five separate spots on the west and north sides, and the doorway
+sightline shows boxes and nothing else.
+
+The log prompt is **not** offered empty-handed — that branch is inside `if (carried)` in `nearby()`,
+because `[F] LOG GUN` needs a gun in hand. A reachability probe that walks the floor with empty hands
+and reports "the pedestal is unreachable" is measuring the wrong thing.
+
+### Storage keeps the rats and loses the briefing card
+
+The card is keyed to **locked** rooms — arriving at a door you cannot open is the moment the tutorial
+has something to say. Storage has no door to arrive at any more, so it came off
+`warehouse-intro-on-first-door`, which is now a two-room array. It kept the rats: `RAT_GATE_ROOMS`
+and the rule were never the same list, only coupled by sharing a `doorOpened` trigger.
+
+⚠ **The coupling is the load-bearing part.** The reveal was armed at the door and drained in
+`closeModal`. A door that raises nothing has nothing to dismiss, so **the pan would never fire** —
+rats loose, camera still, no error anywhere. The drain is now a branch: card up → wait, no card →
+now. Safe to write because `Rules.raise` is synchronous unless it is already draining, so the engine
+can ask after the fact whether a card actually came up; the `debugRatReveal` guard already used that
+shape.
+
+⚠ **`test-rats.ts` §9 asserted the two lists were EQUAL, and that assertion was the only thing that
+would have caught a THIRD room quietly losing its card.** It is now a strict-subset test with exactly
+one deliberate gap, and the gap is named. Six assertions in `test-rats` and three in `test-rules`
+encoded the old coupling; all nine moved with the ruling rather than being deleted.
+
+---
+
 ## 7. Things this ticket did NOT settle (open)
 
-1. **⚠ The book is in STORAGE**, in the north-west corner, because the cover story is *holster
-   stock* and holsters already live in Storage (`makeHolsters`). The cost is that Storage is a
-   **gated** room, so the logbook is unreachable until savings clear that rung. §3's
-   "tracking early, fining after discovery" is what makes that safe rather than unfair — but if
-   playtesting says the mechanic never gets seen, moving it is ONE constant (`LOGBOOK_POS`).
+1. **The book is in STORAGE**, in the north-west corner, because the cover story is *holster stock*
+   and holsters already live in Storage (`makeHolsters`). ~~The cost is that Storage is a **gated**
+   room, so the logbook is unreachable until savings clear that rung.~~ **RESOLVED 2026-12-27 by
+   §7a — Storage is off the ladder, so the room is reachable from frame one.** What is left of this
+   question is only the corner: whether the book should sit somewhere the player walks past anyway.
+   If playtesting says the mechanic never gets seen, moving it is ONE constant (`LOGBOOK_POS`) — and
+   see §7 item 5 for the second constant that has to move with it.
+   ⚠ It is **hidden, not teased**, as of §7b: the pile is two crates deep on the doorway sightline.
 2. Whether cleaning/photo **should** be required between the two loggings (§2).
 3. Whether the garnishment should also take from **broker** credits or only gun sales. It takes
    from every credit — the honest reading of "each positive transaction" — which means a good

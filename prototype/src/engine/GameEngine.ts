@@ -963,7 +963,7 @@ const LOGBOOK_ANCHOR_ROOM = 'Storage';
  * by rule: `filthDensity` counts trash, unstaged guns and rats. There is a test on that, because
  * "free on the meter" is the reason the stack is allowed to sit on the floor at all.
  */
-export const LOGBOOK_BOX_COUNT = 4;
+export const LOGBOOK_BOX_COUNT = 6;
 
 /**
  * Dollars of fine per gun the ATF could not match to a line. Scaled by the gun count, so the fine
@@ -1577,22 +1577,37 @@ function makeHolsterBoxes(): Package[] {
   // NORTH and WEST faces clear. That is not decoration: `nearby()` ranks a loose holster above a
   // package, and the first pass put a box 0.36 m from `holster-0`, so standing at the stack offered
   // HOLSTER and the box could not be picked up from there at all. The reveal was unreachable.
-  const spots: [number, number][] = [
+  // ⚠ THREE entries per spot, the third being body height (absent = the floor). The pile is two
+  // deep on the side the book is seen from, because one layer does not hide it: a crate's collider
+  // tops out at 0.71 m and the book sits at 1.16, so from the doorway the player looked straight
+  // over four boxes and at a red ledger. The stack is the tutorial's first step, so it has to be
+  // something you MOVE — see the box-height note on `Package.y` for why the upper crates are placed
+  // here rather than left to physics.
+  const spots: [number, number, number?][] = [
+    // ground layer, a 2x2 grid on the room's side of the pedestal
     [px + 1.0, pz + 0.8],
     [px + 2.0, pz + 0.8],
     [px + 1.0, pz + 1.8],
     [px + 2.0, pz + 1.8],
+    // second layer, on the two crates nearest the book (a body spans y+0.05 .. y+0.71)
+    [px + 1.0, pz + 0.8, 0.715],
+    [px + 1.0, pz + 1.8, 0.715],
   ];
   const n = Math.min(LOGBOOK_BOX_COUNT, spots.length);
-  return spots.slice(0, n).map(([x, z], i) => ({
-    id: `holsterbox-${i}`,
-    x,
-    z,
-    opened: false,
-    carried: false,
-    count: 0,
-    holsters: 6,
-  }));
+  return spots.slice(0, n).map(([x, z, y], i) => {
+    const pkg: Package = {
+      id: `holsterbox-${i}`,
+      x,
+      z,
+      opened: false,
+      carried: false,
+      count: 0,
+      holsters: 6,
+    };
+    // Set rather than spread: `...(cond ? {y} : {})` widens the object past `Package`.
+    if (y !== undefined) pkg.y = y;
+    return pkg;
+  });
 }
 
 /**
@@ -3543,6 +3558,18 @@ export class GameEngine {
           // arms it rather than starting it. `warehouse.component.ts` drains the flag once the
           // modal is down; see `drainRatsReveal`.
           s.ratsRevealPending = true;
+          // ⚠ UNLESS THERE IS NO CARD (T75). The two halves of the beat were only ever coupled by
+          // sharing a trigger: the briefing card comes off a RULE (`warehouse-intro-on-first-door`)
+          // and the rats off the gate above, and Storage came off that rule's door list when it came
+          // off the ladder. A reveal armed with nothing to dismiss would then wait on a `closeModal`
+          // that never comes — the rats would be loose and the camera would never turn. So: a card
+          // up means wait for it, no card means the pan is now.
+          // `Rules.raise` above is synchronous unless it is already draining, so by here the effect
+          // has run and `s.modal` says whether anything actually came up.
+          if (s.ratsRevealPending && s.modal === null) {
+            s.ratsRevealPending = false;
+            this.bus.emit({ type: 'ratsReveal' });
+          }
         }
         // ⚠ THE ATF CLOCK'S ZERO (T75). The monthly audit is anchored on the first time the player
         // opens STORAGE, because the log book is behind the holster boxes in Storage: that is the

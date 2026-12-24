@@ -1326,7 +1326,13 @@ console.log('\n== 14. ladder levels + save net worth ==');
 // locked rooms, and the fixture below moved with it. The old fixture used `Loading Dock|Storage`
 // as its NEGATIVE control and `Main Work Room|Office` as its positive — both halves are now the
 // other way round, so the negative had to be re-picked rather than left to fail.
-const GATED_DOOR = 'Loading Dock|Storage';
+//
+// ⚠ T75 MOVED IT AGAIN: Storage came off the ladder, so it came off this array too, and the fixture
+// had to move a second time. `test-rats.ts` §9 is the place that pins the resulting SUBSET
+// relation; what is pinned here is the card's own behaviour on a door the rule still names.
+const GATED_DOOR = 'Main Work Room|Photo Room';
+const OTHER_CARD_DOOR = 'Cleaning / Mod|Main Work Room';
+const NO_CARD_GATED_DOOR = 'Loading Dock|Storage';
 const UNGATED_DOOR = 'Main Work Room|Office';
 {
   console.log('\n-- doorOpened -> modal --');
@@ -1347,6 +1353,16 @@ const UNGATED_DOOR = 'Main Work Room|Office';
   check('a gated doorway is accepted', gated.ok, gated.message);
   check('the named doorway raises the warehouse-intro modal',
     s().modal?.id === 'warehouse-intro', `modal=${JSON.stringify(s().modal)}`);
+
+  // ⚠ T75's actual change, asserted where the card lives. Storage still releases the RATS (that is
+  // `RAT_GATE_ROOMS`, tested in test-rats) but raises no briefing: it is no longer locked, and the
+  // tutorial landing on a player's very first doorway is not a beat worth spending.
+  check('a gated-but-unlocked doorway raises no modal', (() => {
+    const e2 = new GameEngine();
+    e2.dispatch({ type: 'newGame' });
+    e2.dispatch({ type: 'doorOpened', door: NO_CARD_GATED_DOOR });
+    return e2.state.modal === null;
+  })());
 
   // The renderer sorts the room pair, so the string content names never varies with which
   // side the player stood on. What this pins is the other half of that: an *unsorted* string
@@ -1389,16 +1405,16 @@ const UNGATED_DOOR = 'Main Work Room|Office';
     return fresh.state.modal === null;
   })());
 
-  // ⚠ A SECOND gated door must not raise it a second time. The rule is ANY-OF over three doors
-  // with `once: true`, and "once" is per RULE not per door — so the second and third doors are
-  // silent. Without this, a future edit that split the array into three rules would show the
-  // tutorial two or three times and every other assertion here would still be green.
-  check('a second gated door does not re-raise it', (() => {
+  // ⚠ A SECOND door the rule names must not raise it a second time. The rule is ANY-OF with
+  // `once: true`, and "once" is per RULE not per door — so the other door is silent. Without this,
+  // a future edit that split the array into two rules would show the tutorial twice and every other
+  // assertion here would still be green.
+  check('a second door the rule names does not re-raise it', (() => {
     const e2 = new GameEngine();
     e2.dispatch({ type: 'newGame' });
     e2.dispatch({ type: 'doorOpened', door: GATED_DOOR });
     e2.dispatch({ type: 'closeModal' });
-    e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Photo Room' });
+    e2.dispatch({ type: 'doorOpened', door: OTHER_CARD_DOOR });
     return e2.state.modal === null;
   })());
 
@@ -1407,9 +1423,10 @@ const UNGATED_DOOR = 'Main Work Room|Office';
   check('the shipped rule names a plausible door array', (() => {
     const rule = loadRules(rulesJson).find((r) => r.id === 'warehouse-intro-on-first-door');
     const door = rule?.when[0]?.door;
-    // ⚠ Array-shaped, not a string: the whole point of T74's change is that one rule covers three
-    // doors, and a regression to a single string would still "name a plausible doorway".
-    return Array.isArray(door) && door.length === 3;
+    // ⚠ Array-shaped, not a string: the whole point of T74's change is that one rule covers
+    // several doors, and a regression to a single string would still "name a plausible doorway".
+    // The LENGTH is the T75 ruling — two rooms are still locked, Storage is not.
+    return Array.isArray(door) && door.length === 2 && !door.some((d: string) => d.includes('Storage'));
   })());
 }
 

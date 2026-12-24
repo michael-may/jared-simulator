@@ -36,6 +36,15 @@ function ok(name: string, cond: boolean, extra = ''): void {
 function head(t: string): void { console.log(`\n── ${t} ${'─'.repeat(Math.max(0, 58 - t.length))}`); }
 
 const RAT_GATE = ['Loading Dock|Storage', 'Main Work Room|Photo Room', 'Cleaning / Mod|Main Work Room'];
+/**
+ * ⚠ The two lists are NOT the same since T75, and that split is the whole point of this file's
+ * §8/§9. The gate releases the rats out of all three; the briefing card only comes up for the two
+ * rooms that are still LOCKED, because Storage came off the ladder and a first-time visitor now
+ * walks into it in the first minute with nothing to have been told yet. Storage therefore arms the
+ * pan and releases it at once, with no card in between.
+ */
+const CARD_DOORS = RAT_GATE.filter((d) => d !== 'Loading Dock|Storage');
+const NO_CARD_DOOR = 'Loading Dock|Storage';
 
 /** A run with the desk live, so `tick()` actually advances `elapsedMs` and rats can spawn. */
 function fresh(): { e: GameEngine; s: GameState; walk: (mins: number) => void } {
@@ -69,9 +78,20 @@ head('1. the gate holds until a qualifying door opens');
 head('2. the three gated rooms each latch it');
 for (const door of RAT_GATE) {
   const { e, s } = fresh();
+  const seen: string[] = [];
+  e.bus.on((ev) => { if (ev.type === 'ratsReveal') seen.push(ev.type); });
   e.dispatch({ type: 'doorOpened', door });
   ok(`"${door}" latches`, s.ratsUnleashed === true);
-  ok(`"${door}" arms the reveal`, s.ratsRevealPending === true);
+  // Every gated room gets its pan — that is what T75 preserved when it took the card away. What
+  // differs is WHEN it lands: a card door holds it until the card is down, a door that raises no
+  // card has nothing to wait for. §6 and §6b are the two halves in detail; this is the split.
+  if (CARD_DOORS.includes(door)) {
+    ok(`"${door}" holds the reveal for its card`,
+      s.ratsRevealPending === true && seen.length === 0,
+      `pending=${s.ratsRevealPending} seen=${seen.length}`);
+  } else {
+    ok(`"${door}" releases the reveal at once`, seen.length === 1, `got ${seen.length}`);
+  }
 }
 
 head('3. a door that is NOT one of the three does not');
@@ -108,14 +128,18 @@ head('5. the latch survives the door being shut again');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-head('6. the reveal is a ONE-SHOT released by putting the card down');
+head('6. for a CARD door, the reveal is a ONE-SHOT released by putting the card down');
 {
+  // ⚠ Driven through Photo Room, not Storage. T75 took Storage off the briefing rule, so Storage
+  // no longer has a card to be released BY and this section would be measuring the other branch.
   const { e, s } = fresh();
   const seen: string[] = [];
   e.bus.on((ev) => { if (ev.type === 'ratsReveal') seen.push(ev.type); });
 
-  e.dispatch({ type: 'doorOpened', door: 'Loading Dock|Storage' });
-  ok('armed but not yet released', s.ratsRevealPending === true && seen.length === 0);
+  e.dispatch({ type: 'doorOpened', door: 'Main Work Room|Photo Room' });
+  ok('the card is up before anything plays', s.modal?.id === 'warehouse-intro', `got ${s.modal?.id}`);
+  ok('armed but not yet released', s.ratsRevealPending === true && seen.length === 0,
+    `pending=${s.ratsRevealPending} seen=${seen.length}`);
 
   e.dispatch({ type: 'closeModal' });
   ok('released exactly once', seen.length === 1, `got ${seen.length}`);
@@ -126,6 +150,31 @@ head('6. the reveal is a ONE-SHOT released by putting the card down');
   e.dispatch({ type: 'closeModal' });
   e.dispatch({ type: 'closeModal' });
   ok('no replay on later dismissals', seen.length === 1, `got ${seen.length}`);
+}
+
+head('6b. ⚠ a door with NO card releases the pan at once (T75)');
+{
+  // The failure this guards is silent in both directions. Arm-and-wait with nothing to dismiss, and
+  // the rats come out of Storage while the camera never turns — the player never sees the beat at
+  // all, and no error is raised. Fire it inside `doorOpened` instead, and a door that DOES raise a
+  // card would play the pan over the top of the card. So both halves are asserted here.
+  const { e, s } = fresh();
+  const seen: string[] = [];
+  e.bus.on((ev) => { if (ev.type === 'ratsReveal') seen.push(ev.type); });
+
+  e.dispatch({ type: 'doorOpened', door: NO_CARD_DOOR });
+  ok('Storage raises no card', s.modal === null, `got ${s.modal?.id}`);
+  ok('but the pan still played', seen.length === 1, `got ${seen.length}`);
+  ok('and nothing is left armed for a closeModal that will not come',
+    s.ratsRevealPending !== true);
+
+  // The positive control on the OTHER branch: the same dispatch on a card door must NOT have fired.
+  const { e: e2, s: s2 } = fresh();
+  const seen2: string[] = [];
+  e2.bus.on((ev) => { if (ev.type === 'ratsReveal') seen2.push(ev.type); });
+  e2.dispatch({ type: 'doorOpened', door: 'Main Work Room|Photo Room' });
+  ok('a card door does NOT release early', seen2.length === 0 && s2.ratsRevealPending === true,
+    `seen=${seen2.length} pending=${s2.ratsRevealPending}`);
 }
 
 head('7. opening a SECOND gated door does not re-arm it');
@@ -153,28 +202,37 @@ head('8. the tutorial rule is ANY-OF, and fires once');
     e.dispatch(door === undefined ? { type: 'doorOpened' } : { type: 'doorOpened', door });
     return e.state.modal?.id ?? null;
   };
-  for (const door of RAT_GATE) {
+  for (const door of CARD_DOORS) {
     ok(`"${door}" raises the tutorial`, cardFor(door) === 'warehouse-intro',
       `got ${cardFor(door)}`);
   }
+  // ⚠ T75: Storage is gated for the RATS and off the list for the CARD.
+  ok(`"${NO_CARD_DOOR}" does NOT raise it`, cardFor(NO_CARD_DOOR) === null,
+    `got ${cardFor(NO_CARD_DOOR)}`);
   ok('the office door does NOT raise it', cardFor('Main Work Room|Office') === null);
   ok('a bare doorOpened does NOT raise it', cardFor(undefined) === null);
 
-  // The latch and the card are two halves of one beat. If they ever disagree, one of the two
-  // arrivals is silent, and neither looks like a bug on its own.
+  // The latch and the card are two halves of one beat WHERE THEY STILL SHARE ONE. If they ever
+  // disagree, one of the two arrivals is silent, and neither looks like a bug on its own.
   const { e, s } = fresh();
-  e.dispatch({ type: 'doorOpened', door: 'Loading Dock|Storage' });
+  e.dispatch({ type: 'doorOpened', door: 'Main Work Room|Photo Room' });
   ok('latch and card arrive together',
     s.ratsUnleashed === true && s.modal?.id === 'warehouse-intro');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-head('9. the engine gate and the rule name the SAME three doors');
+head('9. the rule names a SUBSET of the gated rooms, and the gap is deliberate');
 {
   // ⚠ THE TWO HALVES LIVE IN TWO FILES AND ARE WRITTEN IN TWO SHAPES: the engine holds room NAMES
   // and matches them with `.includes()`, the rule holds whole doorway KEYS. If a room is renamed,
   // one half keeps working and the other goes silent — the rats arrive with no card, or the card
   // arrives with no rats — and neither half looks like a bug on its own.
+  //
+  // ⚠ T75 BROKE THE OLD FORM OF THIS TEST, which asserted the two lists were EQUAL. They are now a
+  // strict subset: Storage releases the rats and raises no card, because it is no longer locked and
+  // the tutorial landing on a player's first doorway is not a beat worth spending. So the equality
+  // check is replaced by the two relations that still have to hold — every key is a gated room, and
+  // every gated room missing from the rule is one the engine releases without a card.
   //
   // This compares the ENGINE'S OWN exported list against the JSON, not a copy kept here. A test
   // comparing two constants it owns would pass while the product disagreed with both.
@@ -184,19 +242,18 @@ head('9. the engine gate and the rule name the SAME three doors');
   ok('the rule names an array of doors', Array.isArray(doors), `got ${JSON.stringify(doors)}`);
   const keys = Array.isArray(doors) ? doors : [];
 
-  // Every room the engine gates on must be named by at least one rule key, or a door opens and no
-  // card comes up with the rats.
-  for (const room of RAT_GATE_ROOMS) {
-    ok(`the rule names ${room}`, keys.some((k) => k.includes(room)), `keys=${keys.join(', ')}`);
-  }
-  // And the other direction: a rule key naming a room the engine does not gate on raises a tutorial
-  // with nothing behind it.
+  // A rule key naming a room the engine does not gate on raises a tutorial with nothing behind it.
   for (const key of keys) {
     ok(`"${key}" is a gated room`, RAT_GATE_ROOMS.some((room) => key.includes(room)));
   }
-  // §2's fixtures have to be the same three doors or those tests prove nothing about the gate.
+  // And a gated room named by no key must still be the one exception — otherwise it is a room where
+  // the rats arrive and the beat is silently dropped for a reason nobody wrote down.
+  const unnamed = RAT_GATE_ROOMS.filter((room) => !keys.some((k) => k.includes(room)));
+  ok('exactly one gated room raises no card', unnamed.length === 1, `got ${JSON.stringify(unnamed)}`);
+  ok('and it is Storage', (unnamed[0] ?? '') === 'Storage', `got ${unnamed[0]}`);
+  // §2's fixtures have to be real keys or those tests prove nothing about the gate.
   ok('the fixtures above use the real keys',
-    keys.length === RAT_GATE.length && keys.every((k) => RAT_GATE.includes(k)),
+    RAT_GATE.every((k) => keys.includes(k) || k === NO_CARD_DOOR),
     `keys=${keys.join(', ')}`);
 }
 
