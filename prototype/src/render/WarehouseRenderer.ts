@@ -1436,6 +1436,30 @@ export class WarehouseRenderer {
   private stabAcc = 0;
   private audioCtx: AudioContext | null = null;
   private droneGain: GainNode | null = null;
+  /**
+   * The two sawtooths feeding `droneGain`, held because an oscillator that was STARTED has to be
+   * STOPPED by someone, and the only someone that knows when the warehouse goes away is here.
+   *
+   * ⚠ THIS FIELD EXISTS BECAUSE OF A LEAK, and the leak is the kind that is invisible in a
+   * console. `ensureAudio()` prefers the app's SHARED context (`SharedAudio.ensure()`), so
+   * `ownsAudioCtx` is FALSE in the real app and `dispose()` never closes the context. The drone
+   * oscillators are started once and never stopped, connected droneGain -> master -> destination,
+   * and `dispose()` dropped `this.droneGain` without stopping them — so the oscillators kept
+   * sounding through the orphaned master, forever, on a context that outlives the renderer.
+   *
+   * Measured before the fix by patching `createOscillator` before boot and counting started minus
+   * stopped across walk-out/credits/back round trips: **live oscillators grew by exactly 2 per
+   * trip** (5, 7, 9, 11), and they were the 55/57.5 Hz pair. Three round trips and the Outside
+   * Place drone was four sawtooths beating against itself, which is what "multiple instances
+   * overlap" sounds like — and it grows without bound, so it is the one audio bug that gets worse
+   * the longer the player plays.
+   *
+   * ⚠ Note it is a T76 bug, not an old one: T76 introduced the reversal, and the reversal is the
+   * first thing in the game that leaves the warehouse and comes back. `credits` is a PHASE, so the
+   * warehouse component unmounts and `dispose()` runs — and nothing before T76 ever unmounted the
+   * warehouse and remounted it, so nothing ever exercised this path.
+   */
+  private droneOscs: OscillatorNode[] = [];
   private master: GainNode | null = null;
   private volUnsub: (() => void) | null = null;
   /** T58/T60 — the bed. The graph itself lives in render/ambience.ts, because the DOS desk
@@ -2452,6 +2476,25 @@ export class WarehouseRenderer {
     // Before master goes null: stopAmbience fades through master, so tearing the master down
     // first would cut the bed with a click instead of fading it.
     this.stopAmbience();
+    // ⚠ THE DRONE HAS TO BE STOPPED HERE, AND THIS IS THE LINE THE LEAK WAS MISSING. It is the
+    // only sound in the scene built from an oscillator that is started and never stopped — the
+    // stabs and the door hits are one-shots that call `stop()` on themselves — and with the shared
+    // context below staying open, dropping the reference is not a teardown. See `droneOscs`.
+    for (const osc of this.droneOscs) {
+      try {
+        osc.stop();
+      } catch {
+        // Already stopped. The point is that it is not SOUNDING any more.
+      }
+      osc.disconnect();
+    }
+    this.droneOscs = [];
+    this.droneGain?.disconnect();
+    this.droneGain = null;
+    // ⚠ And detach master from the destination. `master = null` alone leaves the node connected
+    // downstream, so anything still wired to it — a one-shot mid-flight, a node added later —
+    // keeps reaching the speakers from a renderer that no longer exists.
+    this.master?.disconnect();
     this.master = null;
     // Only close the context if we created it — the shared one belongs to the
     // whole app (SharedAudio) and outlives this renderer.
@@ -4270,6 +4313,7 @@ export class WarehouseRenderer {
       osc.frequency.value = freq;
       osc.connect(this.droneGain);
       osc.start();
+      this.droneOscs.push(osc);
     }
     this.startAmbience();
     // The debug panel and probes are the only things that move the music today, so the
