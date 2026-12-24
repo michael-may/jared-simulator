@@ -3276,6 +3276,12 @@ export class GameEngine {
         // calendar is what stops a partial month being priced, and a baseline written here would
         // actively HURT: it would make the next scheduled fire in that same month look already-done
         // and skip the audit entirely for a player who found the book mid-month.
+        // ⚠ READ THE OLD VALUE BEFORE WRITING IT. This used to test `book.found` two lines BELOW
+        // the assignment that had just set it true, so the guard could never be false: the log
+        // book's INTRO card came up on every single crate the player picked up, for the rest of
+        // the run. "Picking up a crate triggered the log book" — reported 2026-12-30. The reveal
+        // is a DISCOVERY, and a discovery has one moment.
+        const alreadyFound = book.found === true;
         if (!book.found) {
           book.found = true;
           book.foundAtMs = s.elapsedMs;
@@ -3288,7 +3294,7 @@ export class GameEngine {
         // The briefing gains its log-book step the moment the book is found, raised through the
         // same channel every other card uses. Guarded on `phase` because a modal in the trading
         // terminal would cover a screen that has no warehouse behind it.
-        if (book.found && s.phase === 'warehouse' && !s.modal) {
+        if (!alreadyFound && s.phase === 'warehouse' && !s.modal) {
           this.state.modal = { id: 'warehouse-logbook' };
           this.bus?.emit({ type: 'logbookFound' });
         }

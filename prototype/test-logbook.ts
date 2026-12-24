@@ -168,14 +168,28 @@ console.log('--- 3. moving a box uncovers the book');
   ok('the box can be picked up', r.ok, r.message);
   eq('the book is found', e.state.logbook?.found, true);
   ok('with a discovery time', (e.state.logbook?.foundAtMs ?? -1) >= 0);
-  // A second box must not re-raise it: `found` is a latch, like `ratsUnleashed`.
-  const before = e.state.modal?.id;
+  ok('the briefing card came up', e.state.modal?.id === 'warehouse-logbook', String(e.state.modal?.id));
+
+  // ⚠ A SECOND PICKUP HAS TO SURVIVE THE CARRIED-PACKAGE GUARD, or this section proves nothing.
+  // It used to dispatch a second box while the first was still carried, which `pickupPackage`
+  // REFUSES ("Already carrying a package") — so nothing was picked up, `found` was trivially
+  // still true, and the assertion passed on a build that re-raised the intro card every time.
+  // That is exactly the bug reported on 2026-12-30: the guard below read `book.found` two lines
+  // under the assignment that had just set it, so it could never be false.
+  const drop = e.dispatch({ type: 'dropPackage', id: box.id });
+  ok('the first crate can be put down again', drop.ok, drop.message);
+  eq('putting it down does not un-find the book', e.state.logbook?.found, true);
+
   e.state.modal = null;
-  const other = e.state.packages.find(p => p.holsters && p.id !== box.id)!;
-  e.dispatch({ type: 'pickupPackage', id: other.id });
-  // (the refusal above is the carried-package guard; the latch is what matters)
-  eq('a second box does not reset the latch', e.state.logbook?.found, true);
-  ok('the briefing card came up', before === 'warehouse-logbook', String(before));
+  const other = e.state.packages.find(p => p.id !== box.id)!;
+  ok('a second, DIFFERENT box exists to pick up', !!other, JSON.stringify(e.state.packages.map(p => p.id)));
+  const r2 = e.dispatch({ type: 'pickupPackage', id: other.id });
+  // The positive control: the pickup really happened this time, so the assertion below is about
+  // a real second pickup rather than a refused command.
+  ok('the second pickup is NOT refused', r2.ok, r2.message);
+  eq('and the box really is carried', other.carried, true);
+  eq('a second box does not re-raise the log book card', e.state.modal?.id ?? null, null);
+  eq('the latch is still set', e.state.logbook?.found, true);
 }
 
 // ---------------------------------------------------------------------------
