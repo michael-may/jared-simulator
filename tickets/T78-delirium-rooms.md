@@ -183,3 +183,36 @@ The BRAIN, not the geometry — pure, tested, and unwired:
 while the renderer still built the original would be exactly the kind of contradiction this repo logs
 as worse than the missing feature. The seam lands before the geometry so the permutation has
 somewhere durable to go, and the geometry waits on §8.2.
+
+
+## 9. RULING: the swap happens only out of sight (2026-12-30)
+
+> "it should only happen when they can't see it happening"
+
+**A rearrangement watched happening is not a hallucination — it is a bug with good production values.**
+This is the ruling that makes the visibility gate part of the feature rather than an optimisation of it.
+
+Built as `rollRoomSwap(s, dt, tier, visible)`:
+
+- **`DELIRIUM_SWAP_GAP_MS = [0, 0, 0, 240s, 180s]`** — nothing at T1 or T2. The swap is the loudest thing
+  delirium does; at the bottom of the ladder it reads as the game being broken. It starts at **T3**, when
+  door bursts and text corruption already give it context.
+- **`WarehouseRenderer.roomVisible(name)`** raycasts from the eye to chest height in the room's centre
+  against the physics world's wall colliders. Walls have colliders, doorways are gaps in them, so a room
+  seen *through* a doorway correctly reads as visible and disqualifies any pair containing it.
+- ⚠ **The fail-safe is REFUSE.** No physics world → `true` (visible) → no swap. Guessing "not visible"
+  relocates the crates in front of the player, which is the exact failure the ruling exists to prevent.
+- **The predicate is injected**, not imported: the engine cannot reach the scene, so the warehouse
+  component hands it `roomVis` at construction. ⚠ Installed **once there**, not from a bus callback — a
+  predicate installed by an event handler is only installed once an event fires.
+- **A refusal re-arms in 20 s, not the full gap.** Waiting 240 s because the player stood in the wrong
+  room when the timer fired would make the effect rare for a reason unrelated to the tier.
+- **No wall work.** The walls do not move and are not meant to; the player is never there to see them.
+
+### `test-roomswap.ts` — 20 assertions
+
+Three of its failures were fixture bugs, all the same family and all worth keeping:
+`dt=1` does not elapse a 240 s cooldown, so the retry assertion never reached the refusal path;
+`s.guns[0]` is a *seeded* gun, not one the test placed, so "the Main Work Room is exempt" was measuring
+a gun of unknown location; and the exempt-room check needed a loop that **proved it swapped something**
+before the exemption claim meant anything at all.

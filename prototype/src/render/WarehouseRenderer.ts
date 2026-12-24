@@ -2583,6 +2583,46 @@ export class WarehouseRenderer {
     return this.currentRoom || this.roomAt(this.pos.x, this.pos.z);
   }
 
+  /**
+   * T78 — can the player SEE this room right now?
+   *
+   * The room swap is ruled to happen only when it cannot be watched, so this is the gate that makes
+   * that ruling real rather than aspirational. A ray from the eye to chest height in the room's centre,
+   * tested against the physics world's wall colliders: if anything is hit before the target, the room is
+   * not visible. Walls have colliders, doorways are gaps in them, so a room seen THROUGH a doorway
+   * correctly reads as visible and is refused.
+   *
+   * ⚠ Fail-safe is REFUSE. With no physics world yet, or no ray hit machinery, the answer is `true`
+   * (visible) — which means no swap. Guessing "not visible" would relocate the crates in front of the
+   * player, which is the exact failure the ruling exists to prevent.
+   */
+  roomVisible(name: string): boolean {
+    const r = ROOMS.find((rm) => rm.name === name);
+    if (!r || !this.physWorld) return true;
+    const ox = this.pos.x, oy = this.pos.y + 1.5, oz = this.pos.z;
+    const tx = (r.x0 + r.x1) / 2, ty = 1.2, tz = (r.z0 + r.z1) / 2;
+    const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.001) return true;
+    let hit: { timeOfImpact?: number } | null = null;
+    try {
+      hit = this.physWorld.castRay(
+        new RAPIER.Ray({ x: ox, y: oy, z: oz }, { x: dx / len, y: dy / len, z: dz / len }),
+        len, true, undefined, undefined, undefined, undefined,
+        (c) => {
+          // The floor collider is 1 m below everything and is not a sight line; ignoring it keeps a
+          // slightly downward ray from reading as "blocked by the floor" when the room is in plain view.
+          const t = c.translation();
+          return t.y < 0;
+        },
+      );
+    } catch {
+      return true;
+    }
+    if (!hit) return false; // nothing in the way — the room is in view
+    return (hit.timeOfImpact ?? 0) < len * 0.98;
+  }
+
   roomAt(x: number, z: number): string {
     // The sale floor is a ROOMS entry now, so it needs no special case here.
     for (const r of ROOMS) {

@@ -4730,6 +4730,15 @@ export class GameEngine {
    * 0..4, and tier 0 is NOT reserved for the gate: a player who cleans the floor and sleeps has to
    * be able to come back to it, or the tier sticks.
    */
+  /**
+   * T78 — "can the player see this room right now?", injected by the warehouse component from
+   * the renderer. The engine has no scene, so it cannot answer this itself.
+   *
+   * ⚠ Absent means UNKNOWN, and unknown is treated as VISIBLE by `roomVisible`'s fail-safe, so an
+   * unwired build simply never swaps rather than swapping blind.
+   */
+  roomVis: ((name: string) => boolean) | null = null;
+
   private tierOf(level: number): number {
     return level <= 0 ? 0 : Math.min(DELIRIUM_TIERS, Math.ceil(level * DELIRIUM_TIERS));
   }
@@ -4837,6 +4846,8 @@ export class GameEngine {
     }
 
     this.rollDeliriumDoor(s, dt, tier);
+    // T78 — the room swap. Same real-time cadence, but gated on whether the player can watch it.
+    rollRoomSwap(s, dt, tier, this.roomVis ?? null);
   }
 
   /**
@@ -6127,3 +6138,141 @@ export function applyRoomSwap(s: GameState, a: string, b: string): boolean {
   return true;
 }
 
+
+/**
+ * T78 — the room swap's cooldown floor, ms of REAL time, indexed by delirium tier.
+ *
+ * Nothing at T1 or T2: the swap is the loudest thing delirium does, and at the bottom of the ladder it
+ * would read as the game being broken rather than as a hallucination. It starts at T3, when the player
+ * is already getting door bursts and text corruption to contextualise it.
+ *
+ * ⚠ A COOLDOWN, not a rate, for the same reason as the doors — and the jitter is applied by the caller
+ * so the floor stays the floor.
+ */
+export const DELIRIUM_SWAP_GAP_MS = [0, 0, 0, 240_000, 180_000];
+
+/** How long to wait before retrying after a swap was refused because a room was in view. */
+export const DELIRIUM_SWAP_RETRY_MS = 20_000;
+
+/**
+ * T78 — propose a room swap, but only if the player cannot watch it happen.
+ *
+ * The ruling: a rearrangement seen happening is not a hallucination, it is a bug with good production
+ * values. So the visibility gate is not an optimisation, it is the feature — the predicate is injected
+ * from the renderer, because the engine cannot reach the scene.
+ *
+ * ⚠ `dt` COUNTDOWN, matching `rollDeliriumDoor` rather than a wall clock. Same reason: the cadence is
+ * real-time frame time, and a countdown is what the doors already proved out.
+ *
+ * ⚠ A REFUSAL RE-ARMS SOON rather than waiting out the whole gap. Waiting 240 s because the player
+ * happened to be standing in the right room when the timer fired would make the effect rare for a
+ * reason unrelated to the tier, and the tier would stop meaning anything.
+ */
+export function rollRoomSwap(
+  s: GameState,
+  dt: number,
+  tier: number,
+  visible: ((name: string) => boolean) | null,
+): boolean {
+  const d = s.delirium;
+  if (!d) return false;
+  const gap = DELIRIUM_SWAP_GAP_MS[Math.min(tier, DELIRIUM_SWAP_GAP_MS.length - 1)];
+  if (gap <= 0) return false;
+  d.swapGapMs = Math.max(0, (d.swapGapMs ?? gap) - dt);
+  if (d.swapGapMs > 0) return false;
+
+  const names = ROOM_RECTS.map((r) => r.name);
+  const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
+  const inView = visible ? names.filter((n) => visible(n)) : names;
+  const pair = pickRoomPair(names, footprints, inView);
+  if (!pair || !applyRoomSwap(s, names[pair[0]], names[pair[1]])) {
+    d.swapGapMs = DELIRIUM_SWAP_RETRY_MS;
+    return false;
+  }
+  d.swapCount = (d.swapCount ?? 0) + 1;
+  // Jittered the way the door cadence is, for the same reason: re-arming to exactly `gap` gives
+  // identical intervals, and an identical interval is a metronome the player learns.
+  d.swapGapMs = gap * (0.75 + Math.random() * 0.75);
+  return true;
+}
+
+/**
+ * ⚠ Moved here from `station-rigs.ts` so `maybeRoomSwap` can call it: the engine cannot import
+ * `src/app/`. `station-rigs` re-exports these for its own callers.
+ */
+export interface RoomFootprint {
+  width: number;
+  depth: number;
+}
+
+/**
+ * Which room pairs may legally exchange (T78 §8.2).
+ *
+ * ⚠ THE SEVEN ROOMS HAVE SEVEN DIFFERENT FOOTPRINTS, so "a slot" is not a place: dropping the
+ * 14×10 Office into the 8×10 Photo footprint changes the building's OUTLINE. T54's option C assumes
+ * slots modules can be dropped into and the current floor plan does not have them.
+ *
+ * The rule here is therefore conservative and honest about it: two rooms may exchange only if they
+ * share a dimension, so the exchange keeps one axis of the building intact and the outline cannot
+ * change. That is the strictest reading that still leaves any pairs at all — with the table as it
+ * stands it admits Storage↔Loading Dock (both 12 wide) and Office↔Photo (both 10 deep), and nothing
+ * else.
+ *
+ * ⚠ It is written as a RULE, not a hard-coded pair list, because the pair list is a property of the
+ * floor plan and would go stale the moment a wall moves. When T78 §8.2 is settled — uniform slots,
+ * tolerance, or contents-only — this function is the one that changes.
+ */
+export function roomsMayExchange(a: RoomFootprint, b: RoomFootprint): boolean {
+  const sameWidth = Math.abs(a.width - b.width) < 1e-6;
+  const sameDepth = Math.abs(a.depth - b.depth) < 1e-6;
+  return sameWidth || sameDepth;
+}
+
+/**
+ * The index of the room that must NEVER move.
+ *
+ * The main work room, because the Outside Place hangs off it and §4.8c rules the outside stays static
+ * — a room may change the DOOR, never the map location it is anchored to. Passing -1 means "no room
+ * is exempt", which is what a test wants, not what the game does.
+ */
+export const IMMUTABLE_ROOM_NAME = 'Main Work Room';
+
+/**
+ * Choose the pair to exchange, or null.
+ *
+ * Pure, and it refuses rather than guessing: every reason not to move is a return of null, because a
+ * hallucination that relocates the wrong two rooms is worse than one that does not happen.
+ *
+ * `visible` is a set of room names the player can currently see into. T54 rules a room may only
+ * change when the player cannot see inside or outside it, and that gate is CONTINUOUS rather than a
+ * doorway crossing — so the caller supplies it and this only honours it. ⚠ It is a parameter and not
+ * a computation here because visibility is the renderer's knowledge (camera, walls, leaves) and this
+ * is app-layer pure math.
+ *
+ * @param names room names, index-aligned with the layout
+ * @param footprints index-aligned with `names`
+ */
+export function pickRoomPair(
+  names: readonly string[],
+  footprints: readonly RoomFootprint[],
+  visible: readonly string[],
+  rng: () => number = Math.random,
+): [number, number] | null {
+  if (names.length !== footprints.length) return null;
+  const seen = new Set(visible);
+  const legal: [number, number][] = [];
+  for (let i = 0; i < names.length; i++) {
+    // The exempt room is excluded from BOTH sides of every pair, and a room the player can see is
+    // excluded the same way — a pair is only legal if neither half may move.
+    if (names[i] === IMMUTABLE_ROOM_NAME) continue;
+    if (seen.has(names[i])) continue;
+    for (let j = i + 1; j < names.length; j++) {
+      if (names[j] === IMMUTABLE_ROOM_NAME) continue;
+      if (seen.has(names[j])) continue;
+      if (!roomsMayExchange(footprints[i], footprints[j])) continue;
+      legal.push([i, j]);
+    }
+  }
+  if (legal.length === 0) return null;
+  return legal[Math.floor(rng() * legal.length)];
+}

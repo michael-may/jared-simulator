@@ -369,6 +369,14 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
   ngAfterViewInit(): void {
     const canvas = document.getElementById('warehouse-canvas') as HTMLCanvasElement;
     this.renderer = new WarehouseRenderer(canvas);
+    // T78 — the engine cannot see the scene, so it is handed the question, ONCE, here rather than
+    // from a bus callback: a predicate installed by an event handler is only installed once an
+    // event happens to fire, and a swap could be proposed before that.
+    //
+    // ⚠ `roomVisible` answers `true` (visible) when there is no physics world yet, so this is
+    // fail-safe: an unwired or half-built renderer means no swap, never a blind one.
+    ((this.engine as any).engine ?? this.engine).roomVis =
+      (name: string) => this.renderer.roomVisible(name);
     // The engine clock stops the world on a pause, but the renderer animates door swings,
     // fouling cycles and film grain off its OWN clock, so a paused world would still shimmer
     // behind the PAUSED card. Handed over as a query, not pushed from an effect: an effect in

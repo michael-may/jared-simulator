@@ -353,6 +353,10 @@ export interface Delirium {
    * being re-derived in the renderer when T54 phase 3 gets built.
    */
   layout?: number[];
+  /** T78 — ms of frame time left before the next room swap is ALLOWED. A cooldown, not a rate. */
+  swapGapMs?: number;
+  /** T78 — how many swaps have happened, for the test and for debugging. */
+  swapCount?: number;
   /**
    * One ACTIVE timed effect, counting DOWN. Present only while something is firing.
    *

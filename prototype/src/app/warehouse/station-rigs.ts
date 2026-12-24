@@ -1,3 +1,5 @@
+export type { RoomFootprint } from '../../engine/GameEngine';
+export { roomsMayExchange, IMMUTABLE_ROOM_NAME, pickRoomPair } from '../../engine/GameEngine';
 /**
  * The clean bench and the photo station (tickets/T69).
  *
@@ -822,79 +824,3 @@ export function layoutIsIdentity(layout: RoomLayout, roomCount: number): boolean
  * Deliberately structural (`width`/`depth` only, no coordinates) so this stays pure math and the
  * renderer's `ROOMS` rects are the only thing that knows where anything is.
  */
-export interface RoomFootprint {
-  width: number;
-  depth: number;
-}
-
-/**
- * Which room pairs may legally exchange (T78 §8.2).
- *
- * ⚠ THE SEVEN ROOMS HAVE SEVEN DIFFERENT FOOTPRINTS, so "a slot" is not a place: dropping the
- * 14×10 Office into the 8×10 Photo footprint changes the building's OUTLINE. T54's option C assumes
- * slots modules can be dropped into and the current floor plan does not have them.
- *
- * The rule here is therefore conservative and honest about it: two rooms may exchange only if they
- * share a dimension, so the exchange keeps one axis of the building intact and the outline cannot
- * change. That is the strictest reading that still leaves any pairs at all — with the table as it
- * stands it admits Storage↔Loading Dock (both 12 wide) and Office↔Photo (both 10 deep), and nothing
- * else.
- *
- * ⚠ It is written as a RULE, not a hard-coded pair list, because the pair list is a property of the
- * floor plan and would go stale the moment a wall moves. When T78 §8.2 is settled — uniform slots,
- * tolerance, or contents-only — this function is the one that changes.
- */
-export function roomsMayExchange(a: RoomFootprint, b: RoomFootprint): boolean {
-  const sameWidth = Math.abs(a.width - b.width) < 1e-6;
-  const sameDepth = Math.abs(a.depth - b.depth) < 1e-6;
-  return sameWidth || sameDepth;
-}
-
-/**
- * The index of the room that must NEVER move.
- *
- * The main work room, because the Outside Place hangs off it and §4.8c rules the outside stays static
- * — a room may change the DOOR, never the map location it is anchored to. Passing -1 means "no room
- * is exempt", which is what a test wants, not what the game does.
- */
-export const IMMUTABLE_ROOM_NAME = 'Main Work Room';
-
-/**
- * Choose the pair to exchange, or null.
- *
- * Pure, and it refuses rather than guessing: every reason not to move is a return of null, because a
- * hallucination that relocates the wrong two rooms is worse than one that does not happen.
- *
- * `visible` is a set of room names the player can currently see into. T54 rules a room may only
- * change when the player cannot see inside or outside it, and that gate is CONTINUOUS rather than a
- * doorway crossing — so the caller supplies it and this only honours it. ⚠ It is a parameter and not
- * a computation here because visibility is the renderer's knowledge (camera, walls, leaves) and this
- * is app-layer pure math.
- *
- * @param names room names, index-aligned with the layout
- * @param footprints index-aligned with `names`
- */
-export function pickRoomPair(
-  names: readonly string[],
-  footprints: readonly RoomFootprint[],
-  visible: readonly string[],
-  rng: () => number = Math.random,
-): [number, number] | null {
-  if (names.length !== footprints.length) return null;
-  const seen = new Set(visible);
-  const legal: [number, number][] = [];
-  for (let i = 0; i < names.length; i++) {
-    // The exempt room is excluded from BOTH sides of every pair, and a room the player can see is
-    // excluded the same way — a pair is only legal if neither half may move.
-    if (names[i] === IMMUTABLE_ROOM_NAME) continue;
-    if (seen.has(names[i])) continue;
-    for (let j = i + 1; j < names.length; j++) {
-      if (names[j] === IMMUTABLE_ROOM_NAME) continue;
-      if (seen.has(names[j])) continue;
-      if (!roomsMayExchange(footprints[i], footprints[j])) continue;
-      legal.push([i, j]);
-    }
-  }
-  if (legal.length === 0) return null;
-  return legal[Math.floor(rng() * legal.length)];
-}
