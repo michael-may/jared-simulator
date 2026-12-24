@@ -10,6 +10,7 @@ import {
 import { EngineService } from '../engine.service';
 import { SaveMeta } from '../../engine/SaveSystem';
 import { C, Term } from './term';
+import { drawLogo } from './logo';
 import { DosMouse } from './dos-mouse';
 
 /** Bundled runtime libraries + their licenses (prototype: links stand in for the real
@@ -280,10 +281,11 @@ export class MenuDosComponent implements AfterViewInit, OnDestroy {
     // describe the same screen state, and nothing stale survives a frame.
     this.mouse.beginFrame();
 
-    // Double-ruled banner — the double line is the period tell for a title screen.
-    t.boxDouble(2, 2, W - 4, 5, { fg: C.yellow }, ' JARED SIMULATOR ');
-    t.strCenter(0, 3, 'TWO JOBS. ONE JARED.', W, { fg: C.white });
-    t.strCenter(0, 4, 'day trader  ·  gun broker', W, { fg: C.dgrey });
+    // The splash logo, two storeys smaller (2026-12-30). It replaces the double-ruled yellow
+    // banner and the tagline it carried — the mark IS the title now, so "JARED SIMULATOR" as a
+    // boxed caption under a picture of the word would be saying it twice. See `dos/logo.ts` for
+    // why the letters live in their own module rather than here.
+    drawLogo(t, 2, W);
 
     t.str(4, 8, 'SAVE SLOTS', { fg: C.cyan });
     t.hline(4, 9, W - 8, '─', { fg: C.dgrey });
