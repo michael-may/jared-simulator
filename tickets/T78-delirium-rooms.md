@@ -136,9 +136,25 @@ not be built against eight.** Either a eighth room exists that is not in the tab
 | Cleaning / Mod | 10 × 7 |
 | Outgoing (sale floor) | from `SALE_FLOOR` |
 
-T54 option C says "a layout assigns modules to **slots**". That assumes slots are places a module can
-be dropped into — but with seven distinct footprints, dropping the 14 × 10 Office into the 8 × 10
-Photo footprint **changes the building's outline**. There is no slot that fits every room.
+### ⚠ 8.2 CORRECTED — the outline does NOT change; the premise above was wrong
+
+The paragraph this section was built on said swapping rooms "changes the building's outline". **That is
+false for all five pairs, by arithmetic.** The north row spans `x −17..17` whatever order its three
+rooms go in — 14+8+12, 8+14+12 and 8+12+14 all total 34 — and the south annex likewise (Cleaning 10×7
+and Outgoing 12×7 both sit at `z 12..19`, together spanning `x −5..17`). **A permutation does not change
+a sum.** The outer shell never moves; what moves is the **dividers between the rooms**.
+
+The real constraint is therefore **"same row"**, not "same footprint" — a weaker condition that every
+pair in the conservative list already satisfies. `roomsMayExchange()`'s shared-dimension check is a crude
+proxy that happens to admit exactly the right five; it should become an explicit row table rather than
+inferred from widths. (Noted, not yet done.)
+
+**This unblocks the feature**, and `applyRoomSwap()` ships in this commit. It does not remove the work:
+the dividers are hardcoded wall runs with hardcoded doorways, so a swap still has to reposition them.
+What changes is the size of the job — repositioning dividers rather than redesigning the shell.
+
+The three options below are kept because (a) and (b) are still live questions about the PROPER build,
+but nothing here blocks the prototype any more.
 
 So the slot graph is under-determined and one of these has to be chosen before phase 3:
 
