@@ -59,6 +59,83 @@
       "subject": "Rent due — {amount}",
       "body": "The landlord always collects.",
       "delivery": "silent"
+    },
+    {
+      "key": "news-liberty",
+      "from": "The Liberty Ledger",
+      "subject": "BAN WON'T BREAK THE SCENE — IT ONLY BREAKS THE SUPPLY",
+      "body": "Three years of the darkwave prohibition and the numbers say what they always say: this government cannot kill a taste, it can only make the taste expensive.\n\nEvery crate seized was a crate that already existed. Somebody made that record. Somebody pressed it. The bands are not gone — they are in a basement somewhere with a laptop and a very good pair of headphones, and every one of them is now a criminal, which is exactly the outcome the agency wanted and cannot admit to wanting.\n\nYou want to know the real casualty? Not the music. The kids who learned to produce instead of protest. That generation is out there, and it is not forgiving.\n\n— The Liberty Ledger, opinion",
+      "delivery": "normal"
+    },
+    {
+      "key": "news-liberty-2",
+      "from": "The Liberty Ledger",
+      "subject": "WHO CHECKS THE CHECKERS? ENFORCEMENT BUDGET UP 40%",
+      "body": "Nobody has published the cost of the dark-ambient crackdown. We asked. Six calls, two press offices, and one email that said \"we don't comment on unfinished work.\"\n\nWhat we can tell you: the seizure programme's own filings show enforcement spending up forty percent against a genre with, by the agency's own count, four hundred suspected releases.\n\nDo the arithmetic on that one. Four hundred. At what price per raid?\n\n— The Liberty Ledger",
+      "delivery": "normal"
+    },
+    {
+      "key": "news-tribune",
+      "from": "The Progressive Tribune",
+      "subject": "The ban was never about the music. It was about who gets to make noise.",
+      "body": "Read the statutory language again. \"Material calculated to incite disorder among marginalized youth.\" That is not a music policy. That is a political filter wearing a volume knob.\n\nMake no mistake about who wrote it and who benefited. The same committee that classified a synthesizer as a public hazard has spent three sessions declining to classify a warehouse full of assault rifles. The priorities are not an accident.\n\nAnd the artists? Fine. They will be alright. The kids copying them off burner drives in unheated garages will not.\n\n— The Progressive Tribune",
+      "delivery": "normal"
+    },
+    {
+      "key": "news-tribune-2",
+      "from": "The Progressive Tribune",
+      "subject": "SOLIDARITY IS NOT A GENRE, BUT IT IS A PRACTICE",
+      "body": "We keep getting asked what the left does about the prohibition. Nothing, apparently, because nothing is what we keep saying we do.\n\nMeanwhile the scene organised itself. Mutual aid funds, a network of pressing cooperatives, a distribution list that moves files faster than any agency can interdict them. Nobody voted for any of it and nobody gets a subsidy for it.\n\nIf the state wants to be remembered as the thing that drove a whole musical culture underground and then charged the underground rent, it will succeed.\n\n— The Progressive Tribune, community desk",
+      "delivery": "normal"
+    },
+    {
+      "key": "news-wire",
+      "from": "The Meridian Wire",
+      "subject": "Darkwave prohibition: a third-year retrospective",
+      "body": "AGENCY: The dark-ambient prohibition has resulted in 1,204 seizures and 61 convictions nationwide. We cannot verify a figure for pre-prohibition releases.\n\nSCENE ORGANISERS: \"The music is not the instrument. You cannot ban a bassline.\"\n\nOPPOSITION LAWMAKERS: The measure polls above 60% support in six of nine districts, according to figures we have not independently confirmed.\n\nResearchers surveyed 340 identified fans. Two hundred and eleven reported continuing to listen through private distribution. Eighty-nine reported stopping. Forty reported not knowing what the ban referred to.\n\n— The Meridian Wire",
+      "delivery": "normal"
+    },
+    {
+      "key": "news-wire-2",
+      "from": "The Meridian Wire",
+      "subject": "Local business owners split on the music ban and the gun trade",
+      "body": "On the same street that supplied the district's instrument shops now sells surplus rifles, and the owners do not entirely agree about which of the two businesses the province took from them.\n\n\"I sold records for nineteen years,\" said one proprietor, who asked that the shop not be named. \"Now I sell something else. The margin is better. I don't enjoy it more.\"\n\nA second, three doors down, described the prohibition as \"a tax on anybody under thirty,\" and declined to say whether he had ever listened.\n\n— The Meridian Wire",
+      "delivery": "normal"
+    },
+    {
+      "key": "scam-refund",
+      "from": "IRS TAX REFUND PROCESSING",
+      "subject": "You are owed a refund of {amount}",
+      "body": "Our records show an overpayment associated with your business account. Refunds of this size require identity confirmation before release.\n\n[[action:scamLink|Confirm my identity and claim {amount}]]\n\nThis notice will expire. Processing fee is not required.",
+      "delivery": "normal"
+    },
+    {
+      "key": "scam-lost-funds",
+      "from": "ChainLink Custody Services",
+      "subject": "Recovered: unclaimed funds in your name",
+      "body": "An audit of dormant escrow accounts has identified funds registered to you. Release requires a one-time verification transfer to clear the account.\n\n[[action:scamLink|Verify and release my funds]]\n\nAmount recoverable: {amount}.",
+      "delivery": "normal"
+    },
+    {
+      "key": "scam-investor",
+      "from": "Marcus D. Hale, Senior Partner",
+      "subject": "RE: RE: RE: private allocation",
+      "body": "Following up as promised. I have a closed allocation on the small-cap board — the window is short and I can only hold one slot for a name I have not met.\n\nSend what you can move. Two weeks, then it triples and you will hear about it from somebody else.\n\n[[action:scamLink|Fund the allocation]]",
+      "delivery": "normal"
+    },
+    {
+      "key": "scam-utility",
+      "from": "Meridian Power & Water",
+      "subject": "Final notice — service suspended in 48 hours",
+      "body": "Your account is past due. To keep service you must settle the outstanding balance now. Late payments are subject to disconnection.\n\n[[action:scamLink|Pay the outstanding balance]]\n\nBalance due: {amount}.",
+      "delivery": "normal"
+    },
+    {
+      "key": "scam-charity",
+      "from": "Benevolent Frequency Fund",
+      "subject": "The artists the ban silenced need you",
+      "body": "One hundred percent of your donation goes directly to displaced musicians. Zero percent goes to overhead — we are volunteers, and every dollar we spend on a letterhead is a dollar we took from them.\n\n[[action:scamLink|Donate to the fund]]",
+      "delivery": "normal"
     }
   ]
 }

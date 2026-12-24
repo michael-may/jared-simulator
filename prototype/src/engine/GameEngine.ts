@@ -568,6 +568,28 @@ const GAME_DAY_MS = 86_400_000 / INGAME_SPEED;
  * out and the schedule takes the first 1st after that: pay on 30 January and the first rent is
  * 1 March, pay on 5 January and it is also 1 March, because 1 February is inside the month.
  */
+/**
+ * What clicking a scam link costs, as a share of the BROKERAGE cash on hand — ⚠ PROVISIONAL.
+ *
+ * A percentage and not a fixed sum, because a fixed sum is either nothing to a funded account and
+ * ruinous to an empty one, and the letter has to look plausible in both. It is also the number the
+ * letter QUOTES, so the prose and the charge cannot disagree: the mail says "{percent}%" and this
+ * is what leaves.
+ *
+ * Deliberately NOT savings. A player's savings are the back-rent backstop and the rung ladder —
+ * robbing those would take a rung away, and a scam that costs you your level is not a scam, it is
+ * a different game. Cash is the reserve that is actually spendable.
+ */
+const SCAM_LOSS_PCT = 0.12;
+/**
+ * The scam interval is jittered by 0–12 GAME HOURS after each send. ⚠ In HOURS, not days, and
+ * that unit is the whole design: the base interval is one day, so a 0–2 DAY jitter would average
+ * one scam every 1.5 days — which is not "roughly every day", it is every other day with a limp.
+ * A half-day of spread keeps the average at 1.25 days, close enough to the brief to read as
+ * daily, while still stopping the letters landing on the same hour of the same weekday forever.
+ */
+const SCAM_JITTER_MAX_HOURS = 12;
+
 const BILL_FIRST_GRACE_DAYS = 30;
 
 // ---------------------------------------------------------------------------
@@ -1289,7 +1311,7 @@ export function loadInvestables(): Asset[] {
 }
 
 /** event types with a registered handler in the prototype */
-const SUPPORTED_EVENT_TYPES = new Set(['bill', 'atf']);
+const SUPPORTED_EVENT_TYPES = new Set(['bill', 'atf', 'newsletter', 'scam']);
 
 /**
  * Calendar events are game content (events.json — DESIGN.md §4.3.2).
@@ -1313,9 +1335,39 @@ export function loadCalendarEvents(): CalendarEventDef[] {
       console.warn(`[jared-sim] events.json: skipping "${def.id}" — unsupported event type "${def.type}"`);
       continue;
     }
+    // ⚠ A schedule the loader does not recognise is not "no schedule": `firstFire` falls through
+    // to `now + 0` and `nextAfter` to Infinity, so a def with a MISSPELT mode fires once on the
+    // first frame and then goes quiet forever. That reads as a feature that half-works, which is
+    // the worst available failure — so an empty or unknown schedule is rejected here instead.
+    if (def.schedule.afterMs === undefined && def.schedule.everyMs === undefined
+      && def.schedule.fixed === undefined && def.schedule.cron === undefined) {
+      console.warn(
+        `[jared-sim] events.json: "${def.id}" has no schedule — expected one of afterMs/everyMs, ` +
+          `fixed, or cron at the TOP LEVEL of "schedule" (not nested under a mode name)`,
+      );
+      continue;
+    }
     if (def.type === 'bill' && !(def.effect?.amount !== undefined && def.effect.amount > 0)) {
       console.warn(`[jared-sim] events.json: bill "${def.id}" has no positive effect.amount`);
       continue;
+    }
+    // The mail events name their letters here and own the words nowhere. Both halves are checked
+    // at load for the reason every other catalog is: a typo'd key would otherwise throw the
+    // first time the letter came due, hours into a run, from inside the scheduler.
+    if (def.type === 'newsletter' || def.type === 'scam') {
+      const keys = def.mailKeys;
+      if (!Array.isArray(keys) || keys.length === 0) {
+        console.warn(`[jared-sim] events.json: "${def.id}" is a ${def.type} with no mailKeys`);
+        continue;
+      }
+      for (const k of keys) {
+        try {
+          mailDef(k);
+        } catch {
+          console.warn(`[jared-sim] events.json: "${def.id}" names mail.json letter "${k}", which does not exist`);
+          continue;
+        }
+      }
     }
     seen.add(def.id);
     out.push(def);
@@ -1879,6 +1931,20 @@ export class GameEngine {
       // the player can pay off a queue. It lands straight in `logbook.owed` and garnishes.
       if (def.type === 'atf') {
         this.assessAtf(this.inGameDate(this.state.elapsedMs));
+        return true;
+      }
+      // The mail events. Same shape as the others: the scheduler says WHEN, and the engine decides
+      // WHAT arrives — which for these two is a letter out of mail.json, cycling a list of keys.
+      if (def.type === 'newsletter') {
+        this.sendCatalogMail(def);
+        return true;
+      }
+      if (def.type === 'scam') {
+        this.sendCatalogMail(def);
+        // ⚠ "roughly every day" is the brief, and `everyMs` is a constant — so the jitter has to
+        // live here, applied to the schedule the scheduler just wrote. Without it the scams land
+        // on the same day of the week forever, which reads as a mail merge rather than as mail.
+        this.jitterScamSchedule();
         return true;
       }
       console.warn(`[jared-sim] no handler for event type "${def.type}"`);
@@ -2456,7 +2522,7 @@ export class GameEngine {
    * commands**, not a new write path, and content that invents new UI is out of scope
    * (docs/event-system.md §7). Anything not listed here renders as plain text.
    */
-  private static readonly LINK_ACTIONS = new Set(['claimSeed', 'deferBill', 'goto']);
+  private static readonly LINK_ACTIONS = new Set(['claimSeed', 'deferBill', 'goto', 'scamLink']);
 
   isKnownLinkAction(name: string): boolean {
     return GameEngine.LINK_ACTIONS.has(name);
@@ -2483,6 +2549,12 @@ export class GameEngine {
         }
         return payload === 'warehouse' ? { type: 'goToWarehouse' } : { type: 'returnToTrading' };
       }
+      // The scam. Every scam letter in mail.json carries exactly this link, and the charge is
+      // computed HERE, not in the letter: a letter that said "you lose $400" would be a claim
+      // about state the engine never checks. The prose quotes a PERCENTAGE and the engine owns
+      // the arithmetic, so what the letter says and what it takes cannot drift apart.
+      case 'scamLink':
+        return { type: 'scamLink' };
       default:
         return null;
     }
@@ -2509,6 +2581,11 @@ export class GameEngine {
         return !s.flags['seedClaimed'];
       case 'deferBill':
         return this.canDeferBill();
+      case 'scamLink':
+        // A link with nothing to take is a link that would refuse, so it renders spent. The
+        // account check is also why this action exists at all: an empty account would make a
+        // live button that does nothing, which is the dead-control rule from the other side.
+        return s.accounts.cash > 0;
       case 'goto':
         return true; // navigation is never "spent"
       default:
@@ -4181,6 +4258,22 @@ export class GameEngine {
         return { ok: true, message: `Added ${n} ledger row${n === 1 ? '' : 's'}.` };
       }
 
+      case 'scamLink': {
+        // ⚠ A percentage of CASH ON HAND, not of savings. Savings hold the rung ladder and the
+        // back-rent backstop, so taking from there would strip a LEVEL — and a scam that costs you
+        // your clearance is not a scam, it is a different game. The reserve that is actually
+        // spendable is the one that gets robbed.
+        const take = Math.floor(s.accounts.cash * SCAM_LOSS_PCT);
+        if (take <= 0) {
+          // The letter promised something. An empty account means there was nothing to take, and
+          // saying "you lost $0" out loud would be a joke the player is not in on.
+          return fail('Nothing to transfer.');
+        }
+        s.accounts.cash -= take;
+        this.toast(`Transfer failed — $${take.toFixed(2)} lost to fees.`);
+        this.notify();
+        return { ok: true };
+      }
       case 'debugAddFunds': {
         s.accounts[cmd.account] += cmd.amount;
         return { ok: true };
@@ -6118,6 +6211,52 @@ export class GameEngine {
     if (q.length === 0) return;
     this.state.pendingMail = [];
     for (const m of q) this.email(m.from, m.subject, m.body, m.delivery, m.tag);
+  }
+
+  /**
+   * Newsletter and scam cadences, both ⚠ PROVISIONAL and both content-owned: the def names the
+   * letters, mail.json names what they say.
+   *
+   * The scam amount is FAKE on purpose — a letter promising a refund of {amount} is quoting a
+   * number the scammer invented, not the player's balance. It is drawn from the balance so it
+   * reads like it knows something about them, which is the entire craft of the genre, but it is
+   * never what is actually taken.
+   */
+  private sendCatalogMail(def: CalendarEventDef): void {
+    const keys = def.mailKeys ?? [];
+    if (keys.length === 0) {
+      console.warn(`[jared-sim] event "${def.id}" has no mailKeys — nothing to send`);
+      return;
+    }
+    const entry = this.state.scheduled.find(e => e.id === def.id);
+    const key = keys[(entry?.occurrences ?? 0) % keys.length];
+    const md = mailDef(key);
+    const s = this.state;
+    // ONE set of values, passed to both the fill and the stored reference — computing them twice
+    // would resolve the delivered text from one number and re-resolve it from another.
+    const values: Record<string, string | number> = {
+      // ⚠ a scam quotes an amount it invents, drawn from the balance so it reads like it knows
+      // something about them. That is the whole craft of the genre, and it is NOT what is taken.
+      amount: Math.max(1, Math.round(s.accounts.cash * (0.2 + Math.random() * 1.6))).toFixed(2),
+      percent: Math.round(SCAM_LOSS_PCT * 100),
+    };
+    const filled = fillMail(md, values);
+    this.email(filled.from, filled.subject, filled.body, filled.delivery, md.tag ?? def.type, {
+      key,
+      values,
+    });
+  }
+
+  /**
+   * Push the next scam out by a random 0–2 days, so they land "roughly every day" rather than
+   * on a fixed grid. Idempotent and cheap: it only ever ADDS, so a save loaded mid-gap keeps
+   * the gap instead of re-rolling it.
+   */
+  private jitterScamSchedule(): void {
+    const sc = this.state.scheduled.find(e => e.id === 'scam-mail');
+    if (!sc || !Number.isFinite(sc.nextFireMs)) return;
+    const extra = Math.floor(Math.random() * (SCAM_JITTER_MAX_HOURS + 1)) * DELIRIUM_GAME_HOUR_MS;
+    sc.nextFireMs += extra;
   }
 
   /** Send a letter whose prose lives in mail.json. Numbers are passed in, never authored. */

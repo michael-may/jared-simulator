@@ -1038,6 +1038,12 @@ export type Command =
   | { type: 'setTimeScale'; value: number }
   | { type: 'deferBill'; billId?: string }
   /**
+   * The player clicked a scam's link. Costs a share of cash on hand (SCAM_LOSS_PCT) and nothing
+   * else — no bill, no ledger line the player can act on, because the point is that there is
+   * nobody to complain to.
+   */
+  | { type: 'scamLink' }
+  /**
    * Pay a bill by id, in whole or in part (T63). `amount` omitted means the whole
    * remainder. Partial payment is refused once the bill is due — past its date the sweep
    * has already collected or missed it.
@@ -1199,6 +1205,12 @@ export interface CalendarEventDef {
   label?: string;
   effect: { amount?: number; escalation?: number };
   text?: string;
+  /**
+   * For the `newsletter` and `scam` types: mail.json keys, taken in order and cycled. The event
+   * owns WHICH letters exist; mail.json owns what they say — the same split the bill def has,
+   * where the def says "the rent" and the prose lives in the content file.
+   */
+  mailKeys?: string[];
 }
 
 /**
