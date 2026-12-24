@@ -87,37 +87,81 @@ for (const w of mine) {
 }
 ok(offCentre === 0, 'every derived door sits at the centre of its shared edge');
 
-// The no-door ruling must survive being keyed by NAME, not position: exchange two rooms and the
-// wall between a no-door pair still has no door, while the work-room edge follows the new centre.
-{
-  const swapped = ROOM_RECTS.map((r) => ({ ...r }));
-  const o = swapped.find((r) => r.name === 'Office')!;
-  const p = swapped.find((r) => r.name === 'Photo Room')!;
-  // Exchange their RECTS (not their names): the Office moves into the Photo Room's slot.
-  const rect = { x0: p.x0, x1: p.x1, z0: p.z0, z1: p.z1 };
-  p.x0 = o.x0; p.x1 = o.x1; p.z0 = o.z0; p.z1 = o.z1;
-  o.x0 = rect.x0; o.x1 = rect.x1; o.z0 = rect.z0; o.z1 = rect.z1;
-  const after = derive(swapped as any);
-  // ⚠ Planes and extents only. The DOORS are excluded deliberately, and the reason is a finding:
-  // swapping rooms changes ADJACENCY, and the no-door ruling is keyed by name pair, so a wall between
-  // two rooms that never touched before inherits no ruling and gets a doorway. See the assertion
-  // below — this is recorded behaviour, not a bug to paper over.
-  const shape = (ws: WallRun[]): string[] => ws.map((w) => `${w.axis}${w.plane}:${w.a}..${w.b}`).sort();
-  ok(JSON.stringify(shape(after)) === JSON.stringify(shape(mine)),
-     'exchanging two rooms in a row leaves the wall PLANES AND EXTENTS unchanged');
-  const od = after.find((w) => w.axis === 'z' && w.plane === -2 && w.a >= 3);
-  ok(!!od && od.doors.length === 1, 'the work-room edge still has its door after the exchange');
+// ── ⚠ THE ACTUAL CLAIM: a swap has to MOVE the dividers ─────────────────────────
+//
+// The first version of this file asserted that exchanging two rooms left the wall planes and extents
+// UNCHANGED, and called that the goal. It is the opposite of the goal: two rooms in a row hold the same
+// set of rects however you shuffle them, so exchanging rects moves nothing at all. That test was green
+// while the feature did nothing, and the playtest caught it.
+function swapSlots(rooms, a, b) {
+  const rs = rooms.map((r) => ({ ...r }));
+  const ra = rs.find((r) => r.name === a), rb = rs.find((r) => r.name === b);
+  if (!ra || !rb || ra.z0 !== rb.z0 || ra.z1 !== rb.z1) return rs;
+  const row = rs.filter((r) => r.z0 === ra.z0 && r.z1 === ra.z1);
+  if (row.length < 2) return rs;
+  // Mirrors the renderer's bounded-swap guard: a row may only be repartitioned when everything across
+  // its edges spans the whole row, or the wall graph grows.
+  const rowX0 = Math.min(...row.map((r) => r.x0));
+  const rowX1 = Math.max(...row.map((r) => r.x1));
+  const across = rs.filter((r) => (r.z1 === ra.z0 || r.z0 === ra.z1) && !(r.z0 === ra.z0 && r.z1 === ra.z1));
+  for (const n of across) {
+    if (n.x0 !== rowX0 || n.x1 !== rowX1) {
+      const overlaps = rs.some((q) => row.includes(q) && n.x0 < Math.max(q.x1, q.x0) && n.x1 > Math.min(q.x0, q.x1));
+      if (overlaps) return rs;
+    }
+  }
+  const order = row.slice().sort((p, q) => p.x0 - q.x0).map((r) => r.name);
+  const ia = order.indexOf(a), ib = order.indexOf(b);
+  [order[ia], order[ib]] = [order[ib], order[ia]];
+  const widths = new Map(row.map((r) => [r.name, r.x1 - r.x0]));
+  let cursor = rowX0;
+  for (const name of order) {
+    const r = rs.find((x) => x.name === name);
+    const w = widths.get(name);
+    r.x0 = cursor; r.x1 = cursor + w;
+    cursor += w;
+  }
+  return rs;
+}
 
-  // ⚠ THE FINDING, ASSERTED RATHER THAN DISCOVERED LATER: a swap can change the building's
-  // CIRCULATION. Here the Office moves into the Photo Room's slot, so Storage now borders the Office
-  // instead of the Photo Room; `Storage|Office` is not in NO_DOOR_EDGES, so a doorway appears where
-  // there was none — a new shortcut through the north row.
-  const gained = after.filter((w) => w.doors.length > 0 &&
-    !mine.some((m) => key(m) === key(w))).length;
-  const lostDoor = mine.some((m) => m.doors.length === 0) &&
-    after.some((w) => `${w.axis}${w.plane}:${w.a}..${w.b}` === 'x-5:-12..-2' && w.doors.length > 0);
-  ok(lostDoor, 'and yes — the Storage wall GAINS a door, because the no-door ruling follows names, not positions');
-  ok(gained >= 1, `${gained} doorway(s) appeared or moved as a result`);
+{
+  const R = ROOM_RECTS as any;
+  // ── THE ANNEX PAIR: the row the work room spans end to end. It MOVES, and the graph is stable.
+  const ann = swapSlots(R, 'Cleaning / Mod', 'Outgoing (sale floor)');
+  const c = ann.find((r) => r.name === 'Cleaning / Mod');
+  const o = ann.find((r) => r.name === 'Outgoing (sale floor)');
+  ok(c.x0 !== (R as any[]).find((r) => r.name === 'Cleaning / Mod').x0, 'the annex divider MOVES');
+  ok(c.x1 - c.x0 === 10 && o.x1 - o.x0 === 12, 'each room keeps its own width');
+  // ⚠ Over ALL rooms, not the annex rows alone. `ann` is the whole table, and the main work room's own
+  // extent is what sets the map's bounds — filtering to the annex would have been a comparison that
+  // could not fail.
+  ok(Math.min(...ann.map((r) => r.x0)) === Math.min(...(R as any[]).map((r) => r.x0)) &&
+     Math.max(...ann.map((r) => r.x1)) === Math.max(...(R as any[]).map((r) => r.x1)),
+     'and the building\'s outline does not move at all');
+  const divBefore = mine.filter((w) => w.axis === 'x' && w.a === 12).map((w) => w.plane);
+  const divAfter = derive(ann as any).filter((w) => w.axis === 'x' && w.a === 12).map((w) => w.plane);
+  ok(JSON.stringify(divBefore) !== JSON.stringify(divAfter),
+     `and the wall itself is at a new plane (${divBefore} -> ${divAfter})`);
+}
+
+// ── THE NORTH ROW: refused, because the wall graph would grow without bound ──────────────────
+//
+// ⚠ This is the finding. Repartitioning the north row moves its boundaries to x = −3 and 5, which no
+// longer line up with the Dock/Work boundary at x = −5 — the dock is then partly under a different room,
+// the divider splits into four segments, and each gets a door. Measured: six swaps took wallSpecs 17→19
+// and the scene 379→414 objects, monotonically. A swap that grows the map every time is not a feature.
+{
+  const R = ROOM_RECTS as any;
+  const north = swapSlots(R, 'Photo Room', 'Office');
+  ok(JSON.stringify(north) === JSON.stringify((R as any).map((r) => ({ ...r }))),
+     'the north row is REFUSED — nothing moves, rather than moving and corrupting the wall graph');
+}
+
+// Swapping two rooms that are NOT in the same row must be refused, not clamped.
+{
+  const out = swapSlots(ROOM_RECTS as any, 'Office', 'Loading Dock');
+  ok(JSON.stringify(out) === JSON.stringify((ROOM_RECTS as any).map((r) => ({ ...r }))),
+     'a pair in different rows is refused and nothing moves');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

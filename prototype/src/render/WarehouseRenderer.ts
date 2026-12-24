@@ -42,23 +42,78 @@ export const ROOMS: Room[] = ROOM_RECTS.map((r, i) => ({
 }));
 
 /**
- * T78 — exchange the RECTS of two rooms, in place.
+ * T78 — move two rooms by exchanging their PLACES in the row they share, keeping each room's own size.
  *
- * ⚠ The rect moves, the NAME does not. That is the whole trick: `roomAt()` is pure geometry over this
- * table, so every sign, every floor colour and every "what room am I in" lookup follows the swap with
- * no per-system call site. The contents move with the NAME (the engine relocates them by name), so a
- * gun that was in Storage stays Storage's gun and ends up in whatever room now holds Storage's slot.
+ * ⚠ The first version exchanged the RECTS, and that was a GEOMETRIC NO-OP. Two rooms in a row hold the
+ * same set of rects however you shuffle them, so every divider stayed exactly where it was and the map
+ * came back identical — which is what the playtest reported: "labels are changing, but the rooms
+ * themselves aren't seeming to move." Worse, the test written to prove the derivation safe ASSERTED that
+ * no-op as if it were the goal, so it was green while the feature did nothing.
  *
- * Only same-row rooms may be exchanged — that is what keeps the building's outline fixed, and the
- * wall planes and extents provably unchanged (`test-roomwalls`).
+ * What has to happen instead: each room keeps its OWN width and depth, and the row is re-laid from its
+ * left edge. Exchanging Photo (8 wide) and Office (14 wide) moves the divider from x=3 to x=9. The row's
+ * outer edges cannot move, because the widths sum to the same total — which is what keeps the building's
+ * outline fixed while the walls inside it genuinely travel.
+ *
+ * ⚠ A TRANSPOSITION, not a reshuffle: only the two named rooms change order, everything else keeps its
+ * place. A swap that re-randomised the whole floor plan would move rooms the player never asked about.
  */
-export function swapRoomRects(a: string, b: string): boolean {
+export function swapRoomSlots(a: string, b: string): boolean {
   const ra = ROOMS.find((r) => r.name === a);
   const rb = ROOMS.find((r) => r.name === b);
   if (!ra || !rb || ra === rb) return false;
-  const box = { x0: ra.x0, x1: ra.x1, z0: ra.z0, z1: ra.z1 };
-  ra.x0 = rb.x0; ra.x1 = rb.x1; ra.z0 = rb.z0; ra.z1 = rb.z1;
-  rb.x0 = box.x0; rb.x1 = box.x1; rb.z0 = box.z0; rb.z1 = box.z1;
+  // Same row = same z span. Depth has to match too, or re-laying the row would change the outline.
+  if (ra.z0 !== rb.z0 || ra.z1 !== rb.z1) return false;
+  const row = ROOMS.filter((r) => r.z0 === ra.z0 && r.z1 === ra.z1);
+  if (row.length < 2 || !row.includes(ra) || !row.includes(rb)) return false;
+
+  const order = row.slice().sort((p, q) => p.x0 - q.x0).map((r) => r.name);
+  const ia = order.indexOf(a);
+  const ib = order.indexOf(b);
+  if (ia < 0 || ib < 0) return false;
+
+  const rowX0 = Math.min(...row.map((r) => r.x0));
+  const rowX1 = Math.max(...row.map((r) => r.x1));
+
+  // ⚠ THE GUARD THAT MAKES THIS BOUNDED, and it is the finding of the whole arc.
+  //
+  // Repartitioning a row moves its internal boundaries. If some OTHER row shares an edge with this one,
+  // that neighbour's own boundaries no longer line up with the new ones — so the shared-edge scan finds
+  // MORE edges, and the wall graph grows. Measured, not theorised: six swaps took `wallSpecs` from 17 to
+  // 19 and the scene from 379 objects to 414, monotonically, because the north row's new boundaries
+  // (x = −3, 5) no longer matched the Dock/Work boundary at x = −5 and the divider split into four
+  // segments with a door in each.
+  //
+  // So a row may only be repartitioned when everything across its edges SPANS THE WHOLE ROW — then the
+  // neighbour is cut by the new boundaries too, and the edge count cannot change. The south annex passes
+  // (the work room spans −5..17, the annex spans −5..17). The north row does not: the Dock spans only
+  // −17..−5, so moving rooms above it strands part of the dock under a different room and splits the
+  // divider. Refusing is the correct answer, not a limitation to route around.
+  const across = ROOMS.filter((r) =>
+    (r.z1 === ra.z0 || r.z0 === ra.z1) && !(r.z0 === ra.z0 && r.z1 === ra.z1));
+  for (const n of across) {
+    if (n.x0 !== rowX0 || n.x1 !== rowX1) {
+      // Only refuse if a neighbour actually OVERLAPS the row being moved; a room elsewhere on the map
+      // that happens to share the z-plane test is not a neighbour of these rooms.
+      const overlaps = ROOMS.some((q) =>
+        row.includes(q) && n.x0 < Math.max(q.x1, q.x0) && n.x1 > Math.min(q.x0, q.x1));
+      if (overlaps) return false;
+    }
+  }
+
+  [order[ia], order[ib]] = [order[ib], order[ia]];
+
+  const widths = new Map<string, number>();
+  for (const r of row) widths.set(r.name, r.x1 - r.x0);
+  const x0 = Math.min(...row.map((r) => r.x0));
+  let cursor = x0;
+  for (const name of order) {
+    const r = ROOMS.find((rm) => rm.name === name)!;
+    const w = widths.get(name)!;
+    r.x0 = cursor;
+    r.x1 = cursor + w;
+    cursor += w;
+  }
   return true;
 }
 import {
@@ -3966,7 +4021,7 @@ export class WarehouseRenderer {
    * the player is not a hallucination, it is a fall-through bug.
    */
   swapRooms(a: string, b: string): boolean {
-    if (!swapRoomRects(a, b)) return false;
+    if (!swapRoomSlots(a, b)) return false;
     this.rebuildInterior();
     return true;
   }

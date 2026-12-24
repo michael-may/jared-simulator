@@ -298,3 +298,68 @@ doors become 7. This is a real consequence (a new shortcut through the north row
 Stand in either room, or within 2.5 m of any door, and the walls do **not** move — only the contents
 do. Moving the floor out from under the player is a fall-through bug, and a doorway relocating under
 their hand reads as the input failing.
+
+
+## 12. ⚠ THE RECT EXCHANGE WAS A NO-OP, AND THE TEST SAID IT WAS THE GOAL
+
+Playtest on the section-11 build: *"loading doors are disappearing. labels are changing, but the rooms
+themselves aren't seeming to move."*
+
+**Both halves were right, and the first one was my test's fault.** `swapRoomRects` exchanged the RECTS.
+Two rooms in a row hold the same set of rects however you shuffle them, so every divider stayed exactly
+where it was — the map came back geometrically identical. Only the names, signs, floor colours and
+contents changed.
+
+And `test-roomwalls` **asserted that no-op as the goal**:
+
+> ok — exchanging two rooms in a row leaves the wall PLANES AND EXTENTS unchanged
+
+Green, and describing exactly the bug. **A test that encodes the mechanism instead of the intent will
+pass while the feature does nothing.** It now asserts the divider moves.
+
+`swapRoomSlots` is the fix: each room keeps **its own width and depth** and the row is re-laid from its
+left edge, so exchanging Photo (8) and Office (14) moves the divider from x=3 to x=9. It is a
+**transposition**, not a reshuffle — the third room in the row keeps its place.
+
+## 13. ⚠ THE FINDING: moving non-uniform rooms grows the wall graph without bound
+
+Repartitioning a row moves its internal boundaries — and a **perpendicular** row that shared an edge no
+longer lines up. The Dock spans only −17..−5, so once the north row's boundaries move to −3 and 5, part
+of the dock sits under a different room, the divider **splits into four segments**, and each gets a door.
+
+Measured over six swaps: `wallSpecs` 17 → 19, scene 379 → 414 objects, **monotonically**. Not a leak —
+the map genuinely acquiring walls. But a swap that grows the floor plan every time is not a feature.
+
+**The guard:** a row may only be repartitioned when everything across its edges **spans the whole row**.
+Then the neighbour is cut by the new boundaries too and the edge count cannot change.
+
+| Row | Across it | Verdict |
+|---|---|---|
+| South annex (Cleaning, Outgoing) | work room spans −5..17, annex spans −5..17 | **swappable** |
+| North row (Storage, Photo, Office) | Dock spans only −17..−5 | **refused** |
+
+Verified live: the annex swap moves the divider **x=5 → x=7**, flips `roomAt`, and leaves `wallSpecs`
+and the door count untouched. Six swaps with the guard in place are **perfectly stable** — 17/6/12/37/53
+and 379 scene children throughout, zero drift.
+
+### So four of the five "legal" pairs cannot move, and that is not a bug to route around
+
+The engine's `roomsMayExchange` still admits pairs the renderer refuses. Reconciling them is a design
+call, not a fix:
+
+- **(a) Uniform slots** — redesign the floor plan so every room is the same size. All pairs become
+  swappable. This is T54 option (a), and it is the only option that makes the feature general.
+- **(b) Keep the guard** — one swappable pair today. Sound, narrow, and honest about what the current
+  floor plan supports.
+- **(c) Contents and identity only** for the rest — which is section 10, and looks like nothing happening.
+
+⚠ **Section 8.2's original claim was closer to right than my correction.** The outline really is fixed by
+a permutation, but the *wall graph* is not — and "same row" is not a sufficient condition. §8.2 was
+corrected on the strength of an outline argument and that correction was itself incomplete.
+
+### The disappearing loading doors
+
+The door leaves are removed and rebuilt from the wall specs, and the annex doorways were briefly getting
+**two** leaves each because `buildDoors()` rebuilds every spec while teardown kept the perimeter's. Fixed
+by removing all leaves. Under the new guard the counts are stable, so the disappearing doors should be
+gone — but this is the part of the report I have only verified structurally, not by eye.
