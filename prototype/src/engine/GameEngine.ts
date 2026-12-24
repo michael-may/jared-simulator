@@ -4038,7 +4038,7 @@ export class GameEngine {
           return { ok: false, message: `Refused — ${names[ai]} / ${names[bi]} is not a movable pair.` };
         }
         d.swapCount = (d.swapCount ?? 0) + 1;
-        if (moved.length) this.bus.emit({ type: 'deliriumRoomSwap', ids: moved });
+        this.bus.emit({ type: 'deliriumRoomSwap', ids: moved, rooms: [names[ai], names[bi]] });
         return {
           ok: true,
           // ⚠ The count of things moved is in the message on purpose. "Swapped Storage ↔ Photo Room"
@@ -4888,8 +4888,8 @@ export class GameEngine {
     // once from `gun.x/gun.z` and is dynamic thereafter, so state is only ever a SEED. Moving the state
     // position without teleporting the body changed two numbers and nothing on screen — which is
     // exactly how this feature looked inert when it was first wired.
-    const moved = rollRoomSwap(s, dt, tier, this.roomVis ?? null);
-    if (moved?.length) this.bus.emit({ type: 'deliriumRoomSwap', ids: moved });
+    const swap = rollRoomSwap(s, dt, tier, this.roomVis ?? null);
+    if (swap) this.bus.emit({ type: 'deliriumRoomSwap', ids: swap.ids, rooms: swap.rooms });
   }
 
   /**
@@ -6217,7 +6217,7 @@ export function rollRoomSwap(
   dt: number,
   tier: number,
   visible: ((name: string) => boolean) | null,
-): string[] | null {
+): { ids: string[]; rooms: [string, string] } | null {
   const d = s.delirium;
   if (!d) return null;
   const gap = DELIRIUM_SWAP_GAP_MS[Math.min(tier, DELIRIUM_SWAP_GAP_MS.length - 1)];
@@ -6229,16 +6229,15 @@ export function rollRoomSwap(
   const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
   const inView = visible ? names.filter((n) => visible(n)) : names;
   const pair = pickRoomPair(names, footprints, inView);
-  const moved = pair ? applyRoomSwap(s, names[pair[0]], names[pair[1]]) : null;
-  if (!moved) {
-    d.swapGapMs = DELIRIUM_SWAP_RETRY_MS;
-    return null;
-  }
+  if (!pair) { d.swapGapMs = DELIRIUM_SWAP_RETRY_MS; return null; }
+  const moved = applyRoomSwap(s, names[pair[0]], names[pair[1]]);
+  if (!moved) { d.swapGapMs = DELIRIUM_SWAP_RETRY_MS; return null; }
   d.swapCount = (d.swapCount ?? 0) + 1;
+  const rooms: [string, string] = [names[pair[0]], names[pair[1]]];
   // Jittered the way the door cadence is, for the same reason: re-arming to exactly `gap` gives
   // identical intervals, and an identical interval is a metronome the player learns.
   d.swapGapMs = gap * (0.75 + Math.random() * 0.75);
-  return moved;
+  return { ids: moved, rooms };
 }
 
 /**

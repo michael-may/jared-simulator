@@ -1303,4 +1303,4 @@ export type EngineEvent =
    * is created once from `gun.x/gun.z` and is dynamic thereafter, so physics owns the transform and
    * writing the state position alone moves a number nothing reads.
    */
-  | { type: 'deliriumRoomSwap'; ids: string[] };
+  | { type: 'deliriumRoomSwap'; ids: string[]; rooms: [string, string] };

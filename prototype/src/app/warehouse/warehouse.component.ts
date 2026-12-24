@@ -349,7 +349,19 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       // `gun.x/gun.z`, but those are only the SEED a physics body is built from, and a live body owns
       // its own transform. The numbers moved and the room looked exactly the same.
       if (e.type === 'deliriumRoomSwap' && this.renderer) {
-        this.renderer.teleportGuns(e.ids);
+        // ⚠ The player has to be OUT of both rooms, and out of any doorway between them. Moving the
+        // floor out from under the player is not a hallucination, it is a fall-through bug — and a
+        // doorway relocating under their hand reads as the INPUT having failed.
+        const where = this.renderer.roomAt(this.renderer.pos.x, this.renderer.pos.z);
+        const nearDoor = this.renderer.nearestDoorDist() < 2.5;
+        if (e.rooms.includes(where) || nearDoor) {
+          // Contents still move — that half is safe and already ruled — but the walls wait for the
+          // next swap rather than relocating around the player.
+          this.renderer.teleportGuns(e.ids);
+        } else {
+          this.renderer.swapRooms(e.rooms[0], e.rooms[1]);
+          this.renderer.teleportGuns(e.ids);
+        }
       }
     });
     // The coords painter follows the FLAG, not the key that happens to flip it. The debug

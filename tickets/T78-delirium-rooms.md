@@ -247,3 +247,54 @@ now carries the count: `N guns moved`, or `NOTHING was in either room, so nothin
 
 The swap is ruled to happen out of sight. Pressing the button and looking around proves nothing — the
 evidence is the readout naming the rooms and the count, then walking to a doorway to check.
+
+
+## 11. THE ROOMS MOVE — walls, doors, signs, floors, contents
+
+> "to be perfectly clear: the ROOMS AND THEIR CONTENTS should move"
+
+Section 10 shipped a contents-only swap, which is why it looked dead: contents relocating into a room
+the player cannot see is, by construction, invisible. The rooms themselves have to move.
+
+### The interior walls are DERIVED, not hardcoded
+
+`deriveInteriorWalls(ROOMS)` — two rooms share a wall when their rects touch on one axis and overlap on
+the other; the door sits at the **centre** of that overlap. `INTERIOR_WALLS` is kept as the reference
+the derivation is tested against, and `test-roomwalls` proves it reproduces **all seven walls exactly**,
+invents none, and puts every door at the edge centre. A derivation that cannot rebuild the map it came
+from cannot be trusted to rebuild one nobody has seen.
+
+`swapRoomRects(a, b)` moves the **rect**, not the name. That is the trick: `roomAt()` is pure geometry
+over this table, so signs, floor colours and "what room am I in" all follow with no per-system call
+site. Contents move by name, so a room and its stuff travel together.
+
+### Three bugs the rebuild had, all found by measuring door IDS rather than counts
+
+1. **Every original door was tagged non-interior.** At init `buildDoors()` runs *after* the
+   `buildingInterior` flag is cleared, so teardown skipped all eight and they stayed standing. Doors
+   went **8 → 17**. Fixed by reading `interior` off the wall SPEC, which survives the flag.
+2. **The derivation returned NINE runs, not seven.** The work room's two edges into the annex are built
+   by `PERIMETER_WALLS`, so the building acquired **doubled walls and doubled door leaves** at z=12 from
+   the moment the derivation replaced the table. A "does every wall reproduce" check stayed **green**
+   while this happened — only a **count** assertion catches it, and it is now in the test.
+3. **`buildDoors()` rebuilds ALL specs**, so leaving the perimeter's leaves standing put two leaves in
+   the same annex doorway. Every leaf is now removed and rebuilt.
+
+### It does not leak
+
+Six consecutive swaps over all five legal pairs, measuring walls, doors, signs, collision boxes and
+tracked objects: **walls stable at 17**, the rest oscillating between two stable states, with swaps 3
+and 6 returning exactly to baseline.
+
+### ⚠ A swap changes the building's CIRCULATION, and that is asserted, not discovered later
+
+The no-door ruling is keyed by **name pair**. Move the Office into the Photo Room's slot and Storage now
+borders the Office — a pair with no ruling — so **a doorway appears where there was none**. Measured: 6
+doors become 7. This is a real consequence (a new shortcut through the north row), recorded in
+`test-roomwalls` as expected behaviour rather than papered over.
+
+### What the player still cannot do
+
+Stand in either room, or within 2.5 m of any door, and the walls do **not** move — only the contents
+do. Moving the floor out from under the player is a fall-through bug, and a doorway relocating under
+their hand reads as the input failing.

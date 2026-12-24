@@ -40,6 +40,27 @@ export interface Room {
 export const ROOMS: Room[] = ROOM_RECTS.map((r, i) => ({
   name: r.name, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1, color: ROOM_COLORS[i],
 }));
+
+/**
+ * T78 — exchange the RECTS of two rooms, in place.
+ *
+ * ⚠ The rect moves, the NAME does not. That is the whole trick: `roomAt()` is pure geometry over this
+ * table, so every sign, every floor colour and every "what room am I in" lookup follows the swap with
+ * no per-system call site. The contents move with the NAME (the engine relocates them by name), so a
+ * gun that was in Storage stays Storage's gun and ends up in whatever room now holds Storage's slot.
+ *
+ * Only same-row rooms may be exchanged — that is what keeps the building's outline fixed, and the
+ * wall planes and extents provably unchanged (`test-roomwalls`).
+ */
+export function swapRoomRects(a: string, b: string): boolean {
+  const ra = ROOMS.find((r) => r.name === a);
+  const rb = ROOMS.find((r) => r.name === b);
+  if (!ra || !rb || ra === rb) return false;
+  const box = { x0: ra.x0, x1: ra.x1, z0: ra.z0, z1: ra.z1 };
+  ra.x0 = rb.x0; ra.x1 = rb.x1; ra.z0 = rb.z0; ra.z1 = rb.z1;
+  rb.x0 = box.x0; rb.x1 = box.x1; rb.z0 = box.z0; rb.z1 = box.z1;
+  return true;
+}
 import {
   applyTintTo, foulingFamily, foulingRoughnessJitter, foulingStage, foulingTint,
   noduleColor, noduleSpots, noduleSpacing, NODULE_COUNT, NoduleCandidate, NoduleSpot,
@@ -270,6 +291,8 @@ const NOZZLE_TIP = CLEAN_BOTTLE_OFF.clone().add(CLEAN_NOZZLE_LOCAL);
  *  HUD pass through it, but no rule or timer depends on it. If a door ever gates progress,
  *  or something has to path around a closed one, it becomes engine state. */
 interface DoorLeaf {
+  /** T78 — true for a leaf built from an INTERIOR wall run, so a rebuild can remove it. */
+  interior: boolean;
   id: string;
   hinge: THREE.Group;
   axis: 'x' | 'z';
@@ -1335,7 +1358,7 @@ interface WallRun {
 }
 
 /** The identity fields of a run, as recorded in `wallSpecs` once built. */
-type WallKey = Pick<WallRun, 'axis' | 'plane' | 'a' | 'b' | 'doors'>;
+type WallKey = Pick<WallRun, 'axis' | 'plane' | 'a' | 'b' | 'doors'> & { interior: boolean };
 
 const INTERIOR_WALLS: WallRun[] = [
   // north row dividers (run along z). No doors here: the office and the storage room are
@@ -1361,6 +1384,75 @@ const INTERIOR_WALLS: WallRun[] = [
  * The south side is not one straight run: the dock keeps its own wall, and the work room's
  * south wall opens into the annex through a door per room.
  */
+/**
+ * Which room pairs have NO doorway between them, as a sorted `"A|B"` key.
+ *
+ * ⚠ This is the ONE thing that cannot be derived from the rects, and it is a design decision rather
+ * than a fact about the geometry: the Office, the Photo Room and the two annex rooms are deliberately
+ * reached only THROUGH the work room, so no wall between them gets a leaf. Everything else — every
+ * wall's plane, extent, and its door's position — falls out of the rects. `test-roomwalls` proves that
+ * by deriving all seven walls from the default rects and comparing them to the hardcoded table.
+ *
+ * Keyed by NAME PAIR, not by index, so a swap carries the ruling with it: if the Office and the Photo
+ * Room exchange places, the wall between them still has no door, and the Office's door into the work
+ * room moves to the new centre of that shared edge.
+ */
+/**
+ * ⚠ Room pairs whose shared edge is built by `PERIMETER_WALLS`, not by the interior derivation.
+ *
+ * The work room's south wall opens into the annex through a door per room, and that run is part of
+ * the skin — so the derivation has to SKIP those two edges or the building gets every one of them
+ * twice: two walls on the same plane and two door leaves in the same doorway. Measured, not guessed —
+ * `door:z12:0` and `door:z12:0*` were both present from the moment the derivation replaced the
+ * hardcoded table, and only showed up once the swap started reporting door ids.
+ */
+const PERIMETER_HANDLES: ReadonlySet<string> = new Set<string>([
+  ['Main Work Room', 'Cleaning / Mod'].sort().join('|'),
+  ['Main Work Room', 'Outgoing (sale floor)'].sort().join('|'),
+]);
+
+export const NO_DOOR_EDGES: ReadonlySet<string> = new Set<string>([
+  ['Office', 'Photo Room'].sort().join('|'),
+  ['Photo Room', 'Storage'].sort().join('|'),
+  ['Cleaning / Mod', 'Outgoing (sale floor)'].sort().join('|'),
+]);
+
+/**
+ * Derive the interior walls from the room rects.
+ *
+ * Two rooms share an interior wall when their rects touch on one axis and overlap on the other. The
+ * wall runs along the touching plane across the overlap, and a doorway — unless the pair is in
+ * `NO_DOOR_EDGES` — goes at the CENTRE of that overlap.
+ *
+ * ⚠ This does NOT cover the two edges where the work room opens into the annex: those are in
+ * `PERIMETER_WALLS`, which is built separately and is unchanged by a swap because a same-row swap
+ * cannot move the building's outline.
+ */
+export function deriveInteriorWalls(
+  rooms: readonly { name: string; x0: number; x1: number; z0: number; z1: number }[],
+): WallRun[] {
+  const out: WallRun[] = [];
+  for (let i = 0; i < rooms.length; i++) {
+    for (let j = i + 1; j < rooms.length; j++) {
+      const A = rooms[i], B = rooms[j];
+      let axis: 'x' | 'z' | null = null;
+      let plane = 0, a = 0, b = 0;
+      if (A.x1 === B.x0 || B.x1 === A.x0) {
+        axis = 'x'; plane = A.x1 === B.x0 ? A.x1 : A.x0;
+        a = Math.max(A.z0, B.z0); b = Math.min(A.z1, B.z1);
+      } else if (A.z1 === B.z0 || B.z1 === A.z0) {
+        axis = 'z'; plane = A.z1 === B.z0 ? A.z1 : A.z0;
+        a = Math.max(A.x0, B.x0); b = Math.min(A.x1, B.x1);
+      }
+      if (!axis || b <= a) continue;
+      const key = [A.name, B.name].sort().join('|');
+      if (PERIMETER_HANDLES.has(key)) continue;
+      out.push({ axis, plane, a, b, doors: NO_DOOR_EDGES.has(key) ? [] : [(a + b) / 2] });
+    }
+  }
+  return out;
+}
+
 const PERIMETER_WALLS: WallRun[] = [
   { axis: 'z', plane: -12, a: -17, b: 17, doors: [] }, // north
   { axis: 'z', plane: 12, a: -17, b: -5, doors: [] }, // south, dock side
@@ -1573,6 +1665,16 @@ export class WarehouseRenderer {
   private peeGeoCache: THREE.BufferGeometry | null = null;
   private peeMatCache: THREE.Material | null = null;
   private wallBoxes: WallBox[] = [];
+  /** T78 — every mesh the interior-wall build made, so a swap can tear it down and rebuild it. */
+  private interiorObjs: THREE.Object3D[] = [];
+  /** T78 — each room's floor mesh with the size it was BUILT at, so a swap can rescale it. */
+  private roomFloors = new Map<string, { mesh: THREE.Mesh; w: number; d: number }>();
+  /** T78 — the collision AABBs the interior build made (same list the player collision reads). */
+  private interiorBoxes: WallBox[] = [];
+  /** T78 — the rapier bodies standing for those AABBs, so they can be removed rather than stacked. */
+  private interiorBodies: RAPIER.RigidBody[] = [];
+  /** T78 — set while the interior build runs, so addWall/wallBox know what to file under. */
+  private buildingInterior = false;
   private doors: DoorLeaf[] = [];
   /** every wall as built, doorways included — see addWall() */
   private wallSpecs: WallKey[] =
@@ -2103,6 +2205,10 @@ export class WarehouseRenderer {
           t: 0,
           locked: true,
           box,
+          // ⚠ Read off the SPEC, not off `buildingInterior`. At init `buildDoors()` runs AFTER the
+          // flag is cleared, so a flag-based tag made every ORIGINAL door non-interior and the rebuild
+          // then left all eight standing — measured, not guessed: door count went 8 to 17.
+          interior: w.interior,
           inBoxes: false,
           names,
           key: [...names].sort().join('|'),
@@ -2151,6 +2257,7 @@ export class WarehouseRenderer {
         mesh.position.set(plane + s * off, y, c);
         mesh.rotation.y = s < 0 ? -Math.PI / 2 : Math.PI / 2;
       }
+      mesh.userData['roomSign'] = true; // T78 — so a rebuild can find and remove the plates
       this.scene.add(mesh);
     }
   }
@@ -2621,6 +2728,17 @@ export class WarehouseRenderer {
     }
     if (!hit) return false; // nothing in the way — the room is in view
     return (hit.timeOfImpact ?? 0) < len * 0.98;
+  }
+
+  /** T78 — metres from the player to the nearest door leaf, or Infinity. Public so the warehouse
+   *  component can refuse a room swap while the player is standing in a doorway, without widening
+   *  `doors`, which is the door table itself. */
+  nearestDoorDist(): number {
+    let best = Infinity;
+    for (const d of this.doors) {
+      best = Math.min(best, Math.hypot(d.hinge.position.x - this.pos.x, d.hinge.position.z - this.pos.z));
+    }
+    return best;
   }
 
   roomAt(x: number, z: number): string {
@@ -3564,6 +3682,7 @@ export class WarehouseRenderer {
       floor.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
       floor.receiveShadow = true;
       this.scene.add(floor);
+      this.roomFloors.set(r.name, { mesh: floor, w, d });
     }
 
     // Outgoing zone: lighter floor patch + border
@@ -3763,14 +3882,118 @@ export class WarehouseRenderer {
 
   /** One wall running along `axis` at `plane`, from `a` to `b`, with door gaps at `doors` (centers). */
   private buildWalls(): void {
-    for (const run of [...INTERIOR_WALLS, ...PERIMETER_WALLS]) this.addWall(run);
+    // T78 — the interior is DERIVED from the room rects, not read from a hardcoded table. `INTERIOR_WALLS`
+    // stays as the reference the derivation is tested against (`test-roomwalls` proves it reproduces
+    // all seven walls exactly), because a derivation that cannot rebuild the map it came from cannot
+    // be trusted to rebuild a map nobody has seen.
+    this.buildingInterior = true;
+    for (const run of deriveInteriorWalls(ROOMS)) this.addWall(run);
+    this.buildingInterior = false;
+    for (const run of PERIMETER_WALLS) this.addWall(run);
+  }
+
+  /**
+   * T78 — tear the interior down and build it again from wherever the rects now are.
+   *
+   * ⚠ Teardown is the whole risk here. Every mesh, collision AABB and rapier body the interior build
+   * made is filed while `buildingInterior` is set, and all three lists are emptied afterwards — a body
+   * left behind is an invisible wall the player walks into, which is worse than no swap at all.
+   *
+   * The perimeter is NOT touched: a same-row swap cannot move the building's outline, so the outer
+   * walls and the front door are already correct.
+   */
+  rebuildInterior(): void {
+    for (const o of this.interiorObjs) {
+      this.scene.remove(o);
+      o.traverse((c) => { const m = c as THREE.Mesh; if (m.isMesh) m.geometry?.dispose(); });
+    }
+    this.interiorObjs = [];
+    for (const b of this.interiorBodies) this.physWorld?.removeRigidBody(b);
+    this.interiorBodies = [];
+    for (const box of this.interiorBoxes) {
+      const i = this.wallBoxes.indexOf(box);
+      if (i >= 0) this.wallBoxes.splice(i, 1);
+    }
+    this.interiorBoxes = [];
+    // Door leaves and their signs are built from `wallSpecs`; the interior ones have to go too, or the
+    // old doorways keep swinging leaves hanging in mid-air where the wall used to be.
+    // ⚠ EVERY leaf goes, not just the interior ones. `buildDoors()` rebuilds from ALL wall specs, so
+    // leaving the perimeter's two leaves standing meant the annex doorways ended up with two leaves in
+    // the same opening — measured: 6 doors before the swap, 8 after, with `door:z12:0` listed twice.
+    // The leaves' open/locked state resets with them, which applyRoomLocks puts right on the next tick.
+    this.doors = this.doors.filter((d) => {
+      this.scene.remove(d.hinge);
+      // A SHUT leaf parks a collider in `wallBoxes` so you cannot walk through it. Removing the mesh
+      // and leaving that behind would be an invisible door-shaped wall in the new layout.
+      if (d.inBoxes) {
+        const i = this.wallBoxes.indexOf(d.box);
+        if (i >= 0) this.wallBoxes.splice(i, 1);
+      }
+      return false;
+    });
+    for (let i = this.scene.children.length - 1; i >= 0; i--) {
+      const c = this.scene.children[i];
+      if (c.userData?.['roomSign']) this.scene.remove(c);
+    }
+    this.wallSpecs = this.wallSpecs.filter((w) => !w.interior);
+    this.signSpecs = [];
+    this.buildingInterior = true;
+    for (const run of deriveInteriorWalls(ROOMS)) this.addWall(run);
+    this.buildDoors();
+    this.buildingInterior = false;
+    // The new interior AABBs need rapier bodies too. Without these the player walks THROUGH every
+    // divider in the new layout; with the old bodies still standing they also walked into walls that
+    // no longer exist. `interiorBodies` above is what makes that pair disappear together.
+    for (const b of this.interiorBoxes) {
+      const pw = this.physWorld;
+      if (!pw) continue;
+      const body = pw.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation((b.x0 + b.x1) / 2, WALL_H / 2, (b.z0 + b.z1) / 2)
+      );
+      pw.createCollider(
+        RAPIER.ColliderDesc.cuboid((b.x1 - b.x0) / 2, WALL_H / 2, (b.z1 - b.z0) / 2).setFriction(0.5),
+        body
+      );
+      this.interiorBodies.push(body);
+    }
+    this.repaintFloors();
+  }
+
+  /**
+   * T78 — exchange two rooms outright: rects, walls, doors, signs, floors and contents.
+   *
+   * ⚠ The CALLER refuses when the player could be inside either room. Moving the floor out from under
+   * the player is not a hallucination, it is a fall-through bug.
+   */
+  swapRooms(a: string, b: string): boolean {
+    if (!swapRoomRects(a, b)) return false;
+    this.rebuildInterior();
+    return true;
+  }
+
+  /**
+   * T78 — resize and recentre the floor of every room to wherever its rect now is.
+   *
+   * Scaled rather than rebuilt: the floor materials carry generated textures (carpet normal maps,
+   * linoleum tiles) whose creation is expensive and cached, and rebuilding them per swap would both
+   * stutter and leak. The cost is that the tile pattern stretches to the new size, which at these
+   * room widths is not visible from the doorway.
+   */
+  private repaintFloors(): void {
+    for (const [name, f] of this.roomFloors) {
+      const r = ROOMS.find((rm) => rm.name === name);
+      if (!r) continue;
+      const w = r.x1 - r.x0, d = r.z1 - r.z0;
+      f.mesh.scale.set(w / f.w, d / f.d, 1);
+      f.mesh.position.set((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
+    }
   }
 
   private addWall(run: WallRun): void {
     const { axis, plane, a, b, doors, openings = [], panel = true } = run;
     // Recorded as built. `doors` only — an `opening` must NOT reach buildDoors(), which would
     // hand the front door a swinging wooden leaf and two room-name signs.
-    this.wallSpecs.push({ axis, plane, a, b, doors });
+    this.wallSpecs.push({ axis, plane, a, b, doors, interior: this.buildingInterior });
     const segs: [number, number][] = [];
     let cursor = a;
     for (const c of [...doors, ...openings].sort((p, q) => p - q)) {
@@ -3790,7 +4013,7 @@ export class WarehouseRenderer {
       for (const c of openings) {
         // Written for the one wall that seals, whose interior is at LOWER x. A general version
         // would have to ask which side of the plane the room is on; there is exactly one case.
-        this.wallBoxes.push({
+        this.trackInteriorBox({
           x0: plane - WALL_T / 2 - SEAL_IN,
           x1: plane + WALL_T / 2,
           z0: c - DOOR_W / 2,
@@ -3798,6 +4021,17 @@ export class WarehouseRenderer {
         });
       }
     }
+  }
+
+  /** T78 — file an object made while the interior build is running, so `rebuildInterior` can remove it. */
+  private trackInterior(o: THREE.Object3D): void {
+    if (this.buildingInterior) this.interiorObjs.push(o);
+  }
+
+  /** T78 — the same, for a collision AABB. */
+  private trackInteriorBox(b: WallBox): void {
+    this.wallBoxes.push(b);
+    if (this.buildingInterior) this.interiorBoxes.push(b);
   }
 
   /**
@@ -3824,6 +4058,7 @@ export class WarehouseRenderer {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
+    this.trackInterior(mesh);
     if (y0 === 0) {
       // The paneling stands off the wall face, so the collider has to move with it. A
       // crouched camera (EYE_CROUCH 0.95) sits BELOW PANEL_H and would end up inside the wood
@@ -3836,7 +4071,7 @@ export class WarehouseRenderer {
       const stand = panel ? PANEL_T : 0;
       const along = axis === 'x' ? stand : 0;
       const across = axis === 'x' ? 0 : stand;
-      this.wallBoxes.push({
+      this.trackInteriorBox({
         x0: cx - w / 2 - along,
         x1: cx + w / 2 + along,
         z0: cz - d / 2 - across,
@@ -3928,6 +4163,7 @@ export class WarehouseRenderer {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
+    this.trackInterior(mesh);
   }
 
   /** the office cot (T07) — real glb prop; stub sleep interaction lives engine-side.
@@ -8055,6 +8291,10 @@ export class WarehouseRenderer {
         RAPIER.ColliderDesc.cuboid((b.x1 - b.x0) / 2, WALL_H / 2, (b.z1 - b.z0) / 2).setFriction(0.5),
         body
       );
+      // T78 — the interior's share is remembered, because `rebuildInterior` has to remove these
+      // bodies and make new ones from the new rects. A body left standing is an INVISIBLE wall in the
+      // shape of the wall that used to be there, which is worse than no swap at all.
+      if (this.interiorBoxes.includes(b)) this.interiorBodies.push(body);
     }
     // kinematic capsule for the player — pushes crates, isn't pushed
     this.playerBody = this.physWorld.createRigidBody(
