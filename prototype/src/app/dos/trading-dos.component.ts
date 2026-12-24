@@ -2929,6 +2929,34 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     return out;
   }
 
+  /**
+   * The SCHEDULED rent, for the pending list's empty state: what it will cost and when it lands.
+   *
+   * ⚠ Deliberately not a `Payable`. `finRows()` is the selectable list and every row in it is
+   * something the player can act on; a scheduled bill is none of those yet — the scheduler has not
+   * created it, there is no `dueMs` to order by and `payBill` would refuse. Returning null here
+   * (disarmed schedule, or a bill already queued) falls the panel back to "No bills due."
+   */
+  private nextRentLine(): { label: string; amount: number; when: string } | null {
+    const eng = this.engine.engine;
+    const spawn = eng.nextBillSpawnInMs();
+    if (!Number.isFinite(spawn) || eng.nearestBill() !== null) return null;
+    // The in-game date the bill will be CREATED on. The engine does the conversion — see
+    // `inGameDateFromNow`; doing it here would mean the view knowing INGAME_SPEED.
+    const at = eng.inGameDateFromNow(spawn);
+    const months = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+    return {
+      label: 'Rent & utilities',
+      amount: eng.state.billAmount,
+      // ⚠ The DATE and nothing else. This first read "SCHEDULED FEB 1 — IN 26D 21H", which is
+      // wider than the column and came out as "SCHEDULED FEB 1 — IN 26D…" — a truncated date is
+      // worse than a short one, because it reads as a rendering fault rather than as a limit.
+      // The countdown already lives on the status bar directly beneath, one screen-position away,
+      // and printing it twice on one screen is the mistake this panel made with the back rent.
+      when: `SCHEDULED ${months[at.getMonth()]} ${at.getDate()}`,
+    };
+  }
+
   /** What a payable row is called on screen. */
   private payLabel(r: Payable): string {
     return r.kind === 'debt' ? 'Back rent' : r.bill.label;
@@ -3250,10 +3278,25 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     const selRow: Payable | null = rows[this.finSel] ?? null;
 
     if (rows.length === 0) {
-      // Nothing outstanding and nothing scheduled. The back rent used to be handled here as
-      // a special case with its own copy; it is now an ordinary payable row above, and this
-      // branch only ever means "nothing to do".
-      t.str(LX, TOP, 'No bills due.', { fg: C.dgrey });
+      // ⚠ "Nothing due" IS NOT "nothing scheduled" (2026-12-30). This branch used to mean the
+      // second thing, and it read as a broken schedule: the rent was armed and counting down and
+      // the only panel in FINANCE that could have said so printed "No bills due." The date lived in
+      // the bottom bar, which is a status line nobody reads as a list.
+      //
+      // It is drawn here, in the list's own shape — same two rows, same columns — so the answer to
+      // "when is rent" is in the place the player looks for it.
+      //
+      // ⚠ It is NOT a Payable and not selectable, on the same rule as every other hint on this
+      // screen: a row you can highlight and ENTER cannot act on is a dead button with a label.
+      // The bill does not exist until the scheduler fires it, so there is nothing to pay.
+      const sched = this.nextRentLine();
+      if (sched) {
+        t.strFit(LX, TOP, `  ${sched.label}`, LW, { fg: C.white });
+        t.strRight(LX, TOP, `${money(sched.amount)} `, LW, { fg: C.white });
+        t.strFit(LX, TOP + 1, `     ${sched.when}`, LW, { fg: C.dgrey });
+      } else {
+        t.str(LX, TOP, 'No bills due.', { fg: C.dgrey });
+      }
     } else {
       // Two rows a bill: what it is and what it costs, then when and what state it is in.
       // Scroll so the selection is always on screen. The band stops above the transfer so
@@ -3675,7 +3718,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
                   ...(this.selCanDefer() ? ['D DEFER'] : []),
                   ...(this.finRows()[this.finSel]?.kind === 'bill' ? ['A AUTO'] : []),
                 ]
-              : ['UP/DN SELECT']
+              // ⚠ Nothing, not a lone 'UP/DN SELECT'. The rule three lines up is that a key
+              // listed for an action with nothing to act on is a control that refuses, and this
+              // branch is exactly that: no payable rows means no cursor, so UP/DN moves nothing.
+              // It was hidden by the old "No bills due." state never having a schedule in it —
+              // the panel is now populated-but-unselectable, which is the first time this branch
+              // is reachable with a row on screen.
+              : []
             : []),
           ...(this.finSec === 'pay'
             ? [

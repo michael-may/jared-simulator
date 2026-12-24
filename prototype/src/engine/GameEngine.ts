@@ -4318,6 +4318,18 @@ export class GameEngine {
     return new Date(BASE_GAME_EPOCH_MS + elapsedMs * INGAME_SPEED);
   }
 
+  /**
+   * The in-game date a number of milliseconds FROM NOW falls on.
+   *
+   * Public because a view has to name a future date and must not be the one doing the conversion:
+   * `elapsedMs` runs at INGAME_SPEED, so a component that multiplied by 60 would be re-implementing
+   * the engine's clock, and one that multiplied by 1 would print a date 60× too near. This is the
+   * same seam `billDueInMs` sits behind — the view asks a question, the engine owns the unit.
+   */
+  inGameDateFromNow(ms: number): Date {
+    return this.inGameDate(this.state.elapsedMs + ms);
+  }
+
   /** current market session: regular / after-hours / closed */
   session(): Session {
     return marketSession(this.inGameNow());
