@@ -1082,7 +1082,15 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
                                     ? 'LOG IN'
                                     : target.kind === 'unloggun'
                                       ? 'LOG OUT'
-                                      : 'COLLECT';
+                                      : // ⚠ The empty-handed pedestal (2026-12-28). "READ", and it
+                                        // has to be a different verb from LOG IN: this one has no gun
+                                        // to sign and it RAISES A CARD, where LOG IN opens the station.
+                                        // Sharing a verb across the two would make one key mean two
+                                        // things depending on what is in the other hand, which is the
+                                        // exact ambiguity `loggun`/`unloggun` were split to avoid.
+                                        target.kind === 'logbook'
+                                          ? 'READ'
+                                          : 'COLLECT';
       const line =
         held && eTarget
           ? ` [E] DROP ${(this.carrying()?.name ?? 'the crate').toUpperCase()} `
@@ -1553,6 +1561,12 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
         break;
       case 'unloggun':
         this.run(() => this.engine.dispatch({ type: 'unlogGun', id: target.id }));
+        break;
+      // ⚠ The pedestal, EMPTY-HANDED (2026-12-28). Reading the book is what discovers it, which is
+      // the same discovery moving a holster box makes — see `inspectLogbook`'s doc in types.ts for
+      // the half of the T75 ruling this reverses and the half it leaves standing.
+      case 'logbook':
+        this.run(() => this.engine.dispatch({ type: 'inspectLogbook' }));
         break;
       case 'rat':
         this.run(() => this.engine.dispatch({ type: 'consumeRat', id: target.id }));
@@ -2445,7 +2459,30 @@ function modalCardHtml(
   // title + body + prompt + bottom border
   const H = def.lines.length + 3;
   const { t, body: y } = card(W, H, def.title, def.prompt);
-  def.lines.forEach((line, i) => {
+  // ⚠ A RUNNING ROW, NOT THE LINE INDEX (T76). A `hidden` line prints nothing, so the rows below it
+  // have to close up over the gap — indexing by `i` would leave a blank row in the middle of the
+  // step list, which reads as a printing fault rather than as a step you have not earned.
+  let row = 0;
+  let stepNo = 0;
+  // ⚠ THE STEP NUMBER IS REWRITTEN, NOT TRUSTED (T76). A step carries its number in its indent
+  // (a gated line) or at the head of its text (a plain one), and a hidden line sitting at "2." must
+  // not leave the list reading 1, 3, 4, 5. Renumbering over the lines that actually print costs
+  // nothing on a complete card — every number is already right, so it is a no-op — and it is the
+  // only way the numbering survives a line being dropped without a second source of truth.
+  // ⚠ It matches ANY line opening `  <digits>. `, so prose that happens to start that way would be
+  // counted. No card in the catalog does; the pattern is deliberately narrow to the step form.
+  const renumber = (s: string): string =>
+    s.replace(/^(\s*)\d+(\.\s*)/, (_m, a: string, c: string) => {
+      stepNo += 1;
+      return `${a}${stepNo}${c}`;
+    });
+  def.lines.forEach((line) => {
+    const rev0 = line.redacted ? line.reveal : undefined;
+    const shown0 =
+      rev0 !== undefined &&
+      ('room' in rev0 ? rev0.room === room : Boolean(logbookFound));
+    // One level beyond redacted: print NOTHING at all until the reveal fires.
+    if (line.hidden && !shown0) return;
     // ⚠ A redacted line un-redacts ONLY for the room that opened it (T74). Every other bar on the
     // card stays black: the card is a list of four steps and three of them are still locked, so a
     // card that revealed all of them at once would advertise work the engine would refuse — the
@@ -2456,21 +2493,23 @@ function modalCardHtml(
     // line compares undefined against a doorway key and is ALWAYS false — the log-book step would
     // have stayed a black bar forever and read as an unfinished feature rather than a bug.
     const rev = line.redacted ? line.reveal : undefined;
-    const revealing =
-      rev !== undefined &&
-      ('room' in rev ? rev.room === room : Boolean(logbookFound));
+    const revealing = rev !== undefined && shown0;
     if (line.redacted && !revealing) {
-      t.strFit(2, y + i, (line.indent ?? '') + REDACT.repeat(line.blocks ?? 0), W - 4, REDACT_INK);
+      t.strFit(2, y + row, renumber(line.indent ?? '') + REDACT.repeat(line.blocks ?? 0), W - 4, REDACT_INK);
     } else if (revealing) {
       const text = rev!.text;
+      // ⚠ A HIDDEN LINE HAS NO BAR TO TAKE OFF, SO IT MUST NOT ANIMATE ONE (T76). It prints because
+      // the player already found the thing it is about; scrambling it out of redaction would imply
+      // there was ever a redaction on screen for them to watch come off.
       const body =
-        step >= UNREDACT_STEPS
+        line.hidden || step >= UNREDACT_STEPS
           ? text
           : Array.from({ length: text.length }, (_, k) => unredactCell(text, k, step)).join('');
-      t.strFit(2, y + i, (line.indent ?? '') + body, W - 4, GATE_INK);
+      t.strFit(2, y + row, renumber(line.indent ?? '') + body, W - 4, GATE_INK);
     } else {
-      t.strFit(2, y + i, line.text ?? '', W - 4, GATE_INK);
+      t.strFit(2, y + row, renumber(line.text ?? ''), W - 4, GATE_INK);
     }
+    row += 1;
   });
   // No key list. The HUD's own bottom bar carries the keys, and the grid sits above this
   // overlay — a second copy here would be the one that goes stale.

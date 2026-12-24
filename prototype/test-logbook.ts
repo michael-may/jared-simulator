@@ -20,7 +20,8 @@ import { GameEngine, SIM_MS_PER_GAME_MINUTE, LOGBOOK_POS, LOGBOOK_BOX_COUNT, ATF
 import { CalendarScheduler } from './src/engine/CalendarScheduler';
 import { BASE_GAME_EPOCH_MS, INGAME_SPEED } from './src/engine/Env';
 import { isBusinessDay } from './src/engine/MarketCalendar';
-import { modalDef } from './src/engine/modal-content';
+import { modalDef, normalise,
+} from './src/engine/modal-content';
 import type { GameState } from './src/engine/types';
 
 let pass = 0;
@@ -670,7 +671,7 @@ console.log('--- 10. the card content');
   const logStep = intro!.lines.find(
     l => l.redacted && l.reveal !== undefined && 'found' in l.reveal,
   );
-  ok('it carries a found-keyed bar (step 5)', logStep !== undefined);
+  ok('it carries a found-keyed line', logStep !== undefined);
   eq('the bar is the log book', (logStep?.reveal as any)?.found, 'logbook');
   const card = modalDef('warehouse-logbook');
   ok('the log book card exists', card !== undefined);
@@ -687,6 +688,37 @@ console.log('--- 10. the card content');
     (modalDef as any); // touch, so the catalog is loaded and validated
   } catch { threw = true; }
   ok('the whole catalog loads without throwing', !threw);
+
+  // ⚠ THE LOG BOOK STEP IS HIDDEN, ONE LEVEL BEYOND REDACTED (T76). A black bar still advertises
+  // that a step exists, so a player who never finds the pedestal finishes the run knowing they are
+  // missing something and never knowing what. The line must print nothing until the book is found.
+  // ⚠ AND IT MUST BE A `hidden` LINE RATHER THAN AN ABSENT ONE: found before the card is raised —
+  // the pedestal can be uncovered before the clean-room door that raises it — it then prints as a
+  // real step, which only works if the content still carries it.
+  ok('the log book line is hidden, not barred', logStep?.hidden === true,
+    `hidden=${String((logStep as any)?.hidden)}`);
+  ok('and still carries its reveal', logStep?.reveal !== undefined);
+  // ⚠ ORDER IS THE PIPELINE. The book wraps every other step — it is required before a gun goes out
+  // — so listing it last told the player about the prerequisite after the work it governs.
+  const stepIdx = intro!.lines.findIndex(l => l === logStep);
+  const outStep = intro!.lines.findIndex(l => (l.text ?? '').includes('OUTGOING FLOOR'));
+  ok('the log book comes before the outgoing floor', stepIdx >= 0 && stepIdx < outStep,
+    `book ${stepIdx}, outgoing ${outStep}`);
+  // POSITIVE CONTROL for the ordering above: a frozen or empty card would satisfy `stepIdx < outStep`
+  // by having neither. Assert the card actually holds five numbered steps around them.
+  // ⚠ Every line arrives as an object: `normalise` turns a bare string into `{ text }`, so a probe
+  // that tests `typeof l === 'string'` here silently matches nothing and grades zero steps.
+  const shown = (l: typeof intro!.lines[number]): string =>
+    l.text ?? l.indent + (l.reveal?.text ?? '');
+  const numbered = intro!.lines.filter(l => /^\s*\d+\.\s/.test(shown(l)));
+  eq('the briefing carries five steps', numbered.length, 5);
+  // ⚠ A HIDDEN LINE WITH NO REVEAL COULD NEVER PRINT, so the loader must refuse it rather than ship
+  // a step that exists in the file and is invisible forever. Asserted through the real loader.
+  let hiddenThrew = false;
+  try {
+    normalise('t', { redacted: true, blocks: 4, hidden: true }, 'line 1');
+  } catch { hiddenThrew = true; }
+  ok('a hidden line with no reveal is rejected at load', hiddenThrew);
 }
 
 // ---------------------------------------------------------------------------

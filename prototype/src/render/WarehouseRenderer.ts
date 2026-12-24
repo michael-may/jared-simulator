@@ -16,6 +16,7 @@ import {
   OUTGOING_ZONE, SALE_FLOOR, PALETTE_CAPACITY, STAGE_FOOTPRINT, FRONT_DOOR,
   STAGING_SCALE, STAGING_SLOTS, STAGING_ROW_Z, PALLET_DIMS, GAYLORD_DIMS, stagingCenterX, palettesEarned,
   LOGBOOK_POS,
+  LOGBOOK_RANGE,
 } from '../engine/GameEngine';
 import { GUN_CONTENT } from '../engine/gun-content';
 import { photoRoomLight, photoTubeFlicker } from '../engine/GameEngine';
@@ -3079,6 +3080,34 @@ export class WarehouseRenderer {
     if (carriedPkg) {
       return { kind: 'openpkg', id: carriedPkg.id, label: packageLabel(carriedPkg) };
     }
+    // ⚠ THE LOG BOOK, EMPTY-HANDED (2026-12-28) — and it sits OUTSIDE the `if (carried)` block
+    // below on purpose, which is the whole point of it.
+    //
+    // Every log-book prompt used to live inside that block, because signing a gun in or out needs a
+    // gun in hand. But the pedestal and the book on it are built UNCONDITIONALLY — `makeLogbookProp`
+    // has no visibility gate — and the box stack in front of it is a physical obstruction rather
+    // than a hidden flag. So a player who walks around the stack could SEE the book from the first
+    // minute and `nearby()` returned null at arm's length: no prompt, no key, nothing. The
+    // briefing's step 5 stayed black with the answer two metres away.
+    //
+    // Offered only while the book is still UNFOUND. Once it is found the work is signing guns, and
+    // that prompt lives in the carried block below — an empty-handed `[F]` at a book you have
+    // already read would be a key with nothing behind it.
+    if (!state.guns.some(g => g.carried) && !state.logbook?.found) {
+      const kd = this.distXZ(LOGBOOK_POS[0], LOGBOOK_POS[1]);
+      const kRank = this.viewRank(LOGBOOK_POS[0], LOGBOOK_POS[1]);
+      // Written out rather than `wins(kd, kRank)`: the shared helper compares against
+      // `INTERACT_RANGE`, and this has to use `LOGBOOK_RANGE` so the offer and the engine's
+      // refusal are the same number. They are equal today, and a future change to either one
+      // would otherwise put the prompt somewhere F gets turned down.
+      if (kd < LOGBOOK_RANGE && (kRank > bestRank || (kRank === bestRank && kd < bestDist))) {
+        bestDist = kd;
+        bestRank = kRank;
+        // "READ" and not "LOOK AT": the prompt prefix carries [F], and the discovery card is about
+        // what the book IS, which is reading it rather than seeing it.
+        best = { kind: 'logbook', id: 'pedestal', label: 'to read the log book' };
+      }
+    }
     // pipeline stations only matter while carrying a gun (T03)
     const carried = state.guns.find(g => g.carried);
     if (carried) {
@@ -3096,9 +3125,12 @@ export class WarehouseRenderer {
       // consequences: signing IN can land on a decoy under delirium, signing OUT never can. The
       // prompt has to say which one F will do, or the player cannot tell a trap from a formality.
       if (state.logbook?.found) {
+        // ⚠ `LOGBOOK_RANGE`, the engine's copy — not the shared `INTERACT_RANGE` this function
+        // uses everywhere else. The offer and the refusal have to be the same number or the prompt
+        // appears somewhere F will be turned down, which is the front-door lesson (T74).
         const ld = this.distXZ(LOGBOOK_POS[0], LOGBOOK_POS[1]);
         const lRank = this.viewRank(LOGBOOK_POS[0], LOGBOOK_POS[1]);
-        if (wins(ld, lRank)) {
+        if (ld < LOGBOOK_RANGE && (lRank > bestRank || (lRank === bestRank && ld < bestDist))) {
           bestDist = ld;
           bestRank = lRank;
           best = carried.logged
@@ -5223,7 +5255,16 @@ export class WarehouseRenderer {
   playWalkOut(onFade: () => void, onDone: () => void): void {
     if (this.walkOut) return;
     this.walkOut = { t: 0, walked: false, faded: false, onFade, onDone };
-    this.playDoorSound(true);
+    // ⚠ NO DOOR SOUND HERE, and that is deliberate rather than an omission. This used to fire
+    // `playDoorSound(true)` as the leaf swung. It was asked for off (2026-12-28): the win now has a
+    // SCORE — the credits mount the bed at full energy, every layer mixed — and a 15 ms noise stab
+    // over the top of the one passage the game is built up to reads as a hiccup in it rather than
+    // as a door.
+    //
+    // The escalation's own audio already stands down for the same reason (`applyDoorEscalation`
+    // returns early while `walkOut` is set), so this is the last piece of the door's vocabulary
+    // leaving the transition. `playArrival()` KEEPS its sounds: that is the reversal, the leaf shut
+    // behind the player, and it has no score over it — the silence is the point there.
   }
 
   /** Is the walk-out cinematic running? The component uses it to ignore late input. */

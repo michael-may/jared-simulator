@@ -31,6 +31,22 @@ export interface ModalLine {
   /** How many block glyphs. The glyph itself and its ink are the view's. */
   blocks?: number;
   /**
+   * Do not print this line at all until its `reveal` fires (T76).
+   *
+   * One level beyond redacted. A black bar still ADVERTISES that a step exists — "there is more
+   * here and you have not earned it" — which is the right promise for a locked ROOM the player can
+   * walk to and open, and the wrong one for a discovery they have no reason to look for. The log
+   * book is the second case: a bar there meant every player who never found the pedestal finished
+   * the run knowing they were missing something and never knowing what it was.
+   *
+   * A hidden line prints nothing and consumes no step number, so the list reads as complete. Find
+   * the thing first and the line is already there, un-redacted, in its proper place.
+   *
+   * ⚠ A hidden line MUST carry a `reveal`. One with nothing to wait for would print nowhere, ever,
+   * and the loader rejects it rather than shipping a line that can never be seen.
+   */
+  hidden?: boolean;
+  /**
    * What this bar becomes when the room it belongs to is revealed (T74).
    *
    * ⚠ The line stays REDACTED until then. A reveal that simply swapped the text would make the
@@ -66,7 +82,7 @@ export interface ModalDef {
   width?: number;
 }
 
-type RawLine = string | { redacted?: boolean; indent?: string; blocks?: number };
+type RawLine = string | { redacted?: boolean; indent?: string; blocks?: number; hidden?: boolean };
 
 /**
  * Card width used by the overflow check when a modal does not declare one. Both views draw
@@ -136,7 +152,12 @@ export function wrapText(text: string, cols: number): string[] {
 
 const raw = modalJson as unknown as { modals?: RawLine[] } & Record<string, unknown>;
 
-function normalise(key: string, line: RawLine, where: string): ModalLine {
+/**
+ * Validate and normalise one authored line. Exported for the loader's own tests: every guard in
+ * here exists because the failure mode is a card that renders *wrongly* rather than one that throws,
+ * and a guard with no test is a guard someone will delete.
+ */
+export function normalise(key: string, line: RawLine, where: string): ModalLine {
   if (typeof line === 'string') return { text: line };
   if (!line || typeof line !== 'object') {
     throw new Error(`[jared-sim] modal "${key}" ${where}: a line must be a string or an object`);
@@ -178,7 +199,15 @@ function normalise(key: string, line: RawLine, where: string): ModalLine {
       }
       reveal = room !== undefined ? { text: rv.text, room } : { text: rv.text, found: 'logbook' };
     }
-    return { redacted: true, blocks, indent: line.indent ?? '', reveal };
+    // ⚠ `hidden` WITH NO `reveal` IS AN ERROR, NOT A LINE THAT HAPPENS TO BE INVISIBLE (T76). It
+    // prints nowhere, ever, and would sit in the content file looking like a step the card has.
+    const hidden = line.hidden === true;
+    if (hidden && reveal === undefined) {
+      throw new Error(
+        `[jared-sim] modal "${key}" ${where}: a "hidden" line needs a "reveal" to print on`,
+      );
+    }
+    return { redacted: true, blocks, indent: line.indent ?? '', hidden, reveal };
   }
   // Not redacted, so it is prose. `text` is allowed alongside the flag-free form; anything
   // else on the line is a typo the author should hear about rather than have ignored.

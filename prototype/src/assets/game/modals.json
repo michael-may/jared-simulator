@@ -18,36 +18,37 @@
         {
           "redacted": true,
           "indent": "  2.  ",
-          "blocks": 24,
+          "blocks": 30,
+          "hidden": true,
           "reveal": {
-            "text": "CLEAN AND MOD THE GUNS IN THE CLEAN ROOM",
-            "room": "Cleaning / Mod|Main Work Room"
+            "text": "SIGN EVERY GUN IN — AND OUT — OF THE LOG BOOK",
+            "found": "logbook"
           }
         },
         {
           "redacted": true,
           "indent": "  3.  ",
+          "blocks": 24,
+          "reveal": {
+            "text": "CLEAN THE GUNS IN THE CLEAN ROOM",
+            "room": "Cleaning / Mod|Main Work Room"
+          }
+        },
+        {
+          "redacted": true,
+          "indent": "  4.  ",
           "blocks": 15,
           "reveal": {
             "text": "PHOTOGRAPH THE GOOD ONES",
             "room": "Main Work Room|Photo Room"
           }
         },
-        "  4.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION",
-        {
-          "redacted": true,
-          "indent": "  5.  ",
-          "blocks": 30,
-          "reveal": {
-            "text": "SIGN EVERY GUN IN — AND OUT — OF THE LOG BOOK",
-            "found": "logbook"
-          }
-        },
+        "  5.  PLACE GUNS ON THE OUTGOING FLOOR FOR AUCTION",
         "",
         "Everything staged sells at the close of business.",
         ""
       ],
-      "_comment_reveal": "⚠ PROVISIONAL TUNING / PROVISIONAL COPY (T74). Steps 2 and 3 now carry a `reveal`: the bar stands until THAT room's door has been opened, then un-redacts on the card. The two bars were always the clean room and the photo station, so the mapping follows the order they were written in. ⚠ STORAGE IS THE THIRD GATED ROOM AND HAS NO BAR — the briefing never mentioned it. Whether it should get a step of its own is an open question, not an omission, and answering it changes the card's line count. ⚠ The prose itself is a first draft: it has to fit inside width 58 less the 4-column indent, it has to read like steps 1 and 4, and it describes rooms the player has not seen yet. ⚠ STEP 5 IS A DIFFERENT KIND OF REVEAL (T75): its key is `found: \"logbook\"`, not a `room`, because a pedestal has no doorway to open. The loader accepts exactly one of the two and rejects a line carrying both or neither."
+      "_comment_reveal": "⚠ PROVISIONAL TUNING / PROVISIONAL COPY (T74). The gated steps carry a `reveal`: the bar stands until that room's door has been opened, then un-redacts on the card. ⚠ ONE LINE IS A DIFFERENT KIND OF REVEAL (T75): its key is `found: \"logbook\"`, not a `room`, because a pedestal has no doorway to open. The loader accepts exactly one of the two and rejects a line carrying both or neither. ⚠ ORDER IS THE PIPELINE, NOT THE DISCOVERY (T76, playtest): the log book was listed last and it wraps every other step — the book's own card says it is required before a gun goes out, the Outgoing floor's says the same, and a player who sorted, cleaned and photographed without finding the pedestal did everything the card said and was blocked by the one thing it mentioned last. It is step 2 now. ⚠ THE LOG BOOK STEP IS `hidden`, ONE LEVEL BEYOND REDACTED (T76, playtest): a black bar still advertises that a step EXISTS, so the player who never finds the pedestal spends the run knowing they are missing something without knowing what. A hidden line prints NOTHING until its reveal fires, and the step numbers close up around it, so the briefing reads as a complete four-step job. Find the book before the card is ever raised — the pedestal can be uncovered before the clean-room door opens, and the card is raised by that door — and it prints as step 2 of five, already un-redacted. ⚠ A STEP USED TO PROMISE `MOD` AND THERE IS NO MOD MECHANIC: the ROOM is named \"Cleaning / Mod\" and the step quoted the room, but the clean room holds one bench and cleaning is the only thing on it. A step naming a mechanic the build does not have reads as a step the player is missing."
     },
     {
       "key": "warehouse-logbook",

@@ -894,6 +894,28 @@ export type Command =
   | { type: 'logGun'; id: string; entry: number }
   /** Checking a logged-in gun back out. Never jitters: leaving is not a choice the page offers. */
   | { type: 'unlogGun'; id: string }
+  /**
+   * LOOKING AT THE BOOK (2026-12-28). ⚠ THIS REVERSES PART OF A STANDING RULING, and the ruling is
+   * kept where it still holds. T75 settled "MOVING A BOX IS THE REVEAL. Not opening one, not
+   * looking at the pedestal" — and that call was right about the BOX and wrong about the BOOK.
+   *
+   * It was written when the only way to raise the discovery was the box path, so "not looking at
+   * the pedestal" read as a design choice rather than as a gap. The gap is real: the pedestal and
+   * the book on it are built UNCONDITIONALLY (`makeLogbookProp` has no visibility gate), the box
+   * stack is a physical obstruction rather than a hidden flag, so a player who walks around the
+   * stack can SEE the book from the first minute and had no way to do anything about it. The
+   * briefing's step 5 stayed black and the log-book card never came up, with the answer sitting two
+   * metres away.
+   *
+   * So looking at it discovers it too. **The box path is unchanged** — moving a stock box still
+   * uncovers the book, and that is still the intended first discovery, because the brief asked for
+   * it. What changed is that walking up is no longer a dead end.
+   *
+   * The engine distance-checks against `LOGBOOK_POS` rather than trusting the caller, which is the
+   * front-door split (T74): the renderer decides what to OFFER because it owns the camera, the
+   * engine decides what to HONOUR because it owns the consequence.
+   */
+  | { type: 'inspectLogbook' }
   | { type: 'readEmail'; id: number }
   | { type: 'markAllRead' }
   /**

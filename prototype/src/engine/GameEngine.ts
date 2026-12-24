@@ -944,6 +944,18 @@ const DELIVERY_ZONE = { x0: -15, x1: -7, z0: 0, z1: 10 };
 export const LOGBOOK_POS: [number, number] = [-15.7, -11.0];
 
 /**
+ * How close the player has to be to reach the book, in metres (2026-12-28).
+ *
+ * ⚠ IT LIVES HERE AND NOT IN THE RENDERER because the engine now distance-checks it, and the engine
+ * cannot import from `render/` — the same reason `FRONT_DOOR` is engine-side with its range inside
+ * it. The number mirrors the shared `INTERACT_RANGE` (2.5 m), which is the renderer's; the pedestal
+ * is furniture rather than a station, so it takes the shared reach rather than a tighter one of its
+ * own. **Both sides read THIS constant**, so there is one copy: the renderer offers the prompt at
+ * `LOGBOOK_RANGE` and the engine honours it at `LOGBOOK_RANGE`.
+ */
+export const LOGBOOK_RANGE = 2.5;
+
+/**
  * The room the ATF clock starts on: the first time the player OPENS it, they get a month of grace
  * before the first audit lands (T75). Matched against the doorway key with `.includes`, the same
  * way the rat gate matches -- three full keys would be a third copy of the room map.
@@ -3205,6 +3217,42 @@ export class GameEngine {
         gun.logged = false;
         gun.loggedOut = true;
         this.toast(`${gun.name} signed out of the book.`);
+        return { ok: true };
+      }
+
+      /**
+       * Looking at the book on its pedestal (2026-12-28). See the command's doc in `types.ts` for
+       * why this exists and which part of the T75 ruling it reverses.
+       */
+      case 'inspectLogbook': {
+        if (s.phase !== 'warehouse') return fail('Not in the warehouse');
+        // ⚠ The engine checks the distance itself, on the front-door split: the renderer offers the
+        // prompt because it owns the camera, and this refuses because the engine owns the
+        // consequence. Without it a dispatch from anywhere in the building would hand out the
+        // discovery — and the discovery arms the ATF schedule, so it is not a free thing to give.
+        if (s.playerX === undefined || s.playerZ === undefined) {
+          return fail('Not at the log book');
+        }
+        const dx = s.playerX - LOGBOOK_POS[0];
+        const dz = s.playerZ - LOGBOOK_POS[1];
+        if (Math.hypot(dx, dz) >= LOGBOOK_RANGE) return fail('Not at the log book');
+
+        const book = (s.logbook ??= makeLogBook());
+        if (book.found) {
+          // Already uncovered. Nothing to discover twice — but this is NOT a refusal, because the
+          // player is standing at the book and pressing a key at it. It re-reads the page, which is
+          // a thing a player does at a book they have already found.
+          return { ok: true, message: 'The book is open. It is keeping its own count.' };
+        }
+        book.found = true;
+        book.foundAtMs = s.elapsedMs;
+        // ⚠ The same guard `pickupPackage` uses, for the same reason: a modal raised over the
+        // trading terminal would cover a screen with no warehouse behind it.
+        if (s.phase === 'warehouse' && !s.modal) {
+          this.state.modal = { id: 'warehouse-logbook' };
+        }
+        this.bus?.emit({ type: 'logbookFound' });
+        this.toast('There is a log book on the pedestal. It is not yours, and it is counting.');
         return { ok: true };
       }
 
