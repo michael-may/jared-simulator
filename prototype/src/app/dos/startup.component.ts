@@ -269,14 +269,14 @@ export class StartupComponent implements OnInit, OnDestroy {
    *  TBD: preload the real set and pay ~500 KB at boot, or keep on-demand and accept the
    *  pop. A boot-time cost, not a correctness bug — left alone deliberately. */
   private static readonly PRELOAD_URLS = [
-    '/models/office/cot_placeholder.glb',
-    '/models/guns/pistol_placeholder.glb',
-    '/models/guns/shotgun_placeholder.glb',
-    '/models/guns/ar15_placeholder.glb',
-    '/models/props/holster.glb',
-    '/models/props/palette.glb',
-    '/models/props/gaylord.glb',
-    '/models/props/rat.glb',
+    'models/office/cot_placeholder.glb',
+    'models/guns/pistol_placeholder.glb',
+    'models/guns/shotgun_placeholder.glb',
+    'models/guns/ar15_placeholder.glb',
+    'models/props/holster.glb',
+    'models/props/palette.glb',
+    'models/props/gaylord.glb',
+    'models/props/rat.glb',
   ];
 
   /** The dot bar's full width, in dots — the sweep spans most of the tube. */

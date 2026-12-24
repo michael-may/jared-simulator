@@ -4500,7 +4500,7 @@ export class WarehouseRenderer {
    *  The boot's loading screen preloads this into the GLB cache, so prefer the
    *  cached scene; fall back to loading it ourselves on a cache miss. */
   private loadCot(): void {
-    const url = '/models/office/cot_placeholder.glb';
+    const url = 'models/office/cot_placeholder.glb';
     const cached = takeGlb(url);
     if (cached) {
       this.placeCot(cached);
@@ -5066,9 +5066,9 @@ export class WarehouseRenderer {
     // One rule per board — it is the tallest and reads at warehouse distance — plus two hashed
     // seasoning tools. Kept sparse on purpose: a board full of tools stops reading as holes.
     const kinds = [
-      { url: '/models/props/pegrule.glb', cols: [2, 7] },
-      { url: '/models/props/pegwrench.glb', cols: [4] },
-      { url: '/models/props/pegbrush.glb', cols: [9] },
+      { url: 'models/props/pegrule.glb', cols: [2, 7] },
+      { url: 'models/props/pegwrench.glb', cols: [4] },
+      { url: 'models/props/pegbrush.glb', cols: [9] },
     ];
     const grab = (url: string, set: (g: THREE.Group) => void): void => {
       const cached = takeGlb(url);
@@ -8111,9 +8111,9 @@ export class WarehouseRenderer {
    *  once every GLB has resolved (or failed — the box is then permanent). */
   private loadGunGlbs(): void {
     const files: Array<[string, string]> = [
-      ['pistol', '/models/guns/pistol_placeholder.glb'],
-      ['shotgun', '/models/guns/shotgun_placeholder.glb'],
-      ['rifle', '/models/guns/ar15_placeholder.glb'],
+      ['pistol', 'models/guns/pistol_placeholder.glb'],
+      ['shotgun', 'models/guns/shotgun_placeholder.glb'],
+      ['rifle', 'models/guns/ar15_placeholder.glb'],
       ...GUN_CONTENT.map(c => [c.glb, `/models/guns/${c.glb}.glb`] as [string, string]),
     ];
     let pending = files.length;
@@ -8499,9 +8499,9 @@ export class WarehouseRenderer {
       new GLTFLoader().load(url, g => adopt(g.scene), undefined,
         () => console.warn(`glb failed to load: ${url} — keeping box props`));
     };
-    grab('/models/props/palette.glb', g => { this.paletteGlb = g; this.rebuildStaging(); });
-    grab('/models/props/gaylord.glb', g => { this.gaylordGlb = g; this.rebuildStaging(); });
-    grab('/models/props/rat.glb', g => {
+    grab('models/props/palette.glb', g => { this.paletteGlb = g; this.rebuildStaging(); });
+    grab('models/props/gaylord.glb', g => { this.gaylordGlb = g; this.rebuildStaging(); });
+    grab('models/props/rat.glb', g => {
       this.ratGlb = g;
       for (const m of this.ratMeshes.values()) this.scene.remove(m);
       this.ratMeshes.clear();
@@ -8544,7 +8544,7 @@ export class WarehouseRenderer {
     // TIER 3 ONLY. This prop is a field camera joined to its tripod, so shipping it at every
     // tier put a large-format rig in front of a tier-1 player whose card said INSTANT CAMERA, three
     // sheets, no autofocus. `applyRoomLighting` shows it when the ladder says so.
-    dress('/models/props/cameratripod.glb', [CAM_X, 0, CAM_Z], camYaw, g => { this.tripodGlb = g; });
+    dress('models/props/cameratripod.glb', [CAM_X, 0, CAM_Z], camYaw, g => { this.tripodGlb = g; });
 
     // The tier 1-2 camera, ON THE SHELF. The table top is 0.08 thick centred at y 0.8, so its
     // surface is 0.84 and the prop's origin is at its base. Set down pointing at the backdrop
@@ -8554,13 +8554,13 @@ export class WarehouseRenderer {
     //
     // Off to one side of the table rather than centred, because the gun goes on the shelf too
     // and two props dead centre on a 1.4 m top read as one blob from the interact point.
-    dress('/models/props/camerabody.glb',
+    dress('models/props/camerabody.glb',
       [PHOTO_POS[0] - 0.42, 0.84, PHOTO_POS[1] + 0.12], camYaw, g => { this.camBodyGlb = g; });
     // ⚠ THE KIT IS ON THE SHELF, NOT ON THE BENCH. Its origin is at its base, so it rests on the
     // lower board (SHELF_BOARD_LOW + half the board's 0.05 thickness). It used to sit at
     // BENCH_POS + 0.2 m on the bench top, which is where the gun now lies while it is being
     // cleaned — two props on one 1.8 m surface, reading as one blob under the clean card.
-    dress('/models/props/benchkit.glb', [SHELF_X, SHELF_BOARD_LOW + 0.025, SHELF_Z], Math.PI);
+    dress('models/props/benchkit.glb', [SHELF_X, SHELF_BOARD_LOW + 0.025, SHELF_Z], Math.PI);
   }
 
   /** Drop the staged furniture so the next frame redraws it with the GLBs that just landed. */
@@ -8580,7 +8580,7 @@ export class WarehouseRenderer {
    *  and are rebuilt once it lands — same shape as the gun GLBs, and for the same
    *  reason: the boot usually preloads it, but a cache miss must not strand boxes. */
   private loadHolsterGlb(): void {
-    const url = '/models/props/holster.glb';
+    const url = 'models/props/holster.glb';
     const adopt = (scene: THREE.Group): void => {
       scene.traverse(obj => {
         const mesh = obj as THREE.Mesh;

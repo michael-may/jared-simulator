@@ -1,0 +1,72 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Sets the GITHUB_TOKEN permissions to allow deployment to GitHub Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time, but never cancel a running one: a half-finished Pages
+# deploy leaves the live site serving a mix of two builds.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Everything runnable lives in prototype/ (see AGENTS.md).
+        working-directory: prototype
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # @angular/cli 22 declares `^22.22.3 || ^24.15.0 || >=26.0.0`, so the
+          # bare major matters: `22` is fine only past 22.22.3.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: prototype/package-lock.json
+
+      - run: npm ci
+
+      # --base-href is what makes a PROJECT page work at all. The repo is served
+      # from https://<user>.github.io/<repo>/, not the domain root, so every asset
+      # has to be prefixed. Derived from the repo name rather than hard-coded, so
+      # a rename does not silently ship a page whose bundle 404s.
+      #
+      # This is also why the .glb paths in src/ are RELATIVE ('models/...', not
+      # '/models/...'): Angular rewrites the <base href> and the URLs Angular itself
+      # emits, but it does NOT touch string literals in TypeScript. A leading slash
+      # there is resolved against the DOMAIN root and 404s on a project page --
+      # every gun in the warehouse and the boot's preload list, silently, because
+      # GLB loads are fail-soft by design.
+      - name: Build
+        run: npx ng build --configuration production --base-href "/${{ github.event.repository.name }}/"
+
+      # Angular's output has no `_`-prefixed paths so Jekyll would not skip anything
+      # today, but Pages runs Jekyll by default and this costs one line to never
+      # think about again.
+      - name: Skip Jekyll
+        run: touch dist/jared-sim/browser/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: prototype/dist/jared-sim/browser
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
