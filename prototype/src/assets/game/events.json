@@ -32,5 +32,45 @@
   "maxOccurrences": null,
   "canDelay": false,
   "_comment": "T75. THE MONTHLY ATF AUDIT. Deliberately the SAME SHAPE as the rent: a cron on the 1st, armed by the engine rather than by the catalog, with a month of grace before the first one lands. businessDay rolls the 1st off a weekend, because a filing deadline that falls on a Saturday does not get met on the Saturday. DISARMED until the player has opened the Storage room -- see GameEngine.syncAtfGate. The amount is NOT here: it is derived from the log book at fire time, so this def carries no effect."
+ },
+ {
+  "id": "cleaning-supplies",
+  "type": "bill",
+  "schedule": {
+   "cron": {
+    "dayOfMonth": 1,
+    "time": "09:00"
+   }
+  },
+  "maxOccurrences": null,
+  "canDelay": false,
+  "autopay": true,
+  "leadMs": 60000,
+  "label": "Cleaning supplies",
+  "effect": {
+   "amount": 500
+  },
+  "_comment_room": "Cleaning / Mod",
+  "text": "Cleaning supplies are on back order and the invoice came due."
+ },
+ {
+  "id": "photo-supplies",
+  "type": "bill",
+  "schedule": {
+   "cron": {
+    "dayOfMonth": 1,
+    "time": "09:00"
+   }
+  },
+  "maxOccurrences": null,
+  "canDelay": false,
+  "autopay": true,
+  "leadMs": 60000,
+  "label": "Photo supplies",
+  "effect": {
+   "amount": 500
+  },
+  "_comment_room": "Photo Room",
+  "text": "Paper, chemistry and developer \u2014 the darkroom invoice is in."
  }
 ]

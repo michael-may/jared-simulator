@@ -471,5 +471,60 @@ console.log('\nBILL QUEUE');
     `got ${eng.state.transactions[eng.state.transactions.length - 1]?.kind}`);
 }
 
+// ---- supply invoices: a month after the room, $500 each, and NOT entangled with the rent -------
+// 2026-12-30. Two entanglements were live before this section existed: `spawnBill` stamped EVERY
+// bill with the rent's escalating `billAmount`, so a supply invoice would have cost $1,000 and
+// called itself "Cleaning supplies"; and `collectBill` escalated `billAmount` by whatever the PAID
+// def said, so settling supplies would have silently raised the rent.
+console.log('\n§ supply invoices');
+{
+  const eng = liveEngine();
+  const s = eng.state;
+  const entry = (id: string) => s.scheduled.find(e => e.id === id);
+  const GD = 86_400_000 / INGAME_SPEED;
+
+  check('both supply events exist in content',
+    !!entry('cleaning-supplies') && !!entry('photo-supplies'));
+  // ⚠ The gate, not the calendar: a room that has never been entered must not bill for supplies.
+  check('⚠ both start DISARMED before their room is opened',
+    !Number.isFinite(entry('cleaning-supplies')!.nextFireMs) &&
+    !Number.isFinite(entry('photo-supplies')!.nextFireMs));
+
+  // Real door keys are "RoomA|RoomB", so the latch matches on the room name inside the key.
+  eng.dispatch({ type: 'doorOpened', door: 'Cleaning / Mod|Main Work Room' } as any);
+  check('opening Cleaning latches it', s.supplyRooms['Cleaning / Mod'] !== undefined);
+  check('⚠ and arming is a MONTH later, not immediately',
+    (entry('cleaning-supplies')!.nextFireMs - s.elapsedMs) >= 30 * GD,
+    `${((entry('cleaning-supplies')!.nextFireMs - s.elapsedMs) / GD).toFixed(1)} days`);
+  check('⚠ the OTHER room is still disarmed (the latch is per room)',
+    !Number.isFinite(entry('photo-supplies')!.nextFireMs),
+    `photo nextFireMs=${entry('photo-supplies')!.nextFireMs}`);
+
+  // Force the cleaning invoice to spawn and read what it costs.
+  s.elapsedMs = entry('cleaning-supplies')!.nextFireMs;
+  eng['scheduler'].update(s);
+  const bill = s.bills.find(b => b.defId === 'cleaning-supplies');
+  check('the invoice spawns', !!bill);
+  check('⚠ at $500, NOT at the rent\'s $1,000', bill?.amount === 500, `amount=${bill?.amount}`);
+  check('and it is labelled as supplies', bill?.label === 'Cleaning supplies', `label=${bill?.label}`);
+
+  // ⚠ The cross-charge: paying supplies must not move the rent.
+  const rentBefore = s.billAmount;
+  s.accounts.cash = 5000;
+  // ⚠ read AFTER the funding, not before: this took the pre-funding balance and reported "moved
+  // 5000" — the deposit itself, not the payment. A control that measures the wrong interval is
+  // worse than none, because it looks like a number.
+  const cashBefore = s.accounts.cash;
+  // ⚠ The field is `billId`, not `id`. A wrong key does not throw — `payBill` answers
+  // "No such bill" and the run continues, which is how this read "moved 0" on a build that was
+  // charging correctly. Read the `case` before writing the command.
+  const pay = eng.dispatch({ type: 'payBill', billId: bill!.id } as any);
+  check('the payment was accepted', pay.ok, pay.message);
+  check('⚠ paying supplies does NOT escalate the rent', s.billAmount === rentBefore,
+    `${rentBefore} -> ${s.billAmount}`);
+  check('and it took exactly $500', cashBefore - s.accounts.cash === 500,
+    `moved ${cashBefore - s.accounts.cash}`);
+}
+
 console.log(`\n  ${pass} passed, ${fail} failed\n`);
 if (fail > 0) process.exitCode = 1;

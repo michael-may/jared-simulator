@@ -770,6 +770,17 @@ export interface GameState {
    * density for as long as they have not walked in (which `warehouseVisited` already gates).
    */
   filthBaseline: number;
+  /**
+   * When each supply-billed room was first opened, as elapsed-ms (2026-12-30). The invoice for a
+   * room starts a month AFTER the player walks into it, so a room they unlock and never enter does
+   * not start billing them for supplies they cannot use yet.
+   *
+   * A latch, for the same reason the rat gate and the log-book anchor are: a door can be shut
+   * again, so nothing derived over current state can recover "has this ever been opened". Empty on
+   * a fresh run, and `{}` on a migrated save — which is the honest reading, since a save from
+   * before this has no record of when those doors swung.
+   */
+  supplyRooms: Record<string, number>;
   /** in-game date string of the last auction settlement (one per business day, SETTLEMENT_HOUR) */
   lastSettledDay: string;
   /**

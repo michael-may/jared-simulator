@@ -1203,6 +1203,7 @@ function freshState(slot: number): GameState {
     warehouseUnlocked: false,
     warehouseVisited: false,
     filthBaseline: 0,
+    supplyRooms: {},
     lastSettledDay: '',
     lastDividendDay: '',
     timeScale: 1,
@@ -1326,6 +1327,23 @@ export function loadCalendarEvents(): CalendarEventDef[] {
 const EVENTS = loadCalendarEvents();
 const BILL_EVENT = EVENTS.find(e => e.type === 'bill') ?? null;
 const ATF_EVENT = EVENTS.find(e => e.type === 'atf') ?? null;
+
+/**
+ * Rooms that start billing for consumables once they have been opened (2026-12-30), and the
+ * calendar event each one arms. Keyed by ROOM NAME because `doorOpened` carries a door id that
+ * `includes()` the name — the same convention `RAT_GATE_ROOMS` and `LOGBOOK_ANCHOR_ROOM` use.
+ *
+ * ⚠ The event ids are content ids, so a rename in `events.json` silently orphans the room here:
+ * the door latch would set and no schedule would ever arm, with nothing to say so. `syncSupplyGates`
+ * warns on an unknown id for exactly that reason.
+ */
+const SUPPLY_ROOM_EVENTS: Record<string, string> = {
+  'Cleaning / Mod': 'cleaning-supplies',
+  'Photo Room': 'photo-supplies',
+};
+
+/** A month of game time, in elapsed-ms — the grace before a supply room starts billing. */
+const SUPPLY_GRACE_DAYS = 30;
 
 /** The one line the game says when a run clears the back rent. A constant because two
  *  paths reach that moment (`cashOut`, and the debug level-up grant) and the beat must
@@ -1889,6 +1907,7 @@ export class GameEngine {
   constructor() {
     this.clock.onTick = dt => this.tick(dt);
     this.scheduler.sync(EVENTS, this.state);
+    this.syncEventGates();
     // ⚠ `sync()` ARMS EVERY def it adds, including the ATF audit, with the next 1st -- and the gate
     // below only fills in an entry that is `!Number.isFinite`, so it would never re-arm. Left
     // unsynced-disarmed here, a fresh engine holds a finite audit date until the first tick
@@ -2675,6 +2694,7 @@ export class GameEngine {
         seedStartingStock(this.state);
         this.state.lastDeliveryDay = isoDate(this.inGameNow());
         this.scheduler.sync(EVENTS, this.state);
+        this.syncEventGates();
         this.seedInbox();
         // No pending bill row here (T63). A new run has no bills yet — the scheduler spawns the
         // first one on its interval, and that bill owns its own ledger row. Writing a pending
@@ -2760,6 +2780,7 @@ export class GameEngine {
           watchlist: Array.isArray(loaded.watchlist) ? loaded.watchlist : [],
         };
         this.scheduler.sync(EVENTS, this.state);
+        this.syncEventGates();
         // A letter still in the queue arrives now rather than resuming its countdown —
         // see flushMail(). Without this a reload mid-intro loses Larry's letter, and
         // Uncle Cornelius's rule waits on it, so the run soft-locks with no way forward.
@@ -3824,6 +3845,16 @@ export class GameEngine {
           s.logbookAnchorMs = s.elapsedMs;
           this.syncAtfGate();
         }
+        // ⚠ SUPPLY INVOICES START A MONTH AFTER THE ROOM IS FIRST ENTERED (2026-12-30). Not on the
+        // savings threshold that unlocks the room: a room the player unlocks and never walks into
+        // should not bill them for consumables, and the threshold is an accounting event that fires
+        // at the desk. Same latch shape as everything above — a door can be shut again.
+        for (const [room, evId] of Object.entries(SUPPLY_ROOM_EVENTS)) {
+          if (s.supplyRooms[room] === undefined && (cmd.door ?? '').includes(room)) {
+            s.supplyRooms[room] = s.elapsedMs;
+            this.syncSupplyGates();
+          }
+        }
         return { ok: true };
       }
       case 'doorStates': {
@@ -4799,6 +4830,59 @@ export class GameEngine {
    * anchor: a loaded save can hold an anchor with the schedule still disarmed, and a guard that
    * only runs on the writer's own path does not cover the load path.
    */
+  /**
+   * ⚠ EVERY GATE, AFTER EVERY SYNC (2026-12-30). `scheduler.sync()` ARMS every def it adds with
+   * its next natural fire time, and each gate below only fills in an entry that is already
+   * `!Number.isFinite` — so a sync that is not followed by a gate sync leaves a gated event live
+   * with a date the player has not earned.
+   *
+   * That is not theoretical. The constructor disarmed the audit by hand for exactly this reason,
+   * and `newGame` then replaced the state and re-synced WITHOUT re-gating: a fresh run held a
+   * finite audit date from tick zero and would have been assessed before the player had ever seen
+   * a log book. The only other disarm was in `tick()`, which is gated on `deskLive` — so on a run
+   * that had not listed an asset yet, nothing disarmed it at all. Measured: `logbookAnchorMs`
+   * `undefined` with `atf-audit` armed at Feb 02.
+   *
+   * One call, after every sync, rather than a gate per sync site: the bug was never a missing
+   * gate, it was a gate that had to be remembered at three call sites.
+   */
+  private syncEventGates(): void {
+    this.syncBillGate();
+    this.syncAtfGate();
+    this.syncSupplyGates();
+  }
+
+  /**
+   * Arm a supply invoice a month after its room was first opened, and keep it disarmed until then.
+   * Idempotent, and called from every gate sync — the same shape as `syncAtfGate`, for the same
+   * reason: a loaded save can arrive with a latch set and the schedule still disarmed.
+   */
+  private syncSupplyGates(): void {
+    for (const [room, evId] of Object.entries(SUPPLY_ROOM_EVENTS)) {
+      const entry = this.state.scheduled.find(e => e.id === evId);
+      if (!entry) {
+        // ⚠ Loud, not silent. `SUPPLY_ROOM_EVENTS` names a content id, and content can be renamed;
+        // a missing entry otherwise means the door latch sets forever and no invoice ever arrives,
+        // which reads as "the billing is broken" rather than as "the id moved".
+        console.warn(`[jared-sim] events.json: no event "${evId}" for the ${room} supply bill`);
+        continue;
+      }
+      const openedAt = this.state.supplyRooms?.[room];
+      if (openedAt === undefined) {
+        entry.nextFireMs = Infinity;      // room never entered — nothing to bill for
+        continue;
+      }
+      // Once it has fired the schedule is live and left alone, so this never resurrects a stopped
+      // bill — the same condition the rent and ATF gates use.
+      if (entry.occurrences === 0 && !Number.isFinite(entry.nextFireMs)) {
+        const def = EVENTS.find(e => e.id === evId);
+        entry.nextFireMs = def?.schedule.cron
+          ? this.scheduler.nextFire(def, openedAt + SUPPLY_GRACE_DAYS * GAME_DAY_MS)
+          : openedAt + SUPPLY_GRACE_DAYS * GAME_DAY_MS;
+      }
+    }
+  }
+
   private syncAtfGate(): void {
     const event = ATF_EVENT;
     if (!event) return;
@@ -5399,9 +5483,11 @@ export class GameEngine {
 
     s.elapsedMs += dt;
 
-    // The ATF audit gate is re-checked here rather than only at the door, because the anchor is a
-    // latch and a loaded save can arrive with one set and the schedule still disarmed.
-    this.syncAtfGate();
+    // ⚠ All the gates, not just the ATF's (2026-12-30). The anchors are latches and a loaded save
+    // can arrive with one set and the schedule still disarmed — but the same is true of savings for
+    // the rent and of each supply room, and a gate that only runs on its own writer's path does
+    // not cover the load path. See `syncEventGates`.
+    this.syncEventGates();
 
     // daily auction settlement (T03) — staged guns sell, payment lands here. SETTLEMENT_HOUR
     // is 20:00; it was 18:00 until 2026-12-22. Runs BEFORE the shipment gate below, so on the
@@ -5785,7 +5871,11 @@ export class GameEngine {
       id: `${def.id}@${Math.round(nowMs)}`,
       defId: def.id,
       label: def.label ?? 'Rent & utilities',
-      amount: s.billAmount,
+      // ⚠ EACH DEF OWNS ITS OWN PRICE (2026-12-30). This read `s.billAmount` unconditionally,
+      // which is the RENT's escalating scalar — so the first supply bill added would have spawned
+      // at $1,000, the rent's price, and called itself "Cleaning supplies". Only the rent keeps the
+      // scalar, because only the rent escalates on payment; the supplies are flat content.
+      amount: def === BILL_EVENT ? s.billAmount : (def.effect?.amount ?? 0),
       paid: 0,
       dueMs: nowMs + lead,
       createdMs: nowMs,
@@ -5836,8 +5926,13 @@ export class GameEngine {
     s.accounts.cash -= due;
 
     s.billsPaid++;
-    // The NEXT bill spawns dearer; this bill's own amount is finished with.
-    s.billAmount = Math.round(s.billAmount * (def?.effect.escalation ?? 1) * 100) / 100;
+    // ⚠ ONLY THE RENT ESCALATES, AND ONLY THE RENT'S SCALAR (2026-12-30). This multiplied
+    // `s.billAmount` by whatever the PAID bill's def said, so settling a $500 supply invoice would
+    // have raised the rent for the month — a cross-charge with no line on the ledger to show for
+    // it, and one that compounds every time the player pays supplies.
+    if (def === BILL_EVENT) {
+      s.billAmount = Math.round(s.billAmount * (def?.effect.escalation ?? 1) * 100) / 100;
+    }
     s.bills = s.bills.filter(b => b !== bill);
     this.settleBillTx(bill, -due, bill.label);
     this.toast(`Paid the $${due.toFixed(2)} bill. Next one: $${s.billAmount.toFixed(2)}`);
