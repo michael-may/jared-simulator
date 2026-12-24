@@ -418,7 +418,12 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * been on Finance. A card that misreports what it just asked is worse than no card.
    */
   private static readonly ESC_REPLY: Record<string, string> = {
-    'finance-accounts': 'STAYING ON FINANCE.',
+    // ⚠ Was "STAYING ON FINANCE.", which was true only while the card also SENT the player
+    // there. It does not any more (see `syncTradeNote`), so the line answered a question the
+    // card never asked — the player was at the desk the whole time. Same shape as the
+    // debt-goal card below: the card holds the clock, so the reply says the clock is running,
+    // and it names the key, because that is the whole thing the card is pointing at.
+    'finance-accounts': 'CLOCK RUNNING. F4 FOR FINANCE.',
     'desk-unaffordable': 'NO TRADE — NOTHING WAS BOUGHT.',
     'desk-short': 'STILL SHORT.',
     // The card's own promise, kept: it said the clock was held, so the reply says it is now
@@ -743,23 +748,37 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
    * Latched on holding a position, which is the observable fact that a trade happened —
    * the desk has one slot to start, so buying IS the first transaction. Never re-arms:
    * a player who sells back down to nothing has still had their first trade.
+   *
+   * ⚠ RULING REVERSED (2026-12-30): this raises the card and stays put. It used to call
+   * `setApp('finance')` first, on the reasoning that a note explaining a screen is worth
+   * more ON that screen. That is the wrong trade — the desk is where the player just spent
+   * their money and is reading the fill, and a screen switch underneath their first trade
+   * takes the one moment they were looking at somewhere else. FINANCE sits at F4 in the menu
+   * bar on every screen, so the card points at a place the player can already reach.
+   *
+   * The card itself stays, because it is the only place CASH and SAVINGS are glossed and the
+   * only place the player is told that savings is the ladder. Losing the trip is not licence
+   * to lose that; if the card ever goes, the glossary has to move first.
    */
   private syncTradeNote(s: GameState): void {
     // deskTrades rather than positions.length: the counter is the fact that a trade
     // happened, and it stays true after the player sells back down to flat. A short sold
     // into existence is a trade too, and one that closes again leaves no position at all.
     const holding = s.deskTrades > 0;
-    // The note introduces a SCREEN, so it only fires where that screen is. A trade that
+    // The card introduces a SCREEN, so it only fires once that screen exists. A trade that
     // happens while FINANCE is still gated has to wait for the gate rather than be spent on
-    // a tab that is not there — `tradeNoteSeen` stays false until both are true, so the note
-    // is not silently consumed by a switch to a closed app.
+    // a tab that is not there — `tradeNoteSeen` stays false until both are true.
     // And it waits its turn behind a card that is already up. `setApp` closes the card, so
     // firing over another note would silently delete it: a player whose FIRST action is a sell
     // opens a short and trades at once, and both notes want the screen — the short card lost
     // and the player was never told what instrument they had just bought themselves into.
-    // Not latching here is the point: the note is deferred, not spent — so this branch must
+    // Not latching here is the point: the card is deferred, not spent — so this branch must
     // leave `hadPosition` alone too. Folding it in above would mark the note as seen on the
     // way past, and the finance intro would be skipped for exactly the player it matters to.
+    //
+    // ⚠ The `setApp` guard above existed to stop a card being retired by a screen switch that no
+    // longer happens. It is NOT removed: `raiseNote` still has to wait its turn behind a card
+    // that is up, or this one silently deletes whatever the player was reading.
     if (this.activeNote) return;
     if (!holding || !this.engine.engine.financeOpen) {
       this.hadPosition = holding;
@@ -771,7 +790,6 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
     }
     this.tradeNoteSeen = true;
     this.hadPosition = true;
-    this.setApp('finance');
     this.raiseNote('finance-accounts');
   }
 
@@ -884,14 +902,13 @@ export class TradingDosComponent implements AfterViewInit, OnDestroy {
       // engine's own copy would leave the game frozen with no card to explain the freeze.
       if (k === 'Enter') {
         this.closeNote();
-        // NO trip back to the desk. This card is a plain confirm now, and it used to move the
-        // player: the funnel above puts them ON finance to be told about it, then ENTER threw
+        // NO trip anywhere. This card is a plain confirm, and it used to be the back half of a
+        // round trip: a funnel put the player ON finance to be told about it, then ENTER threw
         // them back to the desk — off the screen the card had just described, with the cursor
-        // somewhere else than the sentence was pointing at. Acknowledging a card should leave
-        // the player looking at what the card was about.
-        //
-        // ESC still closes it and still answers `STAYING ON FINANCE.`, which is now true of
-        // ENTER too: the two ways down land in the same place, so neither can misreport.
+        // somewhere else than the sentence was pointing at. That funnel is gone entirely (2026-
+        // 12-30, see `syncTradeNote`), so the card is now raised where the player already is
+        // and neither exit moves them. ENTER and ESC land in the same place by construction
+        // rather than by agreement, which is the sturdier of the two states.
         // The debt card's whole job is to send the player to CASH OUT, and a card that says
         // "go to F4" and then leaves you at the desk has asked twice. Latched so the desk-entry
         // funnel above does not repeat the trip on the next load.
