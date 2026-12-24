@@ -1750,6 +1750,19 @@ export class WarehouseRenderer {
   private interiorBodies: RAPIER.RigidBody[] = [];
   /** T78 — set while the interior build runs, so addWall/wallBox know what to file under. */
   private buildingInterior = false;
+
+  // ── T78: A ROOM IS A BOX WITH ITS CONTENTS ──────────────────────────────────────────────
+  // The rooms used to be the only thing that moved: walls, doors and signs relocated while every
+  // fixture stayed at its hard-coded world coordinate, so a swap produced a room containing the wrong
+  // furniture — an office desk behind a "Photo Room" sign, half of one room straddling the new divider.
+  // That is not disorienting, it is nonsense, and it is what a playtest kept reporting.
+  //
+  // `roomContents` is the fix, built by POSITION rather than by editing 96 `position.set` call sites:
+  // after the map is built, every top-level scene object that is not STRUCTURAL is filed under whichever
+  // room its bounding-box centre falls in. A fixture then moves with its room by one translation, which
+  // is the only thing a room swap was ever supposed to be.
+  private structural = new Set<THREE.Object3D>();
+  private roomContents = new Map<string, THREE.Object3D[]>();
   private doors: DoorLeaf[] = [];
   /** every wall as built, doorways included — see addWall() */
   private wallSpecs: WallKey[] =
@@ -1925,6 +1938,9 @@ export class WarehouseRenderer {
 
     this.buildMap();
     this.buildDoors();
+    // ⚠ After the map AND the doors: a door leaf is content in the room it hangs in, and filing them
+    // before they exist would leave every swap with its doors behind.
+    this.tagRoomContents();
     this.loadCot();
     this.loadGunGlbs();
     this.loadHolsterGlb();
@@ -4046,9 +4062,100 @@ export class WarehouseRenderer {
   }
 
   swapRooms(a: string, b: string): boolean {
+    const oldA = this.rectOf(a);
+    const oldB = this.rectOf(b);
     if (!swapRoomSlots(a, b)) return false;
+    // ⚠ The contents move in the SAME call as the walls, and before the rebuild: a room whose furniture
+    // stayed behind is the bug this whole section exists to remove.
+    const newA = this.rectOf(a);
+    const newB = this.rectOf(b);
+    if (oldA && newA) this.moveRoomContents(a, oldA, newA);
+    if (oldB && newB) this.moveRoomContents(b, oldB, newB);
     this.rebuildInterior();
     return true;
+  }
+
+  private rectOf(name: string) {
+    const r = ROOMS.find((x) => x.name === name);
+    return r ? { x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 } : null;
+  }
+
+  /**
+   * T78 — file every non-structural top-level scene object under the room it stands in.
+   *
+   * Called once after the map is built. ⚠ Bounding-box CENTRE, not origin: a group whose origin sits at
+   * the world origin would otherwise be filed under whatever room (0,0) happens to be in.
+   */
+  tagRoomContents(): void {
+    this.roomContents.clear();
+    for (const o of this.scene.children) {
+      if (this.structural.has(o)) continue;
+      let box: THREE.Box3;
+      try {
+        box = new THREE.Box3().setFromObject(o);
+      } catch {
+        continue;
+      }
+      if (box.isEmpty()) continue;
+      const c = box.getCenter(new THREE.Vector3());
+      // Skip anything larger than a room, or outside the building: the exterior slab belongs to no room
+      // and moving it would drag the whole world sideways.
+      const size = box.getSize(new THREE.Vector3());
+      if (size.x > 20 || size.z > 20) continue;
+      const room = this.roomAt(c.x, c.z);
+      // ⚠ `roomAt` returns 'Warehouse' for anywhere outside the ROOM_RECTS — the outside place, the
+      // forecourt, the sky props. Those are NOT a room and must never be filed: translating them would
+      // drag the world sideways on a swap. 38 objects were sitting in that bucket.
+      if (!room || room === 'Warehouse') continue;
+      const list = this.roomContents.get(room) ?? [];
+      list.push(o);
+      this.roomContents.set(room, list);
+    }
+  }
+
+  /**
+   * T78 — translate everything belonging to a room from where it was to where the room now is.
+   *
+   * A TRANSLATION, not a re-placement: each object keeps its offset within the room, so a desk against
+   * the north wall is still against the north wall afterwards. That is the difference between a room
+   * that relocated and a pile of furniture that was shuffled.
+   *
+   * ⚠ The engine's own anchors (`BENCH_POS`, `PHOTO_POS`, `LOGBOOK_POS`, `DELIVERY_ZONE`) are separate
+   * world constants and do NOT move with this yet. Until they do, a bench you can SEE in the new room
+   * is not the bench the game lets you USE.
+   */
+  moveRoomContents(name: string, oldRect: { x0: number; x1: number; z0: number; z1: number },
+                      newRect: { x0: number; x1: number; z0: number; z1: number }): number {
+    const list = this.roomContents.get(name) ?? [];
+    const dx = (newRect.x0 + newRect.x1) / 2 - (oldRect.x0 + oldRect.x1) / 2;
+    const dz = (newRect.z0 + newRect.z1) / 2 - (oldRect.z0 + oldRect.z1) / 2;
+    for (const o of list) o.position.set(o.position.x + dx, o.position.y, o.position.z + dz);
+    return list.length;
+  }
+
+  /**
+   * Debug/test probe: where the contents of a room actually are, by name.
+   *
+   * ⚠ Counts do not prove a move. `debugRoomContents` said 21 objects under the Photo Room before and
+   * after a swap and was equally happy whether they had travelled or stayed — the exact shape of bug
+   * this feature has been reporting. This returns positions, so a test can assert the DELTA.
+   */
+  debugRoomContentPos(name: string): { name: string; x: number; z: number }[] {
+    const out: { name: string; z: number; x: number }[] = [];
+    for (const o of this.roomContents.get(name) ?? []) {
+      const box = new THREE.Box3().setFromObject(o);
+      if (box.isEmpty()) continue;
+      const c = box.getCenter(new THREE.Vector3());
+      out.push({ name: o.name || o.type, x: Math.round(c.x * 100) / 100, z: Math.round(c.z * 100) / 100 });
+    }
+    return out;
+  }
+
+  /** Debug/test probe: how much content is filed under each room. */
+  debugRoomContents(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [k, v] of this.roomContents) out[k] = v.length;
+    return out;
   }
 
   /**
@@ -4138,6 +4245,9 @@ export class WarehouseRenderer {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
+    // A wall is the BOX, not the contents — never filed under a room, or it would be translated away
+    // from the room that defines it.
+    this.structural.add(mesh);
     this.trackInterior(mesh);
     if (y0 === 0) {
       // The paneling stands off the wall face, so the collider has to move with it. A
@@ -4243,6 +4353,9 @@ export class WarehouseRenderer {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
+    // A wall is the BOX, not the contents — never filed under a room, or it would be translated away
+    // from the room that defines it.
+    this.structural.add(mesh);
     this.trackInterior(mesh);
   }
 

@@ -455,3 +455,67 @@ So the room set still tiles cleanly and nothing overlaps or opens up. **What doe
 design, and it will look wrong to the eye: the **furniture and stations** (desk, couch, clean bench, photo
 station, log book, gaylord), the **room lights**, the **Outgoing floor patch**, and the **Outside Place**.
 Those are built once at hard-coded world positions. Moving them is the remaining work on this feature.
+
+## 16. ⚠ DOING IT PROPERLY: A ROOM IS A BOX WITH ITS CONTENTS
+
+User: *"you were supposed to be doing it properly the whole time. rooms should be treated as boxes
+with their contents. they should be rotated/translated and moved to be behind another door."*
+
+They were right, and §14–15 were eight commits of patching around the actual defect. The two playtest
+screenshots said it plainly:
+
+- a doorway and sign reading **Photo Room** with an **office desk, CRT and chair** visible through it;
+- a door reading **OFFICE** containing a couch, coffee table and photo backdrop.
+
+The walls, doors and signs relocated. **Every fixture stayed at its hard-coded world coordinate** —
+96 `position.set` calls straight into the scene. So each swap produced a room with the wrong furniture
+in it, and "half the office cut off" was office furniture straddling the new divider it never left.
+
+**That is not disorienting, it is nonsense**, and it is why the feature kept reading as broken no
+matter which layer I fixed next.
+
+### 16.1 The registry
+
+`roomContents: Map<string, Object3D[]>`, built by **position**, not by editing 96 call sites:
+`tagRoomContents()` runs after `buildMap()` **and `buildDoors()`** (a door leaf is content in the room
+it hangs in — filing before they exist would leave every swap with its doors behind), and files every
+top-level scene object that is not structural under whichever room its **bounding-box centre** falls in.
+
+- **Walls are structural** (`structural` set, marked in `addWall`) — they are the box, never the contents.
+- ⚠ **`roomAt()` returns `'Warehouse'` for anywhere outside the rects** — the forecourt, the outside
+  place, sky props. 38 objects were sitting in that bucket. It is not a room and is now excluded;
+  translating it would drag the world sideways.
+- ⚠ **Centre, not origin** — a group whose origin is at the world origin would be filed under whatever
+  room (0,0) is in.
+- Objects bigger than 20 m are skipped: they straddle rooms or are the ground.
+
+`swapRooms` now translates each room's contents from its **old centre to its new centre** in the same
+call that rebuilds the walls. A translation, not a re-placement — each object keeps its offset within
+the room, so a desk against the north wall is still against the north wall. **That is the difference
+between a room that relocated and furniture that was shuffled.**
+
+### 16.2 Measured
+
+Photo Room ↔ Office: **21 of 21 contents moved by exactly the expected +14 m**, and all 21 fall inside
+the room afterwards. Room filing: Office 18, Photo 21, Storage 16, Dock 17, Cleaning 21, Outgoing 9,
+Main Work 29.
+
+⚠ **The first version of this check said `moved: 0` and was the probe's bug, not the code's**: it
+derived the expected delta from the *other* room's old centre (11 m) instead of the swapped room's own
+new one (14 m). Same family as §14's "a comparison that cannot be false" — here, a comparison that
+cannot be *true*.
+
+⚠ **`debugRoomContents()` counts proved nothing.** It reported 21 under the Photo Room before and after
+and was equally happy whether they had travelled or stayed. `debugRoomContentPos()` returns positions,
+because a count is the shape of bug this feature has been reporting all along.
+
+### 16.3 ⚠ WHAT IS STILL NOT DONE — the other half of "properly"
+
+The **engine's** anchors are separate module constants — `BENCH_POS`, `PHOTO_POS`, `LOGBOOK_POS`,
+`DELIVERY_ZONE`, `OUTGOING_ZONE` — and they do **not** move with the meshes. So a bench you can now SEE
+in the new room is **not the bench the game lets you USE**: the interaction point is still at the old
+world coordinate. Moving them means converting constants to state and following every gameplay reader
+(`nearby()`, the clean bench, the photo station, the log book, delivery, staging).
+
+That is the remaining work, and it is the reason this feature has taken so long: the meshes were the
+small half.
