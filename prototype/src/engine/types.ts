@@ -1297,4 +1297,10 @@ export type EngineEvent =
    * The renderer reports the result back through `doorStates`, so the save mirrors the leaf rather
    * than a guess about it.
    */
-  | { type: 'deliriumDoor' };
+  | { type: 'deliriumDoor' }
+  /**
+   * T78 — a room swap moved these guns. The renderer must TELEPORT their physics bodies: a gun body
+   * is created once from `gun.x/gun.z` and is dynamic thereafter, so physics owns the transform and
+   * writing the state position alone moves a number nothing reads.
+   */
+  | { type: 'deliriumRoomSwap'; ids: string[] };

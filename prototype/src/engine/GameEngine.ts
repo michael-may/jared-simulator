@@ -4033,13 +4033,20 @@ export class GameEngine {
           };
         }
         const [ai, bi] = pair;
-        if (!applyRoomSwap(s, names[ai], names[bi])) {
+        const moved = applyRoomSwap(s, names[ai], names[bi]);
+        if (!moved) {
           return { ok: false, message: `Refused — ${names[ai]} / ${names[bi]} is not a movable pair.` };
         }
         d.swapCount = (d.swapCount ?? 0) + 1;
+        if (moved.length) this.bus.emit({ type: 'deliriumRoomSwap', ids: moved });
         return {
           ok: true,
-          message: `Swapped ${names[ai]} ↔ ${names[bi]}${cmd.force ? ' (gate BYPASSED)' : ''}. Swaps: ${d.swapCount}.`,
+          // ⚠ The count of things moved is in the message on purpose. "Swapped Storage ↔ Photo Room"
+          // is indistinguishable from "nothing happened" when both rooms happen to be empty, and a
+          // button that looks dead is the one report that cannot be triaged from the readout.
+          message: moved.length
+            ? `Swapped ${names[ai]} ↔ ${names[bi]}: ${moved.length} gun${moved.length === 1 ? '' : 's'} moved${cmd.force ? ' (gate BYPASSED)' : ''}. Swaps: ${d.swapCount}.`
+            : `Swapped ${names[ai]} ↔ ${names[bi]}: NOTHING was in either room, so nothing moved. Try another press${cmd.force ? ' (gate BYPASSED)' : ''}.`,
         };
       }
       case 'debugDelirium': {
@@ -4876,7 +4883,13 @@ export class GameEngine {
 
     this.rollDeliriumDoor(s, dt, tier);
     // T78 — the room swap. Same real-time cadence, but gated on whether the player can watch it.
-    rollRoomSwap(s, dt, tier, this.roomVis ?? null);
+    //
+    // ⚠ The moved ids go out on the bus because the RENDERER owns the gun transforms: a body is built
+    // once from `gun.x/gun.z` and is dynamic thereafter, so state is only ever a SEED. Moving the state
+    // position without teleporting the body changed two numbers and nothing on screen — which is
+    // exactly how this feature looked inert when it was first wired.
+    const moved = rollRoomSwap(s, dt, tier, this.roomVis ?? null);
+    if (moved?.length) this.bus.emit({ type: 'deliriumRoomSwap', ids: moved });
   }
 
   /**
@@ -6118,13 +6131,13 @@ export const ROOM_COLORS: readonly number[] = [
  * same depth. That keeps the two rooms' contents looking placed rather than scattered, and it is
  * orientation-free — a gun does not come out rotated.
  */
-export function applyRoomSwap(s: GameState, a: string, b: string): boolean {
-  if (a === b) return false;
+export function applyRoomSwap(s: GameState, a: string, b: string): string[] | null {
+  if (a === b) return null;
   // ⚠ `station-rigs` owns this constant and the engine cannot import app/, so it is spelled here.
-  if (a === 'Main Work Room' || b === 'Main Work Room') return false;
+  if (a === 'Main Work Room' || b === 'Main Work Room') return null;
   const ra = ROOM_RECTS.find((r) => r.name === a);
   const rb = ROOM_RECTS.find((r) => r.name === b);
-  if (!ra || !rb) return false;
+  if (!ra || !rb) return null;
 
   const map = (x: number, z: number, from: typeof ra, to: typeof ra): [number, number] => {
     const fx = (x - from.x0) / (from.x1 - from.x0);
@@ -6135,14 +6148,15 @@ export function applyRoomSwap(s: GameState, a: string, b: string): boolean {
     ];
   };
 
+  const movedIds: string[] = [];
   // ⚠ `as any` is the projection the rest of this file already uses to reach the render-side props.
   const props = (s as any).props as Record<string, { x: number; z: number }> | undefined;
 
   for (const g of s.guns) {
     const inA = inRect(ra, g.x, g.z);
     const inB = inRect(rb, g.x, g.z);
-    if (inA) { const [x, z] = map(g.x, g.z, ra, rb); g.x = x; g.z = z; }
-    else if (inB) { const [x, z] = map(g.x, g.z, rb, ra); g.x = x; g.z = z; }
+    if (inA) { const [x, z] = map(g.x, g.z, ra, rb); g.x = x; g.z = z; movedIds.push(g.id); }
+    else if (inB) { const [x, z] = map(g.x, g.z, rb, ra); g.x = x; g.z = z; movedIds.push(g.id); }
     if (props?.[`gun:${g.id}`]) {
       const pr = props[`gun:${g.id}`];
       const [x, z] = inA ? map(pr.x, pr.z, ra, rb) : inB ? map(pr.x, pr.z, rb, ra) : [pr.x, pr.z];
@@ -6162,9 +6176,10 @@ export function applyRoomSwap(s: GameState, a: string, b: string): boolean {
     else if (inB) { const [x, z] = map(r.x, r.z, rb, ra); r.x = x; r.z = z; }
   }
 
+  const moved = movedIds;
   // ⚠ Deliberately does NOT write `delirium.layout`: the caller owns the permutation (it is the thing
   // `pickRoomPair` decided), and writing an identity here would overwrite it with a lie.
-  return true;
+  return moved;
 }
 
 
@@ -6202,27 +6217,28 @@ export function rollRoomSwap(
   dt: number,
   tier: number,
   visible: ((name: string) => boolean) | null,
-): boolean {
+): string[] | null {
   const d = s.delirium;
-  if (!d) return false;
+  if (!d) return null;
   const gap = DELIRIUM_SWAP_GAP_MS[Math.min(tier, DELIRIUM_SWAP_GAP_MS.length - 1)];
-  if (gap <= 0) return false;
+  if (gap <= 0) return null;
   d.swapGapMs = Math.max(0, (d.swapGapMs ?? gap) - dt);
-  if (d.swapGapMs > 0) return false;
+  if (d.swapGapMs > 0) return null;
 
   const names = ROOM_RECTS.map((r) => r.name);
   const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
   const inView = visible ? names.filter((n) => visible(n)) : names;
   const pair = pickRoomPair(names, footprints, inView);
-  if (!pair || !applyRoomSwap(s, names[pair[0]], names[pair[1]])) {
+  const moved = pair ? applyRoomSwap(s, names[pair[0]], names[pair[1]]) : null;
+  if (!moved) {
     d.swapGapMs = DELIRIUM_SWAP_RETRY_MS;
-    return false;
+    return null;
   }
   d.swapCount = (d.swapCount ?? 0) + 1;
   // Jittered the way the door cadence is, for the same reason: re-arming to exactly `gap` gives
   // identical intervals, and an identical interval is a metronome the player learns.
   d.swapGapMs = gap * (0.75 + Math.random() * 0.75);
-  return true;
+  return moved;
 }
 
 /**

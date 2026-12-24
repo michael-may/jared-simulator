@@ -2655,6 +2655,37 @@ export class WarehouseRenderer {
     return { deg: Math.round(deg), card };
   }
 
+  /**
+   * T78 — a room swap moved these guns; put their physics bodies where the state says.
+   *
+   * ⚠ This exists because the swap was inert without it. A gun body is created ONCE from
+   * `gun.x/gun.z` at `spawnGunBody` and is dynamic from then on, so **physics owns the transform** and
+   * `sync()` never calls `syncGunPose` for a physical gun — writing the state position moves a number
+   * that nothing reads. The state is the SEED, the body is the truth.
+   *
+   * The body is teleported rather than recreated: recreating would lose the settled rotation the pile
+   * was given and re-drop every gun from 0.12 m, which reads as the floor erupting.
+   */
+  teleportGuns(ids: string[]): number {
+    let n = 0;
+    for (const id of ids) {
+      const gun = this.lastState?.guns.find((g) => g.id === id);
+      if (!gun) continue;
+      const group = this.gunMeshes.get(id);
+      const body = this.bodies.get(id);
+      if (body) {
+        body.setTranslation({ x: gun.x, y: 0.12, z: gun.z }, true);
+        // Zero the velocity, or a gun teleported into a neighbour keeps whatever speed it had and
+        // skates out of the new room along its old heading.
+        body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      if (group && !body) this.syncGunPose(gun, group);
+      n++;
+    }
+    return n;
+  }
+
   /** Sync meshes to authoritative engine state. */
   sync(state: GameState): void {
     // remembered so the async physics init can re-sync itself (see initPhysics)

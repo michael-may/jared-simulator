@@ -216,3 +216,34 @@ Three of its failures were fixture bugs, all the same family and all worth keepi
 `s.guns[0]` is a *seeded* gun, not one the test placed, so "the Main Work Room is exempt" was measuring
 a gun of unknown location; and the exempt-room check needed a loop that **proved it swapped something**
 before the exemption claim meant anything at all.
+
+
+## 10. ⚠ THE BUG THAT MADE IT LOOK INERT — state is a SEED, the body is the truth
+
+First playtest: **neither debug button appeared to do anything.** The dispatch fired, the bindings
+compiled (checked in the served bundle, not assumed), and the state positions genuinely changed. Nothing
+moved on screen.
+
+Cause: `WarehouseRenderer.sync()` calls `syncGunPose()` **only for non-physical guns**. A physical gun's
+body is created once in `spawnGunBody()` from `gun.x/gun.z` and is dynamic from then on, so **physics
+owns the transform** and the state position is read exactly once, at creation. Writing `g.x` in the engine
+moves a number that nothing reads again.
+
+Fix: `applyRoomSwap` now returns the **moved ids**, the engine emits `{type:'deliriumRoomSwap', ids}` on
+the bus, and `WarehouseRenderer.teleportGuns()` sets the body translation (and zeroes linear/angular
+velocity, or a gun teleported into a neighbour keeps its old speed and skates out of the new room along
+its old heading).
+
+**The bodies are teleported, not recreated.** Recreating loses the settled rotation the pile was given
+and re-drops every gun from 0.12 m, which reads as the floor erupting.
+
+### The diagnostic the readout was missing
+
+"Swapped Storage ↔ Photo Room" is indistinguishable from "nothing happened" when both rooms are empty —
+and a button that looks dead is the one report that cannot be triaged from its own readout. The message
+now carries the count: `N guns moved`, or `NOTHING was in either room, so nothing moved. Try another press.`
+
+### What still will NOT be visible, by design
+
+The swap is ruled to happen out of sight. Pressing the button and looking around proves nothing — the
+evidence is the readout naming the rooms and the count, then walking to a doorway to check.

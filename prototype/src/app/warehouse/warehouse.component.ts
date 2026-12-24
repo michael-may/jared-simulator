@@ -344,6 +344,13 @@ export class WarehouseComponent implements AfterViewInit, OnDestroy {
       if (e.type === 'deliriumDoor' && this.renderer) {
         this.renderer.deliriumDoor();
       }
+
+      // T78 — the swap moved these guns. ⚠ Without this the feature is invisible: the engine writes
+      // `gun.x/gun.z`, but those are only the SEED a physics body is built from, and a live body owns
+      // its own transform. The numbers moved and the room looked exactly the same.
+      if (e.type === 'deliriumRoomSwap' && this.renderer) {
+        this.renderer.teleportGuns(e.ids);
+      }
     });
     // The coords painter follows the FLAG, not the key that happens to flip it. The debug
     // panel's checkbox sets `flags.coords` directly, and only the G key called syncCoords — so
