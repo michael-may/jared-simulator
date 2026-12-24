@@ -4062,6 +4062,10 @@ export class WarehouseRenderer {
   }
 
   swapRooms(a: string, b: string): boolean {
+    // ⚠ Re-tag from CURRENT positions before anything moves. The build-time pass cannot see props
+    // created later — the staging palettes are spawned as capacity is earned, so they were absent from
+    // the registry and stayed in the old room while the room they stood in moved away from them.
+    this.tagRoomContents();
     const oldA = this.rectOf(a);
     const oldB = this.rectOf(b);
     if (!swapRoomSlots(a, b)) return false;
@@ -4088,8 +4092,13 @@ export class WarehouseRenderer {
    */
   tagRoomContents(): void {
     this.roomContents.clear();
+    // ⚠ GUNS ARE NOT CONTENT. The engine owns their transform: `applyRoomSwap` maps the gun STATE and
+    // `teleportGuns` moves the BODY with its velocity zeroed. Filing them here too translated every gun
+    // TWICE — once by the registry and once by the engine — and the count told on it immediately: the
+    // Loading Dock jumped 14 → 48 the moment re-tagging ran, which is the 34 seeded guns arriving.
+    const guns = new Set<THREE.Object3D>(this.gunMeshes.values());
     for (const o of this.scene.children) {
-      if (this.structural.has(o)) continue;
+      if (this.structural.has(o) || guns.has(o)) continue;
       let box: THREE.Box3;
       try {
         box = new THREE.Box3().setFromObject(o);
@@ -4097,20 +4106,42 @@ export class WarehouseRenderer {
         continue;
       }
       if (box.isEmpty()) continue;
-      const c = box.getCenter(new THREE.Vector3());
       // Skip anything larger than a room, or outside the building: the exterior slab belongs to no room
       // and moving it would drag the whole world sideways.
       const size = box.getSize(new THREE.Vector3());
       if (size.x > 20 || size.z > 20) continue;
-      const room = this.roomAt(c.x, c.z);
-      // ⚠ `roomAt` returns 'Warehouse' for anywhere outside the ROOM_RECTS — the outside place, the
-      // forecourt, the sky props. Those are NOT a room and must never be filed: translating them would
-      // drag the world sideways on a swap. 38 objects were sitting in that bucket.
-      if (!room || room === 'Warehouse') continue;
+      // ⚠ MAX OVERLAP, NOT CENTRE POINT. A wall-mounted pegboard's centre sits ON the boundary between
+      // two rooms, and `roomAt()` returns the FIRST room whose INCLUSIVE bounds match — so every tool
+      // and pegboard was filed under whichever room happened to come first in the table, which is
+      // arbitrary and is why the tools stayed behind while the room they hung in moved. Filing by the
+      // largest footprint overlap puts a wall fixture in the room it actually protrudes into.
+      const room = this.roomByOverlap(box);
+      if (!room) continue;
       const list = this.roomContents.get(room) ?? [];
       list.push(o);
       this.roomContents.set(room, list);
     }
+  }
+
+  /**
+   * Which room an object's footprint covers the most of, or null if it covers none.
+   *
+   * ⚠ This exists because a CENTRE POINT is the wrong test for anything mounted on a wall. The rects
+   * share their boundaries, `roomAt()` walks them in table order with inclusive comparisons, and a
+   * pegboard bolted to the divide resolves to whichever room is listed first — arbitrary, and it is
+   * exactly how tools ended up in the wrong room while the room they hung in travelled.
+   */
+  private roomByOverlap(box: THREE.Box3): string | null {
+    let best: string | null = null;
+    let bestArea = 0;
+    for (const r of ROOMS) {
+      const ox = Math.min(box.max.x, r.x1) - Math.max(box.min.x, r.x0);
+      const oz = Math.min(box.max.z, r.z1) - Math.max(box.min.z, r.z0);
+      if (ox <= 0 || oz <= 0) continue;
+      const area = ox * oz;
+      if (area > bestArea) { bestArea = area; best = r.name; }
+    }
+    return best;
   }
 
   /**

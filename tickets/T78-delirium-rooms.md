@@ -519,3 +519,50 @@ world coordinate. Moving them means converting constants to state and following 
 
 That is the remaining work, and it is the reason this feature has taken so long: the meshes were the
 small half.
+
+## 17. The tools and the palettes — two more filing bugs, found by playtest
+
+*"the cleaning room and the outgoing room swapped, but the palettes didn't move"* and
+*"also the tools didn't move to the new room."* Both are §16's registry, not new mechanisms.
+
+### 17.1 ⚠ A CENTRE POINT is the wrong test for anything on a wall
+
+The rects **share their boundaries**, `roomAt()` walks them in table order with **inclusive**
+comparisons, and returns the first match. A pegboard bolted to the divide therefore resolved to
+whichever room happened to be **listed first** — arbitrary. Every tool and pegboard was filed under
+the wrong room, so they stayed behind while the room they hung in moved away from them.
+
+**Fixed by filing on MAXIMUM FOOTPRINT OVERLAP** (`roomByOverlap`) instead of a centre point: a wall
+fixture goes to the room it actually protrudes into. Measured: **0 stray objects** in both the Cleaning
+and Outgoing registries after the change, where the centre test scattered them.
+
+### 17.2 ⚠ Props created AFTER the build pass were never in the registry
+
+The staging palettes spawn as capacity is **earned** (`palettesEarned(savings)`), long after
+`tagRoomContents()` ran at init — so they were absent and stayed in the old room. **`swapRooms` now
+re-tags from current positions before anything moves.**
+
+### 17.3 ⚠ And re-tagging immediately double-moved every gun
+
+The count gave it away at once: the **Loading Dock jumped 14 → 48** the moment re-tagging ran — the 34
+seeded guns arriving in the registry. The engine already owns their transform (`applyRoomSwap` maps the
+state, `teleportGuns` moves the body with velocity zeroed), so the registry would have translated each
+gun **twice**. Guns are now excluded from the registry, and the Dock is stable at 14.
+
+This is §10's rule again from the other side: **a transform with a single owner.** Two owners is not
+redundancy, it is a double move.
+
+### 17.4 ⚠ The probe was wrong twice more, in the SAME way
+
+`0/20 moved` — and the code was fine. The expected delta was derived from the **other room's old
+centre** (11 m) instead of the swapped room's **own new** centre (12 m), which differ whenever the row
+is re-laid at unequal widths. §16.2 recorded this exact mistake and the probe repeated it within the
+hour. **Read the delta off the room that moved, after it moved.**
+
+Measured: **20/20 Cleaning contents moved by +12 m, nothing stuck.**
+
+### 17.5 Still open (§16.3)
+
+The engine anchors — `OUTGOING_ZONE`, `STAGE_*`, `DELIVERY_ZONE`, `LOGBOOK_POS` — are still module
+constants. Staged-gun SLOT positions and the interaction points do not move with their rooms, so the
+palette you now see in the new room is not yet where the game thinks the guns are.
