@@ -51,6 +51,40 @@ export function rungOfGear(key: string): number | null {
 }
 
 /**
+ * Which rung a staging pallet (T68) sits on, or null when the key is missing from content.
+ *
+ * The same shape as `rungOfGear` and for the same reason: the pallet thresholds live in
+ * `progression.json` as SAVINGS values, and the rung index is derived here. They used to be a
+ * hardcoded `PALETTE_RUNGS = [0, 3, 6]` in the engine — rung INDICES with no content file behind
+ * them, which made the pallet ladder the one place the numbers could drift from the ladder they
+ * claim to ride.
+ */
+export function rungOfPalette(key: string): number | null {
+  const j = progressionJson as { paletteThresholds?: Record<string, number> };
+  const t = j.paletteThresholds?.[key];
+  return t === undefined ? null : ladderRungs().indexOf(t);
+}
+
+/**
+ * Every pallet rung the content defines, as rung INDICES, ascending — WITHOUT the first pallet.
+ *
+ * The first palette is not a rung: it is always there, because an empty staging area still needs
+ * somewhere to put the first gun. So this list is the EXTRA pallets, and a caller adds 1.
+ *
+ * ⚠ Sorted by their rung, not by key string: `"10"` sorts before `"2"` lexicographically, and a
+ * tenth pallet would silently come before the second.
+ */
+export function paletteRungs(): number[] {
+  const j = progressionJson as { paletteThresholds?: Record<string, number> };
+  const out: number[] = [];
+  for (const key of Object.keys(j.paletteThresholds ?? {})) {
+    const r = rungOfPalette(key);
+    if (r !== null && r >= 0) out.push(r);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/**
  * The player's level: the index of the highest rung they have reached. A run
  * that has reached no rung yet (savings below the first) still reads 0 — there
  * is no level −1 to show, and the first rung is the balance a run starts on.

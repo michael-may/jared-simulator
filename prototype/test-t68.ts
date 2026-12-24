@@ -10,7 +10,7 @@ import {
   GAYLORD_DIMS, STAGING_SCALE, STAGING_ROW_Z, stagingCenterX, stageSlot, palettesEarned,
 } from './src/engine/GameEngine';
 import { gunContentById } from './src/engine/gun-content';
-
+import { ladderRungs, rungOfPalette } from './src/engine/ladder';
 let pass = 0;
 const fails: string[] = [];
 function ok(name: string, cond: boolean, extra = '') {
@@ -37,7 +37,27 @@ function engineAt(opts: { savings?: number } = {}) {
   const s = e.state;
   // Level 0 → one rung reached → ONE palette.
   eq('§1 capacity at level 0', e.paletteCapacity(s), PALETTE_CAPACITY);
-  eq('§1 palette rungs', PALETTE_RUNGS.join(','), '0,3,6');
+  // ⚠ This used to be `eq('§1 palette rungs', PALETTE_RUNGS.join(','), '0,3,6')` — it asserted the
+  // MECHANISM (a hardcoded array literal) rather than the intent. The rungs have since moved to
+  // `progression.json` as savings values with the index derived, so a literal comparison would pass
+  // while the content changed underneath it. Assert what the player gets instead: how many pallets
+  // exist at each side of each rung.
+  {
+    const rungs = ladderRungs();
+    const l3 = rungs.indexOf(1500), l6 = rungs.indexOf(8000);
+    eq('§1 pallet rungs come from content', PALETTE_RUNGS.join(','), [0, l3, l6].join(','));
+    // box 1 always, box 2 at L3, box 3 at L6 — measured either side of each boundary
+    eq('§1 one pallet below L3', palettesEarned(rungs[l3] - 1), 2 - 1);
+    eq('§1 two pallets at L3', palettesEarned(rungs[l3]), 2);
+    eq('§1 two pallets below L6', palettesEarned(rungs[l6] - 1), 2);
+    eq('§1 three pallets at L6', palettesEarned(rungs[l6]), 3);
+    eq('§1 a fresh run still has one', palettesEarned(-2000), 1);
+    // ⚠ Negative control: the rungs are READ from content, so a key content does not define must come
+    // back null rather than silently becoming a rung. Without this the block above would also pass if
+    // PALETTE_RUNGS were still a hardcoded array that happened to match.
+    eq('§1 an unknown pallet key is null', rungOfPalette('9'), null);
+    ok('the ladder is unchanged by the move', rungs.length === 9, ` (got ${rungs.length})`);
+  }
 
   // Fill the gaylord, then check the refusal.
   let staged = 0;

@@ -1,4 +1,20 @@
-# T78 — Rooms That Move (delirium's spatial half)
+# T78 — Delirium room swap
+
+**⚠ STATUS: DISABLED AND ABANDONED.** `ROOM_SWAP_ENABLED = false` in `GameEngine.ts`; the debug buttons
+are gone; the automatic roll is not reached. The helpers stay in the tree and still pass their tests
+because they are pure and the findings below are worth more than the feature — they are UNREACHABLE.
+
+**Why.** Seven commits, each one a patch over the layer underneath: moving the walls moved the building
+(§18: three doors on one wall, rooms bleeding together); moving the rooms without their contents put an
+office desk behind a "Photo Room" sign (§16); the contents registry then misfiled everything on a wall,
+double-moved every gun, and let the exempt Loading Dock slip through (§17, §19); and **the slots were
+never the same size**, so nothing ever fitted — which was raised twice and not acted on until it was too
+late to matter.
+
+**The disorienting half already works without it.** Self-moving doors, relabelling signs, text
+corruption, filth and the CGA cadence are all live, and none of them depends on a room moving. What is
+lost is only the "the building rearranged itself" idea, and the record below is the map of why it was
+expensive: it is a T54 phase-1 job (the building as a set of rooms), not a delirium effect.
 
 **Status:** specced, NOT built. Depends on T54's phase 1.
 **Asked for:** 2026-12-29, as "the moving rooms", with the escalation rule below added in the same turn.

@@ -23,7 +23,7 @@ import { hourLabel } from './clock-text';
 import { GameClock } from './GameClock';
 import { SaveSystem } from './SaveSystem';
 import { cleanAllRegions, foulOf, growFoul, setFoulRegion } from './fouling';
-import { ladderRungs, levelFor, levelOf, rungOfGear } from './ladder';
+import { ladderRungs, levelFor, levelOf, rungOfGear, paletteRungs } from './ladder';
 import {
   AccountName,
   Asset,
@@ -767,13 +767,25 @@ export const FILTH_MAX = 12;
 
 /**
  * T68 req. 2/3 — the staging area is a wooden palette with an open gaylord on it. ONE holds
- * PALETTE_CAPACITY guns, and a further palette is earned on each rung listed in PALETTE_RUNGS.
- * ⚠ THE LADDER IS BEING REWORKED (the ticket asked for a palette at level 6 and there is no level
- * 6 today), so these are rung INDICES read against `levelOf` — never a level number typed into
- * copy, and never a second copy of the thresholds. See `paletteCapacity`.
+ * PALETTE_CAPACITY guns, and a further palette is earned on each rung the CONTENT defines.
+ *
+ * ⚠ THE RUNGS MOVED TO `progression.json` (`paletteThresholds`), as SAVINGS values, with the rung
+ * index derived by `paletteRungs()` — the `rungOfGear` pattern. They used to be a hardcoded
+ * `PALETTE_RUNGS = [0, 3, 6]` here: rung indices with no content behind them, so this was the one
+ * ladder that could drift from the ladder it rides.
+ *
+ * ⚠ The old comment on this block claimed "the ladder is being reworked — there is no level 6
+ * today". That stopped being true when the gear ladder added clean2 at $8,000, and a stale comment
+ * saying a number is provisional is worse than no comment: it tells the next person not to trust a
+ * value that is in fact what was asked for.
  */
 export const PALETTE_CAPACITY = 10;
-export const PALETTE_RUNGS = [0, 3, 6];
+
+/**
+ * Every rung at which an EXTRA pallet is earned, ascending — INCLUDING the always-present first one
+ * at rung 0, so this reads the same as the old hardcoded `[0, 3, 6]` did. Derived from content.
+ */
+export const PALETTE_RUNGS: readonly number[] = [0, ...paletteRungs()];
 
 /**
  * T68 req. 1/2 (settled) — how much of the productivity bar ONE staged gun is worth. The bar
@@ -4019,6 +4031,13 @@ export class GameEngine {
         // Zero the cooldown rather than lowering the tier: the gap table is indexed by tier, so a
         // player at T1 who wants to see a swap would otherwise need the tier pinned too — two debug
         // buttons to press to test one feature, and the tier pin would change every OTHER effect.
+        if (!ROOM_SWAP_ENABLED) {
+          return {
+            ok: false,
+            message: 'T78 IS DISABLED AND ABANDONED — see tickets/T78-delirium-rooms.md. ' +
+              'The room swap is not wired to anything.',
+          };
+        }
         d.swapGapMs = 0;
         const names = ROOM_RECTS.map((r) => r.name);
         const footprints = ROOM_RECTS.map((r) => ({ width: r.x1 - r.x0, depth: r.z1 - r.z0 }));
@@ -4903,14 +4922,17 @@ export class GameEngine {
     }
 
     this.rollDeliriumDoor(s, dt, tier);
-    // T78 — the room swap. Same real-time cadence, but gated on whether the player can watch it.
+    // ⚠ T78 IS ABANDONED — see `ROOM_SWAP_ENABLED`. Nothing below runs while it is false.
+    if (ROOM_SWAP_ENABLED) {
+      // T78 — the room swap. Same real-time cadence, but gated on whether the player can watch it.
     //
     // ⚠ The moved ids go out on the bus because the RENDERER owns the gun transforms: a body is built
     // once from `gun.x/gun.z` and is dynamic thereafter, so state is only ever a SEED. Moving the state
     // position without teleporting the body changed two numbers and nothing on screen — which is
     // exactly how this feature looked inert when it was first wired.
-    const swap = rollRoomSwap(s, dt, tier, this.roomVis ?? null, this.roomCanSwap ?? null);
-    if (swap) this.bus.emit({ type: 'deliriumRoomSwap', ids: swap.ids, rooms: swap.rooms });
+      const swap = rollRoomSwap(s, dt, tier, this.roomVis ?? null, this.roomCanSwap ?? null);
+      if (swap) this.bus.emit({ type: 'deliriumRoomSwap', ids: swap.ids, rooms: swap.rooms });
+    }
   }
 
   /**
@@ -6203,6 +6225,25 @@ export function applyRoomSwap(s: GameState, a: string, b: string): string[] | nu
   return moved;
 }
 
+
+/**
+ * ⚠ T78 — THE DELIRIUM ROOM SWAP IS **DISABLED AND ABANDONED**. Do not re-enable without reading
+ * `tickets/T78-delirium-rooms.md`, which carries the whole record.
+ *
+ * What it was meant to be: at T3+, out of the player's sight, the rooms of the warehouse rearrange
+ * themselves — contents, then walls, then the wall graph. What it became: seven commits of patches, each
+ * one uncovering the next layer. Moving the walls moved the building (three doors on one wall, rooms
+ * bleeding together); moving the rooms without their contents put an office desk behind a "Photo Room"
+ * sign; the contents registry then misfiled everything on a wall, double-moved every gun, and let the
+ * exempt Loading Dock slip through; and the slots are all different sizes, so nothing ever fitted.
+ *
+ * **The disorienting half already works without it** — self-moving doors, relabelling signs, text
+ * corruption, filth and the CGA cadence are all live and none of them depend on a room moving.
+ *
+ * The helpers below are left in place and still tested, because they are pure and the findings they
+ * encode are worth more than the feature. They are UNREACHABLE while this is false.
+ */
+export const ROOM_SWAP_ENABLED = false;
 
 /**
  * T78 — the room swap's cooldown floor, ms of REAL time, indexed by delirium tier.
